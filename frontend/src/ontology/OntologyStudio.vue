@@ -1,0 +1,191 @@
+<template>
+    <div class="kg-studio">
+        <!-- 模块导航(内容区最左,官方侧栏零污染;可收起为图标 rail) -->
+        <aside class="kg-nav" :class="{ 'kg-nav--rail': navCollapsed }">
+            <div class="kg-nav__head" @click="navCollapsed = !navCollapsed" :title="navCollapsed ? t('kg.nav.domains') : ''">
+                <span class="kg-nav__title" v-if="!navCollapsed">{{ t('menu.knowledgeGraph') }}</span>
+                <svg class="kg-nav__chevron" viewBox="0 0 16 16" width="14" height="14" fill="none"
+                    :style="{ transform: navCollapsed ? 'rotate(180deg)' : '' }">
+                    <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                </svg>
+            </div>
+            <button v-for="item in navItems" :key="item.key" class="kg-nav__item"
+                :class="{ 'is-active': activeView === item.key }" @click="activeView = item.key">
+                <span class="kg-nav__icon" v-html="item.icon"></span>
+                <span class="kg-nav__label" v-if="!navCollapsed">{{ t(item.label) }}</span>
+                <t-tooltip v-if="navCollapsed" :content="t(item.label)" placement="right">
+                    <span class="kg-nav__rail-dot"></span>
+                </t-tooltip>
+            </button>
+            <div class="kg-nav__foot">
+                <span class="kg-dot" :class="engineOnline ? 'is-ok' : 'is-bad'"></span>
+                <span class="kg-nav__label" v-if="!navCollapsed">
+                    {{ t('kg.engine.label') }} · {{ engineOnline ? t('kg.engine.online') : t('kg.engine.offline') }}
+                </span>
+            </div>
+        </aside>
+
+        <!-- 页面内容区 -->
+        <section class="kg-content">
+            <OverviewPage v-if="activeView === 'overview'" :engine-info="engineInfo" @goto="switchView" />
+            <DomainsPage v-else-if="activeView === 'domains'" />
+            <ConnectionsPage v-else-if="activeView === 'connections'" @mapped="switchView('domains')" />
+            <GovernancePage v-else />
+        </section>
+    </div>
+</template>
+
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { getModuleInfo, type ModuleInfo } from './api'
+import OverviewPage from './pages/OverviewPage.vue'
+import DomainsPage from './pages/DomainsPage.vue'
+import ConnectionsPage from './pages/ConnectionsPage.vue'
+import GovernancePage from './pages/GovernancePage.vue'
+
+const { t } = useI18n()
+const activeView = ref<'overview' | 'domains' | 'connections' | 'governance'>('domains')
+const navCollapsed = ref(localStorage.getItem('kg_nav_collapsed') === '1')
+const engineInfo = ref<ModuleInfo | null>(null)
+const engineOnline = ref(false)
+
+const ICONS: Record<string, string> = {
+    overview: '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><rect x="2" y="2" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.3"/><rect x="10" y="10" width="6" height="6" rx="1.5" stroke="currentColor" stroke-width="1.3"/><path d="M8 5h4.5a1 1 0 0 1 1 1v4M10 13H5.5a1 1 0 0 1-1-1V8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+    domains: '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><circle cx="9" cy="4" r="2" stroke="currentColor" stroke-width="1.3"/><circle cx="4" cy="13" r="2" stroke="currentColor" stroke-width="1.3"/><circle cx="14" cy="13" r="2" stroke="currentColor" stroke-width="1.3"/><path d="M8 5.8 5 11.2M10 5.8l3 5.4M6 13h6" stroke="currentColor" stroke-width="1.3"/></svg>',
+    connections: '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><path d="M7.5 10.5 10.5 7.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><rect x="2" y="8" width="5.5" height="4" rx="1.5" transform="rotate(-45 2 8)" stroke="currentColor" stroke-width="1.3"/><rect x="10.5" y="6" width="5.5" height="4" rx="1.5" transform="rotate(-45 10.5 6)" stroke="currentColor" stroke-width="1.3"/></svg>',
+    governance: '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><path d="M9 2 3.5 4v4.2c0 3.4 2.3 6.4 5.5 7.3 3.2-.9 5.5-3.9 5.5-7.3V4L9 2Z" stroke="currentColor" stroke-width="1.3"/><path d="m6.5 9 1.8 1.8 3.2-3.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+}
+
+const navItems = [
+    { key: 'overview', label: 'kg.nav.overview', icon: ICONS.overview },
+    { key: 'domains', label: 'kg.nav.domains', icon: ICONS.domains },
+    { key: 'connections', label: 'kg.nav.connections', icon: ICONS.connections },
+    { key: 'governance', label: 'kg.nav.governance', icon: ICONS.governance },
+] as const
+
+function switchView(key: string) {
+    activeView.value = key as typeof activeView.value
+}
+
+onMounted(async () => {
+    try {
+        engineInfo.value = await getModuleInfo()
+        engineOnline.value = !!engineInfo.value?.engine?.reachable
+    } catch {
+        engineOnline.value = false
+    }
+})
+</script>
+
+<style lang="less" scoped>
+.kg-studio {
+    display: flex;
+    height: 100%;
+    min-width: 0;
+}
+
+.kg-nav {
+    width: 200px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 10px 8px;
+    border-right: 1px solid var(--td-component-stroke);
+    background: var(--td-bg-color-container);
+    transition: width 220ms ease;
+
+    &--rail {
+        width: 56px;
+
+        .kg-nav__item {
+            justify-content: center;
+        }
+    }
+
+    &__head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 8px 12px;
+        cursor: pointer;
+        color: var(--td-text-color-primary);
+        font-size: var(--app-text-base, 15px);
+        font-weight: 600;
+        user-select: none;
+    }
+
+    &__chevron {
+        transition: transform 220ms ease;
+        color: var(--td-text-color-secondary);
+    }
+
+    &__item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 38px;
+        padding: 8px 10px 8px 14px;
+        border-radius: 4px;
+        border: none;
+        background: transparent;
+        color: var(--td-text-color-primary);
+        font-size: 14px;
+        font-weight: 600;
+        cursor: pointer;
+        text-align: left;
+
+        &:hover {
+            background: var(--td-bg-color-container-hover);
+        }
+
+        &.is-active {
+            background: var(--td-brand-color-light, color-mix(in srgb, var(--td-brand-color) 12%, transparent));
+            color: var(--td-brand-color);
+        }
+    }
+
+    &__icon {
+        display: inline-flex;
+        flex-shrink: 0;
+    }
+
+    &__label {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    &__foot {
+        margin-top: auto;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 10px;
+        color: var(--td-text-color-secondary);
+        font-size: var(--app-text-xs, 11px);
+    }
+}
+
+.kg-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+
+    &.is-ok {
+        background: var(--td-success-color);
+    }
+
+    &.is-bad {
+        background: var(--td-warning-color);
+    }
+}
+
+.kg-content {
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+    padding: 20px 24px;
+}
+</style>

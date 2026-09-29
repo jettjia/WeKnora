@@ -1,0 +1,408 @@
+// 知识图谱·本体建模模块 API 客户端 — 全部走 WeKnora BFF(/api/v1/ontology/*),
+// 引擎永不对浏览器暴露(§2.1 铁律)。
+import { get, post, put, del } from '@/utils/request'
+
+const BASE = '/ontology'
+
+// ---- 通用 ----
+
+export interface EngineStatus {
+  reachable: boolean
+  version: string
+  storage: string
+  mode: 'engine' | 'degraded'
+}
+
+export interface ModuleInfo {
+  enabled: boolean
+  engine: EngineStatus
+  auditLimit: number
+}
+
+export const getModuleInfo = () => get<ModuleInfo>(`${BASE}/info`)
+export const getEngineHealth = () => get<EngineStatus>(`${BASE}/health`)
+
+export interface Overview {
+  domains: number
+  objects: number
+  relations: number
+  connections: number
+  cqAnswerRate: number
+  engine: EngineStatus
+  pendingChanges: number
+}
+
+export const getOverview = () => get<Overview>(`${BASE}/overview`)
+
+// ---- 域 ----
+
+export interface Domain {
+  id: string
+  name: string
+  iri: string
+  description: string
+  status: 'active' | 'draft'
+  audience: string
+  ownerName: string
+  createdBy: string
+  createdAt: string
+}
+
+export interface DomainStats {
+  objects: number
+  relations: number
+  actions: number
+  vocabularies: number
+  shapes: number
+  competencyQuestions: number
+  grants: number
+}
+
+export interface DomainView {
+  id: string
+  name: string
+  iri: string
+  description: string
+  status: 'active' | 'draft'
+  audience: string
+  ownerName: string
+  myRole: 'admin' | 'owner' | 'editor' | 'viewer' | ''
+  stats: DomainStats
+}
+
+export interface DomainInput {
+  name: string
+  description: string
+  status: string
+  audience: string
+  ownerName: string
+}
+
+export const listDomains = () => get<DomainView[]>(`${BASE}/domains`)
+export const createDomain = (b: DomainInput) => post<Domain>(`${BASE}/domains`, b)
+export const updateDomain = (id: string, b: DomainInput) => put<Domain>(`${BASE}/domains/${id}`, b)
+export const deleteDomain = (id: string) => del(`${BASE}/domains/${id}`)
+export const duplicateDomain = (id: string) => post<Domain>(`${BASE}/domains/${id}/duplicate`, {})
+export const domainStats = (id: string) => get<DomainStats>(`${BASE}/domains/${id}/stats`)
+export const domainRole = (id: string) => get<{ role: string; canEdit: boolean }>(`${BASE}/domains/${id}/role`)
+export const domainTTL = (id: string) => get<string>(`${BASE}/domains/${id}/ttl`)
+
+// ---- 对象 / 属性 / 口径 ----
+
+export interface Attribute {
+  id: string
+  objectId: string
+  name: string
+  type: string
+  required: boolean
+  bind: string
+  mask: '' | 'mask' | 'hash'
+  vocabId: string
+  note: string
+}
+
+export interface Metric {
+  id: string
+  objectId: string
+  name: string
+  expr: string
+  window: string
+  ownerName: string
+}
+
+export interface Relation {
+  id: string
+  domainId: string
+  name: string
+  fromObjectId: string
+  toObjectId: string
+  cardinality: string
+  viaType: string
+  viaNote: string
+  description: string
+  status: string
+}
+
+export interface Action {
+  id: string
+  domainId: string
+  name: string
+  targetObjectId: string
+  targetType: string
+  paramsSchema: Record<string, unknown>
+  risk: string
+  approvalRequired: boolean
+  identity: string
+  description: string
+  status: string
+}
+
+export interface OntObject {
+  id: string
+  domainId: string
+  name: string
+  alias: string
+  parentId: string
+  group: string
+  description: string
+  status: 'published' | 'draft'
+}
+
+export interface ObjectDetail extends OntObject {
+  attributes: Attribute[]
+  metrics: Metric[]
+  relations: Relation[]
+}
+
+export const listObjects = (domainId: string) => get<OntObject[]>(`${BASE}/domains/${domainId}/objects`)
+export const createObject = (b: Partial<OntObject>) => post<OntObject>(`${BASE}/objects`, b)
+export const getObject = (id: string) => get<ObjectDetail>(`${BASE}/objects/${id}`)
+export const updateObject = (id: string, b: Partial<OntObject>) => put<OntObject>(`${BASE}/objects/${id}`, b)
+export const deleteObject = (id: string) => del(`${BASE}/objects/${id}`)
+export const createAttribute = (b: Partial<Attribute>) => post<Attribute>(`${BASE}/objects/${b.objectId}/attributes`, b)
+export const updateAttribute = (id: string, b: Partial<Attribute>) => put<Attribute>(`${BASE}/attributes/${id}`, b)
+export const deleteAttribute = (id: string) => del(`${BASE}/attributes/${id}`)
+export const createMetric = (b: Partial<Metric>) => post<Metric>(`${BASE}/objects/${b.objectId}/metrics`, b)
+export const deleteMetric = (id: string) => del(`${BASE}/metrics/${id}`)
+
+// ---- 关系 / 行动 ----
+
+export const listRelations = (domainId: string) => get<Relation[]>(`${BASE}/domains/${domainId}/relations`)
+export const createRelation = (b: Partial<Relation>) => post<Relation>(`${BASE}/relations`, b)
+export const updateRelation = (id: string, b: Partial<Relation>) => put<Relation>(`${BASE}/relations/${id}`, b)
+export const deleteRelation = (id: string) => del(`${BASE}/relations/${id}`)
+
+export const listActions = (domainId: string) => get<Action[]>(`${BASE}/domains/${domainId}/actions`)
+export const createAction = (b: Partial<Action>) => post<Action>(`${BASE}/actions`, b)
+export const updateAction = (id: string, b: Partial<Action>) => put<Action>(`${BASE}/actions/${id}`, b)
+export const deleteAction = (id: string) => del(`${BASE}/actions/${id}`)
+
+// ---- 词表 ----
+
+export interface VocabTerm {
+  id: string
+  label: string
+  parentId: string
+}
+
+export interface Vocabulary {
+  id: string
+  domainId: string
+  name: string
+  iri: string
+  purpose: string
+  usedBy: string[]
+}
+
+export interface VocabularyWithTerms {
+  vocabulary: Vocabulary
+  terms: VocabTerm[]
+}
+
+export const listVocabularies = (domainId: string) => get<VocabularyWithTerms[]>(`${BASE}/domains/${domainId}/vocabularies`)
+export const createVocabulary = (b: { domainId: string; name: string; purpose: string; initial: string[] }) =>
+  post<Vocabulary>(`${BASE}/vocabularies`, b)
+export const deleteVocabulary = (id: string) => del(`${BASE}/vocabularies/${id}`)
+export const addTerm = (vocabId: string, label: string, parentId = '') =>
+  post<VocabTerm>(`${BASE}/vocabularies/${vocabId}/terms`, { label, parentId })
+export const updateTerm = (id: string, label: string) => put<VocabTerm>(`${BASE}/terms/${id}`, { label })
+export const deleteTerm = (id: string) => del(`${BASE}/terms/${id}`)
+
+// ---- 约束 ----
+
+export interface ShapeConstraint {
+  type: string
+  value: unknown
+  note?: string
+}
+
+export interface Shape {
+  id: string
+  domainId: string
+  targetObjectId: string
+  constraints: ShapeConstraint[]
+  violationCount: number
+  generatedAt: string
+}
+
+export const listShapes = (domainId: string) => get<Shape[]>(`${BASE}/domains/${domainId}/shapes`)
+export const regenerateShapes = (domainId: string, qualityTier = 'strict') =>
+  post<Shape[]>(`${BASE}/domains/${domainId}/shapes/regenerate?quality_tier=${qualityTier}`, {})
+export const validateDomain = (domainId: string) =>
+  post<{ uri: string; conforms: boolean; message?: string }>(`${BASE}/domains/${domainId}/validate`, {})
+
+// ---- 能力问题 ----
+
+export interface TraceHit {
+  kind: string
+  name: string
+}
+
+export interface CQ {
+  id: string
+  domainId: string
+  question: string
+  priority: string
+  category: string
+  status: 'ok' | 'part' | 'no'
+  trace: TraceHit[]
+  note: string
+}
+
+export const listCQs = (domainId: string) => get<CQ[]>(`${BASE}/domains/${domainId}/cqs`)
+export const createCQ = (b: Partial<CQ>) => post<CQ>(`${BASE}/cqs`, b)
+export const updateCQ = (id: string, b: Partial<CQ>) => put<CQ>(`${BASE}/cqs/${id}`, b)
+export const deleteCQ = (id: string) => del(`${BASE}/cqs/${id}`)
+
+// ---- 授权矩阵 ----
+
+export interface Grant {
+  id: string
+  domainId: string
+  subjectType: 'group' | 'user'
+  subjectId: string
+  subjectName: string
+  role: 'owner' | 'editor' | 'viewer'
+  grantedBy: string
+  grantedAt: string
+}
+
+export const listGrants = (domainId: string) => get<Grant[]>(`${BASE}/domains/${domainId}/grants`)
+export const createGrant = (domainId: string, b: Omit<Grant, 'id' | 'domainId' | 'grantedBy' | 'grantedAt'>) =>
+  post<Grant>(`${BASE}/domains/${domainId}/grants`, b)
+export const updateGrant = (id: string, role: string) => put<Grant>(`${BASE}/grants/${id}`, { role })
+export const deleteGrant = (id: string) => del(`${BASE}/grants/${id}`)
+
+// ---- 变更 / 版本 ----
+
+export interface Change {
+  id: string
+  domainId: string
+  section: string
+  op: string
+  description: string
+  origin: 'manual' | 'extract' | 'import'
+  status: string
+  createdBy: string
+  createdAt: string
+}
+
+export interface Version {
+  id: string
+  version: string
+  semverKind: string
+  kind: 'release' | 'rollback'
+  changelog: string
+  contentHash: string
+  publishedBy: string
+  publishedAt: string
+}
+
+export const listChanges = (params: { domainId?: string; status?: string } = {}) => {
+  const qs = new URLSearchParams()
+  if (params.domainId) qs.set('domainId', params.domainId)
+  if (params.status) qs.set('status', params.status)
+  return get<Change[]>(`${BASE}/changes?${qs}`)
+}
+export const listVersions = () => get<Version[]>(`${BASE}/versions`)
+export const publishVersion = (changelog: string) =>
+  post<{ version: string; semverKind: string; contentHash: string; blockers: unknown[]; projected: boolean }>(
+    `${BASE}/versions/publish`, { changelog },
+  )
+export const rollbackVersion = (id: string) => post<Version>(`${BASE}/versions/${id}/rollback`, {})
+
+// ---- 数据连接 ----
+
+export interface SnapshotColumn {
+  name: string
+  data_type: string
+  primary_key: boolean
+  nullable: boolean
+}
+
+export interface SnapshotTable {
+  schema: string
+  name: string
+  columns: SnapshotColumn[]
+}
+
+export interface Connection {
+  id: string
+  name: string
+  kind: 'db' | 'api' | 'file' | 'kb'
+  dbType: string
+  host: string
+  port: number
+  database: string
+  username: string
+  url: string
+  authType: string
+  status: 'ok' | 'fail' | 'unverified' | 'off'
+  structureSnapshot: SnapshotTable[] | null
+  structureAt: string | null
+  lastTestedAt: string | null
+  lastLatencyMS: number
+  refCount: number
+}
+
+export interface ConnectionInput {
+  name: string
+  kind: string
+  dbType: string
+  host: string
+  port: number
+  database: string
+  username: string
+  password: string
+  url: string
+  authType: string
+  authData: Record<string, string>
+}
+
+export interface StructureDiff {
+  total: number
+  added: string[]
+  removed: string[]
+  changed: string[]
+  needsFix: boolean
+  summary: string
+}
+
+export const listConnections = () => get<Connection[]>(`${BASE}/connections`)
+export const connectionsForPicker = () =>
+  get<{ id: string; name: string; kind: string; status: string; structure: SnapshotTable[] }[]>(`${BASE}/connections/for-picker`)
+export const connectionTypes = () => get<{ guided: string[] }>(`${BASE}/connections/types`)
+export const createConnection = (b: ConnectionInput) => post<Connection>(`${BASE}/connections`, b)
+export const updateConnection = (id: string, b: ConnectionInput) => put<Connection>(`${BASE}/connections/${id}`, b)
+export const deleteConnection = (id: string) => del(`${BASE}/connections/${id}`)
+export const testConnection = (id: string) => post<Connection>(`${BASE}/connections/${id}/test`, {})
+export const refreshStructure = (id: string) =>
+  post<{ connection: Connection; diff: StructureDiff }>(`${BASE}/connections/${id}/refresh-structure`, {})
+
+// ---- 审计 ----
+
+export interface AuditEntry {
+  id: string
+  userId: string
+  action: string
+  target: string
+  detail: Record<string, unknown>
+  createdAt: string
+}
+
+export const listAudit = (limit = 100) => get<AuditEntry[]>(`${BASE}/audit?limit=${limit}`)
+
+// ---- 客户端工具 ----
+
+// 词表批量粘贴解析(换行/逗号/顿号/分号分隔 + 去重),与后端 ParseTermList 一致
+export function parseTermList(raw: string): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const f of raw.split(/[\n\r,，、;；]/)) {
+    const s = f.trim()
+    if (!s || seen.has(s)) continue
+    seen.add(s)
+    out.push(s)
+  }
+  return out
+}
