@@ -1259,6 +1259,13 @@ func (s *agentService) registerTools(
 			toolToRegister = tools.NewSearchMemoryTool(s.memoryService)
 		case tools.ToolDatabaseQuery:
 			toolToRegister = tools.NewDatabaseQueryTool(s.db, config.SearchTargets)
+		// 知识图谱·语义问数工具族(§8):模块未启用时工具 Execute 返回不可用提示。
+		case tools.ToolKgSearch:
+			toolToRegister = tools.NewKgSearchTool()
+		case tools.ToolKgQuerySQL:
+			toolToRegister = tools.NewKgQuerySQLTool()
+		case tools.ToolKgTracePath:
+			toolToRegister = tools.NewKgTracePathTool()
 		case tools.ToolWebSearch:
 			toolToRegister = tools.NewWebSearchTool(
 				s.webSearchService,

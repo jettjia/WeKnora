@@ -115,6 +115,14 @@ var toolHandlePolicies = map[string]toolHandlePolicy{
 		sourceTextKeys: map[string]struct{}{"sql": {}},
 		sourceOutput:   true,
 	},
+	// 知识图谱·本体建模工具族(§8):kg_query_sql 的输出带合成 SQL 文本,
+	// 与 database_query 同策略;search/trace 输出为对象名与关系名,无持久句柄。
+	"kg_search": {},
+	"kg_query_sql": {
+		sourceTextKeys: map[string]struct{}{"sql": {}},
+		sourceOutput:   true,
+	},
+	"kg_trace_path": {},
 	// data_analysis exposes the selected document as a fixed table name, so
 	// its SQL never carries a document handle; only knowledge_id is decoded.
 	toolDataAnalysis: {

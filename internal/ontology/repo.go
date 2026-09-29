@@ -561,3 +561,16 @@ func (r *Repository) CreateProposal(ctx context.Context, p *Proposal) error { re
 func (r *Repository) SaveProposal(ctx context.Context, p *Proposal) error {
 	return r.db.WithContext(ctx).Save(p).Error
 }
+
+// GetConnectionByName resolves a connection by its unique name.
+func (r *Repository) GetConnectionByName(ctx context.Context, tenantID uint64, name string) (*Connection, error) {
+	var c Connection
+	err := r.db.WithContext(ctx).Where("tenant_id = ? AND name = ?", tenantID, name).First(&c).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &c, nil
+}
