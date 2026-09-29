@@ -100,9 +100,9 @@ func truncate(b []byte, n int) string {
 
 // EngineInfo is GET /api/info.
 type EngineInfo struct {
-	Name         string `json:"name"`
-	Version      string `json:"version"`
-	Status       string `json:"status"`
+	Name         string          `json:"name"`
+	Version      string          `json:"version"`
+	Status       string          `json:"status"`
 	Capabilities map[string]bool `json:"capabilities"`
 }
 
@@ -198,9 +198,9 @@ func (c *EngineClient) ValidateSHACL(ctx context.Context, uri, shaclTTL, dataTTL
 	var out ShaclValidationResponse
 	err := c.do(ctx, http.MethodPost, "/api/ontology/shacl/validate",
 		&struct {
-			URI        string `json:"uri"`
+			URI         string `json:"uri"`
 			ShaclTurtle string `json:"shacl_turtle"`
-			DataTurtle string `json:"data_turtle,omitempty"`
+			DataTurtle  string `json:"data_turtle,omitempty"`
 		}{uri, shaclTTL, dataTTL}, &out)
 	if err != nil {
 		return nil, err

@@ -358,3 +358,59 @@ func (Grant) TableName() string              { return "ontology_grants" }
 func (Change) TableName() string             { return "ontology_changes" }
 func (Version) TableName() string            { return "ontology_versions" }
 func (AuditLog) TableName() string           { return "ontology_audit_logs" }
+
+// ---- 数据连接（批次 2：连接即链接，§0.4/§5.2）----
+
+// Connection lifecycle states.
+const (
+	ConnOK         = "ok"
+	ConnFail       = "fail"
+	ConnUnverified = "unverified"
+	ConnOff        = "off"
+)
+
+// Connection kinds (类型筛选 chips：全部/数据库/API/文件/知识库).
+const (
+	ConnKindDB   = "db"
+	ConnKindAPI  = "api"
+	ConnKindFile = "file"
+	ConnKindKB   = "kb"
+)
+
+// Connection 数据连接 = 一条只读链接：不搬数据、不定时、不自动（§0.4）。
+// 凭据（password / API 认证）AES-GCM 加密存储，永不回显。
+type Connection struct {
+	ID                string         `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID          uint64         `gorm:"index" json:"tenantId"`
+	Name              string         `gorm:"type:varchar(128);uniqueIndex:idx_ont_conn_name_tenant" json:"name"`
+	Kind              string         `gorm:"type:varchar(8)" json:"kind"`
+	DBType            string         `gorm:"type:varchar(32)" json:"dbType"` // mysql|postgres|clickhouse|sqlserver
+	Host              string         `gorm:"type:varchar(255)" json:"host"`
+	Port              int            `json:"port"`
+	Database          string         `gorm:"type:varchar(128)" json:"database"`
+	Username          string         `gorm:"type:varchar(128)" json:"username"`
+	PasswordEnc       string         `gorm:"type:text" json:"-"`
+	URL               string         `gorm:"type:varchar(512)" json:"url"`     // API/文件/知识库 类型
+	AuthType          string         `gorm:"type:varchar(16)" json:"authType"` // none|apikey|bearer|basic|oauth2|sig
+	AuthEnc           string         `gorm:"type:text" json:"-"`
+	AuthUpdatedAt     *time.Time     `json:"authUpdatedAt"`
+	Status            string         `gorm:"type:varchar(16);default:unverified" json:"status"`
+	StructureSnapshot types.JSON     `gorm:"type:jsonb" json:"structureSnapshot"`
+	StructureAt       *time.Time     `json:"structureAt"`
+	LastTestedAt      *time.Time     `json:"lastTestedAt"`
+	LastLatencyMS     int64          `json:"lastLatencyMS"`
+	CreatedBy         string         `gorm:"type:varchar(64)" json:"createdBy"`
+	CreatedAt         time.Time      `json:"createdAt"`
+	UpdatedAt         time.Time      `json:"updatedAt"`
+	DeletedAt         gorm.DeletedAt `gorm:"index" json:"-"`
+}
+
+// TableName 显式表名。
+func (Connection) TableName() string { return "ontology_connections" }
+
+// ConnectionStatus 连接状态（来自最近一次手动测试）。
+const AuditConnCreate = "connection.create"
+const AuditConnUpdate = "connection.update"
+const AuditConnDelete = "connection.delete"
+const AuditConnTest = "connection.test"
+const AuditConnRefresh = "connection.refresh"

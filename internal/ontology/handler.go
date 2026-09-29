@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Tencent/WeKnora/internal/ontology/dbinspector"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -1101,4 +1102,121 @@ func (h *Handler) ListAudits(c *gin.Context) {
 		return
 	}
 	h.ok(c, audits)
+}
+
+// ---- 数据连接（批次 2：连接即链接）----
+
+// ListConnections returns credential-free connection cards.
+func (h *Handler) ListConnections(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	conns, err := h.engine.ListConnections(c.Request.Context(), tenantID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, conns)
+}
+
+// ConnectionsForPicker feeds the three-level field binding selector.
+func (h *Handler) ConnectionsForPicker(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	payload, err := h.engine.ConnectionsForPicker(c.Request.Context(), tenantID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, payload)
+}
+
+// ConnectionTypes lists dbinspector-guided database types (添加连接向导步骤①).
+func (h *Handler) ConnectionTypes(c *gin.Context) {
+	h.ok(c, gin.H{"guided": dbinspector.GuidedTypes()})
+}
+
+func (h *Handler) CreateConnection(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req ConnectionInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	created, err := h.engine.CreateConnection(c.Request.Context(), tenantID, userID, &req)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, created)
+}
+
+func (h *Handler) UpdateConnection(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req ConnectionInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	updated, err := h.engine.UpdateConnection(c.Request.Context(), tenantID, userID, pathID(c), &req)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, updated)
+}
+
+func (h *Handler) DeleteConnection(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	refs, err := h.engine.DeleteConnection(c.Request.Context(), tenantID, userID, pathID(c))
+	if err != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "references": refs})
+		return
+	}
+	h.ok(c, nil)
+}
+
+func (h *Handler) TestConnection(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	conn, err := h.engine.TestConnection(c.Request.Context(), tenantID, userID, pathID(c))
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "connection": conn})
+		return
+	}
+	h.ok(c, conn)
+}
+
+func (h *Handler) RefreshStructure(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	conn, diff, err := h.engine.RefreshStructure(c.Request.Context(), tenantID, userID, pathID(c))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, gin.H{"connection": conn, "diff": diff})
 }

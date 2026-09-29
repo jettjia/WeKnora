@@ -502,3 +502,39 @@ func (r *Repository) restoreTenant(ctx context.Context, tenantID uint64, st *ele
 		return nil
 	})
 }
+
+// ---- 数据连接（批次 2）----
+
+// ListConnections loads tenant connections ordered by creation.
+func (r *Repository) ListConnections(ctx context.Context, tenantID uint64) ([]Connection, error) {
+	return listT[Connection](r, ctx, tenantID, "created_at ASC")
+}
+
+// GetConnection loads one tenant connection.
+func (r *Repository) GetConnection(ctx context.Context, tenantID uint64, id string) (*Connection, error) {
+	var c Connection
+	if err := firstT(r, ctx, tenantID, id, &c); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+func (r *Repository) CreateConnection(ctx context.Context, c *Connection) error {
+	return r.create(ctx, c)
+}
+
+func (r *Repository) SaveConnection(ctx context.Context, c *Connection) error {
+	return r.db.WithContext(ctx).Save(c).Error
+}
+
+func (r *Repository) DeleteConnection(ctx context.Context, tenantID uint64, id string) error {
+	return r.db.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).Delete(&Connection{}).Error
+}
+
+// CountBindReferences counts attributes whose physical binding starts with
+// "connName." — the reverse-dependency guard for connection deletion.
+func (r *Repository) CountBindReferences(ctx context.Context, tenantID uint64, connName string) (int, []Attribute, error) {
+	var attrs []Attribute
+	err := r.db.WithContext(ctx).Where("tenant_id = ? AND bind LIKE ?", tenantID, connName+".%").Find(&attrs).Error
+	return len(attrs), attrs, err
+}

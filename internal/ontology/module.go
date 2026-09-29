@@ -34,21 +34,21 @@ func Enabled() bool { return Default() != nil }
 // Config carries the module settings from ONTOLOGY_* environment variables
 // (see .env.example section C3).
 type Config struct {
-	Enabled   bool
-	EngineURL string
-	Timeout   time.Duration
+	Enabled    bool
+	EngineURL  string
+	Timeout    time.Duration
 	AuditLimit int
-	SecretKey string
+	SecretKey  string
 }
 
 // LoadConfig reads the module settings from the environment.
 func LoadConfig() Config {
 	return Config{
-		Enabled:   envBool("ONTOLOGY_ENABLE", false),
-		EngineURL: strings.TrimRight(os.Getenv("ONTOLOGY_ENGINE_URL"), "/"),
-		Timeout:   time.Duration(envInt("ONTOLOGY_ENGINE_TIMEOUT", 60)) * time.Second,
+		Enabled:    envBool("ONTOLOGY_ENABLE", false),
+		EngineURL:  strings.TrimRight(os.Getenv("ONTOLOGY_ENGINE_URL"), "/"),
+		Timeout:    time.Duration(envInt("ONTOLOGY_ENGINE_TIMEOUT", 60)) * time.Second,
 		AuditLimit: envInt("ONTOLOGY_AUDIT_LIMIT", 100),
-		SecretKey: os.Getenv("ONTOLOGY_SECRET_KEY"),
+		SecretKey:  os.Getenv("ONTOLOGY_SECRET_KEY"),
 	}
 }
 
@@ -137,6 +137,15 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.GET("/versions", h.ListVersions)
 	og.POST("/versions/publish", admin, h.Publish)
 	og.POST("/versions/:id/rollback", admin, h.Rollback)
+	// 数据连接（读 viewer；写 contributor；删除 admin）
+	og.GET("/connections", h.ListConnections)
+	og.GET("/connections/for-picker", h.ConnectionsForPicker)
+	og.GET("/connections/types", h.ConnectionTypes)
+	og.POST("/connections", contributor, h.CreateConnection)
+	og.PUT("/connections/:id", contributor, h.UpdateConnection)
+	og.DELETE("/connections/:id", admin, h.DeleteConnection)
+	og.POST("/connections/:id/test", contributor, h.TestConnection)
+	og.POST("/connections/:id/refresh-structure", contributor, h.RefreshStructure)
 	// 审计（admin）
 	og.GET("/audit", admin, h.ListAudits)
 }

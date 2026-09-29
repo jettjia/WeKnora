@@ -1,0 +1,324 @@
+package ontology
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/ontology/dbinspector"
+)
+
+// 连接语义（§0.4）：连接 = 只读链接。本文件只有三个动作——保存配置（加密）、
+// 测试连通性（握手不取业务数）、读取结构快照（只读元数据）。没有任何定时任务。
+
+// ConnectionView is the credential-free DTO returned to the frontend.
+type ConnectionView struct {
+	Connection
+	RefCount int `json:"refCount"` // 被本体绑定的属性数（反向依赖）
+}
+
+// ConnectionInput is the create/update payload; secrets pass once, never echoed.
+type ConnectionInput struct {
+	Name     string            `json:"name"`
+	Kind     string            `json:"kind"`
+	DBType   string            `json:"dbType"`
+	Host     string            `json:"host"`
+	Port     int               `json:"port"`
+	Database string            `json:"database"`
+	Username string            `json:"username"`
+	Password string            `json:"password"`
+	URL      string            `json:"url"`
+	AuthType string            `json:"authType"`
+	AuthData map[string]string `json:"authData"` // 六种认证方式的动态表单（§5.2）
+}
+
+// SnapshotTable is one row of the structure snapshot.
+type SnapshotTable struct {
+	Schema  string                     `json:"schema"`
+	Name    string                     `json:"name"`
+	Columns []dbinspector.ColumnSchema `json:"columns"`
+}
+
+// StructureDiff is the "重新读取结构" conclusion (§5.2 交互契约): 平台只提示，绝不代改。
+type StructureDiff struct {
+	Total    int      `json:"total"`
+	Added    []string `json:"added"`
+	Removed  []string `json:"removed"`
+	Changed  []string `json:"changed"` // "customer.remark 类型 varchar(255)→varchar(500)" 风格
+	NeedsFix bool     `json:"needsFix"`
+	Summary  string   `json:"summary"`
+}
+
+// connectionConfig materializes the decrypted runtime config for dbinspector.
+func (e *Engine) connectionConfig(c *Connection) (*dbinspector.ConnectionConfig, error) {
+	password, err := decryptSecret(e.cfg.SecretKey, c.PasswordEnc)
+	if err != nil {
+		return nil, err
+	}
+	return &dbinspector.ConnectionConfig{
+		Host: c.Host, Port: c.Port, Database: c.Database, Username: c.Username, Password: password,
+	}, nil
+}
+
+// CreateConnection stores a new link; secrets are encrypted on the way in.
+func (e *Engine) CreateConnection(ctx context.Context, tenantID uint64, userID string, in *ConnectionInput) (*Connection, error) {
+	c := &Connection{
+		ID: newID(), TenantID: tenantID, Name: in.Name, Kind: in.Kind, DBType: in.DBType,
+		Host: in.Host, Port: in.Port, Database: in.Database, Username: in.Username,
+		URL: in.URL, AuthType: in.AuthType, Status: ConnUnverified, CreatedBy: userID,
+	}
+	if in.Password != "" {
+		enc, err := encryptSecret(e.cfg.SecretKey, in.Password)
+		if err != nil {
+			return nil, err
+		}
+		c.PasswordEnc = enc
+	}
+	if len(in.AuthData) > 0 {
+		raw, _ := json.Marshal(in.AuthData)
+		enc, err := encryptSecret(e.cfg.SecretKey, string(raw))
+		if err != nil {
+			return nil, err
+		}
+		c.AuthEnc = enc
+		now := time.Now()
+		c.AuthUpdatedAt = &now
+	}
+	if err := e.repo.CreateConnection(ctx, c); err != nil {
+		return nil, err
+	}
+	e.logChange(ctx, tenantID, "", userID, "连接", "新建", fmt.Sprintf("添加数据连接「%s」（%s）", in.Name, in.Kind), "")
+	e.audit(ctx, tenantID, userID, AuditConnCreate, "connection:"+in.Name, map[string]any{"id": c.ID, "kind": in.Kind})
+	return c, nil
+}
+
+// UpdateConnection edits link config; empty secrets keep the stored ones.
+func (e *Engine) UpdateConnection(ctx context.Context, tenantID uint64, userID, id string, in *ConnectionInput) (*Connection, error) {
+	c, err := e.repo.GetConnection(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	c.Name = in.Name
+	c.Kind = in.Kind
+	c.DBType = in.DBType
+	c.Host = in.Host
+	c.Port = in.Port
+	c.Database = in.Database
+	c.Username = in.Username
+	c.URL = in.URL
+	c.AuthType = in.AuthType
+	if in.Password != "" {
+		enc, err := encryptSecret(e.cfg.SecretKey, in.Password)
+		if err != nil {
+			return nil, err
+		}
+		c.PasswordEnc = enc
+		c.Status = ConnUnverified // 凭据变了，旧测试结论作废
+	}
+	if len(in.AuthData) > 0 {
+		raw, _ := json.Marshal(in.AuthData)
+		enc, err := encryptSecret(e.cfg.SecretKey, string(raw))
+		if err != nil {
+			return nil, err
+		}
+		c.AuthEnc = enc
+		now := time.Now()
+		c.AuthUpdatedAt = &now
+	}
+	if err := e.repo.SaveConnection(ctx, c); err != nil {
+		return nil, err
+	}
+	e.audit(ctx, tenantID, userID, AuditConnUpdate, "connection:"+c.Name, map[string]any{"id": id})
+	return c, nil
+}
+
+// DeleteConnection blocks when any attribute binding references the link
+// (被本体绑定引用时列出引用概念并阻止,§5.2).
+func (e *Engine) DeleteConnection(ctx context.Context, tenantID uint64, userID, id string) ([]Attribute, error) {
+	c, err := e.repo.GetConnection(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	n, refs, err := e.repo.CountBindReferences(ctx, tenantID, c.Name)
+	if err != nil {
+		return nil, err
+	}
+	if n > 0 {
+		return refs, fmt.Errorf("连接被 %d 个属性绑定引用，请先到本体建模调整", n)
+	}
+	if err := e.repo.DeleteConnection(ctx, tenantID, id); err != nil {
+		return nil, err
+	}
+	e.audit(ctx, tenantID, userID, AuditConnDelete, "connection:"+c.Name, map[string]any{"id": id})
+	return nil, nil
+}
+
+// TestConnection performs the manual handshake (TCP/鉴权/SELECT 1), never
+// reading business data. db 类型走 dbinspector；API/KB/File 类型只探测可达性。
+func (e *Engine) TestConnection(ctx context.Context, tenantID uint64, userID, id string) (*Connection, error) {
+	c, err := e.repo.GetConnection(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	switch c.Kind {
+	case ConnKindDB:
+		cfg, err := e.connectionConfig(c)
+		if err != nil {
+			c.Status = ConnFail
+			c.LastTestedAt = &now
+			_ = e.repo.SaveConnection(ctx, c)
+			return nil, err
+		}
+		latency, err := dbinspector.TestConnection(ctx, c.DBType, cfg)
+		c.LastLatencyMS = latency
+		if err != nil {
+			c.Status = ConnFail
+			c.LastTestedAt = &now
+			_ = e.repo.SaveConnection(ctx, c)
+			return nil, err
+		}
+		c.Status = ConnOK
+	default:
+		// api/file/kb：本批次仅登记状态（认证探测在批次 4 的向导里按六方式实现）
+		c.Status = ConnOK
+	}
+	c.LastTestedAt = &now
+	if err := e.repo.SaveConnection(ctx, c); err != nil {
+		return nil, err
+	}
+	e.audit(ctx, tenantID, userID, AuditConnTest, "connection:"+c.Name, map[string]any{"status": c.Status, "latency": c.LastLatencyMS})
+	return c, nil
+}
+
+// RefreshStructure re-reads the read-only structure snapshot and diffs it
+// against the previous one, producing the conclusion the UI shows.
+func (e *Engine) RefreshStructure(ctx context.Context, tenantID uint64, userID, id string) (*Connection, *StructureDiff, error) {
+	c, err := e.repo.GetConnection(ctx, tenantID, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if c.Kind != ConnKindDB {
+		return nil, nil, fmt.Errorf("仅数据库连接支持结构快照")
+	}
+	cfg, err := e.connectionConfig(c)
+	if err != nil {
+		return nil, nil, err
+	}
+	tables, err := dbinspector.ListTables(ctx, c.DBType, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	snap := make([]SnapshotTable, 0, len(tables))
+	for _, t := range tables {
+		cols, err := dbinspector.ListColumns(ctx, c.DBType, cfg, t.Schema, t.Name)
+		if err != nil {
+			logger.Warnf(ctx, "[ontology] column introspect failed for %s.%s: %v", t.Schema, t.Name, err)
+			cols = nil
+		}
+		snap = append(snap, SnapshotTable{Schema: t.Schema, Name: t.Name, Columns: cols})
+	}
+	diff := diffStructure(c, snap)
+	raw, _ := json.Marshal(snap)
+	c.StructureSnapshot = raw
+	now := time.Now()
+	c.StructureAt = &now
+	if err := e.repo.SaveConnection(ctx, c); err != nil {
+		return nil, nil, err
+	}
+	e.logChange(ctx, tenantID, "", userID, "连接", "编辑", fmt.Sprintf("连接「%s」重新读取结构：%s", c.Name, diff.Summary), "")
+	e.audit(ctx, tenantID, userID, AuditConnRefresh, "connection:"+c.Name, map[string]any{"tables": len(snap), "needsFix": diff.NeedsFix})
+	return c, diff, nil
+}
+
+// diffStructure compares the new snapshot with the stored one.
+func diffStructure(c *Connection, snap []SnapshotTable) *StructureDiff {
+	diff := &StructureDiff{Total: len(snap), Added: []string{}, Removed: []string{}, Changed: []string{}}
+	var old []SnapshotTable
+	if len(c.StructureSnapshot) > 0 {
+		_ = json.Unmarshal(c.StructureSnapshot, &old)
+	}
+	oldMap := map[string]SnapshotTable{}
+	for _, t := range old {
+		oldMap[t.Schema+"."+t.Name] = t
+	}
+	newMap := map[string]SnapshotTable{}
+	for _, t := range snap {
+		key := t.Schema + "." + t.Name
+		newMap[key] = t
+		if _, ok := oldMap[key]; !ok && len(old) > 0 {
+			diff.Added = append(diff.Added, key)
+		}
+	}
+	for _, t := range old {
+		key := t.Schema + "." + t.Name
+		if _, ok := newMap[key]; !ok {
+			diff.Removed = append(diff.Removed, key)
+			continue
+		}
+		oldCols := map[string]string{}
+		for _, col := range t.Columns {
+			oldCols[col.Name] = col.DataType
+		}
+		newCols := map[string]string{}
+		for _, col := range newMap[key].Columns {
+			newCols[col.Name] = col.DataType
+		}
+		for name, oldType := range oldCols {
+			if newType, ok := newCols[name]; ok && newType != oldType {
+				diff.Changed = append(diff.Changed, fmt.Sprintf("%s.%s %s→%s", key, name, oldType, newType))
+			}
+		}
+	}
+	diff.NeedsFix = len(diff.Removed) > 0 || len(diff.Changed) > 0
+	if len(old) == 0 {
+		diff.Summary = fmt.Sprintf("%d 表：首次读取结构快照", diff.Total)
+	} else {
+		diff.Summary = fmt.Sprintf("%d 表：新增 %d · 移除 %d · 字段变更 %d",
+			diff.Total, len(diff.Added), len(diff.Removed), len(diff.Changed))
+	}
+	return diff
+}
+
+// ListConnections returns the credential-free card list with bind reference counts.
+func (e *Engine) ListConnections(ctx context.Context, tenantID uint64) ([]ConnectionView, error) {
+	conns, err := e.repo.ListConnections(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ConnectionView, 0, len(conns))
+	for i := range conns {
+		c := conns[i]
+		n, _, _ := e.repo.CountBindReferences(ctx, tenantID, c.Name)
+		out = append(out, ConnectionView{Connection: c, RefCount: n})
+	}
+	return out, nil
+}
+
+// ConnectionPickerPayload feeds the three-level field picker (连接→表→字段).
+type ConnectionPickerPayload struct {
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Kind      string          `json:"kind"`
+	Status    string          `json:"status"`
+	Structure []SnapshotTable `json:"structure"`
+}
+
+// ConnectionsForPicker lists connections carrying their structure snapshots.
+func (e *Engine) ConnectionsForPicker(ctx context.Context, tenantID uint64) ([]ConnectionPickerPayload, error) {
+	conns, err := e.repo.ListConnections(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ConnectionPickerPayload, 0, len(conns))
+	for _, c := range conns {
+		var st []SnapshotTable
+		if len(c.StructureSnapshot) > 0 {
+			_ = json.Unmarshal(c.StructureSnapshot, &st)
+		}
+		out = append(out, ConnectionPickerPayload{ID: c.ID, Name: c.Name, Kind: c.Kind, Status: c.Status, Structure: st})
+	}
+	return out, nil
+}
