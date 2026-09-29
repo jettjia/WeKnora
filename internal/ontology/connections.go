@@ -1,13 +1,18 @@
 package ontology
 
 import (
+	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/ontology/dbinspector"
+	"github.com/xuri/excelize/v2"
 )
 
 // 连接语义（§0.4）：连接 = 只读链接。本文件只有三个动作——保存配置（加密）、
@@ -32,6 +37,10 @@ type ConnectionInput struct {
 	URL      string            `json:"url"`
 	AuthType string            `json:"authType"`
 	AuthData map[string]string `json:"authData"` // 六种认证方式的动态表单（§5.2）
+	// kind=file：向导里上传解析出的工作表结构（只存元数据，不拷数据）
+	FileTables []SnapshotTable `json:"fileTables"`
+	// kind=kb：挂载的知识库 ID
+	KBID string `json:"kbId"`
 }
 
 // SnapshotTable is one row of the structure snapshot.
@@ -85,6 +94,26 @@ func (e *Engine) CreateConnection(ctx context.Context, tenantID uint64, userID s
 		c.AuthEnc = enc
 		now := time.Now()
 		c.AuthUpdatedAt = &now
+	}
+	switch c.Kind {
+	case ConnKindFile:
+		if len(in.FileTables) > 0 {
+			raw, _ := json.Marshal(in.FileTables)
+			c.StructureSnapshot = raw
+			now := time.Now()
+			c.StructureAt = &now
+		}
+	case ConnKindKB:
+		// 挂载:KB ID 存 Database 字段,结构快照=文档元数据列
+		c.Database = in.KBID
+		snap, err := e.kbStructureSnapshot(ctx, tenantID, in.KBID)
+		if err != nil {
+			return nil, err
+		}
+		raw, _ := json.Marshal(snap)
+		c.StructureSnapshot = raw
+		now := time.Now()
+		c.StructureAt = &now
 	}
 	if err := e.repo.CreateConnection(ctx, c); err != nil {
 		return nil, err
@@ -181,8 +210,26 @@ func (e *Engine) TestConnection(ctx context.Context, tenantID uint64, userID, id
 			return nil, err
 		}
 		c.Status = ConnOK
+	case ConnKindAPI:
+		var authData map[string]string
+		if enc := c.AuthEnc; enc != "" {
+			plain, err := decryptSecret(e.cfg.SecretKey, enc)
+			if err != nil {
+				return nil, err
+			}
+			_ = json.Unmarshal([]byte(plain), &authData)
+		}
+		probe, err := ProbeAPI(ctx, c.URL, c.AuthType, authData)
+		if err != nil {
+			c.Status = ConnFail
+			c.LastTestedAt = &now
+			_ = e.repo.SaveConnection(ctx, c)
+			return nil, err
+		}
+		c.LastLatencyMS = probe.LatencyMS
+		c.Status = ConnOK
 	default:
-		// api/file/kb：本批次仅登记状态（认证探测在批次 4 的向导里按六方式实现）
+		// file/kb：结构快照已在创建时落库,直接标记可用
 		c.Status = ConnOK
 	}
 	c.LastTestedAt = &now
@@ -321,4 +368,203 @@ func (e *Engine) ConnectionsForPicker(ctx context.Context, tenantID uint64) ([]C
 		out = append(out, ConnectionPickerPayload{ID: c.ID, Name: c.Name, Kind: c.Kind, Status: c.Status, Structure: st})
 	}
 	return out, nil
+}
+
+// ---- 知识库挂载(§3.3):KB 的呈现形态是"挂载(选 KB + 授权)",结构快照 = 文档元数据列 ----
+
+// kbDocumentsTable 是知识库挂载的固定结构快照(文档元数据,可在本体上绑定取数)。
+var kbDocumentsTable = SnapshotTable{
+	Schema: "weknora", Name: "documents",
+	Columns: []dbinspector.ColumnSchema{
+		{Name: "title", DataType: "string"},
+		{Name: "description", DataType: "string"},
+		{Name: "type", DataType: "string"},
+		{Name: "file_name", DataType: "string"},
+		{Name: "file_type", DataType: "string"},
+		{Name: "parse_status", DataType: "string"},
+		{Name: "enable_status", DataType: "string"},
+		{Name: "created_at", DataType: "datetime"},
+	},
+}
+
+// ListKBs 挂载候选:本空间的 knowledge_bases(只读元数据:ID+名称+文档数)。
+func (e *Engine) ListKBs(ctx context.Context, tenantID uint64) ([]map[string]any, error) {
+	rows := []map[string]any{}
+	err := e.repo.DB().WithContext(ctx).Raw(
+		`SELECT kb.id, kb.name, kb.description, COUNT(k.id) AS documents
+		 FROM knowledge_bases kb LEFT JOIN knowledges k ON k.knowledge_base_id = kb.id AND k.deleted_at IS NULL
+		 WHERE kb.tenant_id = ? AND kb.deleted_at IS NULL
+		 GROUP BY kb.id, kb.name, kb.description ORDER BY kb.created_at DESC`, tenantID).Scan(&rows).Error
+	return rows, err
+}
+
+func (e *Engine) kbStructureSnapshot(ctx context.Context, tenantID uint64, kbID string) ([]SnapshotTable, error) {
+	rows := []map[string]any{}
+	if err := e.repo.DB().WithContext(ctx).Raw(
+		`SELECT id, name FROM knowledge_bases WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL`,
+		tenantID, kbID).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, ErrNotFound
+	}
+	return []SnapshotTable{kbDocumentsTable}, nil
+}
+
+// KBDocumentQuery executes the whitelisted documents-metadata SELECT for a
+// mounted KB connection (kg_query_sql 的知识库下推路径)。
+func (e *Engine) KBDocumentQuery(ctx context.Context, tenantID uint64, conn *Connection, filters map[string]string, limit int) (*QueryResult, error) {
+	kbID := conn.Database // 挂载时把 KB ID 存 Database 字段
+	if kbID == "" {
+		// 兼容:老记录从快照推断不可行,直接报错
+		return nil, fmt.Errorf("知识库连接缺少挂载的 KB ID")
+	}
+	if limit <= 0 || limit > 50 {
+		limit = 50
+	}
+	cols := []string{"title", "type", "file_name", "created_at"}
+	where := []string{"tenant_id = ?", "knowledge_base_id = ?", "deleted_at IS NULL"}
+	args := []any{tenantID, kbID}
+	allowed := map[string]bool{"title": true, "type": true, "file_name": true, "created_at": true}
+	for col, val := range filters {
+		if !allowed[col] {
+			return nil, fmt.Errorf("列「%s」不在知识库挂载白名单", col)
+		}
+		where = append(where, col+" = ?")
+		args = append(args, val)
+	}
+	sqlText := fmt.Sprintf(`SELECT %s FROM knowledges WHERE %s LIMIT %d`,
+		strings.Join(cols, ", "), strings.Join(where, " AND "), limit)
+	rows := []map[string]any{}
+	if err := e.repo.DB().WithContext(ctx).Raw(sqlText, args...).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	return &QueryResult{SQL: sqlText, Columns: cols, Rows: rows, Source: conn.Name + " · 知识库挂载 · 元数据"}, nil
+}
+
+// ---- 文件连接(Excel/CSV):上传解析出工作表结构(元数据),不拷贝数据行 ----
+
+// ParseFileStructure parses an uploaded xlsx/csv into snapshot tables.
+// 表=工作表(Sheet),列=表头行,类型由采样行推断;只保留元数据。
+func ParseFileStructure(filename string, data []byte) ([]SnapshotTable, error) {
+	lower := strings.ToLower(filename)
+	switch {
+	case strings.HasSuffix(lower, ".csv"):
+		return parseCSVStructure(data)
+	case strings.HasSuffix(lower, ".xlsx"):
+		return parseXLSXStructure(data)
+	default:
+		return nil, fmt.Errorf("仅支持 .xlsx / .csv 文件")
+	}
+}
+
+func parseCSVStructure(data []byte) ([]SnapshotTable, error) {
+	r := csv.NewReader(bytes.NewReader(data))
+	r.FieldsPerRecord = -1
+	header, err := r.Read()
+	if err != nil {
+		return nil, fmt.Errorf("空 CSV 文件")
+	}
+	sample := make([][]string, 0, 20)
+	for i := 0; i < 20; i++ {
+		row, err := r.Read()
+		if err != nil {
+			break
+		}
+		sample = append(sample, row)
+	}
+	cols := make([]dbinspector.ColumnSchema, 0, len(header))
+	for i, name := range header {
+		if strings.TrimSpace(name) == "" {
+			name = fmt.Sprintf("col_%d", i+1)
+		}
+		cols = append(cols, dbinspector.ColumnSchema{Name: strings.TrimSpace(name), DataType: inferColumnType(i, sample), Nullable: true})
+	}
+	return []SnapshotTable{{Schema: "csv", Name: "sheet", Columns: cols}}, nil
+}
+
+func parseXLSXStructure(data []byte) ([]SnapshotTable, error) {
+	f, err := excelize.OpenReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("解析 xlsx 失败: %w", err)
+	}
+	out := []SnapshotTable{}
+	for _, sheet := range f.GetSheetList() {
+		rows, err := f.GetRows(sheet)
+		if err != nil || len(rows) == 0 {
+			continue
+		}
+		header := rows[0]
+		sample := rows[1:]
+		if len(sample) > 20 {
+			sample = sample[:20]
+		}
+		cols := make([]dbinspector.ColumnSchema, 0, len(header))
+		for i, name := range header {
+			if strings.TrimSpace(name) == "" {
+				name = fmt.Sprintf("col_%d", i+1)
+			}
+			cols = append(cols, dbinspector.ColumnSchema{Name: strings.TrimSpace(name), DataType: inferColumnType(i, sample), Nullable: true})
+		}
+		out = append(out, SnapshotTable{Schema: "xlsx", Name: sheet, Columns: cols})
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("工作簿没有可读取的工作表")
+	}
+	return out, nil
+}
+
+// inferColumnType 从采样行推断 string/number/boolean/date。
+func inferColumnType(colIdx int, rows [][]string) string {
+	kind := ""
+	for _, row := range rows {
+		if colIdx >= len(row) {
+			continue
+		}
+		v := strings.TrimSpace(row[colIdx])
+		if v == "" {
+			continue
+		}
+		switch {
+		case isNumeric(v):
+			if kind == "" || kind == "number" {
+				kind = "number"
+			} else {
+				kind = "string"
+			}
+		case strings.EqualFold(v, "true"), strings.EqualFold(v, "false"):
+			if kind == "" {
+				kind = "boolean"
+			} else if kind != "boolean" {
+				kind = "string"
+			}
+		case isDateLike(v):
+			if kind == "" {
+				kind = "date"
+			} else if kind != "date" {
+				kind = "string"
+			}
+		default:
+			return "string"
+		}
+	}
+	if kind == "" {
+		return "string"
+	}
+	return kind
+}
+
+func isNumeric(v string) bool {
+	_, err := strconv.ParseFloat(strings.ReplaceAll(v, ",", ""), 64)
+	return err == nil
+}
+
+func isDateLike(v string) bool {
+	layouts := []string{"2006-01-02", "2006/01/02", "2006-01-02 15:04:05", "02/01/2006"}
+	for _, l := range layouts {
+		if _, err := time.Parse(l, v); err == nil {
+			return true
+		}
+	}
+	return false
 }

@@ -2,6 +2,7 @@ package ontology
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -1327,4 +1328,45 @@ func (h *Handler) AiDraft(c *gin.Context) {
 		return
 	}
 	h.ok(c, gin.H{"count": len(objects), "objects": objects})
+}
+
+// ListKBs returns mount candidates (知识库挂载,§3.3).
+func (h *Handler) ListKBs(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	rows, err := h.engine.ListKBs(c.Request.Context(), tenantID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, rows)
+}
+
+// FileStructure parses an uploaded xlsx/csv into snapshot tables (向导步骤③).
+func (h *Handler) FileStructure(c *gin.Context) {
+	fh, err := c.FormFile("file")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "missing file field"})
+		return
+	}
+	f, err := fh.Open()
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 32<<20))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	tables, err := ParseFileStructure(fh.Filename, data)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	h.ok(c, gin.H{"tables": tables})
 }

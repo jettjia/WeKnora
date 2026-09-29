@@ -141,6 +141,8 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.GET("/connections", h.ListConnections)
 	og.GET("/connections/for-picker", h.ConnectionsForPicker)
 	og.GET("/connections/types", h.ConnectionTypes)
+	og.POST("/connections/file-structure", contributor, h.FileStructure)
+	og.GET("/kb-list", h.ListKBs)
 	og.POST("/connections", contributor, h.CreateConnection)
 	og.PUT("/connections/:id", contributor, h.UpdateConnection)
 	og.DELETE("/connections/:id", admin, h.DeleteConnection)

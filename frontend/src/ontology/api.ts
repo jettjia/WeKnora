@@ -357,6 +357,8 @@ export interface ConnectionInput {
   url: string
   authType: string
   authData: Record<string, string>
+  fileTables?: SnapshotTable[]
+  kbId?: string
 }
 
 export interface StructureDiff {
@@ -372,6 +374,12 @@ export const listConnections = () => get<Connection[]>(`${BASE}/connections`)
 export const connectionsForPicker = () =>
   get<{ id: string; name: string; kind: string; status: string; structure: SnapshotTable[] }[]>(`${BASE}/connections/for-picker`)
 export const connectionTypes = () => get<{ guided: string[] }>(`${BASE}/connections/types`)
+export const listKBs = () => get<{ id: string; name: string; description: string; documents: number }[]>(`${BASE}/kb-list`)
+export const uploadFileStructure = (file: File) => {
+  const fd = new FormData()
+  fd.append('file', file)
+  return post<{ tables: SnapshotTable[] }>(`${BASE}/connections/file-structure`, fd)
+}
 export const createConnection = (b: ConnectionInput) => post<Connection>(`${BASE}/connections`, b)
 export const updateConnection = (id: string, b: ConnectionInput) => put<Connection>(`${BASE}/connections/${id}`, b)
 export const deleteConnection = (id: string) => del(`${BASE}/connections/${id}`)

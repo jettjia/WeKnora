@@ -89,7 +89,15 @@
                         <b>HTTP API</b>
                     </div>
                     <div class="cn-type" :class="{ 'is-active': form.kind === 'file' }" @click="form.kind = 'file'"><b>Excel / CSV</b></div>
-                    <div class="cn-type" :class="{ 'is-active': form.kind === 'kb' }" @click="form.kind = 'kb'"><b>{{ t('kg.dw.vocab') }} · KB</b></div>
+                    <div class="cn-type" :class="{ 'is-active': form.kind === 'kb' }" @click="form.kind = 'kb'"><b>知识库挂载</b></div>
+                </div>
+                <p class="cn-note">协议兼容(MariaDB / TiDB / OceanBase / Doris,零成本):</p>
+                <div class="cn-typegrid">
+                    <div v-for="k in ['mariadb', 'tidb', 'oceanbase', 'doris']" :key="k"
+                        class="cn-type" :class="{ 'is-active': form.dbType === k && form.kind === 'db' }"
+                        @click="form.kind = 'db'; form.dbType = k">
+                        <b>{{ k }}</b>
+                    </div>
                 </div>
             </div>
 
@@ -143,6 +151,20 @@
                             <t-form-item :label="t('kg.conn.authSk')"><t-input v-model="authData.secretKey" type="password" /></t-form-item>
                             <t-form-item :label="t('kg.conn.authSign')"><t-input v-model="authData.signHeader" /></t-form-item>
                         </template>
+                    </template>
+                    <template v-else-if="form.kind === 'file'">
+                        <t-form-item :label="'文件'">
+                            <input type="file" accept=".xlsx,.csv" @change="onFilePick" />
+                        </t-form-item>
+                        <p v-if="fileTables.length" class="cn-note">✓ 解析出 {{ fileTables.length }} 个工作表(只取元数据,不拷数据)</p>
+                    </template>
+                    <template v-else-if="form.kind === 'kb'">
+                        <t-form-item :label="'知识库'">
+                            <t-select v-model="form.kbId" :placeholder="'选择要挂载的知识库'">
+                                <t-option v-for="kb in kbList" :key="kb.id" :value="kb.id" :label="`${kb.name}(${kb.documents})`" />
+                            </t-select>
+                        </t-form-item>
+                        <p class="cn-note">挂载 = 选库 + 授权:文档元数据(title/type/file_name 等)可被本体绑定,文档内容由知识库 RAG 既有链路处理。</p>
                     </template>
                     <template v-else>
                         <t-form-item :label="'URL'"><t-input v-model="form.url" /></t-form-item>
@@ -198,6 +220,8 @@ const step = ref(1)
 const savedId = ref('')
 const savedSnapshot = ref<SnapshotTable[]>([])
 const draftStatus = ref(false)
+const fileTables = ref<SnapshotTable[]>([])
+const kbList = ref<{ id: string; name: string; documents: number }[]>([])
 
 const kinds = computed(() => [
     { value: '', label: 'All' },
@@ -210,7 +234,7 @@ const filtered = computed(() => connections.value.filter((c) => !filter.value ||
 
 const form = reactive<ConnectionInput>({
     name: '', kind: 'db', dbType: 'mysql', host: '', port: 3306, database: '', username: '',
-    password: '', url: '', authType: 'none', authData: {},
+    password: '', url: '', authType: 'none', authData: {}, kbId: '',
 })
 const authData = reactive<Record<string, string>>({
     in: 'header', param: '', key: '', token: '', prefix: '', username: '', password: '',
@@ -224,7 +248,12 @@ const snapCols = [
 
 const canNext = computed(() => {
     if (step.value === 1) return form.kind === 'db' ? !!form.dbType : !!form.kind
-    if (step.value === 2) return !!form.name
+    if (step.value === 2) {
+        if (!form.name) return false
+        if (form.kind === 'file') return fileTables.value.length > 0
+        if (form.kind === 'kb') return !!form.kbId
+        return true
+    }
     return true
 })
 
@@ -265,8 +294,20 @@ function openWizard() {
     savedSnapshot.value = []
     draftStatus.value = false
     diffSummary.value = ''
-    Object.assign(form, { name: '', kind: 'db', dbType: 'mysql', host: '', port: 3306, database: '', username: '', password: '', url: '', authType: 'none', authData: {} })
+    Object.assign(form, { name: '', kind: 'db', dbType: 'mysql', host: '', port: 3306, database: '', username: '', password: '', url: '', authType: 'none', authData: {}, kbId: '' })
     wizardVisible.value = true
+}
+
+async function onFilePick(ev: Event) {
+    const input = ev.target as HTMLInputElement
+    if (!input.files?.length) return
+    try {
+        const r = await api.uploadFileStructure(input.files[0])
+        fileTables.value = r.tables || []
+        form.name = form.name || input.files[0].name.replace(/\.[^.]+$/, '')
+    } catch (e) {
+        MessagePlugin.error(String((e as Error)?.message || e))
+    }
 }
 
 async function testDraft() {
@@ -275,7 +316,7 @@ async function testDraft() {
         if (savedId.value) {
             await api.testConnection(savedId.value)
         } else {
-            const created = await api.createConnection({ ...form, authData: { ...authData } })
+            const created = await api.createConnection({ ...form, authData: { ...authData }, fileTables: fileTables.value })
             savedId.value = created.id
             await api.testConnection(created.id)
         }
@@ -293,7 +334,7 @@ async function nextStep() {
     if (step.value === 2 && !savedId.value) {
         // 步骤②进入③时保存连接(含凭据)
         try {
-            const created = await api.createConnection({ ...form, authData: { ...authData } })
+            const created = await api.createConnection({ ...form, authData: { ...authData }, fileTables: fileTables.value })
             savedId.value = created.id
         } catch (e) {
             MessagePlugin.error(String((e as Error)?.message || e))

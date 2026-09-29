@@ -242,6 +242,11 @@ func (e *Engine) ExecuteObjectQuery(ctx context.Context, tenantID uint64, object
 	if err != nil {
 		return nil, fmt.Errorf("绑定引用的连接「%s」不存在", connName)
 	}
+	// 知识库挂载连接:走 knowledges 元数据白名单下推(gorm 直查平台库)
+	if conn.Kind == ConnKindKB {
+		return e.KBDocumentQuery(ctx, tenantID, conn, filters, limit)
+	}
+	_ = tableName
 	cfg, err := e.connectionConfig(conn)
 	if err != nil {
 		return nil, err
