@@ -6,10 +6,10 @@
 
 ## 编号约定（重要）
 
-**000001–000004 为 feat/jett-0.8.2 线的 semantic / automation 模块保留**
-（000001_semantic_modeling、000002_semantic_actions、000003_automation、
-000004_semantic_model_share）。本分支（feat/ontology-modeling，基于官方 main）
-的迁移从 **000005** 起编号，两线合并时 fork 目录无缝拼接、不重号。
+**000001–000004 为 feat/jett-0.8.2 线的 semantic / automation 模块迁移**
+（本分支已从该线复制进来,内容一致:两条线共享同一个 fork 目录视图,任何数据库
+在两条线之间切换水位都连续）。本分支（feat/ontology-modeling,基于官方 main）
+的模块迁移从 **000005** 起编号:000005 本体核心 / 000006 数据连接 / 000007 提案。
 
 ## 约定
 
