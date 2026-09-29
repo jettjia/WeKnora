@@ -83,6 +83,12 @@ func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	require.Equal(t, expectedSQLiteMigrationVersion, version)
 	require.False(t, dirty)
 
+	// The fork sequence (migrations/fork-sqlite) carries no migrations yet on
+	// this branch — its bookkeeping table must not be created until the first
+	// fork migration lands. Migration 000005 flips this into a watermark assert.
+	require.False(t, sqliteTableExists(t, db, "fork_schema_migrations"),
+		"empty fork migration set must be skipped, not bootstrapped")
+
 	for _, table := range versionedSQLiteTables {
 		require.Truef(t, sqliteTableExists(t, db, table), "SQLite migrations must create table %s", table)
 	}

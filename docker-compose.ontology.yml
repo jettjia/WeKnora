@@ -1,0 +1,31 @@
+# 知识图谱·本体建模模块的独立部署 overlay（仿 docker-compose.cube.yml 模式）。
+#
+# 用法：
+#   docker compose -f docker-compose.yml -f docker-compose.ontology.yml up -d
+#
+# 不加本 overlay = 模块完全不部署，官方部署行为零变化。
+# app 容器经 env_file(.env) 读取 ONTOLOGY_* 配置（见 .env.example C3 节），
+# 无需在本文件重复；引擎无状态，可随时重建。
+services:
+  semantica-engine:
+    build:
+      context: ./deploy/ontology/engine
+      dockerfile: Dockerfile
+    image: weknora-ontology/semantica-engine:0.7.0
+    container_name: WeKnora-semantica-engine
+    # 仅内网：引擎不对浏览器与宿主机暴露端口（本地开发用 make dev-engine 映射 18000）
+    expose:
+      - "8000"
+    environment:
+      # 引擎仅在内网可达且不发布宿主端口；批次 8 起如需更强鉴权可改设
+      # SEMANTICA_API_KEY 并让 BFF 以 ONTOLOGY_ENGINE_API_KEY 携带。
+      # 未开启匿名/未设 Key 时，受保护路由一律 503。
+      - SEMANTICA_ALLOW_ANONYMOUS=true
+    restart: unless-stopped
+    networks:
+      - WeKnora-network
+
+networks:
+  WeKnora-network:
+    # 与 base 文件同名网络合并；驱动等配置以 base 声明为准
+    driver: bridge
