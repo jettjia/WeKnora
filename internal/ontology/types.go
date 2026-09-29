@@ -1,0 +1,360 @@
+// Package ontology implements the knowledge-graph ontology modeling module
+// (知识图谱 · 本体建模) as a self-contained fork module, following the same
+// integration pattern as internal/semantic: the only upstream-file touch
+// points are a router registration call, a menu entry and additive env docs —
+// see README.md for the full upstream conflict surface.
+//
+// Design source: 《WeKnora知识图谱模块设计方案》v1.17 (docs/weknora/plan/).
+package ontology
+
+import (
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/types"
+	"gorm.io/gorm"
+)
+
+// Domain / element lifecycle states.
+const (
+	StatusActive = "active" // 交付中
+	StatusDraft  = "draft"  // 筹备
+)
+
+// Object (业务对象 / owl:Class) publication states.
+const (
+	ObjectPublished = "published"
+	ObjectDraft     = "draft"
+	ObjectError     = "error"
+)
+
+// Attribute data types (prototype openAttrEditor type list).
+const (
+	AttrString  = "string"
+	AttrDecimal = "decimal"
+	AttrInteger = "integer"
+	AttrDate    = "date"
+	AttrBoolean = "boolean"
+	AttrEnum    = "enum"
+)
+
+// Masking tri-state (治理脱敏: 明文 → 掩码 → 哈希).
+const (
+	MaskNone = ""     // 明文
+	MaskMask = "mask" // 掩码
+	MaskHash = "hash" // 哈希
+)
+
+// Physical binding path types (关系/属性的取数路径语义).
+const (
+	ViaForeignKey = "fk"       // 外键
+	ViaJunction   = "junction" // 中间表
+	ViaCrossAlign = "align"    // 跨连接对齐
+	ViaAPI        = "api"      // API 方式调用
+	ViaDoc        = "doc"      // 文档知识
+)
+
+// Action risk levels.
+const (
+	RiskHigh = "high"
+	RiskMid  = "mid"
+	RiskLow  = "low"
+)
+
+// Change-log origins (批次 7 的抽取候选池/导入也落这里).
+const (
+	OriginManual  = "manual"
+	OriginExtract = "extract"
+	OriginImport  = "import"
+)
+
+// Change states within the draft area.
+const (
+	ChangePending   = "pending"
+	ChangePublished = "published"
+)
+
+// Version kinds and semver buckets.
+const (
+	VersionRelease  = "release"
+	VersionRollback = "rollback"
+	SemverMajor     = "major"
+	SemverMinor     = "minor"
+	SemverPatch     = "patch"
+)
+
+// Competency-question answerability tri-state.
+const (
+	CQAnswerable   = "ok"   // 可答
+	CQPartial      = "part" // 部分可答
+	CQUnanswerable = "no"   // 不可答
+)
+
+// Grant subjects and roles (域级授权矩阵).
+const (
+	SubjectGroup = "group"
+	SubjectUser  = "user"
+
+	GrantOwner  = "owner"
+	GrantEditor = "editor"
+	GrantViewer = "viewer"
+)
+
+// Audit actions (module-local audit stream, table ontology_audit_logs).
+const (
+	AuditDomainCreate    = "domain.create"
+	AuditDomainUpdate    = "domain.update"
+	AuditDomainDelete    = "domain.delete"
+	AuditDomainDuplicate = "domain.duplicate"
+	AuditObjectCreate    = "object.create"
+	AuditObjectUpdate    = "object.update"
+	AuditObjectDelete    = "object.delete"
+	AuditRelationCreate  = "relation.create"
+	AuditRelationUpdate  = "relation.update"
+	AuditRelationDelete  = "relation.delete"
+	AuditActionCreate    = "action.create"
+	AuditActionUpdate    = "action.update"
+	AuditActionDelete    = "action.delete"
+	AuditVocabCreate     = "vocabulary.create"
+	AuditVocabUpdate     = "vocabulary.update"
+	AuditVocabDelete     = "vocabulary.delete"
+	AuditShapeRegenerate = "shape.regenerate"
+	AuditShapeValidate   = "shape.validate"
+	AuditCQCreate        = "cq.create"
+	AuditCQUpdate        = "cq.update"
+	AuditCQDelete        = "cq.delete"
+	AuditGrantCreate     = "grant.create"
+	AuditGrantUpdate     = "grant.update"
+	AuditGrantDelete     = "grant.delete"
+	AuditVersionPublish  = "version.publish"
+	AuditVersionRollback = "version.rollback"
+	AuditPublishBlocked  = "version.publish_blocked"
+)
+
+// Domain 业务域：本体组织单元 + 交付单元（§5.3.0）。
+type Domain struct {
+	ID          string         `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID    uint64         `gorm:"index" json:"tenantId"`
+	Name        string         `gorm:"type:varchar(128);uniqueIndex:idx_ont_domain_name_tenant" json:"name"`
+	IRI         string         `gorm:"type:varchar(255)" json:"iri"`
+	Description string         `gorm:"type:text" json:"description"`
+	Status      string         `gorm:"type:varchar(16);default:draft" json:"status"`
+	Audience    string         `gorm:"type:varchar(255)" json:"audience"`
+	OwnerName   string         `gorm:"type:varchar(64)" json:"ownerName"`
+	CreatedBy   string         `gorm:"type:varchar(64)" json:"createdBy"`
+	CreatedAt   time.Time      `json:"createdAt"`
+	UpdatedAt   time.Time      `json:"updatedAt"`
+	DeletedAt   gorm.DeletedAt `gorm:"index" json:"-"`
+}
+
+// Object 业务对象（概念类 owl:Class，§5.3.0b）。
+type Object struct {
+	ID          string    `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID    uint64    `gorm:"index" json:"tenantId"`
+	DomainID    string    `gorm:"type:varchar(36);index" json:"domainId"`
+	Name        string    `gorm:"type:varchar(128)" json:"name"`
+	Alias       string    `gorm:"type:varchar(128)" json:"alias"`
+	ParentID    string    `gorm:"type:varchar(36)" json:"parentId"`
+	SortGroup   string    `gorm:"type:varchar(64)" json:"group"`
+	Description string    `gorm:"type:text" json:"description"`
+	Status      string    `gorm:"type:varchar(16);default:draft" json:"status"`
+	CreatedBy   string    `gorm:"type:varchar(64)" json:"createdBy"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+// Attribute 对象属性（DataProperty）：物理绑定 = 连接.表.字段（三级选择器）。
+type Attribute struct {
+	ID        string    `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID  uint64    `gorm:"index" json:"tenantId"`
+	ObjectID  string    `gorm:"type:varchar(36);index" json:"objectId"`
+	Name      string    `gorm:"type:varchar(128)" json:"name"`
+	Type      string    `gorm:"type:varchar(16);default:string" json:"type"`
+	Required  bool      `json:"required"`
+	Bind      string    `gorm:"type:varchar(255)" json:"bind"`
+	Mask      string    `gorm:"type:varchar(8)" json:"mask"`
+	VocabID   string    `gorm:"type:varchar(36)" json:"vocabId"` // enum 类型引用词表（SHACL sh:in 跟随词表）
+	Note      string    `gorm:"type:text" json:"note"`
+	SortOrder int       `json:"sortOrder"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// Metric 指标口径卡。
+type Metric struct {
+	ID        string    `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID  uint64    `gorm:"index" json:"tenantId"`
+	ObjectID  string    `gorm:"type:varchar(36);index" json:"objectId"`
+	Name      string    `gorm:"type:varchar(128)" json:"name"`
+	Expr      string    `gorm:"type:text" json:"expr"`
+	Window    string    `gorm:"type:varchar(64)" json:"window"`
+	OwnerName string    `gorm:"type:varchar(64)" json:"ownerName"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// Relation 关系（对象属性 owl:ObjectProperty）。
+type Relation struct {
+	ID           string         `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID     uint64         `gorm:"index" json:"tenantId"`
+	DomainID     string         `gorm:"type:varchar(36);index" json:"domainId"`
+	Name         string         `gorm:"type:varchar(128)" json:"name"`
+	FromObjectID string         `gorm:"type:varchar(36);index" json:"fromObjectId"`
+	ToObjectID   string         `gorm:"type:varchar(36);index" json:"toObjectId"`
+	Cardinality  string         `gorm:"type:varchar(8)" json:"cardinality"`
+	ViaType      string         `gorm:"type:varchar(16)" json:"viaType"`
+	ViaNote      string         `gorm:"type:varchar(255)" json:"viaNote"`
+	Description  string         `gorm:"type:text" json:"description"`
+	Status       string         `gorm:"type:varchar(16);default:draft" json:"status"`
+	CreatedBy    string         `gorm:"type:varchar(64)" json:"createdBy"`
+	CreatedAt    time.Time      `json:"createdAt"`
+	UpdatedAt    time.Time      `json:"updatedAt"`
+	DeletedAt    gorm.DeletedAt `gorm:"index" json:"-"`
+}
+
+// Action 行动（继承 fork action 语义；执行在 WeKnora，决策记录落引擎）。
+type Action struct {
+	ID               string         `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID         uint64         `gorm:"index" json:"tenantId"`
+	DomainID         string         `gorm:"type:varchar(36);index" json:"domainId"`
+	Name             string         `gorm:"type:varchar(128)" json:"name"`
+	TargetObjectID   string         `gorm:"type:varchar(36);index" json:"targetObjectId"`
+	TargetType       string         `gorm:"type:varchar(16)" json:"targetType"` // connection | api | task
+	ParamsSchema     types.JSON     `gorm:"type:jsonb" json:"paramsSchema"`
+	Risk             string         `gorm:"type:varchar(8);default:low" json:"risk"`
+	ApprovalRequired bool           `json:"approvalRequired"`
+	Identity         string         `gorm:"type:varchar(128)" json:"identity"`
+	Description      string         `gorm:"type:text" json:"description"`
+	Status           string         `gorm:"type:varchar(16);default:draft" json:"status"`
+	LastRunAt        *time.Time     `json:"lastRunAt"`
+	CreatedBy        string         `gorm:"type:varchar(64)" json:"createdBy"`
+	CreatedAt        time.Time      `json:"createdAt"`
+	UpdatedAt        time.Time      `json:"updatedAt"`
+	DeletedAt        gorm.DeletedAt `gorm:"index" json:"-"`
+}
+
+// Vocabulary SKOS 受控词表（枚举取值的官方口径，§5.3.1a）。
+type Vocabulary struct {
+	ID        string         `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID  uint64         `gorm:"index" json:"tenantId"`
+	DomainID  string         `gorm:"type:varchar(36);index" json:"domainId"`
+	Name      string         `gorm:"type:varchar(128)" json:"name"`
+	IRI       string         `gorm:"type:varchar(255)" json:"iri"`
+	Purpose   string         `gorm:"type:text" json:"purpose"`
+	UsedBy    types.JSON     `gorm:"type:jsonb" json:"usedBy"` // 引用该词表的属性名列表
+	CreatedBy string         `gorm:"type:varchar(64)" json:"createdBy"`
+	CreatedAt time.Time      `json:"createdAt"`
+	UpdatedAt time.Time      `json:"updatedAt"`
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
+}
+
+// VocabularyTerm SKOS 概念（broader/narrower 层级）。
+type VocabularyTerm struct {
+	ID           string    `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID     uint64    `gorm:"index" json:"tenantId"`
+	VocabularyID string    `gorm:"type:varchar(36);index" json:"vocabularyId"`
+	Label        string    `gorm:"type:varchar(128)" json:"label"`
+	ParentID     string    `gorm:"type:varchar(36)" json:"parentId"`
+	SortOrder    int       `json:"sortOrder"`
+	CreatedAt    time.Time `json:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
+// Shape SHACL NodeShape（数据验收规则，§5.3.1a ②）。
+type Shape struct {
+	ID             string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID       uint64     `gorm:"index" json:"tenantId"`
+	DomainID       string     `gorm:"type:varchar(36);index" json:"domainId"`
+	TargetObjectID string     `gorm:"type:varchar(36);index" json:"targetObjectId"`
+	Constraints    types.JSON `gorm:"type:jsonb" json:"constraints"` // [{type,value,note}]
+	ViolationCount int        `json:"violationCount"`
+	GeneratedAt    *time.Time `json:"generatedAt"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	UpdatedAt      time.Time  `json:"updatedAt"`
+}
+
+// CompetencyQuestion 能力问题（本体建设的靶子，§5.3.1a ③）。
+type CompetencyQuestion struct {
+	ID        string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID  uint64     `gorm:"index" json:"tenantId"`
+	DomainID  string     `gorm:"type:varchar(36);index" json:"domainId"`
+	Question  string     `gorm:"type:text" json:"question"`
+	Priority  string     `gorm:"type:varchar(8);default:P2" json:"priority"`
+	Category  string     `gorm:"type:varchar(16)" json:"category"` // aggregate|relation|metric|value|temporal
+	Status    string     `gorm:"type:varchar(8);default:no" json:"status"`
+	Trace     types.JSON `gorm:"type:jsonb" json:"trace"` // [{kind,name}] 命中的概念/属性/关系
+	Note      string     `gorm:"type:text" json:"note"`
+	CreatedBy string     `gorm:"type:varchar(64)" json:"createdBy"`
+	CreatedAt time.Time  `json:"createdAt"`
+	UpdatedAt time.Time  `json:"updatedAt"`
+}
+
+// Grant 域级授权矩阵（主体=用户组/用户 × 角色=所有者/可编辑/可查看）。
+type Grant struct {
+	ID          string    `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID    uint64    `gorm:"index" json:"tenantId"`
+	DomainID    string    `gorm:"type:varchar(36);index" json:"domainId"`
+	SubjectType string    `gorm:"type:varchar(8)" json:"subjectType"`
+	SubjectID   string    `gorm:"type:varchar(64)" json:"subjectId"`
+	SubjectName string    `gorm:"type:varchar(128)" json:"subjectName"`
+	Role        string    `gorm:"type:varchar(8)" json:"role"`
+	GrantedBy   string    `gorm:"type:varchar(64)" json:"grantedBy"`
+	GrantedAt   time.Time `json:"grantedAt"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
+}
+
+// Change 草稿区变更记录（changeLog；版本页签草稿区渲染）。
+type Change struct {
+	ID          string    `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID    uint64    `gorm:"index" json:"tenantId"`
+	DomainID    string    `gorm:"type:varchar(36);index" json:"domainId"`
+	Section     string    `gorm:"type:varchar(32)" json:"section"` // 对象|关系|行动|词表|约束|能力问题|域
+	Op          string    `gorm:"type:varchar(32)" json:"op"`      // 新建|编辑|删除|绑定字段|脱敏|发布…
+	Description string    `gorm:"type:text" json:"description"`
+	Origin      string    `gorm:"type:varchar(8);default:manual" json:"origin"`
+	Status      string    `gorm:"type:varchar(16);default:pending" json:"status"`
+	CreatedBy   string    `gorm:"type:varchar(64)" json:"createdBy"`
+	CreatedAt   time.Time `json:"createdAt"`
+}
+
+// Version 发布版本（不可变快照；全域粒度——发布/回滚作用于租户内全部域，§5.3.0 第 6 点）。
+type Version struct {
+	ID          string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID    uint64     `gorm:"index" json:"tenantId"`
+	Version     string     `gorm:"type:varchar(32)" json:"version"`
+	SemverKind  string     `gorm:"type:varchar(8)" json:"semverKind"`
+	Kind        string     `gorm:"type:varchar(8);default:release" json:"kind"`
+	Changelog   string     `gorm:"type:text" json:"changelog"`
+	Snapshot    types.JSON `gorm:"type:jsonb" json:"snapshot"`
+	ContentHash string     `gorm:"type:varchar(32)" json:"contentHash"`
+	PublishedBy string     `gorm:"type:varchar(64)" json:"publishedBy"`
+	PublishedAt time.Time  `json:"publishedAt"`
+	CreatedAt   time.Time  `json:"createdAt"`
+}
+
+// AuditLog 模块自有操作审计（语义模块同款：不汇入平台审计，避免上游耦合）。
+type AuditLog struct {
+	ID        string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID  uint64     `gorm:"index" json:"tenantId"`
+	UserID    string     `gorm:"type:varchar(64)" json:"userId"`
+	Action    string     `gorm:"type:varchar(64);index" json:"action"`
+	Target    string     `gorm:"type:varchar(255)" json:"target"`
+	Detail    types.JSON `gorm:"type:jsonb" json:"detail"`
+	CreatedAt time.Time  `json:"createdAt"`
+}
+
+// TableName() 显式表名，全部带 ontology_ 前缀。
+func (Domain) TableName() string             { return "ontology_domains" }
+func (Object) TableName() string             { return "ontology_objects" }
+func (Attribute) TableName() string          { return "ontology_attributes" }
+func (Metric) TableName() string             { return "ontology_object_metrics" }
+func (Relation) TableName() string           { return "ontology_relations" }
+func (Action) TableName() string             { return "ontology_actions" }
+func (Vocabulary) TableName() string         { return "ontology_vocabularies" }
+func (VocabularyTerm) TableName() string     { return "ontology_vocabulary_terms" }
+func (Shape) TableName() string              { return "ontology_shapes" }
+func (CompetencyQuestion) TableName() string { return "ontology_competency_questions" }
+func (Grant) TableName() string              { return "ontology_grants" }
+func (Change) TableName() string             { return "ontology_changes" }
+func (Version) TableName() string            { return "ontology_versions" }
+func (AuditLog) TableName() string           { return "ontology_audit_logs" }

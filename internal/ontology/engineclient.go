@@ -1,0 +1,209 @@
+package ontology
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+// EngineClient speaks to the semantica engine (docker-compose.ontology.yml,
+// `python -m semantica.server`). The engine is stateless and the PG data is
+// authoritative: every call degrades gracefully — an offline engine never
+// blocks modeling CRUD, it only removes engine-grade validation/health/trace.
+type EngineClient struct {
+	baseURL string
+	http    *http.Client
+
+	mu        sync.RWMutex
+	offlineAt *time.Time // last failed health probe, surfaced as degradation
+}
+
+// NewEngineClient builds a client for the engine base URL (no trailing slash).
+func NewEngineClient(baseURL string, timeout time.Duration) *EngineClient {
+	return &EngineClient{
+		baseURL: strings.TrimRight(baseURL, "/"),
+		http:    &http.Client{Timeout: timeout},
+	}
+}
+
+// Degraded reports whether the engine is currently unreachable.
+func (c *EngineClient) Degraded() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.offlineAt != nil
+}
+
+func (c *EngineClient) markOffline() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	c.offlineAt = &now
+}
+
+func (c *EngineClient) markOnline() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.offlineAt = nil
+}
+
+// do performs a JSON round trip against the engine.
+func (c *EngineClient) do(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return fmt.Errorf("ontology engine: encode request: %w", err)
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
+	if err != nil {
+		return fmt.Errorf("ontology engine: build request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		c.markOffline()
+		return fmt.Errorf("ontology engine: %s %s: %w", method, path, err)
+	}
+	defer resp.Body.Close()
+	c.markOnline()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	if err != nil {
+		return fmt.Errorf("ontology engine: read response: %w", err)
+	}
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("ontology engine: %s %s: HTTP %d: %s", method, path, resp.StatusCode, truncate(raw, 300))
+	}
+	if out != nil {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return fmt.Errorf("ontology engine: decode response: %w", err)
+		}
+	}
+	return nil
+}
+
+func truncate(b []byte, n int) string {
+	if len(b) > n {
+		return string(b[:n]) + "…"
+	}
+	return string(b)
+}
+
+// ---- 引擎契约（批次 0 实测校准，见 docker 镜像 semantica 0.7.0 explorer/routes）----
+
+// EngineInfo is GET /api/info.
+type EngineInfo struct {
+	Name         string `json:"name"`
+	Version      string `json:"version"`
+	Status       string `json:"status"`
+	Capabilities map[string]bool `json:"capabilities"`
+}
+
+// Health probes the engine control endpoint; a single failure marks degraded.
+func (c *EngineClient) Health(ctx context.Context) (*EngineInfo, error) {
+	var info EngineInfo
+	if err := c.do(ctx, http.MethodGet, "/api/info", nil, &info); err != nil {
+		return nil, err
+	}
+	return &info, nil
+}
+
+// RegistryEntry is one element of GET /api/ontology/registry.
+type RegistryEntry struct {
+	URI        string `json:"uri"`
+	Name       string `json:"name"`
+	Enabled    bool   `json:"enabled"`
+	Classes    int    `json:"classes"`
+	Properties int    `json:"properties"`
+}
+
+// Registry lists ontologies projected into the engine.
+func (c *EngineClient) Registry(ctx context.Context) ([]RegistryEntry, error) {
+	var out []RegistryEntry
+	if err := c.do(ctx, http.MethodGet, "/api/ontology/registry", nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// loadRequest is POST /api/ontology/load — the publish-time projection channel:
+// the Go side renders the published ontology as OWL Turtle and loads it.
+type loadRequest struct {
+	Content     string   `json:"content"`
+	Format      string   `json:"format"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Tags        []string `json:"tags"`
+}
+
+// ProjectTTL loads a Turtle rendering of the published ontology into the engine.
+func (c *EngineClient) ProjectTTL(ctx context.Context, name, description, ttl string) error {
+	return c.do(ctx, http.MethodPost, "/api/ontology/load", &loadRequest{
+		Content:     ttl,
+		Format:      "ttl",
+		Name:        name,
+		Description: description,
+		Tags:        []string{"weknora-ontology"},
+	}, nil)
+}
+
+// ShaclGenerateResponse is POST /api/ontology/shacl/generate.
+type ShaclGenerateResponse struct {
+	URI         string `json:"uri"`
+	ShaclTurtle string `json:"shacl_turtle"`
+	ShapeCount  int    `json:"shape_count"`
+	GeneratedAt string `json:"generated_at"`
+}
+
+// GenerateSHACL asks the engine to derive SHACL shapes for a loaded ontology.
+func (c *EngineClient) GenerateSHACL(ctx context.Context, uri, qualityTier string) (*ShaclGenerateResponse, error) {
+	if qualityTier == "" {
+		qualityTier = "strict"
+	}
+	var out ShaclGenerateResponse
+	err := c.do(ctx, http.MethodPost, "/api/ontology/shacl/generate",
+		&struct {
+			URI         string `json:"uri"`
+			QualityTier string `json:"quality_tier"`
+		}{uri, qualityTier}, &out)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ShaclValidationResponse is POST /api/ontology/shacl/validate.
+type ShaclValidationResponse struct {
+	URI      string `json:"uri"`
+	Conforms bool   `json:"conforms"`
+	Status   string `json:"status"`
+	Message  string `json:"message"`
+	Results  []struct {
+		Severity  string `json:"severity"`
+		FocusNode string `json:"focus_node"`
+		Path      string `json:"path"`
+		Message   string `json:"message"`
+	} `json:"results"`
+}
+
+// ValidateSHACL validates instance data against a SHACL Turtle document.
+func (c *EngineClient) ValidateSHACL(ctx context.Context, uri, shaclTTL, dataTTL string) (*ShaclValidationResponse, error) {
+	var out ShaclValidationResponse
+	err := c.do(ctx, http.MethodPost, "/api/ontology/shacl/validate",
+		&struct {
+			URI        string `json:"uri"`
+			ShaclTurtle string `json:"shacl_turtle"`
+			DataTurtle string `json:"data_turtle,omitempty"`
+		}{uri, shaclTTL, dataTTL}, &out)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}

@@ -1,0 +1,176 @@
+package ontology
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+// Module wiring — the only things the rest of WeKnora needs:
+// router.go calls Register (+1 line), everything else lives in this package.
+
+var (
+	mu     sync.RWMutex
+	engine *Engine
+)
+
+// Default returns the module engine, or nil when the module is disabled.
+func Default() *Engine {
+	mu.RLock()
+	defer mu.RUnlock()
+	return engine
+}
+
+// Enabled reports whether the module was wired at startup.
+func Enabled() bool { return Default() != nil }
+
+// Config carries the module settings from ONTOLOGY_* environment variables
+// (see .env.example section C3).
+type Config struct {
+	Enabled   bool
+	EngineURL string
+	Timeout   time.Duration
+	AuditLimit int
+	SecretKey string
+}
+
+// LoadConfig reads the module settings from the environment.
+func LoadConfig() Config {
+	return Config{
+		Enabled:   envBool("ONTOLOGY_ENABLE", false),
+		EngineURL: strings.TrimRight(os.Getenv("ONTOLOGY_ENGINE_URL"), "/"),
+		Timeout:   time.Duration(envInt("ONTOLOGY_ENGINE_TIMEOUT", 60)) * time.Second,
+		AuditLimit: envInt("ONTOLOGY_AUDIT_LIMIT", 100),
+		SecretKey: os.Getenv("ONTOLOGY_SECRET_KEY"),
+	}
+}
+
+// Register mounts /api/v1/ontology/* when ONTOLOGY_ENABLE is set. Like the
+// semantic module, a misconfigured module must not take the whole app down:
+// errors are returned and the router logs + boots without the module.
+func Register(v1 *gin.RouterGroup, db *gorm.DB, viewer, contributor, admin gin.HandlerFunc) error {
+	cfg := LoadConfig()
+	if !cfg.Enabled {
+		return nil
+	}
+	eng, err := NewEngine(cfg, db)
+	if err != nil {
+		return err
+	}
+	h := NewHandler(eng)
+	registerRoutes(v1, h, viewer, contributor, admin)
+
+	mu.Lock()
+	engine = eng
+	mu.Unlock()
+	return nil
+}
+
+func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin gin.HandlerFunc) {
+	og := g.Group("/ontology")
+	og.Use(viewer)
+	// 模块信息/健康（读）
+	og.GET("/info", h.Info)
+	og.GET("/overview", h.Overview)
+	og.GET("/health", h.EngineHealth)
+	// 域（读 viewer；写 contributor；删除/复制 admin）
+	og.GET("/domains", h.ListDomains)
+	og.POST("/domains", contributor, h.CreateDomain)
+	og.PUT("/domains/:id", contributor, h.UpdateDomain)
+	og.DELETE("/domains/:id", admin, h.DeleteDomain)
+	og.POST("/domains/:id/duplicate", admin, h.DuplicateDomain)
+	og.GET("/domains/:id/stats", h.DomainStats)
+	og.GET("/domains/:id/role", h.MyDomainRole)
+	og.GET("/domains/:id/ttl", h.DomainTTL)
+	// 授权矩阵（查看 viewer；变更 admin）
+	og.GET("/domains/:id/grants", h.ListGrants)
+	og.POST("/domains/:id/grants", admin, h.CreateGrant)
+	og.PUT("/grants/:gid", admin, h.UpdateGrant)
+	og.DELETE("/grants/:gid", admin, h.DeleteGrant)
+	// 对象/属性/口径（读 viewer；写 contributor）
+	og.GET("/domains/:id/objects", h.ListObjects)
+	og.POST("/objects", contributor, h.CreateObject)
+	og.GET("/objects/:id", h.GetObject)
+	og.PUT("/objects/:id", contributor, h.UpdateObject)
+	og.DELETE("/objects/:id", admin, h.DeleteObject)
+	og.POST("/objects/:id/attributes", contributor, h.CreateAttribute)
+	og.PUT("/attributes/:id", contributor, h.UpdateAttribute)
+	og.DELETE("/attributes/:id", contributor, h.DeleteAttribute)
+	og.POST("/objects/:id/metrics", contributor, h.CreateMetric)
+	og.DELETE("/metrics/:id", contributor, h.DeleteMetric)
+	// 关系
+	og.GET("/domains/:id/relations", h.ListRelations)
+	og.POST("/relations", contributor, h.CreateRelation)
+	og.PUT("/relations/:id", contributor, h.UpdateRelation)
+	og.DELETE("/relations/:id", contributor, h.DeleteRelation)
+	// 行动
+	og.GET("/domains/:id/actions", h.ListActions)
+	og.POST("/actions", contributor, h.CreateAction)
+	og.PUT("/actions/:id", contributor, h.UpdateAction)
+	og.DELETE("/actions/:id", contributor, h.DeleteAction)
+	// 词表
+	og.GET("/domains/:id/vocabularies", h.ListVocabularies)
+	og.GET("/vocabularies/:id/terms", h.ListTerms)
+	og.POST("/vocabularies", contributor, h.CreateVocabulary)
+	og.POST("/vocabularies/:id/terms", contributor, h.AddTerm)
+	og.PUT("/terms/:id", contributor, h.UpdateTerm)
+	og.DELETE("/terms/:id", contributor, h.DeleteTerm)
+	og.DELETE("/vocabularies/:id", admin, h.DeleteVocabulary)
+	// 约束
+	og.GET("/domains/:id/shapes", h.ListShapes)
+	og.POST("/domains/:id/shapes/regenerate", contributor, h.RegenerateShapes)
+	og.POST("/domains/:id/validate", contributor, h.ValidateDomain)
+	// 能力问题
+	og.GET("/domains/:id/cqs", h.ListCQs)
+	og.POST("/cqs", contributor, h.CreateCQ)
+	og.PUT("/cqs/:id", contributor, h.UpdateCQ)
+	og.DELETE("/cqs/:id", contributor, h.DeleteCQ)
+	// 变更 / 版本（发布 admin）
+	og.GET("/changes", h.ListChanges)
+	og.GET("/versions", h.ListVersions)
+	og.POST("/versions/publish", admin, h.Publish)
+	og.POST("/versions/:id/rollback", admin, h.Rollback)
+	// 审计（admin）
+	og.GET("/audit", admin, h.ListAudits)
+}
+
+func envBool(key string, def bool) bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return def
+	}
+	return b
+}
+
+func envInt(key string, def int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return def
+	}
+	return n
+}
+
+// newID returns a random RFC-4122-shaped v4 UUID string.
+func newID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	h := hex.EncodeToString(b[:])
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+}

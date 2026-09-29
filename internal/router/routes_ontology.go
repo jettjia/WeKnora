@@ -1,0 +1,28 @@
+package router
+
+// RegisterOntologyRoutes wires the knowledge-graph ontology modeling module
+// (知识图谱 · 本体建模). This is the ONLY file the module adds inside the
+// router package; router.go contributes a `DB *gorm.DB` field on RouterParams
+// and the call below — everything else lives in internal/ontology (see its
+// README.md for the upstream conflict surface).
+//
+// Failure policy (same as the semantic module): a misconfigured module must
+// not take the whole app down, so registration errors are logged and the app
+// boots without the module.
+
+import (
+	"context"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+
+	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/ontology"
+)
+
+// RegisterOntologyRoutes mounts /api/v1/ontology/* when ONTOLOGY_ENABLE is set.
+func RegisterOntologyRoutes(v1 *gin.RouterGroup, db *gorm.DB, g *rbacGuards) {
+	if err := ontology.Register(v1, db, g.Viewer(), g.Contributor(), g.Admin()); err != nil {
+		logger.Errorf(context.Background(), "[ontology] module disabled due to error: %v", err)
+	}
+}

@@ -1,0 +1,301 @@
+package ontology
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// 本文件实现三件引擎降级时仍可用的 Go 侧计算：
+//  1. SHACL Turtle 实时投影（约束页「查看原文」，§5.3.2 约束模块）
+//  2. 发布门禁 BLOCKER 判定（必填未绑定 / 草稿关系路径未补，对应原型 dynBlockers）
+//  3. 能力问题 trace_to_elements 降级（按概念/属性/关系名关键词匹配）
+
+// pascal converts a business name into a PascalCase IRI fragment.
+func pascal(name string) string {
+	parts := strings.FieldsFunc(name, func(r rune) bool {
+		return r == ' ' || r == '_' || r == '-' || r == '/' || r == '.'
+	})
+	var b strings.Builder
+	for _, p := range parts {
+		r := []rune(p)
+		if r[0] >= 'a' && r[0] <= 'z' {
+			r[0] = r[0] - 32
+		}
+		b.WriteString(string(r))
+	}
+	if b.Len() == 0 {
+		return "Unnamed"
+	}
+	return b.String()
+}
+
+// camel converts a business name into a camelCase property IRI fragment.
+func camel(name string) string {
+	p := pascal(name)
+	if p == "" {
+		return p
+	}
+	r := []rune(p)
+	if r[0] >= 'A' && r[0] <= 'Z' {
+		r[0] = r[0] + 32
+	}
+	return string(r)
+}
+
+func xsdFor(attrType string) string {
+	switch attrType {
+	case AttrDecimal:
+		return "xsd:decimal"
+	case AttrInteger:
+		return "xsd:integer"
+	case AttrDate:
+		return "xsd:date"
+	case AttrBoolean:
+		return "xsd:boolean"
+	default:
+		return "xsd:string"
+	}
+}
+
+// ttlEsc quotes a literal for Turtle output.
+func ttlEsc(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(s)
+}
+
+// ProjectTTL renders the ontology (classes / data & object properties / NodeShapes)
+// for one domain as Turtle. 词表引用生成 sh:in，随词表版本自动跟随（§5.3.1a ①）。
+func ProjectTTL(domain *Domain, objects []Object, attrs map[string][]Attribute, terms map[string][]VocabularyTerm, relations []Relation, shapes []Shape) string {
+	var b strings.Builder
+	b.WriteString("@prefix kg: <http://weknora.dev/kg#> .\n")
+	b.WriteString("@prefix sh: <http://www.w3.org/ns/shacl#> .\n")
+	b.WriteString("@prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n")
+	b.WriteString("@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n")
+	b.WriteString("@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\n")
+
+	b.WriteString(fmt.Sprintf("kg:domain-%s a kg:Domain ; rdfs:label %q ; rdfs:comment %q .\n\n",
+		pascal(domain.Name), domain.Name, domain.Description))
+
+	for i := range objects {
+		o := &objects[i]
+		b.WriteString(fmt.Sprintf("kg:%s a owl:Class ; rdfs:label %q", pascal(o.Name), o.Name))
+		if o.ParentID != "" {
+			for _, p := range objects {
+				if p.ID == o.ParentID {
+					b.WriteString(fmt.Sprintf(" ; rdfs:subClassOf kg:%s", pascal(p.Name)))
+				}
+			}
+		}
+		if o.Description != "" {
+			b.WriteString(fmt.Sprintf(" ; rdfs:comment %q", o.Description))
+		}
+		b.WriteString(" .\n")
+		for _, a := range attrs[o.ID] {
+			b.WriteString(fmt.Sprintf("kg:%s a owl:DatatypeProperty ; rdfs:label %q ; rdfs:domain kg:%s ; rdfs:range %s .\n",
+				camel(a.Name), a.Name, pascal(o.Name), xsdFor(a.Type)))
+		}
+	}
+	for _, e := range relations {
+		var fromName, toName string
+		for _, o := range objects {
+			if o.ID == e.FromObjectID {
+				fromName = pascal(o.Name)
+			}
+			if o.ID == e.ToObjectID {
+				toName = pascal(o.Name)
+			}
+		}
+		if fromName == "" || toName == "" {
+			continue
+		}
+		b.WriteString(fmt.Sprintf("kg:%s a owl:ObjectProperty ; rdfs:label %q ; rdfs:domain kg:%s ; rdfs:range kg:%s .\n",
+			camel(e.Name), e.Name, fromName, toName))
+	}
+
+	// NodeShapes：必填→minCount/maxCount、类型→datatype、enum+词表→sh:in
+	for _, s := range shapes {
+		var target string
+		for _, o := range objects {
+			if o.ID == s.TargetObjectID {
+				target = pascal(o.Name)
+			}
+		}
+		if target == "" {
+			continue
+		}
+		b.WriteString(fmt.Sprintf("\nkg:%sShape a sh:NodeShape ; sh:targetClass kg:%s", target, target))
+		propCount := 0
+		for _, a := range attrs[s.TargetObjectID] {
+			var props []string
+			if a.Required {
+				props = append(props, "sh:minCount 1", "sh:maxCount 1")
+			}
+			if a.Type != AttrEnum {
+				props = append(props, "sh:datatype "+xsdFor(a.Type))
+			}
+			if a.Type == AttrEnum && a.VocabID != "" {
+				values := terms[a.VocabID]
+				if len(values) > 0 {
+					lits := make([]string, 0, len(values))
+					for _, t := range values {
+						lits = append(lits, fmt.Sprintf("%q", t.Label))
+					}
+					props = append(props, "sh:in ("+strings.Join(lits, " ")+")")
+				}
+			}
+			if len(props) == 0 {
+				continue
+			}
+			if propCount == 0 {
+				b.WriteString(" ;\n")
+			}
+			b.WriteString(fmt.Sprintf("    sh:property [ sh:path kg:%s ; %s ] ", camel(a.Name), strings.Join(props, " ; ")))
+			propCount++
+			if propCount < len(attrs[s.TargetObjectID]) {
+				b.WriteString(";\n")
+			}
+		}
+		b.WriteString(" .\n")
+	}
+
+	// 词表（SKOS ConceptScheme + broader 层级）
+	vocabSeen := map[string]bool{}
+	for _, os := range objects {
+		for _, a := range attrs[os.ID] {
+			if a.VocabID == "" || vocabSeen[a.VocabID] {
+				continue
+			}
+			vocabSeen[a.VocabID] = true
+			scheme := fmt.Sprintf("kg:scheme-%s", a.VocabID)
+			b.WriteString(fmt.Sprintf("\n%s a skos:ConceptScheme", scheme))
+			labels := terms[a.VocabID]
+			if len(labels) > 0 {
+				b.WriteString(fmt.Sprintf(" ; rdfs:label %q", labels[0].Label))
+			}
+			b.WriteString(" .\n")
+			for _, t := range labels {
+				termIRI := fmt.Sprintf("%s-concept-%s", scheme, t.ID)
+				b.WriteString(fmt.Sprintf("%s a skos:Concept ; skos:prefLabel %q ; skos:inScheme %s", termIRI, t.Label, scheme))
+				if t.ParentID != "" {
+					b.WriteString(fmt.Sprintf(" ; skos:broader %s-concept-%s", scheme, t.ParentID))
+				}
+				b.WriteString(" .\n")
+			}
+		}
+	}
+	return b.String()
+}
+
+// Blocker is a publish-gate violation (BLOCKER 一票否决, §5.3.4 ④).
+type Blocker struct {
+	Section string `json:"section"` // 对象|关系
+	Name    string `json:"name"`
+	Reason  string `json:"reason"`
+	GoTo    string `json:"goTo"` // 前端定位：objects|relations
+	ID      string `json:"id"`
+}
+
+// ComputeBlockers mirrors the prototype's dynBlockers: unpublished concepts
+// with required-but-unbound attributes, and draft relations missing a physical path.
+func ComputeBlockers(objects []Object, attrs map[string][]Attribute, relations []Relation) []Blocker {
+	var out []Blocker
+	for i := range objects {
+		o := &objects[i]
+		for _, a := range attrs[o.ID] {
+			if a.Required && a.Bind == "" {
+				out = append(out, Blocker{
+					Section: "对象", Name: o.Name,
+					Reason: fmt.Sprintf("必填属性「%s」尚未绑定物理字段", a.Name),
+					GoTo:   "objects", ID: o.ID,
+				})
+				break
+			}
+		}
+	}
+	for i := range relations {
+		e := &relations[i]
+		if e.ViaType == "" || e.ViaNote == "" {
+			out = append(out, Blocker{
+				Section: "关系", Name: e.Name,
+				Reason: "物理路径待补充（路径类型/说明缺失）",
+				GoTo:   "relations", ID: e.ID,
+			})
+		}
+	}
+	return out
+}
+
+// TraceHit is one trace_to_elements hit for a competency question.
+type TraceHit struct {
+	Kind string `json:"kind"` // 概念|属性|关系
+	Name string `json:"name"`
+}
+
+// TraceCQ is the Go fallback of the engine's trace_to_elements: keyword match
+// of concept/attribute/relation names inside the question text. Hit count maps
+// to the answerability tri-state (≥3 可答 / 2 部分可答 / <2 不可答).
+func TraceCQ(question string, objects []Object, attrs map[string][]Attribute, relations []Relation) ([]TraceHit, string) {
+	q := strings.ToLower(question)
+	seen := map[string]bool{}
+	var hits []TraceHit
+	add := func(kind, name string) {
+		key := kind + ":" + name
+		if !seen[key] {
+			seen[key] = true
+			hits = append(hits, TraceHit{Kind: kind, Name: name})
+		}
+	}
+	for i := range objects {
+		o := &objects[i]
+		if matchKeyword(q, o.Name, o.Alias) {
+			add("概念", o.Name)
+		}
+	}
+	for i := range objects {
+		for _, a := range attrs[objects[i].ID] {
+			if matchKeyword(q, a.Name, "") {
+				add("属性", a.Name)
+			}
+		}
+	}
+	for i := range relations {
+		if matchKeyword(q, relations[i].Name, "") {
+			add("关系", relations[i].Name)
+		}
+	}
+	sort.Slice(hits, func(i, j int) bool { return hits[i].Kind < hits[j].Kind })
+	status := CQUnanswerable
+	if len(hits) >= 3 {
+		status = CQAnswerable
+	} else if len(hits) == 2 {
+		status = CQPartial
+	}
+	return hits, status
+}
+
+// matchKeyword requires a full-name hit (or the alias); short names (1 rune)
+// never match to avoid noise.
+func matchKeyword(q, name, alias string) bool {
+	name = strings.TrimSpace(strings.ToLower(name))
+	if len([]rune(name)) < 2 {
+		return false
+	}
+	if strings.Contains(q, name) {
+		return true
+	}
+	alias = strings.TrimSpace(strings.ToLower(alias))
+	if len([]rune(alias)) >= 2 && strings.Contains(q, alias) {
+		return true
+	}
+	return false
+}
+
+// ContentHash is a short FNV-1a hash of the snapshot bytes (快照哈希,类似 snap_xxxxxxxx).
+func ContentHash(data []byte) string {
+	var h uint64 = 14695981039346656037
+	for _, b := range data {
+		h ^= uint64(b)
+		h *= 1099511628211
+	}
+	return fmt.Sprintf("snap_%08x", uint32(h))
+}

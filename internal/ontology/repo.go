@@ -1,0 +1,504 @@
+package ontology
+
+import (
+	"context"
+	"errors"
+
+	"github.com/Tencent/WeKnora/internal/logger"
+	"gorm.io/gorm"
+)
+
+// ErrNotFound is returned when a scoped record does not exist.
+var ErrNotFound = errors.New("ontology: record not found")
+
+// Repository is the thin gorm data-access layer. Every query is tenant-scoped.
+type Repository struct {
+	db *gorm.DB
+}
+
+// NewRepository builds a Repository over the shared *gorm.DB.
+func NewRepository(db *gorm.DB) *Repository { return &Repository{db: db} }
+
+// DB exposes the handle for read-only helpers (e.g. snapshot builders).
+func (r *Repository) DB() *gorm.DB { return r.db }
+
+func tenant(db *gorm.DB, tenantID uint64) *gorm.DB {
+	return db.Where("tenant_id = ?", tenantID)
+}
+
+// create inserts a record and fills a fresh UUID when the ID is empty.
+func (r *Repository) create(ctx context.Context, rec any) error {
+	return r.db.WithContext(ctx).Create(rec).Error
+}
+
+// listT loads tenant-scoped records with optional extra scopes.
+func listT[T any](r *Repository, ctx context.Context, tenantID uint64, order string, scopes ...func(*gorm.DB) *gorm.DB) ([]T, error) {
+	var out []T
+	q := tenant(r.db.WithContext(ctx), tenantID)
+	for _, s := range scopes {
+		q = s(q)
+	}
+	if order != "" {
+		q = q.Order(order)
+	}
+	return out, q.Find(&out).Error
+}
+
+// firstT loads one tenant-scoped record by ID.
+func firstT[T any](r *Repository, ctx context.Context, tenantID uint64, id string, out *T) error {
+	err := tenant(r.db.WithContext(ctx), tenantID).Where("id = ?", id).First(out).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrNotFound
+	}
+	return err
+}
+
+// ---- 域 ----
+
+func (r *Repository) ListDomains(ctx context.Context, tenantID uint64) ([]Domain, error) {
+	return listT[Domain](r, ctx, tenantID, "created_at ASC")
+}
+
+func (r *Repository) GetDomain(ctx context.Context, tenantID uint64, id string) (*Domain, error) {
+	var d Domain
+	if err := firstT(r, ctx, tenantID, id, &d); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+func (r *Repository) CreateDomain(ctx context.Context, d *Domain) error {
+	return r.create(ctx, d)
+}
+
+func (r *Repository) SaveDomain(ctx context.Context, d *Domain) error {
+	return r.db.WithContext(ctx).Save(d).Error
+}
+
+func (r *Repository) DeleteDomain(ctx context.Context, tenantID uint64, id string) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 域删除 = 级联清单（§5.3.0 第 6 点：对象/关系/行动/词表/约束/能力问题/授权），审计与 PROV-O 保留。
+		for _, model := range []any{&Object{}, &Relation{}, &Action{}, &Shape{}, &CompetencyQuestion{}, &Grant{}, &Change{}} {
+			if err := tx.Where("tenant_id = ? AND domain_id = ?", tenantID, id).Delete(model).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Exec(`DELETE FROM ontology_vocabulary_terms WHERE vocabulary_id IN (SELECT id FROM ontology_vocabularies WHERE tenant_id = ? AND domain_id = ?)`, tenantID, id).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("tenant_id = ? AND domain_id = ?", tenantID, id).Delete(&Vocabulary{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("tenant_id = ? AND object_id IN (SELECT id FROM ontology_objects WHERE tenant_id = ? AND domain_id = ?)", tenantID, tenantID, id).Delete(&Attribute{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("tenant_id = ? AND object_id IN (SELECT id FROM ontology_objects WHERE tenant_id = ? AND domain_id = ?)", tenantID, tenantID, id).Delete(&Metric{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&Domain{}, "tenant_id = ? AND id = ?", tenantID, id).Error
+	})
+}
+
+// ---- 对象 / 属性 / 口径 ----
+
+func (r *Repository) ListObjects(ctx context.Context, tenantID uint64, domainID string) ([]Object, error) {
+	return listT[Object](r, ctx, tenantID, "created_at ASC", func(q *gorm.DB) *gorm.DB {
+		return q.Where("domain_id = ?", domainID)
+	})
+}
+
+func (r *Repository) GetObject(ctx context.Context, tenantID uint64, id string) (*Object, error) {
+	var o Object
+	if err := firstT(r, ctx, tenantID, id, &o); err != nil {
+		return nil, err
+	}
+	return &o, nil
+}
+
+func (r *Repository) CreateObject(ctx context.Context, o *Object) error { return r.create(ctx, o) }
+func (r *Repository) SaveObject(ctx context.Context, o *Object) error {
+	return r.db.WithContext(ctx).Save(o).Error
+}
+func (r *Repository) DeleteObject(ctx context.Context, tenantID uint64, id string) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("tenant_id = ? AND object_id = ?", tenantID, id).Delete(&Attribute{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("tenant_id = ? AND object_id = ?", tenantID, id).Delete(&Metric{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("tenant_id = ? AND target_object_id = ?", tenantID, id).Delete(&Shape{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("tenant_id = ? AND id = ?", tenantID, id).Delete(&Object{}).Error
+	})
+}
+
+func (r *Repository) ListAttributes(ctx context.Context, tenantID uint64, objectID string) ([]Attribute, error) {
+	return listT[Attribute](r, ctx, tenantID, "sort_order ASC, created_at ASC", func(q *gorm.DB) *gorm.DB {
+		return q.Where("object_id = ?", objectID)
+	})
+}
+
+func (r *Repository) ListAttributesByDomain(ctx context.Context, tenantID uint64, domainID string) ([]Attribute, error) {
+	return listT[Attribute](r, ctx, tenantID, "created_at ASC", func(q *gorm.DB) *gorm.DB {
+		return q.Where("object_id IN (?)", tenant(r.db, tenantID).Model(&Object{}).Select("id").Where("domain_id = ?", domainID))
+	})
+}
+
+func (r *Repository) CreateAttribute(ctx context.Context, a *Attribute) error {
+	return r.create(ctx, a)
+}
+func (r *Repository) SaveAttribute(ctx context.Context, a *Attribute) error {
+	return r.db.WithContext(ctx).Save(a).Error
+}
+func (r *Repository) DeleteAttribute(ctx context.Context, tenantID uint64, id string) error {
+	return r.db.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).Delete(&Attribute{}).Error
+}
+
+func (r *Repository) ListMetrics(ctx context.Context, tenantID uint64, objectID string) ([]Metric, error) {
+	return listT[Metric](r, ctx, tenantID, "created_at ASC", func(q *gorm.DB) *gorm.DB {
+		return q.Where("object_id = ?", objectID)
+	})
+}
+
+func (r *Repository) CreateMetric(ctx context.Context, m *Metric) error { return r.create(ctx, m) }
+func (r *Repository) DeleteMetric(ctx context.Context, tenantID uint64, id string) error {
+	return r.db.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).Delete(&Metric{}).Error
+}
+
+// ---- 关系 / 行动 ----
+
+func (r *Repository) ListRelations(ctx context.Context, tenantID uint64, domainID string) ([]Relation, error) {
+	return listT[Relation](r, ctx, tenantID, "created_at ASC", func(q *gorm.DB) *gorm.DB {
+		return q.Where("domain_id = ?", domainID)
+	})
+}
+
+func (r *Repository) ListRelationsTouching(ctx context.Context, tenantID uint64, objectID string) ([]Relation, error) {
+	return listT[Relation](r, ctx, tenantID, "created_at ASC", func(q *gorm.DB) *gorm.DB {
+		return q.Where("from_object_id = ? OR to_object_id = ?", objectID, objectID)
+	})
+}
+
+func (r *Repository) GetRelation(ctx context.Context, tenantID uint64, id string) (*Relation, error) {
+	var e Relation
+	if err := firstT(r, ctx, tenantID, id, &e); err != nil {
+		return nil, err
+	}
+	return &e, nil
+}
+
+func (r *Repository) CreateRelation(ctx context.Context, e *Relation) error { return r.create(ctx, e) }
+func (r *Repository) SaveRelation(ctx context.Context, e *Relation) error {
+	return r.db.WithContext(ctx).Save(e).Error
+}
+func (r *Repository) DeleteRelation(ctx context.Context, tenantID uint64, id string) error {
+	return r.db.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).Delete(&Relation{}).Error
+}
+
+func (r *Repository) ListActions(ctx context.Context, tenantID uint64, domainID string) ([]Action, error) {
+	return listT[Action](r, ctx, tenantID, "created_at ASC", func(q *gorm.DB) *gorm.DB {
+		return q.Where("domain_id = ?", domainID)
+	})
+}
+
+func (r *Repository) GetAction(ctx context.Context, tenantID uint64, id string) (*Action, error) {
+	var a Action
+	if err := firstT(r, ctx, tenantID, id, &a); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+func (r *Repository) CreateAction(ctx context.Context, a *Action) error { return r.create(ctx, a) }
+func (r *Repository) SaveAction(ctx context.Context, a *Action) error {
+	return r.db.WithContext(ctx).Save(a).Error
+}
+func (r *Repository) DeleteAction(ctx context.Context, tenantID uint64, id string) error {
+	return r.db.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).Delete(&Action{}).Error
+}
+
+// ---- 词表 ----
+
+func (r *Repository) ListVocabularies(ctx context.Context, tenantID uint64, domainID string) ([]Vocabulary, error) {
+	return listT[Vocabulary](r, ctx, tenantID, "created_at ASC", func(q *gorm.DB) *gorm.DB {
+		return q.Where("domain_id = ?", domainID)
+	})
+}
+
+func (r *Repository) GetVocabulary(ctx context.Context, tenantID uint64, id string) (*Vocabulary, error) {
+	var v Vocabulary
+	if err := firstT(r, ctx, tenantID, id, &v); err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+
+func (r *Repository) CreateVocabulary(ctx context.Context, v *Vocabulary) error {
+	return r.create(ctx, v)
+}
+func (r *Repository) SaveVocabulary(ctx context.Context, v *Vocabulary) error {
+	return r.db.WithContext(ctx).Save(v).Error
+}
+func (r *Repository) DeleteVocabulary(ctx context.Context, tenantID uint64, id string) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("tenant_id = ? AND vocabulary_id = ?", tenantID, id).Delete(&VocabularyTerm{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("tenant_id = ? AND id = ?", tenantID, id).Delete(&Vocabulary{}).Error
+	})
+}
+
+func (r *Repository) ListTerms(ctx context.Context, tenantID uint64, vocabularyID string) ([]VocabularyTerm, error) {
+	return listT[VocabularyTerm](r, ctx, tenantID, "sort_order ASC, created_at ASC", func(q *gorm.DB) *gorm.DB {
+		return q.Where("vocabulary_id = ?", vocabularyID)
+	})
+}
+
+func (r *Repository) CreateTerm(ctx context.Context, t *VocabularyTerm) error {
+	return r.create(ctx, t)
+}
+func (r *Repository) SaveTerm(ctx context.Context, t *VocabularyTerm) error {
+	return r.db.WithContext(ctx).Save(t).Error
+}
+func (r *Repository) DeleteTerm(ctx context.Context, tenantID uint64, id string) error {
+	// 删除概念时子概念挂到其父概念，避免悬挂层级。
+	parent := VocabularyTerm{}
+	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).First(&parent).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrNotFound
+		}
+		return err
+	}
+	return r.db.WithContext(ctx).Model(&VocabularyTerm{}).
+		Where("tenant_id = ? AND parent_id = ?", tenantID, id).
+		Update("parent_id", parent.ParentID).Error
+}
+
+// ---- 约束 / 能力问题 ----
+
+func (r *Repository) ListShapes(ctx context.Context, tenantID uint64, domainID string) ([]Shape, error) {
+	return listT[Shape](r, ctx, tenantID, "created_at ASC", func(q *gorm.DB) *gorm.DB {
+		return q.Where("domain_id = ?", domainID)
+	})
+}
+
+func (r *Repository) GetShape(ctx context.Context, tenantID uint64, id string) (*Shape, error) {
+	var s Shape
+	if err := firstT(r, ctx, tenantID, id, &s); err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+func (r *Repository) CreateShape(ctx context.Context, s *Shape) error { return r.create(ctx, s) }
+func (r *Repository) SaveShape(ctx context.Context, s *Shape) error {
+	return r.db.WithContext(ctx).Save(s).Error
+}
+func (r *Repository) DeleteShapesByDomain(ctx context.Context, tenantID uint64, domainID string) error {
+	return r.db.WithContext(ctx).Where("tenant_id = ? AND domain_id = ?", tenantID, domainID).Delete(&Shape{}).Error
+}
+
+func (r *Repository) ListCQs(ctx context.Context, tenantID uint64, domainID string) ([]CompetencyQuestion, error) {
+	return listT[CompetencyQuestion](r, ctx, tenantID, "created_at ASC", func(q *gorm.DB) *gorm.DB {
+		return q.Where("domain_id = ?", domainID)
+	})
+}
+
+func (r *Repository) GetCQ(ctx context.Context, tenantID uint64, id string) (*CompetencyQuestion, error) {
+	var c CompetencyQuestion
+	if err := firstT(r, ctx, tenantID, id, &c); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+func (r *Repository) CreateCQ(ctx context.Context, c *CompetencyQuestion) error {
+	return r.create(ctx, c)
+}
+func (r *Repository) SaveCQ(ctx context.Context, c *CompetencyQuestion) error {
+	return r.db.WithContext(ctx).Save(c).Error
+}
+func (r *Repository) DeleteCQ(ctx context.Context, tenantID uint64, id string) error {
+	return r.db.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).Delete(&CompetencyQuestion{}).Error
+}
+
+// ---- 授权矩阵 ----
+
+func (r *Repository) ListGrants(ctx context.Context, tenantID uint64, domainID string) ([]Grant, error) {
+	return listT[Grant](r, ctx, tenantID, "granted_at ASC", func(q *gorm.DB) *gorm.DB {
+		return q.Where("domain_id = ?", domainID)
+	})
+}
+
+func (r *Repository) ListGrantsForUser(ctx context.Context, tenantID uint64, userID string, groupIDs []string) ([]Grant, error) {
+	return listT[Grant](r, ctx, tenantID, "granted_at ASC", func(q *gorm.DB) *gorm.DB {
+		q = q.Where("subject_type = ? AND subject_id = ?", SubjectUser, userID)
+		if len(groupIDs) > 0 {
+			q = q.Or(r.db.Where("subject_type = ? AND subject_id IN ?", SubjectGroup, groupIDs))
+		}
+		return q
+	})
+}
+
+func (r *Repository) CreateGrant(ctx context.Context, g *Grant) error { return r.create(ctx, g) }
+func (r *Repository) SaveGrant(ctx context.Context, g *Grant) error {
+	return r.db.WithContext(ctx).Save(g).Error
+}
+func (r *Repository) DeleteGrant(ctx context.Context, tenantID uint64, id string) error {
+	return r.db.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).Delete(&Grant{}).Error
+}
+
+// ---- 变更 / 版本 / 审计 ----
+
+func (r *Repository) ListChanges(ctx context.Context, tenantID uint64, domainID string, status string) ([]Change, error) {
+	scopes := []func(*gorm.DB) *gorm.DB{}
+	if domainID != "" {
+		scopes = append(scopes, func(q *gorm.DB) *gorm.DB { return q.Where("domain_id = ?", domainID) })
+	}
+	if status != "" {
+		scopes = append(scopes, func(q *gorm.DB) *gorm.DB { return q.Where("status = ?", status) })
+	}
+	return listT[Change](r, ctx, tenantID, "created_at DESC", scopes...)
+}
+
+func (r *Repository) CreateChange(ctx context.Context, c *Change) error { return r.create(ctx, c) }
+
+// PublishChanges flips pending changes to published after a successful publish.
+func (r *Repository) PublishChanges(ctx context.Context, tenantID uint64) error {
+	return r.db.WithContext(ctx).Model(&Change{}).
+		Where("tenant_id = ? AND status = ?", tenantID, ChangePending).
+		Update("status", ChangePublished).Error
+}
+
+func (r *Repository) ListVersions(ctx context.Context, tenantID uint64) ([]Version, error) {
+	return listT[Version](r, ctx, tenantID, "published_at DESC")
+}
+
+func (r *Repository) GetVersion(ctx context.Context, tenantID uint64, id string) (*Version, error) {
+	var v Version
+	if err := firstT(r, ctx, tenantID, id, &v); err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+
+func (r *Repository) CreateVersion(ctx context.Context, v *Version) error { return r.create(ctx, v) }
+
+func (r *Repository) ListAudits(ctx context.Context, tenantID uint64, limit int) ([]AuditLog, error) {
+	return listT[AuditLog](r, ctx, tenantID, "created_at DESC", func(q *gorm.DB) *gorm.DB {
+		return q.Limit(limit)
+	})
+}
+
+func (r *Repository) CreateAudit(ctx context.Context, a *AuditLog) error { return r.create(ctx, a) }
+
+// SaveAudit writes an audit row, never failing the caller (semantic 模块同款纪律).
+func (r *Repository) SaveAudit(ctx context.Context, a *AuditLog) {
+	if err := r.CreateAudit(ctx, a); err != nil {
+		logger.Warnf(ctx, "[ontology] audit write failed: %v", err)
+	}
+}
+
+// elementStates 是版本快照/回滚使用的最小元素状态集。
+type elementState struct {
+	Objects   []Object   `json:"objects"`
+	Relations []Relation `json:"relations"`
+	Actions   []Action   `json:"actions"`
+}
+
+// snapshotTenant serialises every domain's publishable element state.
+func (r *Repository) snapshotTenant(ctx context.Context, tenantID uint64) (*elementState, error) {
+	objs, err := listT[Object](r, ctx, tenantID, "created_at ASC")
+	if err != nil {
+		return nil, err
+	}
+	rels, err := listT[Relation](r, ctx, tenantID, "created_at ASC")
+	if err != nil {
+		return nil, err
+	}
+	acts, err := listT[Action](r, ctx, tenantID, "created_at ASC")
+	if err != nil {
+		return nil, err
+	}
+	return &elementState{Objects: objs, Relations: rels, Actions: acts}, nil
+}
+
+// restoreTenant replays a snapshot's element states (回滚 = 状态重投影)：
+// 快照内的元素恢复当时状态；快照之后新建、不在快照里的元素按级联删除。
+func (r *Repository) restoreTenant(ctx context.Context, tenantID uint64, st *elementState) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		inSnapshot := func(ids []string, id string) bool {
+			for _, v := range ids {
+				if v == id {
+					return true
+				}
+			}
+			return false
+		}
+		objIDs := make([]string, 0, len(st.Objects))
+		for i := range st.Objects {
+			objIDs = append(objIDs, st.Objects[i].ID)
+			if err := tx.Save(&st.Objects[i]).Error; err != nil {
+				return err
+			}
+		}
+		relIDs := make([]string, 0, len(st.Relations))
+		for i := range st.Relations {
+			relIDs = append(relIDs, st.Relations[i].ID)
+			if err := tx.Save(&st.Relations[i]).Error; err != nil {
+				return err
+			}
+		}
+		actIDs := make([]string, 0, len(st.Actions))
+		for i := range st.Actions {
+			actIDs = append(actIDs, st.Actions[i].ID)
+			if err := tx.Save(&st.Actions[i]).Error; err != nil {
+				return err
+			}
+		}
+		// 快照后新建的元素不在快照里 → 删除（对象级联其属性/口径）
+		var extra []Object
+		if err := tx.Where("tenant_id = ?", tenantID).Find(&extra).Error; err != nil {
+			return err
+		}
+		for _, o := range extra {
+			if inSnapshot(objIDs, o.ID) {
+				continue
+			}
+			if err := tx.Where("tenant_id = ? AND object_id = ?", tenantID, o.ID).Delete(&Attribute{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("tenant_id = ? AND object_id = ?", tenantID, o.ID).Delete(&Metric{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("tenant_id = ? AND id = ?", tenantID, o.ID).Delete(&Object{}).Error; err != nil {
+				return err
+			}
+		}
+		var extraRels []Relation
+		if err := tx.Where("tenant_id = ?", tenantID).Find(&extraRels).Error; err != nil {
+			return err
+		}
+		for _, e := range extraRels {
+			if !inSnapshot(relIDs, e.ID) {
+				if err := tx.Where("tenant_id = ? AND id = ?", tenantID, e.ID).Delete(&Relation{}).Error; err != nil {
+					return err
+				}
+			}
+		}
+		var extraActs []Action
+		if err := tx.Where("tenant_id = ?", tenantID).Find(&extraActs).Error; err != nil {
+			return err
+		}
+		for _, a := range extraActs {
+			if !inSnapshot(actIDs, a.ID) {
+				if err := tx.Where("tenant_id = ? AND id = ?", tenantID, a.ID).Delete(&Action{}).Error; err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}

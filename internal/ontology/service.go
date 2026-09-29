@@ -1,0 +1,1115 @@
+package ontology
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
+	"gorm.io/gorm"
+)
+
+// Engine is the module service: PG is authoritative, the engine is a
+// projection/validation helper, every mutation lands in the change log and
+// the module audit stream.
+type Engine struct {
+	cfg  Config
+	repo *Repository
+	ec   *EngineClient
+}
+
+// NewEngine wires the module service.
+func NewEngine(cfg Config, db *gorm.DB) (*Engine, error) {
+	return &Engine{
+		cfg:  cfg,
+		repo: NewRepository(db),
+		ec:   NewEngineClient(cfg.EngineURL, cfg.Timeout),
+	}, nil
+}
+
+// Repo exposes the repository (agent tool integration, batch 8).
+func (e *Engine) Repo() *Repository { return e.repo }
+
+// EngineStatus is the overview engine card (总览引擎状态卡,§5.1).
+type EngineStatus struct {
+	Reachable bool   `json:"reachable"`
+	Version   string `json:"version"`
+	Storage   string `json:"storage"`
+	Mode      string `json:"mode"` // engine | degraded
+}
+
+// Status reports engine reachability with the degradation marker.
+func (e *Engine) Status(ctx context.Context) *EngineStatus {
+	st := &EngineStatus{Reachable: false, Storage: "内嵌 RDF 图存储", Mode: "degraded"}
+	if info, err := e.ec.Health(ctx); err == nil {
+		st.Reachable = true
+		st.Version = info.Version
+		st.Mode = "engine"
+	}
+	return st
+}
+
+func (e *Engine) audit(ctx context.Context, tenantID uint64, userID, action, target string, detail map[string]any) {
+	raw, err := json.Marshal(detail)
+	if err != nil {
+		raw = types.JSON(`{}`)
+	}
+	e.repo.SaveAudit(ctx, &AuditLog{
+		ID: newID(), TenantID: tenantID, UserID: userID, Action: action,
+		Target: target, Detail: types.JSON(raw), CreatedAt: time.Now(),
+	})
+}
+
+func (e *Engine) logChange(ctx context.Context, tenantID uint64, domainID, userID, section, op, description, origin string) {
+	if origin == "" {
+		origin = OriginManual
+	}
+	if err := e.repo.CreateChange(ctx, &Change{
+		ID: newID(), TenantID: tenantID, DomainID: domainID, Section: section,
+		Op: op, Description: description, Origin: origin, Status: ChangePending,
+		CreatedBy: userID, CreatedAt: time.Now(),
+	}); err != nil {
+		logger.Warnf(ctx, "[ontology] change log failed: %v", err)
+	}
+}
+
+// ---- 域 ----
+
+// myDomainRole resolves the caller's role over a domain: platform admin wins,
+// then the grant matrix, else empty (未授权 → 域列表锁定灰显).
+func (e *Engine) myDomainRole(ctx context.Context, tenantID uint64, userID string, isAdmin bool, domainID string) (string, error) {
+	if isAdmin {
+		return "admin", nil
+	}
+	grants, err := e.repo.ListGrants(ctx, tenantID, domainID)
+	if err != nil {
+		return "", err
+	}
+	role := ""
+	for _, g := range grants {
+		if g.SubjectType == SubjectUser && g.SubjectID == userID {
+			role = bestRole(role, g.Role)
+		}
+	}
+	return role, nil
+}
+
+func bestRole(cur, cand string) string {
+	rank := map[string]int{GrantOwner: 3, GrantEditor: 2, GrantViewer: 1, "admin": 4}
+	if rank[cand] > rank[cur] {
+		return cand
+	}
+	return cur
+}
+
+func (e *Engine) canEditDomain(role string) bool {
+	return role == "admin" || role == GrantOwner || role == GrantEditor
+}
+
+func (e *Engine) CreateDomain(ctx context.Context, tenantID uint64, userID string, d *Domain) (*Domain, error) {
+	d.ID = newID()
+	d.TenantID = tenantID
+	d.CreatedBy = userID
+	if d.Status == "" {
+		d.Status = StatusDraft
+	}
+	d.IRI = fmt.Sprintf("kg:domain-%s", pascal(d.Name))
+	if err := e.repo.CreateDomain(ctx, d); err != nil {
+		return nil, err
+	}
+	// 建域者即所有者
+	if err := e.repo.CreateGrant(ctx, &Grant{
+		ID: newID(), TenantID: tenantID, DomainID: d.ID, SubjectType: SubjectUser,
+		SubjectID: userID, SubjectName: userID, Role: GrantOwner, GrantedBy: userID, GrantedAt: time.Now(),
+	}); err != nil {
+		logger.Warnf(ctx, "[ontology] owner grant failed: %v", err)
+	}
+	e.logChange(ctx, tenantID, d.ID, userID, "域", "新建", fmt.Sprintf("新建业务域「%s」", d.Name), "")
+	e.audit(ctx, tenantID, userID, AuditDomainCreate, "domain:"+d.Name, map[string]any{"id": d.ID, "status": d.Status})
+	return d, nil
+}
+
+func (e *Engine) UpdateDomain(ctx context.Context, tenantID uint64, userID string, d *Domain) (*Domain, error) {
+	old, err := e.repo.GetDomain(ctx, tenantID, d.ID)
+	if err != nil {
+		return nil, err
+	}
+	d.IRI = fmt.Sprintf("kg:domain-%s", pascal(d.Name))
+	if err := e.repo.SaveDomain(ctx, d); err != nil {
+		return nil, err
+	}
+	e.logChange(ctx, tenantID, d.ID, userID, "域", "编辑", fmt.Sprintf("编辑业务域「%s」信息", d.Name), "")
+	e.audit(ctx, tenantID, userID, AuditDomainUpdate, "domain:"+d.Name, map[string]any{"id": d.ID})
+	return old, nil
+}
+
+func (e *Engine) DeleteDomain(ctx context.Context, tenantID uint64, userID, id string) error {
+	d, err := e.repo.GetDomain(ctx, tenantID, id)
+	if err != nil {
+		return err
+	}
+	if err := e.repo.DeleteDomain(ctx, tenantID, id); err != nil {
+		return err
+	}
+	e.audit(ctx, tenantID, userID, AuditDomainDelete, "domain:"+d.Name, map[string]any{"id": id})
+	return nil
+}
+
+// DuplicateDomain deep-copies a domain's elements as drafts (复制域:要素以草稿态复制、授权需重配).
+func (e *Engine) DuplicateDomain(ctx context.Context, tenantID uint64, userID, id string) (*Domain, error) {
+	src, err := e.repo.GetDomain(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	clone := *src
+	clone.ID = newID()
+	clone.Name = src.Name + " 副本"
+	clone.IRI = fmt.Sprintf("kg:domain-%s", pascal(clone.Name))
+	clone.Status = StatusDraft
+	clone.CreatedBy = userID
+	if err := e.repo.CreateDomain(ctx, &clone); err != nil {
+		return nil, err
+	}
+	idMap := map[string]string{}
+	objs, _ := e.repo.ListObjects(ctx, tenantID, src.ID)
+	for _, o := range objs {
+		oldID := o.ID
+		o.ID = newID()
+		o.DomainID = clone.ID
+		o.Status = ObjectDraft
+		if err := e.repo.CreateObject(ctx, &o); err != nil {
+			return nil, err
+		}
+		idMap[oldID] = o.ID
+		attrs, _ := e.repo.ListAttributes(ctx, tenantID, oldID)
+		for _, a := range attrs {
+			a.ID = newID()
+			a.ObjectID = o.ID
+			if err := e.repo.CreateAttribute(ctx, &a); err != nil {
+				return nil, err
+			}
+		}
+		metrics, _ := e.repo.ListMetrics(ctx, tenantID, oldID)
+		for _, m := range metrics {
+			m.ID = newID()
+			m.ObjectID = o.ID
+			if err := e.repo.CreateMetric(ctx, &m); err != nil {
+				return nil, err
+			}
+		}
+	}
+	rels, _ := e.repo.ListRelations(ctx, tenantID, src.ID)
+	for _, r := range rels {
+		r.ID = newID()
+		r.DomainID = clone.ID
+		r.FromObjectID = mapOrKeep(idMap, r.FromObjectID)
+		r.ToObjectID = mapOrKeep(idMap, r.ToObjectID)
+		r.Status = ObjectDraft
+		if err := e.repo.CreateRelation(ctx, &r); err != nil {
+			return nil, err
+		}
+	}
+	acts, _ := e.repo.ListActions(ctx, tenantID, src.ID)
+	for _, a := range acts {
+		a.ID = newID()
+		a.DomainID = clone.ID
+		a.TargetObjectID = mapOrKeep(idMap, a.TargetObjectID)
+		a.Status = ObjectDraft
+		if err := e.repo.CreateAction(ctx, &a); err != nil {
+			return nil, err
+		}
+	}
+	e.logChange(ctx, tenantID, clone.ID, userID, "域", "新建", fmt.Sprintf("复制域「%s」为「%s」（要素草稿态）", src.Name, clone.Name), "")
+	e.audit(ctx, tenantID, userID, AuditDomainDuplicate, "domain:"+clone.Name, map[string]any{"from": src.ID, "id": clone.ID})
+	return &clone, nil
+}
+
+// DomainStats is the domain card / workbench overview payload (六类要素计数).
+type DomainStats struct {
+	Objects   int `json:"objects"`
+	Relations int `json:"relations"`
+	Actions   int `json:"actions"`
+	Vocabs    int `json:"vocabularies"`
+	Shapes    int `json:"shapes"`
+	CQs       int `json:"competencyQuestions"`
+	Grants    int `json:"grants"`
+}
+
+func (e *Engine) DomainStats(ctx context.Context, tenantID uint64, domainID string) (*DomainStats, error) {
+	st := &DomainStats{}
+	objs, err := e.repo.ListObjects(ctx, tenantID, domainID)
+	if err != nil {
+		return nil, err
+	}
+	st.Objects = len(objs)
+	st.Relations = len(_list(e.repo.ListRelations(ctx, tenantID, domainID)))
+	st.Actions = len(_list(e.repo.ListActions(ctx, tenantID, domainID)))
+	st.Vocabs = len(_list(e.repo.ListVocabularies(ctx, tenantID, domainID)))
+	st.Shapes = len(_list(e.repo.ListShapes(ctx, tenantID, domainID)))
+	st.CQs = len(_list(e.repo.ListCQs(ctx, tenantID, domainID)))
+	st.Grants = len(_list(e.repo.ListGrants(ctx, tenantID, domainID)))
+	return st, nil
+}
+
+func _list[T any](v []T, err error) []T { return v }
+
+func mapOrKeep(m map[string]string, k string) string {
+	if v, ok := m[k]; ok {
+		return v
+	}
+	return k
+}
+
+// ---- 对象 / 属性 / 口径 ----
+
+// ObjectDetail is the object workbench payload: object + attributes + metrics + relations.
+type ObjectDetail struct {
+	Object     `json:",inline"`
+	Attributes []Attribute `json:"attributes"`
+	Metrics    []Metric    `json:"metrics"`
+	Relations  []Relation  `json:"relations"`
+}
+
+func (e *Engine) CreateObject(ctx context.Context, tenantID uint64, userID string, o *Object) (*Object, error) {
+	o.ID = newID()
+	o.TenantID = tenantID
+	if o.Status == "" {
+		o.Status = ObjectDraft
+	}
+	if err := e.repo.CreateObject(ctx, o); err != nil {
+		return nil, err
+	}
+	e.logChange(ctx, tenantID, o.DomainID, userID, "对象", "新建", fmt.Sprintf("新建业务对象「%s」", o.Name), "")
+	e.audit(ctx, tenantID, userID, AuditObjectCreate, "object:"+o.Name, map[string]any{"id": o.ID, "domain": o.DomainID})
+	return o, nil
+}
+
+func (e *Engine) UpdateObject(ctx context.Context, tenantID uint64, userID string, o *Object) (*Object, error) {
+	old, err := e.repo.GetObject(ctx, tenantID, o.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.repo.SaveObject(ctx, o); err != nil {
+		return nil, err
+	}
+	e.logChange(ctx, tenantID, o.DomainID, userID, "对象", "编辑", fmt.Sprintf("编辑业务对象「%s」", o.Name), "")
+	e.audit(ctx, tenantID, userID, AuditObjectUpdate, "object:"+o.Name, map[string]any{"id": o.ID})
+	return old, nil
+}
+
+func (e *Engine) DeleteObject(ctx context.Context, tenantID uint64, userID, id string) error {
+	o, err := e.repo.GetObject(ctx, tenantID, id)
+	if err != nil {
+		return err
+	}
+	if err := e.repo.DeleteObject(ctx, tenantID, id); err != nil {
+		return err
+	}
+	e.logChange(ctx, tenantID, o.DomainID, userID, "对象", "删除", fmt.Sprintf("删除业务对象「%s」及参与关系", o.Name), "")
+	e.audit(ctx, tenantID, userID, AuditObjectDelete, "object:"+o.Name, map[string]any{"id": id})
+	return nil
+}
+
+func (e *Engine) ObjectDetailByID(ctx context.Context, tenantID uint64, id string) (*ObjectDetail, error) {
+	o, err := e.repo.GetObject(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	attrs, err := e.repo.ListAttributes(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	metrics, err := e.repo.ListMetrics(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	rels, err := e.repo.ListRelationsTouching(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	return &ObjectDetail{Object: *o, Attributes: attrs, Metrics: metrics, Relations: rels}, nil
+}
+
+func (e *Engine) CreateAttribute(ctx context.Context, tenantID uint64, userID string, a *Attribute) (*Attribute, error) {
+	a.ID = newID()
+	a.TenantID = tenantID
+	if err := e.repo.CreateAttribute(ctx, a); err != nil {
+		return nil, err
+	}
+	o, _ := e.repo.GetObject(ctx, tenantID, a.ObjectID)
+	domainID := ""
+	name := a.Name
+	if o != nil {
+		domainID = o.DomainID
+		name = o.Name + "." + a.Name
+	}
+	desc := fmt.Sprintf("属性「%s」新增", a.Name)
+	if a.Bind != "" {
+		desc += "，绑定 " + a.Bind
+	}
+	e.logChange(ctx, tenantID, domainID, userID, "对象", "新建", desc, "")
+	if a.Bind != "" {
+		e.logChange(ctx, tenantID, domainID, userID, "对象", "绑定字段", fmt.Sprintf("「%s」绑定物理字段 %s", name, a.Bind), "")
+	}
+	e.audit(ctx, tenantID, userID, AuditObjectUpdate, "attribute:"+name, map[string]any{"id": a.ID})
+	e.syncVocabUsedBy(ctx, tenantID, a.VocabID)
+	return a, nil
+}
+
+func (e *Engine) UpdateAttribute(ctx context.Context, tenantID uint64, userID string, a *Attribute) (*Attribute, error) {
+	old := &Attribute{}
+	if err := e.repo.DB().WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, a.ID).First(old).Error; err != nil {
+		return nil, ErrNotFound
+	}
+	if err := e.repo.SaveAttribute(ctx, a); err != nil {
+		return nil, err
+	}
+	o, _ := e.repo.GetObject(ctx, tenantID, a.ObjectID)
+	domainID := ""
+	if o != nil {
+		domainID = o.DomainID
+	}
+	if old.Bind != a.Bind {
+		e.logChange(ctx, tenantID, domainID, userID, "对象", "绑定字段",
+			fmt.Sprintf("「%s.%s」绑定改为 %s", o.Name, a.Name, a.Bind), "")
+	}
+	if old.Mask != a.Mask {
+		e.logChange(ctx, tenantID, domainID, userID, "对象", "脱敏",
+			fmt.Sprintf("「%s.%s」脱敏变更为「%s」", o.Name, a.Name, maskLabel(a.Mask)), "")
+	}
+	e.audit(ctx, tenantID, userID, AuditObjectUpdate, "attribute:"+a.Name, map[string]any{"id": a.ID})
+	e.syncVocabUsedBy(ctx, tenantID, old.VocabID)
+	e.syncVocabUsedBy(ctx, tenantID, a.VocabID)
+	return a, nil
+}
+
+func (e *Engine) DeleteAttribute(ctx context.Context, tenantID uint64, userID, id string) error {
+	a := &Attribute{}
+	if err := e.repo.DB().WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).First(a).Error; err != nil {
+		return ErrNotFound
+	}
+	if err := e.repo.DeleteAttribute(ctx, tenantID, id); err != nil {
+		return err
+	}
+	o, _ := e.repo.GetObject(ctx, tenantID, a.ObjectID)
+	domainID := ""
+	name := a.Name
+	if o != nil {
+		domainID = o.DomainID
+		name = o.Name + "." + a.Name
+	}
+	e.logChange(ctx, tenantID, domainID, userID, "对象", "删除", fmt.Sprintf("删除属性「%s」", name), "")
+	e.audit(ctx, tenantID, userID, AuditObjectUpdate, "attribute:"+name, map[string]any{"id": id})
+	e.syncVocabUsedBy(ctx, tenantID, a.VocabID)
+	return nil
+}
+
+func maskLabel(m string) string {
+	switch m {
+	case MaskMask:
+		return "掩码"
+	case MaskHash:
+		return "哈希"
+	default:
+		return "明文"
+	}
+}
+
+// syncVocabUsedBy recomputes a vocabulary's referencing-attribute list.
+func (e *Engine) syncVocabUsedBy(ctx context.Context, tenantID uint64, vocabID string) {
+	if vocabID == "" {
+		return
+	}
+	v, err := e.repo.GetVocabulary(ctx, tenantID, vocabID)
+	if err != nil {
+		return
+	}
+	var used []string
+	var attrs []Attribute
+	e.repo.DB().WithContext(ctx).Where("tenant_id = ? AND vocab_id = ?", tenantID, vocabID).Find(&attrs)
+	for _, a := range attrs {
+		if o, _ := e.repo.GetObject(ctx, tenantID, a.ObjectID); o != nil {
+			used = append(used, o.Name+"."+a.Name)
+		}
+	}
+	if used == nil {
+		used = []string{}
+	}
+	raw, _ := json.Marshal(used)
+	v.UsedBy = types.JSON(raw)
+	_ = e.repo.SaveVocabulary(ctx, v)
+}
+
+func (e *Engine) CreateMetric(ctx context.Context, tenantID uint64, userID string, m *Metric) (*Metric, error) {
+	m.ID = newID()
+	m.TenantID = tenantID
+	if err := e.repo.CreateMetric(ctx, m); err != nil {
+		return nil, err
+	}
+	e.logChange(ctx, tenantID, "", userID, "对象", "新建", fmt.Sprintf("口径卡「%s」新增（%s）", m.Name, m.Expr), "")
+	e.audit(ctx, tenantID, userID, AuditObjectUpdate, "metric:"+m.Name, map[string]any{"id": m.ID})
+	return m, nil
+}
+
+func (e *Engine) DeleteMetric(ctx context.Context, tenantID uint64, userID, id string) error {
+	if err := e.repo.DeleteMetric(ctx, tenantID, id); err != nil {
+		return err
+	}
+	e.audit(ctx, tenantID, userID, AuditObjectUpdate, "metric:"+id, map[string]any{"id": id})
+	return nil
+}
+
+// ---- 关系 ----
+
+func (e *Engine) CreateRelation(ctx context.Context, tenantID uint64, userID string, r *Relation) (*Relation, error) {
+	r.ID = newID()
+	r.TenantID = tenantID
+	if r.Status == "" {
+		r.Status = ObjectDraft
+	}
+	if err := e.repo.CreateRelation(ctx, r); err != nil {
+		return nil, err
+	}
+	e.logChange(ctx, tenantID, r.DomainID, userID, "关系", "新建", fmt.Sprintf("新建关系「%s」", r.Name), "")
+	e.audit(ctx, tenantID, userID, AuditRelationCreate, "relation:"+r.Name, map[string]any{"id": r.ID})
+	return r, nil
+}
+
+func (e *Engine) UpdateRelation(ctx context.Context, tenantID uint64, userID string, r *Relation) (*Relation, error) {
+	old, err := e.repo.GetRelation(ctx, tenantID, r.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.repo.SaveRelation(ctx, r); err != nil {
+		return nil, err
+	}
+	e.logChange(ctx, tenantID, r.DomainID, userID, "关系", "编辑", fmt.Sprintf("编辑关系「%s」", r.Name), "")
+	e.audit(ctx, tenantID, userID, AuditRelationUpdate, "relation:"+r.Name, map[string]any{"id": r.ID})
+	_ = old
+	return r, nil
+}
+
+func (e *Engine) DeleteRelation(ctx context.Context, tenantID uint64, userID, id string) error {
+	r, err := e.repo.GetRelation(ctx, tenantID, id)
+	if err != nil {
+		return err
+	}
+	if err := e.repo.DeleteRelation(ctx, tenantID, id); err != nil {
+		return err
+	}
+	e.logChange(ctx, tenantID, r.DomainID, userID, "关系", "删除", fmt.Sprintf("删除关系「%s」", r.Name), "")
+	e.audit(ctx, tenantID, userID, AuditRelationDelete, "relation:"+r.Name, map[string]any{"id": id})
+	return nil
+}
+
+// ---- 行动 ----
+
+func (e *Engine) CreateAction(ctx context.Context, tenantID uint64, userID string, a *Action) (*Action, error) {
+	a.ID = newID()
+	a.TenantID = tenantID
+	if a.Status == "" {
+		a.Status = ObjectDraft
+	}
+	if a.Risk == RiskHigh {
+		a.ApprovalRequired = true // 高风险强制审批（§5.3.2 行动模块）
+	}
+	if err := e.repo.CreateAction(ctx, a); err != nil {
+		return nil, err
+	}
+	e.logChange(ctx, tenantID, a.DomainID, userID, "行动", "新建", fmt.Sprintf("新建行动「%s」（风险 %s）", a.Name, a.Risk), "")
+	e.audit(ctx, tenantID, userID, AuditActionCreate, "action:"+a.Name, map[string]any{"id": a.ID, "risk": a.Risk})
+	return a, nil
+}
+
+func (e *Engine) UpdateAction(ctx context.Context, tenantID uint64, userID string, a *Action) (*Action, error) {
+	if a.Risk == RiskHigh {
+		a.ApprovalRequired = true
+	}
+	if err := e.repo.SaveAction(ctx, a); err != nil {
+		return nil, err
+	}
+	e.logChange(ctx, tenantID, a.DomainID, userID, "行动", "编辑", fmt.Sprintf("编辑行动「%s」", a.Name), "")
+	e.audit(ctx, tenantID, userID, AuditActionUpdate, "action:"+a.Name, map[string]any{"id": a.ID})
+	return a, nil
+}
+
+func (e *Engine) DeleteAction(ctx context.Context, tenantID uint64, userID, id string) error {
+	a, err := e.repo.GetAction(ctx, tenantID, id)
+	if err != nil {
+		return err
+	}
+	if err := e.repo.DeleteAction(ctx, tenantID, id); err != nil {
+		return err
+	}
+	e.logChange(ctx, tenantID, a.DomainID, userID, "行动", "删除", fmt.Sprintf("删除行动「%s」", a.Name), "")
+	e.audit(ctx, tenantID, userID, AuditActionDelete, "action:"+a.Name, map[string]any{"id": id})
+	return nil
+}
+
+// ---- 词表 ----
+
+func (e *Engine) CreateVocabulary(ctx context.Context, tenantID uint64, userID string, v *Vocabulary, initial []string) (*Vocabulary, error) {
+	v.ID = newID()
+	v.TenantID = tenantID
+	v.IRI = fmt.Sprintf("kg:scheme-%s", newID()[:8])
+	if err := e.repo.CreateVocabulary(ctx, v); err != nil {
+		return nil, err
+	}
+	for i, label := range initial {
+		label = strings.TrimSpace(label)
+		if label == "" {
+			continue
+		}
+		if err := e.repo.CreateTerm(ctx, &VocabularyTerm{
+			ID: newID(), TenantID: tenantID, VocabularyID: v.ID, Label: label, SortOrder: i,
+		}); err != nil {
+			return nil, err
+		}
+	}
+	e.logChange(ctx, tenantID, v.DomainID, userID, "词表", "新建", fmt.Sprintf("新建词表「%s」（%d 个初始概念）", v.Name, len(initial)), "")
+	e.audit(ctx, tenantID, userID, AuditVocabCreate, "vocabulary:"+v.Name, map[string]any{"id": v.ID, "terms": len(initial)})
+	return v, nil
+}
+
+func (e *Engine) DeleteVocabulary(ctx context.Context, tenantID uint64, userID, id string) error {
+	v, err := e.repo.GetVocabulary(ctx, tenantID, id)
+	if err != nil {
+		return err
+	}
+	if err := e.repo.DeleteVocabulary(ctx, tenantID, id); err != nil {
+		return err
+	}
+	e.logChange(ctx, tenantID, v.DomainID, userID, "词表", "删除", fmt.Sprintf("删除词表「%s」（引用它的 SHACL sh:in 约束已同步失效）", v.Name), "")
+	e.audit(ctx, tenantID, userID, AuditVocabDelete, "vocabulary:"+v.Name, map[string]any{"id": id})
+	return nil
+}
+
+func (e *Engine) AddTerm(ctx context.Context, tenantID uint64, userID, vocabID, label, parentID string) (*VocabularyTerm, error) {
+	t := &VocabularyTerm{ID: newID(), TenantID: tenantID, VocabularyID: vocabID, Label: label, ParentID: parentID}
+	if err := e.repo.CreateTerm(ctx, t); err != nil {
+		return nil, err
+	}
+	v, _ := e.repo.GetVocabulary(ctx, tenantID, vocabID)
+	domainID := ""
+	if v != nil {
+		domainID = v.DomainID
+	}
+	e.logChange(ctx, tenantID, domainID, userID, "词表", "新建", fmt.Sprintf("词表概念「%s」新增", label), "")
+	e.audit(ctx, tenantID, userID, AuditVocabUpdate, "vocabulary:"+vocabID, map[string]any{"term": label})
+	return t, nil
+}
+
+func (e *Engine) RenameTerm(ctx context.Context, tenantID uint64, userID, id, label string) (*VocabularyTerm, error) {
+	t := &VocabularyTerm{}
+	if err := e.repo.DB().WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).First(t).Error; err != nil {
+		return nil, ErrNotFound
+	}
+	t.Label = label
+	if err := e.repo.SaveTerm(ctx, t); err != nil {
+		return nil, err
+	}
+	e.audit(ctx, tenantID, userID, AuditVocabUpdate, "term:"+id, map[string]any{"label": label})
+	return t, nil
+}
+
+func (e *Engine) DeleteTerm(ctx context.Context, tenantID uint64, userID, id string) error {
+	t := &VocabularyTerm{}
+	if err := e.repo.DB().WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).First(t).Error; err != nil {
+		return ErrNotFound
+	}
+	if err := e.repo.DeleteTerm(ctx, tenantID, id); err != nil {
+		return err
+	}
+	e.audit(ctx, tenantID, userID, AuditVocabUpdate, "term:"+id, map[string]any{"deleted": t.Label})
+	return nil
+}
+
+// ParseTermList splits bulk-pasted controlled concepts (\n , ， 、 ; ；), dedupes,
+// and counts (新建词表表单的批量粘贴,§5.3.2 词表).
+func ParseTermList(raw string) []string {
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		switch r {
+		case '\n', '\r', ',', '，', '、', ';', '；':
+			return true
+		}
+		return false
+	})
+	seen := map[string]bool{}
+	var out []string
+	for _, f := range fields {
+		f = strings.TrimSpace(f)
+		if f == "" || seen[f] {
+			continue
+		}
+		seen[f] = true
+		out = append(out, f)
+	}
+	return out
+}
+
+// ---- 约束 ----
+
+// RegenerateShapes rebuilds NodeShapes for every object in the domain from the
+// attribute list (必填→minCount、类型→datatype、enum+词表→sh:in) and asks the
+// engine for its own derivation when reachable.
+func (e *Engine) RegenerateShapes(ctx context.Context, tenantID uint64, userID, domainID, qualityTier string) ([]Shape, error) {
+	objs, err := e.repo.ListObjects(ctx, tenantID, domainID)
+	if err != nil {
+		return nil, err
+	}
+	attrsByObject := map[string][]Attribute{}
+	for _, o := range objs {
+		attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
+		attrsByObject[o.ID] = attrs
+	}
+	termsByVocab := map[string][]VocabularyTerm{}
+	rels, _ := e.repo.ListRelations(ctx, tenantID, domainID)
+	shapes, _ := e.repo.ListShapes(ctx, tenantID, domainID)
+	if err := e.repo.DeleteShapesByDomain(ctx, tenantID, domainID); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	var out []Shape
+	for _, o := range objs {
+		constraints := constraintsFromAttrs(attrsByObject[o.ID], termsByVocab, termsLoader(e, tenantID))
+		raw, _ := json.Marshal(constraints)
+		s := Shape{
+			ID: newID(), TenantID: tenantID, DomainID: domainID, TargetObjectID: o.ID,
+			Constraints: types.JSON(raw), GeneratedAt: &now,
+		}
+		if err := e.repo.CreateShape(ctx, &s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	_ = rels
+	_ = shapes
+	// 引擎侧推导（best-effort）：把当前本体投影成 TTL 后交引擎生成，失败仅记录降级。
+	if !e.ec.Degraded() {
+		ttl := e.projectDomainTTL(ctx, tenantID, domainID)
+		if ttl != "" {
+			_, err := e.ec.GenerateSHACL(ctx, "kg:domain-"+pascal(domainName(e, ctx, tenantID, domainID)), qualityTier)
+			if err != nil {
+				logger.Warnf(ctx, "[ontology] engine SHACL generate degraded: %v", err)
+			}
+			_ = ttl
+		}
+	}
+	e.logChange(ctx, tenantID, domainID, userID, "约束", "编辑", fmt.Sprintf("从本体重新生成 %d 个 NodeShape（%s）", len(out), qualityTier), "")
+	e.audit(ctx, tenantID, userID, AuditShapeRegenerate, "domain:"+domainID, map[string]any{"shapes": len(out)})
+	return out, nil
+}
+
+func termsLoader(e *Engine, tenantID uint64) func(vocabID string) []VocabularyTerm {
+	return func(vocabID string) []VocabularyTerm {
+		terms, _ := e.repo.ListTerms(context.Background(), tenantID, vocabID)
+		return terms
+	}
+}
+
+func domainName(e *Engine, ctx context.Context, tenantID uint64, domainID string) string {
+	d, err := e.repo.GetDomain(ctx, tenantID, domainID)
+	if err != nil {
+		return domainID
+	}
+	return d.Name
+}
+
+func constraintsFromAttrs(attrs []Attribute, _ map[string][]VocabularyTerm, load func(string) []VocabularyTerm) []map[string]any {
+	var out []map[string]any
+	for _, a := range attrs {
+		if a.Required {
+			out = append(out, map[string]any{"type": "minCount", "value": 1, "note": "必填"})
+		}
+		if a.Type == AttrEnum && a.VocabID != "" {
+			terms := load(a.VocabID)
+			values := make([]string, 0, len(terms))
+			for _, t := range terms {
+				values = append(values, t.Label)
+			}
+			out = append(out, map[string]any{"type": "in", "value": values, "note": "取值跟随词表"})
+			continue
+		}
+		if a.Type != AttrString {
+			out = append(out, map[string]any{"type": "datatype", "value": xsdFor(a.Type)})
+		}
+	}
+	return out
+}
+
+// projectDomainTTL renders one domain's ontology as Turtle (约束页 SHACL 原文).
+func (e *Engine) projectDomainTTL(ctx context.Context, tenantID uint64, domainID string) string {
+	d, err := e.repo.GetDomain(ctx, tenantID, domainID)
+	if err != nil {
+		return ""
+	}
+	objs, _ := e.repo.ListObjects(ctx, tenantID, domainID)
+	attrs := map[string][]Attribute{}
+	terms := map[string][]VocabularyTerm{}
+	for _, o := range objs {
+		attrs[o.ID], _ = e.repo.ListAttributes(ctx, tenantID, o.ID)
+		for _, a := range attrs[o.ID] {
+			if a.VocabID != "" && terms[a.VocabID] == nil {
+				terms[a.VocabID], _ = e.repo.ListTerms(ctx, tenantID, a.VocabID)
+			}
+		}
+	}
+	rels, _ := e.repo.ListRelations(ctx, tenantID, domainID)
+	shapes, _ := e.repo.ListShapes(ctx, tenantID, domainID)
+	return ProjectTTL(d, objs, attrs, terms, rels, shapes)
+}
+
+func (e *Engine) DomainTTL(ctx context.Context, tenantID uint64, domainID string) (string, error) {
+	if ttl := e.projectDomainTTL(ctx, tenantID, domainID); ttl != "" {
+		return ttl, nil
+	}
+	return "", ErrNotFound
+}
+
+// ValidateDomain asks the engine to validate the domain's SHACL; when offline
+// it returns the Go-side blocker count as a degraded stand-in.
+func (e *Engine) ValidateDomain(ctx context.Context, tenantID uint64, userID, domainID string) (*ShaclValidationResponse, error) {
+	objs, _ := e.repo.ListObjects(ctx, tenantID, domainID)
+	attrs := map[string][]Attribute{}
+	for _, o := range objs {
+		attrs[o.ID], _ = e.repo.ListAttributes(ctx, tenantID, o.ID)
+	}
+	rels, _ := e.repo.ListRelations(ctx, tenantID, domainID)
+	blockers := ComputeBlockers(objs, attrs, rels)
+	resp := &ShaclValidationResponse{URI: "kg:domain-" + pascal(domainName(e, ctx, tenantID, domainID)), Conforms: len(blockers) == 0}
+	if !e.ec.Degraded() {
+		if shacl, err := e.ec.GenerateSHACL(ctx, resp.URI, "strict"); err == nil {
+			vr, err := e.ec.ValidateSHACL(ctx, resp.URI, shacl.ShaclTurtle, "")
+			if err == nil {
+				resp = vr
+			}
+		}
+	}
+	if len(blockers) > 0 {
+		resp.Conforms = false
+		raw, _ := json.Marshal(blockers)
+		resp.Message = string(raw)
+	}
+	e.audit(ctx, tenantID, userID, AuditShapeValidate, "domain:"+domainID, map[string]any{"conforms": resp.Conforms})
+	return resp, nil
+}
+
+// ---- 能力问题 ----
+
+func (e *Engine) CreateCQ(ctx context.Context, tenantID uint64, userID string, c *CompetencyQuestion) (*CompetencyQuestion, error) {
+	c.ID = newID()
+	c.TenantID = tenantID
+	hits, status := e.traceCQ(ctx, tenantID, c.DomainID, c.Question)
+	raw, _ := json.Marshal(hits)
+	c.Trace = types.JSON(raw)
+	c.Status = status
+	if err := e.repo.CreateCQ(ctx, c); err != nil {
+		return nil, err
+	}
+	e.logChange(ctx, tenantID, c.DomainID, userID, "能力问题", "新建", fmt.Sprintf("登记能力问题「%s」（%s）", c.Question, cqLabel(status)), "")
+	e.audit(ctx, tenantID, userID, AuditCQCreate, "cq:"+c.ID, map[string]any{"status": status})
+	return c, nil
+}
+
+func (e *Engine) UpdateCQ(ctx context.Context, tenantID uint64, userID string, c *CompetencyQuestion) (*CompetencyQuestion, error) {
+	hits, status := e.traceCQ(ctx, tenantID, c.DomainID, c.Question)
+	raw, _ := json.Marshal(hits)
+	c.Trace = types.JSON(raw)
+	c.Status = status
+	if err := e.repo.SaveCQ(ctx, c); err != nil {
+		return nil, err
+	}
+	e.audit(ctx, tenantID, userID, AuditCQUpdate, "cq:"+c.ID, map[string]any{"status": status})
+	return c, nil
+}
+
+func (e *Engine) DeleteCQ(ctx context.Context, tenantID uint64, userID, id string) error {
+	c, err := e.repo.GetCQ(ctx, tenantID, id)
+	if err != nil {
+		return err
+	}
+	if err := e.repo.DeleteCQ(ctx, tenantID, id); err != nil {
+		return err
+	}
+	e.audit(ctx, tenantID, userID, AuditCQDelete, "cq:"+id, map[string]any{"deleted": c.Question})
+	return nil
+}
+
+// traceCQ prefers the engine's trace_to_elements; offline it falls back to the
+// Go keyword matcher (可答率即成绩单,§5.3.1a ③).
+func (e *Engine) traceCQ(ctx context.Context, tenantID uint64, domainID, question string) ([]TraceHit, string) {
+	objs, _ := e.repo.ListObjects(ctx, tenantID, domainID)
+	attrs := map[string][]Attribute{}
+	for _, o := range objs {
+		attrs[o.ID], _ = e.repo.ListAttributes(ctx, tenantID, o.ID)
+	}
+	rels, _ := e.repo.ListRelations(ctx, tenantID, domainID)
+	return TraceCQ(question, objs, attrs, rels)
+}
+
+func cqLabel(s string) string {
+	switch s {
+	case CQAnswerable:
+		return "可答"
+	case CQPartial:
+		return "部分可答"
+	default:
+		return "不可答"
+	}
+}
+
+// ---- 授权矩阵 ----
+
+func (e *Engine) CreateGrant(ctx context.Context, tenantID uint64, grantedBy string, g *Grant) (*Grant, error) {
+	g.ID = newID()
+	g.TenantID = tenantID
+	g.GrantedBy = grantedBy
+	g.GrantedAt = time.Now()
+	if err := e.repo.CreateGrant(ctx, g); err != nil {
+		return nil, err
+	}
+	e.audit(ctx, tenantID, grantedBy, AuditGrantCreate, "domain:"+g.DomainID,
+		map[string]any{"subject": g.SubjectName, "role": g.Role})
+	return g, nil
+}
+
+func (e *Engine) UpdateGrant(ctx context.Context, tenantID uint64, userID string, g *Grant) (*Grant, error) {
+	if err := e.repo.SaveGrant(ctx, g); err != nil {
+		return nil, err
+	}
+	e.audit(ctx, tenantID, userID, AuditGrantUpdate, "domain:"+g.DomainID,
+		map[string]any{"subject": g.SubjectName, "role": g.Role})
+	return g, nil
+}
+
+func (e *Engine) DeleteGrant(ctx context.Context, tenantID uint64, userID, id string) error {
+	g := &Grant{}
+	if err := e.repo.DB().WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).First(g).Error; err != nil {
+		return ErrNotFound
+	}
+	if err := e.repo.DeleteGrant(ctx, tenantID, id); err != nil {
+		return err
+	}
+	e.audit(ctx, tenantID, userID, AuditGrantDelete, "domain:"+g.DomainID,
+		map[string]any{"subject": g.SubjectName, "role": g.Role})
+	return nil
+}
+
+// ---- 版本与发布 ----
+
+// PublishResult is the publish wizard outcome.
+type PublishResult struct {
+	Version   string    `json:"version"`
+	Semver    string    `json:"semverKind"`
+	Hash      string    `json:"contentHash"`
+	Blockers  []Blocker `json:"blockers"`
+	Published bool      `json:"published"`
+	ProjectOK bool      `json:"projected"`
+}
+
+// Publish runs the four-step wizard's backend half: 变更集 → 破坏性检测判级 →
+// 兼容性验证（BLOCKER 一票否决）→ 落不可变快照 + 引擎投影。
+func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog string) (*PublishResult, error) {
+	// 变更集（草稿区 pending）
+	changes, err := e.repo.ListChanges(ctx, tenantID, "", ChangePending)
+	if err != nil {
+		return nil, err
+	}
+	// BLOCKER 判定按域
+	domains, err := e.repo.ListDomains(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var blockers []Blocker
+	for _, d := range domains {
+		objs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
+		attrs := map[string][]Attribute{}
+		for _, o := range objs {
+			attrs[o.ID], _ = e.repo.ListAttributes(ctx, tenantID, o.ID)
+		}
+		rels, _ := e.repo.ListRelations(ctx, tenantID, d.ID)
+		blockers = append(blockers, ComputeBlockers(objs, attrs, rels)...)
+	}
+	latest, _ := e.latestVersion(ctx, tenantID)
+	sem, bucket := nextSemver(latest, changes)
+	result := &PublishResult{Blockers: blockers}
+	if len(blockers) > 0 {
+		result.Semver = sem
+		e.audit(ctx, tenantID, userID, AuditPublishBlocked, "version:"+sem, map[string]any{"blockers": len(blockers)})
+		return result, nil // BLOCKER 一票否决：不产生版本
+	}
+
+	snap, err := e.repo.snapshotTenant(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	raw, _ := json.Marshal(snap)
+	version := &Version{
+		ID: newID(), TenantID: tenantID, Version: sem, SemverKind: bucket,
+		Kind: VersionRelease, Changelog: changelog, Snapshot: types.JSON(raw),
+		ContentHash: ContentHash(raw), PublishedBy: userID, PublishedAt: time.Now(),
+	}
+	if err := e.repo.CreateVersion(ctx, version); err != nil {
+		return nil, err
+	}
+	// 草稿 → 已发布
+	e.publishDrafts(ctx, snap)
+	if err := e.repo.PublishChanges(ctx, tenantID); err != nil {
+		logger.Warnf(ctx, "[ontology] publish changes flip failed: %v", err)
+	}
+	result.Version = version.Version
+	result.Hash = version.ContentHash
+	result.Published = true
+	// 引擎投影（best-effort；引擎离线仅降级）
+	ttl := e.projectTenantTTL(ctx, tenantID)
+	if ttl != "" {
+		if err := e.ec.ProjectTTL(ctx, "weknora-ontology", "WeKnora 本体投影", ttl); err != nil {
+			logger.Warnf(ctx, "[ontology] engine projection degraded: %v", err)
+		} else {
+			result.ProjectOK = true
+		}
+	}
+	e.audit(ctx, tenantID, userID, AuditVersionPublish, "version:"+version.Version,
+		map[string]any{"hash": version.ContentHash, "changes": len(changes)})
+	return result, nil
+}
+
+func (e *Engine) publishDrafts(ctx context.Context, snap *elementState) {
+	db := e.repo.DB().WithContext(ctx)
+	for i := range snap.Objects {
+		if snap.Objects[i].Status == ObjectDraft {
+			snap.Objects[i].Status = ObjectPublished
+			_ = db.Model(&Object{}).Where("id = ?", snap.Objects[i].ID).Update("status", ObjectPublished).Error
+		}
+	}
+	for i := range snap.Relations {
+		if snap.Relations[i].Status == ObjectDraft {
+			snap.Relations[i].Status = ObjectPublished
+			_ = db.Model(&Relation{}).Where("id = ?", snap.Relations[i].ID).Update("status", ObjectPublished).Error
+		}
+	}
+	for i := range snap.Actions {
+		if snap.Actions[i].Status == ObjectDraft {
+			snap.Actions[i].Status = ObjectPublished
+			_ = db.Model(&Action{}).Where("id = ?", snap.Actions[i].ID).Update("status", ObjectPublished).Error
+		}
+	}
+}
+
+// projectTenantTTL renders all domains into one Turtle document.
+func (e *Engine) projectTenantTTL(ctx context.Context, tenantID uint64) string {
+	domains, _ := e.repo.ListDomains(ctx, tenantID)
+	var b strings.Builder
+	for _, d := range domains {
+		if ttl := e.projectDomainTTL(ctx, tenantID, d.ID); ttl != "" {
+			b.WriteString(ttl)
+			b.WriteString("\n")
+		}
+	}
+	return b.String()
+}
+
+func (e *Engine) latestVersion(ctx context.Context, tenantID uint64) (*Version, error) {
+	vs, err := e.repo.ListVersions(ctx, tenantID)
+	if err != nil || len(vs) == 0 {
+		return nil, err
+	}
+	return &vs[0], nil
+}
+
+// nextSemver computes vMAJOR.MINOR.PATCH: the first publish is v1.0.0
+// (major bucket); afterwards pending deletes → major, pending creates →
+// minor, otherwise patch.
+func nextSemver(latest *Version, changes []Change) (string, string) {
+	major, minor, patch := 1, 0, 0
+	kind := SemverMajor
+	if latest != nil {
+		fmt.Sscanf(latest.Version, "v%d.%d.%d", &major, &minor, &patch)
+		kind = SemverPatch
+		for _, c := range changes {
+			if c.Op == "删除" {
+				kind = SemverMajor
+				break
+			}
+			if c.Op == "新建" {
+				kind = SemverMinor
+			}
+		}
+	}
+	switch kind {
+	case SemverMajor:
+		if latest != nil {
+			major, minor, patch = major+1, 0, 0
+		}
+	case SemverMinor:
+		minor++
+	default:
+		patch++
+	}
+	return fmt.Sprintf("v%d.%d.%d", major, minor, patch), kind
+}
+
+// Rollback republishes an old snapshot as a rollback-kind version (历史不可变,
+// 回滚 = 新增 rollback 版本并重放状态).
+func (e *Engine) Rollback(ctx context.Context, tenantID uint64, userID, versionID string) (*Version, error) {
+	src, err := e.repo.GetVersion(ctx, tenantID, versionID)
+	if err != nil {
+		return nil, err
+	}
+	latest, _ := e.latestVersion(ctx, tenantID)
+	major, minor, patch := 1, 0, 0
+	if latest != nil {
+		fmt.Sscanf(latest.Version, "v%d.%d.%d", &major, &minor, &patch)
+	}
+	rollback := &Version{
+		ID: newID(), TenantID: tenantID, Version: fmt.Sprintf("v%d.%d.%d-r%d", major, minor, patch, time.Now().Unix()%1000),
+		SemverKind: SemverMajor, Kind: VersionRollback, Changelog: "回滚到 " + src.Version,
+		Snapshot: src.Snapshot, ContentHash: src.ContentHash, PublishedBy: userID, PublishedAt: time.Now(),
+	}
+	if err := e.repo.CreateVersion(ctx, rollback); err != nil {
+		return nil, err
+	}
+	var snap elementState
+	if err := json.Unmarshal(src.Snapshot, &snap); err == nil {
+		_ = e.repo.restoreTenant(ctx, tenantID, &snap)
+	}
+	e.audit(ctx, tenantID, userID, AuditVersionRollback, "version:"+rollback.Version, map[string]any{"from": src.Version})
+	return rollback, nil
+}
+
+// Overview is the 总览 payload (§5.1; stats only this phase).
+type Overview struct {
+	Domains        int           `json:"domains"`
+	Objects        int           `json:"objects"`
+	Relations      int           `json:"relations"`
+	Connections    int           `json:"connections"`
+	CQAnswerRate   int           `json:"cqAnswerRate"`
+	Engine         *EngineStatus `json:"engine"`
+	PendingChanges int           `json:"pendingChanges"`
+}
+
+func (e *Engine) Overview(ctx context.Context, tenantID uint64) (*Overview, error) {
+	ov := &Overview{Engine: e.Status(ctx)}
+	domains, _ := e.repo.ListDomains(ctx, tenantID)
+	ov.Domains = len(domains)
+	objs, _ := listT[Object](e.repo, ctx, tenantID, "")
+	ov.Objects = len(objs)
+	rels, _ := listT[Relation](e.repo, ctx, tenantID, "")
+	ov.Relations = len(rels)
+	cqs, _ := listT[CompetencyQuestion](e.repo, ctx, tenantID, "")
+	if len(cqs) > 0 {
+		ok := 0
+		for _, c := range cqs {
+			if c.Status == CQAnswerable {
+				ok++
+			}
+		}
+		ov.CQAnswerRate = ok * 100 / len(cqs)
+	}
+	changes, _ := e.repo.ListChanges(ctx, tenantID, "", ChangePending)
+	ov.PendingChanges = len(changes)
+	return ov, nil
+}

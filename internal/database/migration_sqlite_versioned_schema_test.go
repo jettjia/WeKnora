@@ -71,6 +71,17 @@ var versionedSQLiteColumns = map[string][]string{
 
 const expectedSQLiteMigrationVersion = 33
 
+// The fork sequence (migrations/fork-sqlite) books against its own watermark
+// table; 000001-000004 stay reserved for the feat/jett-0.8.2 line (semantic /
+// automation), this branch's module migrations start at 000005.
+const expectedForkSQLiteMigrationVersion = 5
+
+func sqliteForkMigrationState(t *testing.T, db *sql.DB) (version int, dirty bool) {
+	t.Helper()
+	require.NoError(t, db.QueryRow("SELECT version, dirty FROM fork_schema_migrations").Scan(&version, &dirty))
+	return version, dirty
+}
+
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)
 	chdirAndRestore(t, repoRoot)
@@ -83,11 +94,11 @@ func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	require.Equal(t, expectedSQLiteMigrationVersion, version)
 	require.False(t, dirty)
 
-	// The fork sequence (migrations/fork-sqlite) carries no migrations yet on
-	// this branch — its bookkeeping table must not be created until the first
-	// fork migration lands. Migration 000005 flips this into a watermark assert.
-	require.False(t, sqliteTableExists(t, db, "fork_schema_migrations"),
-		"empty fork migration set must be skipped, not bootstrapped")
+	// The fork sequence (migrations/fork-sqlite) auto-applies alongside the
+	// upstream set against its own fork_schema_migrations table.
+	forkVersion, forkDirty := sqliteForkMigrationState(t, db)
+	require.Equal(t, expectedForkSQLiteMigrationVersion, forkVersion)
+	require.False(t, forkDirty)
 
 	for _, table := range versionedSQLiteTables {
 		require.Truef(t, sqliteTableExists(t, db, table), "SQLite migrations must create table %s", table)
