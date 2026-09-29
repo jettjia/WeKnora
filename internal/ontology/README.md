@@ -16,6 +16,9 @@
 | service.go | Engine 业务编排：域/对象/关系/行动/词表/约束/CQ/授权 CRUD、变更日志、发布门禁与流水线、回滚 |
 | handler.go | gin REST 层（/api/v1/ontology/*，~45 路由） |
 | engineclient.go | semantica HTTP 客户端（超时+降级：引擎离线不阻断建模） |
+| connections.go | 数据连接（连接即链接：测试/结构快照/差异比对/引用保护，§0.4） |
+| crypto.go | 连接凭据 AES-GCM（ONTOLOGY_SECRET_KEY 派生，不回显不进日志） |
+| query.go | 语义问数供给侧：检索/关系路径 BFS/O2SQL 白名单下推（§5.5） |
 | shacl.go | Go 侧降级实现：SHACL Turtle 投影、发布 BLOCKER 判定、CQ trace_to_elements 关键词匹配 |
 | ontology_test.go | 生命周期 e2e（建域→绑定→词表→约束→发布→回滚，引擎离线降级路径） |
 
@@ -29,6 +32,9 @@
 | internal/database/migration.go | 双序列迁移（与 feat/jett-0.8.2 的 3eb07996 同架构；fork 目录为空自动跳过） | 纯增量 |
 | internal/database/migration_*_test.go | fork 水位断言 | 纯增量 |
 | .env.example | C3 节（ONTOLOGY_* 变量文档） | 纯增量 |
+| internal/application/service/agent_service.go | 工具注册 switch +3 case（kg_search/kg_query_sql/kg_trace_path） | 纯增量 |
+| internal/agent/tools/definitions.go | AvailableToolDefinitions +3 条目（智能体编辑器可选工具） | 纯增量 |
+| internal/modelcontext/tool_policy.go | 工具输出句柄策略 +3 条目 | 纯增量 |
 | Makefile | dev-engine / dev-engine-stop 目标 | 纯增量 |
 | docker-compose.ontology.yml / deploy/ontology/engine/Dockerfile | 引擎容器（新文件） | 新文件 |
 | frontend/src/ontology/ + 菜单/路由挂载 | 批次 3 落地；官方侧栏仅 +1 菜单项 +1 图标 case | 纯增量 |
