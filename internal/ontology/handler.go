@@ -1370,3 +1370,47 @@ func (h *Handler) FileStructure(c *gin.Context) {
 	}
 	h.ok(c, gin.H{"tables": tables})
 }
+
+// SetConnectionTables persists the wizard step-④ table selection.
+func (h *Handler) SetConnectionTables(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req struct {
+		Names []string `json:"names"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	conn, err := h.engine.SetConnectionTables(c.Request.Context(), tenantID, userID, pathID(c), req.Names)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, conn)
+}
+
+// SetConnectionEnabled toggles 停用/启用.
+func (h *Handler) SetConnectionEnabled(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	conn, err := h.engine.SetConnectionEnabled(c.Request.Context(), tenantID, userID, pathID(c), req.Enabled)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, conn)
+}

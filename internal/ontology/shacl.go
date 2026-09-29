@@ -68,6 +68,7 @@ func ttlEsc(s string) string {
 func ProjectTTL(domain *Domain, objects []Object, attrs map[string][]Attribute, terms map[string][]VocabularyTerm, relations []Relation, shapes []Shape) string {
 	var b strings.Builder
 	b.WriteString("@prefix kg: <http://weknora.dev/kg#> .\n")
+	b.WriteString("@prefix owl: <http://www.w3.org/2002/07/owl#> .\n")
 	b.WriteString("@prefix sh: <http://www.w3.org/ns/shacl#> .\n")
 	b.WriteString("@prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n")
 	b.WriteString("@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n")

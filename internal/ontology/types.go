@@ -186,7 +186,7 @@ type Metric struct {
 	ObjectID  string    `gorm:"type:varchar(36);index" json:"objectId"`
 	Name      string    `gorm:"type:varchar(128)" json:"name"`
 	Expr      string    `gorm:"type:text" json:"expr"`
-	Window    string    `gorm:"type:varchar(64)" json:"window"`
+	Window    string    `gorm:"column:time_window;type:varchar(64)" json:"window"`
 	OwnerName string    `gorm:"type:varchar(64)" json:"ownerName"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`

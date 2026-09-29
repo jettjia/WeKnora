@@ -21,7 +21,9 @@ import (
 // ConnectionView is the credential-free DTO returned to the frontend.
 type ConnectionView struct {
 	Connection
-	RefCount int `json:"refCount"` // 被本体绑定的属性数（反向依赖）
+	RefCount     int `json:"refCount"`     // 被本体绑定的属性数（反向依赖）
+	MappedTables int `json:"mappedTables"` // 已映射表数
+	TotalTables  int `json:"totalTables"`  // 结构快照表数
 }
 
 // ConnectionInput is the create/update payload; secrets pass once, never echoed.
@@ -242,31 +244,61 @@ func (e *Engine) TestConnection(ctx context.Context, tenantID uint64, userID, id
 
 // RefreshStructure re-reads the read-only structure snapshot and diffs it
 // against the previous one, producing the conclusion the UI shows.
+// db=内省;api=带认证探测+JSON 路径;kb=重建文档元数据;file=以上传解析为准(返回现状)。
 func (e *Engine) RefreshStructure(ctx context.Context, tenantID uint64, userID, id string) (*Connection, *StructureDiff, error) {
 	c, err := e.repo.GetConnection(ctx, tenantID, id)
 	if err != nil {
 		return nil, nil, err
 	}
-	if c.Kind != ConnKindDB {
-		return nil, nil, fmt.Errorf("仅数据库连接支持结构快照")
-	}
-	cfg, err := e.connectionConfig(c)
-	if err != nil {
-		return nil, nil, err
-	}
-	tables, err := dbinspector.ListTables(ctx, c.DBType, cfg)
-	if err != nil {
-		return nil, nil, err
-	}
-	snap := make([]SnapshotTable, 0, len(tables))
-	for _, t := range tables {
-		cols, err := dbinspector.ListColumns(ctx, c.DBType, cfg, t.Schema, t.Name)
+	var snap []SnapshotTable
+	switch c.Kind {
+	case ConnKindDB:
+		cfg, err := e.connectionConfig(c)
 		if err != nil {
-			logger.Warnf(ctx, "[ontology] column introspect failed for %s.%s: %v", t.Schema, t.Name, err)
-			cols = nil
+			return nil, nil, err
 		}
-		snap = append(snap, SnapshotTable{Schema: t.Schema, Name: t.Name, Columns: cols})
+		tables, err := dbinspector.ListTables(ctx, c.DBType, cfg)
+		if err != nil {
+			return nil, nil, err
+		}
+		snap = make([]SnapshotTable, 0, len(tables))
+		for _, t := range tables {
+			cols, err := dbinspector.ListColumns(ctx, c.DBType, cfg, t.Schema, t.Name)
+			if err != nil {
+				logger.Warnf(ctx, "[ontology] column introspect failed for %s.%s: %v", t.Schema, t.Name, err)
+				cols = nil
+			}
+			snap = append(snap, SnapshotTable{Schema: t.Schema, Name: t.Name, Columns: cols})
+		}
+	case ConnKindAPI:
+		var authData map[string]string
+		if enc := c.AuthEnc; enc != "" {
+			plain, derr := decryptSecret(e.cfg.SecretKey, enc)
+			if derr != nil {
+				return nil, nil, derr
+			}
+			_ = json.Unmarshal([]byte(plain), &authData)
+		}
+		probe, perr := ProbeAPI(ctx, c.URL, c.AuthType, authData)
+		if perr != nil {
+			return nil, nil, perr
+		}
+		snap = StructureFromJSON(probe.Sample, "endpoint")
+	case ConnKindKB:
+		snap, err = e.kbStructureSnapshot(ctx, tenantID, c.Database)
+		if err != nil {
+			return nil, nil, err
+		}
+	default: // file:数据来自上传时解析,重读=确认现状
+		var current []SnapshotTable
+		if len(c.StructureSnapshot) > 0 {
+			_ = json.Unmarshal(c.StructureSnapshot, &current)
+		}
+		diff := &StructureDiff{Total: len(current), Added: []string{}, Removed: []string{}, Changed: []string{},
+			Summary: fmt.Sprintf("%d 表：文件结构以上传解析为准", len(current))}
+		return c, diff, nil
 	}
+	snap = filterSelectedTables(c, snap)
 	diff := diffStructure(c, snap)
 	raw, _ := json.Marshal(snap)
 	c.StructureSnapshot = raw
@@ -278,6 +310,82 @@ func (e *Engine) RefreshStructure(ctx context.Context, tenantID uint64, userID, 
 	e.logChange(ctx, tenantID, "", userID, "连接", "编辑", fmt.Sprintf("连接「%s」重新读取结构：%s", c.Name, diff.Summary), "")
 	e.audit(ctx, tenantID, userID, AuditConnRefresh, "connection:"+c.Name, map[string]any{"tables": len(snap), "needsFix": diff.NeedsFix})
 	return c, diff, nil
+}
+
+// filterSelectedTables 保留"建模候选可见范围":以已存快照中出现的表名为选择基准
+// (步骤④ 勾选纳入快照的表);空快照=全部保留。
+func filterSelectedTables(c *Connection, snap []SnapshotTable) []SnapshotTable {
+	var stored []SnapshotTable
+	if len(c.StructureSnapshot) > 0 {
+		_ = json.Unmarshal(c.StructureSnapshot, &stored)
+	}
+	if len(stored) == 0 {
+		return snap
+	}
+	keep := map[string]bool{}
+	for _, t := range stored {
+		keep[t.Name] = true
+	}
+	out := make([]SnapshotTable, 0, len(snap))
+	for _, t := range snap {
+		if keep[t.Name] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// SetConnectionTables persists the user-selected table subset (步骤④).
+func (e *Engine) SetConnectionTables(ctx context.Context, tenantID uint64, userID, id string, names []string) (*Connection, error) {
+	c, err := e.repo.GetConnection(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	var snap []SnapshotTable
+	if len(c.StructureSnapshot) > 0 {
+		_ = json.Unmarshal(c.StructureSnapshot, &snap)
+	}
+	if len(names) == 0 {
+		names = make([]string, 0, len(snap))
+		for _, t := range snap {
+			names = append(names, t.Name)
+		}
+	}
+	keep := map[string]bool{}
+	for _, n := range names {
+		keep[n] = true
+	}
+	filtered := make([]SnapshotTable, 0, len(names))
+	for _, t := range snap {
+		if keep[t.Name] {
+			filtered = append(filtered, t)
+		}
+	}
+	raw, _ := json.Marshal(filtered)
+	c.StructureSnapshot = raw
+	if err := e.repo.SaveConnection(ctx, c); err != nil {
+		return nil, err
+	}
+	e.audit(ctx, tenantID, userID, AuditConnUpdate, "connection:"+c.Name, map[string]any{"tables_selected": len(filtered)})
+	return c, nil
+}
+
+// SetConnectionEnabled 停用/启用(停用后配置保留,状态标记 off)。
+func (e *Engine) SetConnectionEnabled(ctx context.Context, tenantID uint64, userID, id string, enabled bool) (*Connection, error) {
+	c, err := e.repo.GetConnection(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	if enabled {
+		c.Status = ConnUnverified
+	} else {
+		c.Status = ConnOff
+	}
+	if err := e.repo.SaveConnection(ctx, c); err != nil {
+		return nil, err
+	}
+	e.audit(ctx, tenantID, userID, AuditConnUpdate, "connection:"+c.Name, map[string]any{"enabled": enabled})
+	return c, nil
 }
 
 // diffStructure compares the new snapshot with the stored one.
@@ -329,19 +437,44 @@ func diffStructure(c *Connection, snap []SnapshotTable) *StructureDiff {
 	return diff
 }
 
-// ListConnections returns the credential-free card list with bind reference counts.
+// ListConnections returns the credential-free card list with bind reference
+// counts and mapped-table statistics (已映射 x(y%))。
 func (e *Engine) ListConnections(ctx context.Context, tenantID uint64) ([]ConnectionView, error) {
 	conns, err := e.repo.ListConnections(ctx, tenantID)
 	if err != nil {
 		return nil, err
 	}
+	binds, _ := e.repo.AllBinds(ctx, tenantID)
 	out := make([]ConnectionView, 0, len(conns))
 	for i := range conns {
 		c := conns[i]
 		n, _, _ := e.repo.CountBindReferences(ctx, tenantID, c.Name)
-		out = append(out, ConnectionView{Connection: c, RefCount: n})
+		view := ConnectionView{Connection: c, RefCount: n}
+		view.MappedTables, view.TotalTables = mappedStats(&c, binds)
+		out = append(out, view)
 	}
 	return out, nil
+}
+
+// mappedStats counts distinct bound tables for one connection vs snapshot size.
+func mappedStats(c *Connection, binds []string) (mapped, total int) {
+	var snap []SnapshotTable
+	if len(c.StructureSnapshot) > 0 {
+		_ = json.Unmarshal(c.StructureSnapshot, &snap)
+	}
+	total = len(snap)
+	prefix := c.Name + "."
+	seen := map[string]bool{}
+	for _, b := range binds {
+		if strings.HasPrefix(b, prefix) {
+			rest := strings.TrimPrefix(b, prefix)
+			parts := strings.SplitN(rest, ".", 2)
+			if len(parts) == 2 {
+				seen[parts[0]] = true
+			}
+		}
+	}
+	return len(seen), total
 }
 
 // ConnectionPickerPayload feeds the three-level field picker (连接→表→字段).

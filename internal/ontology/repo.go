@@ -574,3 +574,13 @@ func (r *Repository) GetConnectionByName(ctx context.Context, tenantID uint64, n
 	}
 	return &c, nil
 }
+
+// AllBinds returns every non-empty physical binding of the tenant
+// ("连接.表.列"), for mapped-statistics aggregation.
+func (r *Repository) AllBinds(ctx context.Context, tenantID uint64) ([]string, error) {
+	var binds []string
+	err := r.db.WithContext(ctx).Model(&Attribute{}).
+		Where("tenant_id = ? AND bind <> ''", tenantID).
+		Pluck("bind", &binds).Error
+	return binds, err
+}

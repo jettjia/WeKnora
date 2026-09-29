@@ -26,8 +26,9 @@
                 </div>
                 <p class="cn-card__meta">{{ c.kind === 'db' ? `${c.dbType} · ${c.host}:${c.port}/${c.database}` : c.url }}</p>
                 <p class="cn-card__meta">
-                    {{ t('kg.conn.snapshotN', { n: c.structureSnapshot?.length ?? 0 }) }} ·
-                    {{ t('kg.conn.readAt', { t: fmtTime(c.structureAt) }) }}
+                    {{ t('kg.conn.snapshotN', { n: c.totalTables ?? c.structureSnapshot?.length ?? 0 }) }} ·
+                    {{ c.mappedTables }} 已映射
+                    · {{ t('kg.conn.readAt', { t: fmtTime(c.structureAt) }) }}
                     <t-tag v-if="c.refCount" size="small" variant="outline">bind ×{{ c.refCount }}</t-tag>
                 </p>
             </div>
@@ -63,8 +64,17 @@
                     </t-button>
                     <p v-if="diffSummary" class="cn-note">✓ {{ diffSummary }}</p>
                 </div>
+                <div class="cn-sec">
+                    <h4>{{ t('kg.conn.stepType') }}</h4>
+                    <t-table row-key="name" size="small" max-height="200" :data="detail.structureSnapshot || []"
+                        v-model:selected-row-keys="selTable"
+                        :columns="[{ colKey: 'row-select', type: 'single' }, { colKey: 'name', title: () => t('kg.picker.table'), width: 160 }, { colKey: 'columns', title: () => t('kg.object.attr'), cell: (_h: unknown, { row }: any) => (row.columns?.length ?? 0) }]" />
+                    <p class="cn-note">勾选建模候选可见范围的基准表(重读结构后仍保留该范围)。</p>
+                    <t-button size="small" variant="outline" @click="saveTables">{{ t('kg.common.save') }}</t-button>
+                </div>
                 <div class="cn-sec cn-danger">
-                    <t-button size="small" theme="danger" variant="outline" @click="remove(detail.id)">{{ t('kg.conn.disable') }} / {{ t('kg.common.delete') }}</t-button>
+                    <t-button size="small" variant="outline" @click="toggleEnabled">{{ detail.status === 'off' ? t('kg.conn.test') : t('kg.conn.disable') }}</t-button>
+                    <t-button size="small" theme="danger" variant="outline" @click="remove(detail.id)">{{ t('kg.common.delete') }}</t-button>
                 </div>
             </template>
         </t-drawer>
@@ -366,6 +376,21 @@ async function test(id: string) {
     } finally {
         testing.value = false
     }
+}
+
+const selTable = ref('')
+
+async function saveTables() {
+    if (!detail.value || !selTable.value) return
+    detail.value = await api.setConnectionTables(detail.value.id, [selTable.value])
+    await load()
+    MessagePlugin.success(t('kg.common.save'))
+}
+
+async function toggleEnabled() {
+    if (!detail.value) return
+    detail.value = await api.setConnectionEnabled(detail.value.id, detail.value.status === 'off')
+    await load()
 }
 
 async function remove(id: string) {

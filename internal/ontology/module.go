@@ -148,6 +148,8 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.DELETE("/connections/:id", admin, h.DeleteConnection)
 	og.POST("/connections/:id/test", contributor, h.TestConnection)
 	og.POST("/connections/:id/refresh-structure", contributor, h.RefreshStructure)
+	og.PUT("/connections/:id/tables", contributor, h.SetConnectionTables)
+	og.PUT("/connections/:id/enabled", contributor, h.SetConnectionEnabled)
 	// 提案评审（读 viewer；提交/评审 contributor+；发布 admin）
 	og.GET("/proposals", h.ListProposals)
 	og.POST("/proposals", contributor, h.SubmitProposal)

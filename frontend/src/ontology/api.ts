@@ -2,7 +2,7 @@
 // 引擎永不对浏览器暴露(§2.1 铁律)。
 import { get, post, put, del } from '@/utils/request'
 
-const BASE = '/ontology'
+const BASE = '/api/v1/ontology'
 
 // ---- 通用 ----
 
@@ -343,6 +343,8 @@ export interface Connection {
   lastTestedAt: string | null
   lastLatencyMS: number
   refCount: number
+  mappedTables: number
+  totalTables: number
 }
 
 export interface ConnectionInput {
@@ -386,6 +388,10 @@ export const deleteConnection = (id: string) => del(`${BASE}/connections/${id}`)
 export const testConnection = (id: string) => post<Connection>(`${BASE}/connections/${id}/test`, {})
 export const refreshStructure = (id: string) =>
   post<{ connection: Connection; diff: StructureDiff }>(`${BASE}/connections/${id}/refresh-structure`, {})
+export const setConnectionTables = (id: string, names: string[]) =>
+  put<Connection>(`${BASE}/connections/${id}/tables`, { names })
+export const setConnectionEnabled = (id: string, enabled: boolean) =>
+  put<Connection>(`${BASE}/connections/${id}/enabled`, { enabled })
 
 // ---- 审计 ----
 

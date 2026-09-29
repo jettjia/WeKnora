@@ -937,7 +937,7 @@ func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog
 	sem, bucket := nextSemver(latest, changes)
 	result := &PublishResult{Blockers: blockers}
 	if len(blockers) > 0 {
-		result.Semver = sem
+		result.Semver = bucket
 		e.audit(ctx, tenantID, userID, AuditPublishBlocked, "version:"+sem, map[string]any{"blockers": len(blockers)})
 		return result, nil // BLOCKER 一票否决：不产生版本
 	}
