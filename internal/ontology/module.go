@@ -146,6 +146,14 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.DELETE("/connections/:id", admin, h.DeleteConnection)
 	og.POST("/connections/:id/test", contributor, h.TestConnection)
 	og.POST("/connections/:id/refresh-structure", contributor, h.RefreshStructure)
+	// 提案评审（读 viewer；提交/评审 contributor+；发布 admin）
+	og.GET("/proposals", h.ListProposals)
+	og.POST("/proposals", contributor, h.SubmitProposal)
+	og.POST("/proposals/:id/approve", contributor, h.ApproveProposal)
+	og.POST("/proposals/:id/reject", contributor, h.RejectProposal)
+	og.POST("/proposals/:id/publish", admin, h.PublishProposal)
+	// AI 起草（从连接结构归纳候选,落草稿区）
+	og.POST("/domains/:id/ai-draft", contributor, h.AiDraft)
 	// 审计（admin）
 	og.GET("/audit", admin, h.ListAudits)
 }

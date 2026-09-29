@@ -538,3 +538,26 @@ func (r *Repository) CountBindReferences(ctx context.Context, tenantID uint64, c
 	err := r.db.WithContext(ctx).Where("tenant_id = ? AND bind LIKE ?", tenantID, connName+".%").Find(&attrs).Error
 	return len(attrs), attrs, err
 }
+
+// ---- 提案评审（批次 7）----
+
+func (r *Repository) ListProposals(ctx context.Context, tenantID uint64, status string) ([]Proposal, error) {
+	scopes := []func(*gorm.DB) *gorm.DB{}
+	if status != "" {
+		scopes = append(scopes, func(q *gorm.DB) *gorm.DB { return q.Where("status = ?", status) })
+	}
+	return listT[Proposal](r, ctx, tenantID, "created_at DESC", scopes...)
+}
+
+func (r *Repository) GetProposal(ctx context.Context, tenantID uint64, id string) (*Proposal, error) {
+	var p Proposal
+	if err := firstT(r, ctx, tenantID, id, &p); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+func (r *Repository) CreateProposal(ctx context.Context, p *Proposal) error { return r.create(ctx, p) }
+func (r *Repository) SaveProposal(ctx context.Context, p *Proposal) error {
+	return r.db.WithContext(ctx).Save(p).Error
+}

@@ -414,3 +414,43 @@ const AuditConnUpdate = "connection.update"
 const AuditConnDelete = "connection.delete"
 const AuditConnTest = "connection.test"
 const AuditConnRefresh = "connection.refresh"
+
+// Proposal status machine (§5.3.3: draft→proposed→approved→published/rejected).
+const (
+	ProposalDraft     = "draft"
+	ProposalProposed  = "proposed"
+	ProposalApproved  = "approved"
+	ProposalRejected  = "rejected"
+	ProposalPublished = "published"
+)
+
+// Proposal sources.
+const (
+	ProposalSourceManual = "manual"
+	ProposalSourceGap    = "gap"
+	ProposalSourceAI     = "ai"
+)
+
+// Proposal 提案：变更集 diff + 影响面 + SHACL 预检（评审员批准后才可发布）。
+type Proposal struct {
+	ID             string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID       uint64     `gorm:"index" json:"tenantId"`
+	Title          string     `gorm:"type:varchar(255)" json:"title"`
+	Status         string     `gorm:"type:varchar(16);default:proposed" json:"status"`
+	Changes        types.JSON `gorm:"type:jsonb" json:"changes"`
+	Impact         types.JSON `gorm:"type:jsonb" json:"impact"`
+	ShaclPreflight types.JSON `gorm:"type:jsonb" json:"shaclPreflight"`
+	Source         string     `gorm:"type:varchar(16);default:manual" json:"source"`
+	SubmittedBy    string     `gorm:"type:varchar(64)" json:"submittedBy"`
+	ReviewedBy     string     `gorm:"type:varchar(64)" json:"reviewedBy"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	UpdatedAt      time.Time  `json:"updatedAt"`
+}
+
+// TableName 显式表名。
+func (Proposal) TableName() string { return "ontology_proposals" }
+
+const AuditProposalSubmit = "proposal.submit"
+const AuditProposalApprove = "proposal.approve"
+const AuditProposalReject = "proposal.reject"
+const AuditProposalPublish = "proposal.publish"

@@ -1113,3 +1113,160 @@ func (e *Engine) Overview(ctx context.Context, tenantID uint64) (*Overview, erro
 	ov.PendingChanges = len(changes)
 	return ov, nil
 }
+
+// ---- 提案评审 + AI 起草（批次 7）----
+
+// SubmitProposal packages the pending draft changes into a reviewable proposal
+// with SHACL preflight (§5.3.2 评审: diff+SHACL 预检+影响面).
+func (e *Engine) SubmitProposal(ctx context.Context, tenantID uint64, userID, title string) (*Proposal, error) {
+	changes, err := e.repo.ListChanges(ctx, tenantID, "", ChangePending)
+	if err != nil {
+		return nil, err
+	}
+	if len(changes) == 0 {
+		return nil, fmt.Errorf("草稿区没有待评审变更")
+	}
+	// 影响面:按 section 汇总
+	impact := map[string]int{}
+	for _, c := range changes {
+		impact[c.Section]++
+	}
+	// SHACL 预检:BLOCKER 数量
+	domains, _ := e.repo.ListDomains(ctx, tenantID)
+	blockers := 0
+	for _, d := range domains {
+		objs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
+		attrs := map[string][]Attribute{}
+		for _, o := range objs {
+			attrs[o.ID], _ = e.repo.ListAttributes(ctx, tenantID, o.ID)
+		}
+		rels, _ := e.repo.ListRelations(ctx, tenantID, d.ID)
+		blockers += len(ComputeBlockers(objs, attrs, rels))
+	}
+	rawChanges, _ := json.Marshal(changes)
+	rawImpact, _ := json.Marshal(impact)
+	rawBlockers, _ := json.Marshal(map[string]int{"blockers": blockers})
+	p := &Proposal{
+		ID: newID(), TenantID: tenantID, Title: title, Status: ProposalProposed,
+		Changes: types.JSON(rawChanges), Impact: types.JSON(rawImpact),
+		ShaclPreflight: types.JSON(rawBlockers), Source: ProposalSourceManual,
+		SubmittedBy: userID,
+	}
+	if err := e.repo.CreateProposal(ctx, p); err != nil {
+		return nil, err
+	}
+	e.audit(ctx, tenantID, userID, AuditProposalSubmit, "proposal:"+p.ID, map[string]any{"title": title, "changes": len(changes)})
+	return p, nil
+}
+
+func (e *Engine) ListProposals(ctx context.Context, tenantID uint64, status string) ([]Proposal, error) {
+	return e.repo.ListProposals(ctx, tenantID, status)
+}
+
+// ApproveProposal marks a proposal approved; publishing still runs the gate.
+func (e *Engine) ApproveProposal(ctx context.Context, tenantID uint64, userID, id string) (*Proposal, error) {
+	p, err := e.repo.GetProposal(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	p.Status = ProposalApproved
+	p.ReviewedBy = userID
+	if err := e.repo.SaveProposal(ctx, p); err != nil {
+		return nil, err
+	}
+	e.audit(ctx, tenantID, userID, AuditProposalApprove, "proposal:"+p.ID, nil)
+	return p, nil
+}
+
+func (e *Engine) RejectProposal(ctx context.Context, tenantID uint64, userID, id string) (*Proposal, error) {
+	p, err := e.repo.GetProposal(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	p.Status = ProposalRejected
+	p.ReviewedBy = userID
+	if err := e.repo.SaveProposal(ctx, p); err != nil {
+		return nil, err
+	}
+	e.audit(ctx, tenantID, userID, AuditProposalReject, "proposal:"+p.ID, nil)
+	return p, nil
+}
+
+// PublishProposal publishes an approved proposal through the version gate.
+func (e *Engine) PublishProposal(ctx context.Context, tenantID uint64, userID, id string) (*PublishResult, error) {
+	p, err := e.repo.GetProposal(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	if p.Status != ProposalApproved {
+		return nil, fmt.Errorf("提案尚未批准，不能发布")
+	}
+	result, err := e.Publish(ctx, tenantID, userID, "提案发布: "+p.Title)
+	if err != nil {
+		return nil, err
+	}
+	if result.Published {
+		p.Status = ProposalPublished
+		p.ReviewedBy = userID
+		_ = e.repo.SaveProposal(ctx, p)
+		e.audit(ctx, tenantID, userID, AuditProposalPublish, "proposal:"+p.ID, map[string]any{"version": result.Version})
+	}
+	return result, nil
+}
+
+// AiDraft induces draft-object candidates from a connection's structure
+// snapshot (表→概念、列→属性,origin=extract,永不直接生效——落草稿区等待人工采纳).
+func (e *Engine) AiDraft(ctx context.Context, tenantID uint64, userID, domainID, connectionID string) ([]Object, error) {
+	conn, err := e.repo.GetConnection(ctx, tenantID, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	if len(conn.StructureSnapshot) == 0 {
+		return nil, fmt.Errorf("连接「%s」还没有结构快照，请先在数据连接页读取结构", conn.Name)
+	}
+	var snap []SnapshotTable
+	if err := json.Unmarshal(conn.StructureSnapshot, &snap); err != nil {
+		return nil, err
+	}
+	domain, err := e.repo.GetDomain(ctx, tenantID, domainID)
+	if err != nil {
+		return nil, err
+	}
+	existing, _ := e.repo.ListObjects(ctx, tenantID, domainID)
+	have := map[string]bool{}
+	for _, o := range existing {
+		have[strings.ToLower(o.Name)] = true
+	}
+	var created []Object
+	now := time.Now()
+	for _, t := range snap {
+		name := pascal(t.Name)
+		if have[strings.ToLower(name)] {
+			continue
+		}
+		o := &Object{
+			ID: newID(), TenantID: tenantID, DomainID: domainID, Name: name,
+			Alias: t.Name, Description: fmt.Sprintf("AI 起草候选:来自连接「%s」的表 %s", conn.Name, t.Name),
+			Status: ObjectDraft, CreatedBy: userID,
+		}
+		if err := e.repo.CreateObject(ctx, o); err != nil {
+			return nil, err
+		}
+		for i, col := range t.Columns {
+			if err := e.repo.CreateAttribute(ctx, &Attribute{
+				ID: newID(), TenantID: tenantID, ObjectID: o.ID, Name: col.Name,
+				Type: AttrString, Required: !col.Nullable,
+				Bind: fmt.Sprintf("%s.%s.%s", conn.Name, t.Name, col.Name),
+				Note: "AI 起草候选", SortOrder: i,
+			}); err != nil {
+				return nil, err
+			}
+		}
+		e.logChange(ctx, tenantID, domainID, userID, "对象", "新建",
+			fmt.Sprintf("AI 候选对象「%s」（%d 列，来自 %s.%s）", name, len(t.Columns), conn.Name, t.Name), OriginExtract)
+		created = append(created, *o)
+		_ = now
+	}
+	e.audit(ctx, tenantID, userID, "ai.draft", "domain:"+domain.Name, map[string]any{"candidates": len(created)})
+	return created, nil
+}

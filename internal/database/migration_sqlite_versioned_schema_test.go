@@ -74,7 +74,7 @@ const expectedSQLiteMigrationVersion = 33
 // The fork sequence (migrations/fork-sqlite) books against its own watermark
 // table; 000001-000004 stay reserved for the feat/jett-0.8.2 line (semantic /
 // automation), this branch's module migrations start at 000005.
-const expectedForkSQLiteMigrationVersion = 5
+const expectedForkSQLiteMigrationVersion = 7
 
 func sqliteForkMigrationState(t *testing.T, db *sql.DB) (version int, dirty bool) {
 	t.Helper()

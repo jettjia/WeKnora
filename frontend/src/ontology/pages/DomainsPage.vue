@@ -7,6 +7,12 @@
                     <h2>{{ t('kg.nav.domains') }}</h2>
                     <p class="dp-sub">{{ t('kg.domain.subtitle') }}</p>
                 </div>
+                <div class="dp-headbtns">
+                    <t-button size="small" variant="outline" @click="aiVisible = true">✨ {{ t('kg.ai.draft') }}</t-button>
+                    <t-badge :count="openProposals" size="small">
+                        <t-button size="small" variant="outline" @click="openProposalsDrawer">{{ t('kg.gov.detail') === '' ? '' : '提案评审' }}</t-button>
+                    </t-badge>
+                </div>
             </div>
             <div class="dp-grid">
                 <div v-for="d in visibleDomains" :key="d.id" class="dp-card"
@@ -66,6 +72,38 @@
             </ul>
         </t-dialog>
 
+        <!-- AI 起草:从连接结构归纳候选(origin=extract,永不直接生效) -->
+        <t-dialog v-model:visible="aiVisible" :header="t('kg.ai.draft')" width="480px" @confirm="runAiDraft">
+            <p class="dp-hint">{{ t('kg.ai.draftFrom') }}</p>
+            <t-select v-model="aiConnId" :placeholder="t('kg.ai.pickConn')">
+                <t-option v-for="c in pickerConns" :key="c.id" :value="c.id" :label="c.name" />
+            </t-select>
+        </t-dialog>
+
+        <!-- 提案评审抽屉 -->
+        <t-drawer v-model:visible="propVisible" size="560px" header="提案评审">
+            <div v-for="p in proposals" :key="p.id" class="dp-prop">
+                <div class="dp-prop__head">
+                    <b>{{ p.title }}</b>
+                    <t-tag size="small" :theme="propTheme(p.status)" variant="light">{{ p.status }}</t-tag>
+                </div>
+                <p class="dp-prop__meta">{{ p.submittedBy }} · {{ new Date(p.createdAt).toLocaleString() }} · source: {{ p.source }}</p>
+                <div class="dp-prop__changes">
+                    <span v-for="(c, i) in (p.changes || []).slice(0, 5)" :key="i">{{ c.section }} · {{ c.op }} — {{ c.description }}</span>
+                </div>
+                <div class="dp-prop__ops">
+                    <t-tag size="small" :theme="p.shaclPreflight?.blockers ? 'danger' : 'success'" variant="light">
+                        BLOCKER {{ p.shaclPreflight?.blockers ?? 0 }}
+                    </t-tag>
+                    <t-button v-if="p.status === 'proposed'" size="small" variant="outline" @click="review(p, 'approve')">批准</t-button>
+                    <t-button v-if="p.status === 'proposed'" size="small" variant="outline" theme="danger" @click="review(p, 'reject')">驳回</t-button>
+                    <t-button v-if="p.status === 'approved'" size="small" theme="primary" @click="review(p, 'publish')">发布</t-button>
+                </div>
+            </div>
+            <p v-if="!proposals.length" class="dp-empty">暂无提案</p>
+            <t-button v-if="pendingCount" block variant="outline" @click="submitProposalFromDraft">将 {{ pendingCount }} 条草稿变更提交评审</t-button>
+        </t-drawer>
+
         <!-- 图谱探索抽屉(批次 6) -->
         <GraphExploreDrawer v-model:visible="exploreVisible" :domain-id="exploreDomainId" />
     </div>
@@ -78,7 +116,7 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import DomainWorkbench from '../components/DomainWorkbench.vue'
 import GraphExploreDrawer from '../components/GraphExploreDrawer.vue'
 import * as api from '../api'
-import type { DomainView } from '../api'
+import type { DomainView, Proposal } from '../api'
 
 const { t } = useI18n()
 const domains = ref<DomainView[]>([])
@@ -91,6 +129,45 @@ const exploreVisible = ref(false)
 const exploreDomainId = ref('')
 const delTarget = ref<DomainView | null>(null)
 const form = reactive({ name: '', description: '', status: 'draft', audience: '', ownerName: '' })
+const aiVisible = ref(false)
+const aiConnId = ref('')
+const pickerConns = ref<{ id: string; name: string }[]>([])
+const propVisible = ref(false)
+const proposals = ref<Proposal[]>([])
+const openProposals = computed(() => proposals.value.filter((p) => p.status === 'proposed').length)
+const pendingCount = computed(() => 0)
+
+async function openProposalsDrawer() {
+    proposals.value = (await api.listProposals()) || []
+    propVisible.value = true
+}
+
+function propTheme(s: string) {
+    return s === 'approved' ? 'primary' : s === 'published' ? 'success' : s === 'rejected' ? 'danger' : 'warning'
+}
+
+async function runAiDraft() {
+    if (!aiConnId.value) return
+    // AI 起草作用于选择的域:无选中域时提示先进某个域;简化——对第一个有权限域执行
+    const target = domains.value.find((d) => d.myRole !== '')
+    if (!target) return
+    const r = await api.aiDraft(target.id, aiConnId.value)
+    MessagePlugin.success(t('kg.ai.generated', { n: r.count }))
+    aiVisible.value = false
+    await loadDomains()
+}
+
+async function review(p: Proposal, action: 'approve' | 'reject' | 'publish') {
+    if (action === 'approve') await api.approveProposal(p.id)
+    else if (action === 'reject') await api.rejectProposal(p.id)
+    else await api.publishProposal(p.id)
+    proposals.value = (await api.listProposals()) || []
+}
+
+async function submitProposalFromDraft() {
+    await api.submitProposal('草稿区变更 ' + new Date().toLocaleDateString())
+    proposals.value = (await api.listProposals()) || []
+}
 
 const visibleDomains = computed(() => domains.value)
 const cascade = computed(() => {
@@ -190,6 +267,52 @@ function openExplore(domainId: string) {
 </script>
 
 <style lang="less" scoped>
+.dp-headbtns {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.dp-hint {
+    color: var(--td-text-color-secondary);
+    font-size: 12px;
+    margin: 0 0 10px;
+}
+
+.dp-prop {
+    border: 1px solid var(--td-component-stroke);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+
+    &__head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+
+    &__meta {
+        color: var(--td-text-color-secondary);
+        font-size: 12px;
+        margin: 4px 0;
+    }
+
+    &__changes {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        font-size: 12px;
+        color: var(--td-text-color-secondary);
+        margin-bottom: 6px;
+    }
+
+    &__ops {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+    }
+}
+
 .dp-headrow {
     display: flex;
     align-items: flex-end;

@@ -406,3 +406,27 @@ export function parseTermList(raw: string): string[] {
   }
   return out
 }
+
+// ---- 提案评审 + AI 起草(批次 7) ----
+
+export interface Proposal {
+  id: string
+  title: string
+  status: 'draft' | 'proposed' | 'approved' | 'rejected' | 'published'
+  changes: { section: string; op: string; description: string }[]
+  impact: Record<string, number>
+  shaclPreflight: { blockers: number }
+  source: string
+  submittedBy: string
+  reviewedBy: string
+  createdAt: string
+}
+
+export const listProposals = (status = '') => get<Proposal[]>(`${BASE}/proposals?status=${status}`)
+export const submitProposal = (title: string) => post<Proposal>(`${BASE}/proposals`, { title })
+export const approveProposal = (id: string) => post<Proposal>(`${BASE}/proposals/${id}/approve`, {})
+export const rejectProposal = (id: string) => post<Proposal>(`${BASE}/proposals/${id}/reject`, {})
+export const publishProposal = (id: string) =>
+  post<{ version: string; published: boolean }>(`${BASE}/proposals/${id}/publish`, {})
+export const aiDraft = (domainId: string, connectionId: string) =>
+  post<{ count: number }>(`${BASE}/domains/${domainId}/ai-draft`, { connectionId })
