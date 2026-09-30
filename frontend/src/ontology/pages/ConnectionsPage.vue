@@ -22,7 +22,7 @@
         <!-- 卡片网格:图标块+名称 / 摘要行 / 状态 tags / 两行底部 / ⋯菜单 -->
         <div class="cn-grid">
             <div v-for="c in filtered" :key="c.id" class="cn-card" @click="openDetail(c)">
-                <t-dropdown :options="cardMenu(c)" trigger="click" @click="(_, opt: any) => onCardMenu(String(opt.value), c)">
+                <t-dropdown :options="cardMenu(c)" trigger="click" @click="(opt: any) => onCardMenu(String(opt.value), c)">
                     <button class="cn-card__more" @click.stop>⋯</button>
                 </t-dropdown>
                 <div class="cn-card__head">
@@ -86,7 +86,7 @@
                         <span class="v">
                             <t-tag size="small" variant="outline">{{ authLabel(detail.authType) }}</t-tag>
                             <span class="cn-muted">🔐 {{ t('kg.conn.authEnc') }}<template v-if="detail.authUpdatedAt"> · {{ t('kg.conn.authUpdated', { t: fmtTime(detail.authUpdatedAt) }) }}</template></span>
-                            <t-button size="small" variant="text" @click="openWizard(true)">{{ t('kg.conn.updateAuth') }}</t-button>
+                            <t-button size="small" variant="text" @click="startEdit(detail!)">{{ t('kg.conn.updateAuth') }}</t-button>
                         </span>
                     </div>
                 </template>
@@ -142,7 +142,7 @@
             <!-- 底部操作 -->
             <template #footer v-if="detail">
                 <div class="cn-dwft">
-                    <t-button size="small" variant="outline" @click="openWizard(true)">{{ t('kg.conn.editConn') }}</t-button>
+                    <t-button size="small" variant="outline" @click="startEdit(detail!)">{{ t('kg.conn.editConn') }}</t-button>
                     <t-button size="small" variant="outline" :loading="testing" @click="test(detail.id)">{{ t('kg.conn.test') }}</t-button>
                     <t-button v-if="detail.kind !== 'kb'" size="small" theme="primary" :loading="refreshing" @click="refresh(detail.id)">{{ t('kg.conn.refresh') }}</t-button>
                 </div>
@@ -311,7 +311,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { MessagePlugin } from 'tdesign-vue-next'
+import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 import * as api from '../api'
 import type { Connection, ConnectionInput, SnapshotTable, StructureDiff } from '../api'
 
@@ -470,18 +470,33 @@ function cardMenu(c: Connection) {
 async function onCardMenu(value: string, c: Connection) {
     if (value === 'test') { detailVisible.value = true; detail.value = c; await test(c.id) }
     else if (value === 'refresh') { detailVisible.value = true; detail.value = c; await refresh(c.id) }
-    else if (value === 'edit') { openDetail(c); openWizard(true) }
+    else if (value === 'edit') { startEdit(c) }
     else if (value === 'toggle') {
-        detail.value = await api.setConnectionEnabled(c.id, c.status === 'off')
+        await api.setConnectionEnabled(c.id, c.status === 'off')
         await load()
+        detail.value = connections.value.find((x) => x.id === c.id) || detail.value
     } else if (value === 'delete') {
         if ((c.refCount ?? 0) > 0) {
             MessagePlugin.warning(t('kg.conn.refGuard', { n: c.refCount }))
             return
         }
-        await api.deleteConnection(c.id)
-        await load()
-        MessagePlugin.success(t('kg.conn.deleted', { name: c.name }))
+        const dlg = DialogPlugin.confirm({
+            header: t('kg.conn.delTitle', { name: c.name }),
+            body: t('kg.conn.delBody'),
+            confirmBtn: { content: t('kg.common.delete'), theme: 'danger' },
+            cancelBtn: t('kg.common.cancel'),
+            onConfirm: async () => {
+                try {
+                    await api.deleteConnection(c.id)
+                    await load()
+                    MessagePlugin.success(t('kg.conn.deleted', { name: c.name }))
+                } catch (e: unknown) {
+                    MessagePlugin.warning(String((e as Error)?.message || e))
+                }
+                dlg.destroy()
+            },
+            onClose: () => dlg.destroy(),
+        })
     }
 }
 
@@ -498,17 +513,34 @@ function openDetail(c: Connection) {
     detailVisible.value = true
 }
 
-function openWizard(edit = false) {
-    editMode.value = edit
-    step.value = edit ? 2 : 1
-    savedId.value = edit && detail.value ? detail.value.id : ''
+function openWizard() {
+    editMode.value = false
+    step.value = 1
+    savedId.value = ''
     savedSnapshot.value = []
     draftStatus.value = false
     diffSummary.value = ''
     fileTables.value = []
-    if (!edit) {
-        Object.assign(form, { name: '', kind: 'db', dbType: 'mysql', host: '', port: 3306, database: '', username: '', password: '', url: '', authType: 'none', authData: {}, kbId: '' })
-    }
+    Object.assign(form, { name: '', kind: 'db', dbType: 'mysql', host: '', port: 3306, database: '', username: '', password: '', url: '', authType: 'none', authData: {}, kbId: '' })
+    wizardVisible.value = true
+}
+
+// 编辑连接:关掉抽屉(免得盖住全屏向导),回填表单;密码留空 = 沿用原凭据(不回显)
+function startEdit(c: Connection) {
+    detailVisible.value = false
+    editMode.value = true
+    savedId.value = c.id
+    savedSnapshot.value = []
+    draftStatus.value = false
+    diffSummary.value = ''
+    fileTables.value = []
+    Object.assign(form, {
+        name: c.name, kind: c.kind, dbType: c.dbType || 'mysql', host: c.host, port: c.port,
+        database: c.database, username: c.username, password: '',
+        url: c.url, authType: c.authType || 'none', authData: {}, kbId: c.database || '',
+    })
+    Object.assign(authData, { in: 'header', param: '', key: '', token: '', prefix: '', expire: '', username: '', password: '', tokenUrl: '', clientId: '', secret: '', scope: '', accessKey: '', secretKey: '', signHeader: '' })
+    step.value = 2
     wizardVisible.value = true
 }
 
@@ -528,7 +560,9 @@ async function testDraft() {
     testing.value = true
     try {
         if (savedId.value) {
-            await api.updateConnection(savedId.value, { ...form, authData: { ...authData }, fileTables: fileTables.value })
+            const payload: ConnectionInput = { ...form, fileTables: fileTables.value }
+            if (form.kind === 'api') payload.authData = { ...authData }
+            await api.updateConnection(savedId.value, payload)
             await api.testConnection(savedId.value)
         } else {
             const created = await api.createConnection({ ...form, authData: { ...authData }, fileTables: fileTables.value })
@@ -553,13 +587,20 @@ async function runStages(id: string, refreshOp: () => Promise<StructureDiff & { 
         opStage.value = stages[i]
         opPct.value = 8 + i * 28
         if (i === 2) {
-            const r = await refreshOp()
-            savedSnapshot.value = r.connection.structureSnapshot || []
-            diffSummary.value = t('kg.conn.diffSummary', { s: r.diff.summary })
-            diffNeedsFix.value = r.diff.needsFix
-            if (r.diff.needsFix) {
-                staleHint.value = t('kg.conn.staleHint')
-                MessagePlugin.warning(staleHint.value)
+            // 源库不可达等情况:失败结论也要落到界面,进度必须走完(不能卡住遮罩)
+            try {
+                const r = await refreshOp()
+                savedSnapshot.value = r.connection.structureSnapshot || []
+                diffSummary.value = t('kg.conn.diffSummary', { s: r.diff.summary })
+                diffNeedsFix.value = r.diff.needsFix
+                if (r.diff.needsFix) {
+                    staleHint.value = t('kg.conn.staleHint')
+                    MessagePlugin.warning(staleHint.value)
+                }
+            } catch (e: unknown) {
+                diffSummary.value = ''
+                diffNeedsFix.value = false
+                MessagePlugin.error(String((e as Error)?.message || e))
             }
         } else {
             await new Promise((res) => setTimeout(res, 350))
@@ -610,8 +651,10 @@ async function refresh(id: string) {
 async function test(id: string) {
     testing.value = true
     try {
-        detail.value = await api.testConnection(id)
+        await api.testConnection(id)
         await load()
+        // 动作后从列表取回完整视图(refs/tableMeta 在 ConnectionView 上)
+        detail.value = connections.value.find((x) => x.id === id) || detail.value
     } finally {
         testing.value = false
     }
@@ -619,8 +662,9 @@ async function test(id: string) {
 
 async function saveTables() {
     if (!detail.value) return
-    detail.value = await api.setConnectionTables(detail.value.id, scopeTables.value)
+    await api.setConnectionTables(detail.value.id, scopeTables.value)
     await load()
+    detail.value = connections.value.find((x) => x.id === detail.value?.id) || detail.value
     MessagePlugin.success(t('kg.common.save'))
 }
 

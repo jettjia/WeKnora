@@ -86,6 +86,12 @@ func (e *Engine) connectionConfig(c *Connection) (*dbinspector.ConnectionConfig,
 
 // CreateConnection stores a new link; secrets are encrypted on the way in.
 func (e *Engine) CreateConnection(ctx context.Context, tenantID uint64, userID string, in *ConnectionInput) (*Connection, error) {
+	if strings.TrimSpace(in.Name) == "" {
+		return nil, fmt.Errorf("连接名称不能为空")
+	}
+	if _, err := e.repo.GetConnectionByName(ctx, tenantID, in.Name); err == nil {
+		return nil, fmt.Errorf("连接名称「%s」已存在,请换一个名称", in.Name)
+	}
 	c := &Connection{
 		ID: newID(), TenantID: tenantID, Name: in.Name, Kind: in.Kind, DBType: in.DBType,
 		Host: in.Host, Port: in.Port, Database: in.Database, Username: in.Username,
