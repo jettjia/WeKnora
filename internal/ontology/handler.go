@@ -2,6 +2,7 @@ package ontology
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -1413,4 +1414,233 @@ func (h *Handler) SetConnectionEnabled(c *gin.Context) {
 		return
 	}
 	h.ok(c, conn)
+}
+
+// ---- 治理审计(§5.6)/版本对比/导入导出/图谱探索(批次收尾) ----
+
+// AlignmentCandidates lists 对齐与合并候选.
+func (h *Handler) AlignmentCandidates(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	list, err := h.engine.AlignmentCandidates(c.Request.Context(), tenantID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, gin.H{"candidates": list})
+}
+
+// MergeObjects executes one merge candidate (属性/口径/关系端点迁移).
+func (h *Handler) MergeObjects(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req struct {
+		KeepID  string `json:"keepId"`
+		MergeID string `json:"mergeId"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	obj, err := h.engine.MergeObjects(c.Request.Context(), tenantID, userID, req.KeepID, req.MergeID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, obj)
+}
+
+// KnowledgeGaps lists 知识缺口 findings.
+func (h *Handler) KnowledgeGaps(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	list, err := h.engine.KnowledgeGaps(c.Request.Context(), tenantID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, gin.H{"gaps": list})
+}
+
+// MaskCandidates lists 脱敏候选 (步骤④启发式).
+func (h *Handler) MaskCandidates(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	list, err := h.engine.MaskCandidates(c.Request.Context(), tenantID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, gin.H{"candidates": list})
+}
+
+// CompareVersions diffs two version snapshots.
+func (h *Handler) CompareVersions(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	diff, err := h.engine.CompareVersions(c.Request.Context(), tenantID, c.Param("id"), c.Param("other"))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, diff)
+}
+
+// ExportDomain downloads the domain JSON package (导出面板).
+func (h *Handler) ExportDomain(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	pkg, err := h.engine.ExportDomain(c.Request.Context(), tenantID, pathID(c))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	name := "ontology-" + pkg.Domain.Name + ".json"
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+	c.JSON(http.StatusOK, pkg)
+}
+
+// PreviewImport is wizard step ② (解析预览,不写库).
+func (h *Handler) PreviewImport(c *gin.Context) {
+	h.importBody(c, "preview")
+}
+
+// ApplyImport is wizard step ④ (落草稿区,origin=import).
+func (h *Handler) ApplyImport(c *gin.Context) {
+	h.importBody(c, "apply")
+}
+
+func (h *Handler) importBody(c *gin.Context, mode string) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req struct {
+		Format  string `json:"format"` // package | ttl
+		Content string `json:"content"`
+		Mode    string `json:"mode"` // preview 时只算 diff
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if mode == "preview" {
+		req.Mode = "preview"
+	}
+	prev, err := h.engine.ApplyImport(c.Request.Context(), tenantID, userID, pathID(c), req.Format, req.Content, req.Mode)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, prev)
+}
+
+// DomainGraph returns the domain-scoped subgraph (纯本域,§5.4).
+func (h *Handler) DomainGraph(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	g, err := h.engine.DomainGraph(c.Request.Context(), tenantID, pathID(c))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, g)
+}
+
+// ObjectLiveSample pushes a read-only sample query down to the bound source.
+func (h *Handler) ObjectLiveSample(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	res, err := h.engine.ObjectLiveSample(c.Request.Context(), tenantID, pathID(c), limit)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, res)
+}
+
+// ListProposalComments lists one proposal's review comments.
+func (h *Handler) ListProposalComments(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	list, err := h.engine.repo.ListProposalComments(c.Request.Context(), tenantID, pathID(c))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, gin.H{"comments": list})
+}
+
+// AddProposalComment appends a review comment.
+func (h *Handler) AddProposalComment(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req struct {
+		Content string `json:"content"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	cm, err := h.engine.AddProposalComment(c.Request.Context(), tenantID, userID, pathID(c), req.Content)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, cm)
+}
+
+// ExtractKB drafts vocabulary-term candidates from a mounted knowledge base.
+func (h *Handler) ExtractKB(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req struct {
+		ConnectionID   string `json:"connectionId"`
+		VocabularyName string `json:"vocabularyName"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	res, err := h.engine.ExtractKBTerms(c.Request.Context(), tenantID, userID, pathID(c), req.ConnectionID, req.VocabularyName)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, res)
 }

@@ -17,6 +17,7 @@ func moduleModels() []any {
 		&Domain{}, &Object{}, &Attribute{}, &Metric{}, &Relation{}, &Action{},
 		&Vocabulary{}, &VocabularyTerm{}, &Shape{}, &CompetencyQuestion{},
 		&Grant{}, &Change{}, &Version{}, &AuditLog{},
+		&Connection{}, &Proposal{}, &ProposalComment{},
 	}
 }
 

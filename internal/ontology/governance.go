@@ -1,0 +1,1233 @@
+package ontology
+
+// 治理审计与批次收尾后端(§5.6/§5.3.2/§5.4/§v1.9):
+//  1. 脱敏候选识别(启发式,步骤④)——属性名/说明/绑定路径 PII 关键词扫描
+//  2. 对齐与合并——同域对象重名/包含/同源绑定候选 + 合并执行(属性/口径/关系端点迁移)
+//  3. 知识缺口——无属性对象/必填未绑定/孤岛对象/未可答 CQ/空词表/敏感未脱敏
+//  4. 版本对比——两版本快照 diff(快照格式向后兼容:新增 attributes 字段)
+//  5. 导入导出——域 JSON 包全往返 + 本方言 TTL 解析;导入永远落草稿区(origin=import)
+//  6. 图谱实例端点——纯本域子图节点/边 + 两点路径 + 实体详情实时业务数据下推
+//  7. 提案评论 + 域授权角色主体(role subject)
+//  8. KB 文档抽取候选——挂载知识库文档标题词频 → 词表术语候选
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/ontology/dbinspector"
+	"github.com/Tencent/WeKnora/internal/types"
+	"gorm.io/gorm"
+)
+
+// ---- ① 脱敏候选(启发式) ----
+
+type piiRule struct {
+	words  []string // ASCII 词(按词边界)与中文子串混用
+	level  string   // mask | hash
+	reason string
+}
+
+var piiRules = []piiRule{
+	{[]string{"idcard", "id_card", "identity", "身份证", "证件号"}, MaskHash, "疑似身份证件字段"},
+	{[]string{"bank", "cardno", "card_no", "银行卡", "卡号"}, MaskHash, "疑似银行卡/卡号字段"},
+	{[]string{"password", "passwd", "secret", "token", "secretkey", "密码", "密钥"}, MaskHash, "疑似凭据/密钥字段"},
+	{[]string{"phone", "mobile", "tel", "手机", "电话", "联系方式"}, MaskMask, "疑似手机/电话字段"},
+	{[]string{"email", "邮箱", "邮件"}, MaskMask, "疑似邮箱字段"},
+	{[]string{"address", "addr", "地址", "住址"}, MaskMask, "疑似地址字段"},
+	{[]string{"birthday", "birth", "生日", "出生"}, MaskMask, "疑似出生日期字段"},
+	{[]string{"salary", "income", "工资", "薪资", "收入"}, MaskMask, "疑似薪资/收入字段"},
+	{[]string{"姓名", "真实姓名"}, MaskMask, "疑似姓名字段"},
+}
+
+// asciiNameWord 匹配独立英文词 name/uname/custname 等(避免 table_name 之类误报时
+// 只按「整词」匹配 name 本身;组合词如 customer_name 由 custname/姓名 规则覆盖)。
+var asciiNameWord = regexp.MustCompile(`(?:^|[^a-z])(?:real_?name|cust_?omer_?name|user_?name_?full|person_?name|full_?name)(?:[^a-z]|$)`)
+
+// matchPII returns (level, reason) for one attribute, or "" when not sensitive.
+func matchPII(name, note, bind string) (string, string) {
+	hay := strings.ToLower(name + " " + note + " " + bind)
+	for _, r := range piiRules {
+		for _, w := range r.words {
+			if strings.Contains(hay, w) {
+				return r.level, r.reason
+			}
+		}
+	}
+	if asciiNameWord.MatchString(hay) {
+		return MaskMask, "疑似姓名字段"
+	}
+	return "", ""
+}
+
+// MaskCandidate is one suggested masking attribute (脱敏候选,治理页④).
+type MaskCandidate struct {
+	DomainID   string `json:"domainId"`
+	DomainName string `json:"domainName"`
+	ObjectID   string `json:"objectId"`
+	ObjectName string `json:"objectName"`
+	AttrID     string `json:"attrId"`
+	AttrName   string `json:"attrName"`
+	Bind       string `json:"bind"`
+	Suggest    string `json:"suggest"` // mask | hash
+	Reason     string `json:"reason"`
+}
+
+// MaskCandidates scans every attribute not yet masked against the PII heuristics.
+func (e *Engine) MaskCandidates(ctx context.Context, tenantID uint64) ([]MaskCandidate, error) {
+	domains, err := e.repo.ListDomains(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	domName := map[string]string{}
+	for _, d := range domains {
+		domName[d.ID] = d.Name
+	}
+	objs, _ := listT[Object](e.repo, ctx, tenantID, "")
+	objMeta := map[string]Object{}
+	for _, o := range objs {
+		objMeta[o.ID] = o
+	}
+	var out []MaskCandidate
+	for _, o := range objs {
+		attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
+		for _, a := range attrs {
+			if a.Mask != MaskNone {
+				continue
+			}
+			if level, reason := matchPII(a.Name, a.Note, a.Bind); level != "" {
+				out = append(out, MaskCandidate{
+					DomainID: o.DomainID, DomainName: domName[o.DomainID],
+					ObjectID: o.ID, ObjectName: o.Name,
+					AttrID: a.ID, AttrName: a.Name, Bind: a.Bind,
+					Suggest: level, Reason: reason,
+				})
+			}
+		}
+	}
+	return out, nil
+}
+
+// ---- ② 对齐与合并 ----
+
+// AlignmentCandidate is one "same concept twice" suspicion (对齐与合并,§5.6 ③).
+type AlignmentCandidate struct {
+	DomainID    string `json:"domainId"`
+	DomainName  string `json:"domainName"`
+	Kind        string `json:"kind"` // 重名 | 包含 | 同源绑定
+	KeepID      string `json:"keepId"`
+	KeepName    string `json:"keepName"`
+	MergeID     string `json:"mergeId"`
+	MergeName   string `json:"mergeName"`
+	Reason      string `json:"reason"`
+	SharedAttrs int    `json:"sharedAttrs"`
+}
+
+// AlignmentCandidates detects duplicate/similar object pairs per domain.
+func (e *Engine) AlignmentCandidates(ctx context.Context, tenantID uint64) ([]AlignmentCandidate, error) {
+	domains, err := e.repo.ListDomains(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var out []AlignmentCandidate
+	for _, d := range domains {
+		objs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
+		bindSets := map[string]map[string]bool{}
+		for _, o := range objs {
+			attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
+			set := map[string]bool{}
+			for _, a := range attrs {
+				if a.Bind != "" {
+					set[a.Bind] = true
+				}
+			}
+			bindSets[o.ID] = set
+		}
+		for i := 0; i < len(objs); i++ {
+			for j := i + 1; j < len(objs); j++ {
+				a, b := objs[i], objs[j]
+				la, lb := strings.ToLower(a.Name), strings.ToLower(b.Name)
+				switch {
+				case la == lb:
+					keep, merge := a, b
+					if b.Status == ObjectPublished && a.Status != ObjectPublished {
+						keep, merge = b, a
+					}
+					out = append(out, AlignmentCandidate{DomainID: d.ID, DomainName: d.Name,
+						Kind: "重名", KeepID: keep.ID, KeepName: keep.Name,
+						MergeID: merge.ID, MergeName: merge.Name,
+						Reason: "同域存在同名对象,建议保留已发布/更早创建的一个"})
+				case runeContains(la, lb) || runeContains(lb, la):
+					long, short := a, b
+					longName, shortName := la, lb
+					if len([]rune(shortName)) > len([]rune(longName)) {
+						long, short = b, a
+					}
+					shared := 0
+					for bind := range bindSets[short.ID] {
+						if bindSets[long.ID][bind] {
+							shared++
+						}
+					}
+					out = append(out, AlignmentCandidate{DomainID: d.ID, DomainName: d.Name,
+						Kind: "包含", KeepID: long.ID, KeepName: long.Name,
+						MergeID: short.ID, MergeName: short.Name,
+						Reason: fmt.Sprintf("名称互为包含(「%s」⊂「%s」)", short.Name, long.Name),
+						SharedAttrs: shared})
+				default:
+					shared := 0
+					for bind := range bindSets[a.ID] {
+						if bindSets[b.ID][bind] {
+							shared++
+						}
+					}
+					minBinds := len(bindSets[a.ID])
+					if len(bindSets[b.ID]) < minBinds {
+						minBinds = len(bindSets[b.ID])
+					}
+					if minBinds > 0 && shared == minBinds {
+						keep, merge := a, b
+						if b.Status == ObjectPublished && a.Status != ObjectPublished {
+							keep, merge = b, a
+						}
+						out = append(out, AlignmentCandidate{DomainID: d.ID, DomainName: d.Name,
+							Kind: "同源绑定", KeepID: keep.ID, KeepName: keep.Name,
+							MergeID: merge.ID, MergeName: merge.Name,
+							Reason: fmt.Sprintf("两个对象的物理绑定完全同源(%d 个相同字段)", shared),
+							SharedAttrs: shared})
+					}
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+func runeContains(a, b string) bool {
+	ra, rb := []rune(a), []rune(b)
+	if len(rb) < 2 || len(rb) >= len(ra) {
+		return false
+	}
+	return strings.Contains(a, b)
+}
+
+// MergeObjects folds mergeID into keepID: attributes/metrics move across,
+// relation endpoints re-point, the merged object is deleted. Everything is
+// recorded as one draft-area change + audit entry.
+func (e *Engine) MergeObjects(ctx context.Context, tenantID uint64, userID, keepID, mergeID string) (*Object, error) {
+	keep, err := e.repo.GetObject(ctx, tenantID, keepID)
+	if err != nil {
+		return nil, err
+	}
+	merge, err := e.repo.GetObject(ctx, tenantID, mergeID)
+	if err != nil {
+		return nil, err
+	}
+	if keep.DomainID != merge.DomainID {
+		return nil, fmt.Errorf("只能合并同域内的对象")
+	}
+	if keep.ID == merge.ID {
+		return nil, fmt.Errorf("不能合并对象自身")
+	}
+	err = e.repo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 属性迁移:目标同名属性已存在则跳过(保留目标定义)
+		keepAttrs, _ := e.repo.ListAttributes(ctx, tenantID, keep.ID)
+		have := map[string]bool{}
+		for _, a := range keepAttrs {
+			have[strings.ToLower(a.Name)] = true
+		}
+		mergeAttrs, _ := e.repo.ListAttributes(ctx, tenantID, merge.ID)
+		for _, a := range mergeAttrs {
+			if have[strings.ToLower(a.Name)] {
+				continue
+			}
+			if err := tx.Model(&Attribute{}).Where("id = ?", a.ID).Update("object_id", keep.ID).Error; err != nil {
+				return err
+			}
+		}
+		// 口径迁移
+		if err := tx.Model(&Metric{}).Where("tenant_id = ? AND object_id = ?", tenantID, merge.ID).
+			Update("object_id", keep.ID).Error; err != nil {
+			return err
+		}
+		// 关系端点重指向(双向)
+		if err := tx.Model(&Relation{}).Where("tenant_id = ? AND from_object_id = ?", tenantID, merge.ID).
+			Update("from_object_id", keep.ID).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&Relation{}).Where("tenant_id = ? AND to_object_id = ?", tenantID, merge.ID).
+			Update("to_object_id", keep.ID).Error; err != nil {
+			return err
+		}
+		// SHACL target 重指向
+		if err := tx.Model(&Shape{}).Where("tenant_id = ? AND target_object_id = ?", tenantID, merge.ID).
+			Update("target_object_id", keep.ID).Error; err != nil {
+			return err
+		}
+		return tx.Where("id = ?", merge.ID).Delete(&Object{}).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	e.logChange(ctx, tenantID, keep.DomainID, userID, "对象", "合并",
+		fmt.Sprintf("对象「%s」并入「%s」(属性/口径/关系端点迁移)", merge.Name, keep.Name), OriginManual)
+	e.audit(ctx, tenantID, userID, AuditObjectUpdate, "object:"+keep.Name,
+		map[string]any{"merge": merge.Name, "domain": keep.DomainID})
+	return keep, nil
+}
+
+// ---- ③ 知识缺口 ----
+
+// Gap is one knowledge-gap finding (知识缺口,§5.6 ⑤).
+type Gap struct {
+	Kind       string `json:"kind"` // 对象·无属性 | 必填未绑定 | 关系·孤岛对象 | 能力问题·未可答 | 词表·空词表 | 脱敏·疑似敏感未脱敏
+	Severity   string `json:"severity"` // high | mid | low
+	DomainID   string `json:"domainId"`
+	DomainName string `json:"domainName"`
+	TargetID   string `json:"targetId"`
+	Title      string `json:"title"`
+	Suggestion string `json:"suggestion"`
+	GoTo       string `json:"goTo"` // objects|relations|cqs|vocabularies|mask
+}
+
+// KnowledgeGaps scans all domains for completeness findings.
+func (e *Engine) KnowledgeGaps(ctx context.Context, tenantID uint64) ([]Gap, error) {
+	domains, err := e.repo.ListDomains(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var out []Gap
+	add := func(kind, severity, domID, domName, targetID, title, suggestion, goTo string) {
+		out = append(out, Gap{Kind: kind, Severity: severity, DomainID: domID, DomainName: domName,
+			TargetID: targetID, Title: title, Suggestion: suggestion, GoTo: goTo})
+	}
+	for _, d := range domains {
+		objs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
+		relCount := map[string]int{}
+		rels, _ := e.repo.ListRelations(ctx, tenantID, d.ID)
+		for _, r := range rels {
+			relCount[r.FromObjectID]++
+			relCount[r.ToObjectID]++
+		}
+		for _, o := range objs {
+			attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
+			if len(attrs) == 0 {
+				add("对象·无属性", "high", d.ID, d.Name, o.ID,
+					fmt.Sprintf("对象「%s」还没有任何属性", o.Name),
+					"从数据连接读取结构后为对象补齐属性并绑定物理字段", "objects")
+				continue
+			}
+			for _, a := range attrs {
+				if a.Required && a.Bind == "" {
+					add("必填未绑定", "high", d.ID, d.Name, o.ID,
+						fmt.Sprintf("对象「%s」必填属性「%s」未绑定物理字段", o.Name, a.Name),
+						"绑定字段后才能通过发布门禁", "objects")
+					break
+				}
+			}
+			if len(objs) > 1 && relCount[o.ID] == 0 {
+				add("关系·孤岛对象", "mid", d.ID, d.Name, o.ID,
+					fmt.Sprintf("对象「%s」与域内其他对象没有任何关系", o.Name),
+					"补充关系或确认其确为独立实体", "relations")
+			}
+		}
+		cqs, _ := e.repo.ListCQs(ctx, tenantID, d.ID)
+		for _, c := range cqs {
+			if c.Status != CQAnswerable {
+				sev := "low"
+				if c.Status == CQPartial {
+					sev = "mid"
+				}
+				add("能力问题·未可答", sev, d.ID, d.Name, c.ID,
+					fmt.Sprintf("能力问题「%s」当前%s", truncRunes(c.Question, 30), cqLabel(c.Status)),
+					"补充 trace 命中的概念/属性/关系", "cqs")
+			}
+		}
+		vocabs, _ := e.repo.ListVocabularies(ctx, tenantID, d.ID)
+		for _, v := range vocabs {
+			terms, _ := e.repo.ListTerms(ctx, tenantID, v.ID)
+			if len(terms) == 0 {
+				add("词表·空词表", "low", d.ID, d.Name, v.ID,
+					fmt.Sprintf("词表「%s」还没有任何术语", v.Name),
+					"批量粘贴导入或从知识库文档抽取候选", "vocabularies")
+			}
+		}
+	}
+	// 脱敏缺口(复用候选扫描)
+	masks, _ := e.MaskCandidates(ctx, tenantID)
+	for _, m := range masks {
+		sev := "mid"
+		if m.Suggest == MaskHash {
+			sev = "high"
+		}
+		add("脱敏·疑似敏感未脱敏", sev, m.DomainID, m.DomainName, m.AttrID,
+			fmt.Sprintf("「%s.%s」%s", m.ObjectName, m.AttrName, m.Reason),
+			"在对象工作台设置脱敏三态(掩码/哈希)", "mask")
+	}
+	sev := map[string]int{"high": 0, "mid": 1, "low": 2}
+	sort.Slice(out, func(i, j int) bool { return sev[out[i].Severity] < sev[out[j].Severity] })
+	return out, nil
+}
+
+func truncRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
+// ---- ④ 版本对比 ----
+
+// VersionDiff is the structured diff of two version snapshots.
+type VersionDiff struct {
+	FromVersion string `json:"fromVersion"`
+	ToVersion   string `json:"toVersion"`
+	Objects     DiffList `json:"objects"`
+	Relations   DiffList `json:"relations"`
+	Attributes  DiffList `json:"attributes"`
+	Actions     DiffList `json:"actions"`
+}
+
+type DiffList struct {
+	Added   []string `json:"added"`
+	Removed []string `json:"removed"`
+	Changed []string `json:"changed"`
+}
+
+// CompareVersions diffs two tenant version snapshots (版本对比弹层,v1.9).
+func (e *Engine) CompareVersions(ctx context.Context, tenantID uint64, aID, bID string) (*VersionDiff, error) {
+	va, err := e.repo.GetVersion(ctx, tenantID, aID)
+	if err != nil {
+		return nil, err
+	}
+	vb, err := e.repo.GetVersion(ctx, tenantID, bID)
+	if err != nil {
+		return nil, err
+	}
+	var sa, sb elementState
+	if err := json.Unmarshal(va.Snapshot, &sa); err != nil {
+		return nil, fmt.Errorf("版本 %s 快照解析失败: %w", va.Version, err)
+	}
+	if err := json.Unmarshal(vb.Snapshot, &sb); err != nil {
+		return nil, fmt.Errorf("版本 %s 快照解析失败: %w", vb.Version, err)
+	}
+	diff := &VersionDiff{FromVersion: va.Version, ToVersion: vb.Version}
+	diffByKey(sa.Objects, sb.Objects, func(o Object) string { return o.DomainID + "/" + o.Name },
+		func(o Object) string { return o.Name },
+		func(o Object) string { return diffSig(o.Description, o.ParentID, o.Status, o.SortGroup) },
+		&diff.Objects)
+	diffByKey(sa.Relations, sb.Relations, func(r Relation) string { return r.DomainID + "/" + r.Name },
+		func(r Relation) string { return r.Name },
+		func(r Relation) string { return diffSig(r.Description, r.FromObjectID, r.ToObjectID, r.ViaType, r.ViaNote, r.Status) },
+		&diff.Relations)
+	diffByKey(sa.Actions, sb.Actions, func(a Action) string { return a.DomainID + "/" + a.Name },
+		func(a Action) string { return a.Name },
+		func(a Action) string { return diffSig(a.Description, a.Risk, a.Status) },
+		&diff.Actions)
+	// 属性(2026-09 起快照包含 attributes;旧版本快照为空 → 显示为「(旧快照未记录属性)」)
+	if sa.Attributes != nil || sb.Attributes != nil {
+		diffByKey(sa.Attributes, sb.Attributes, func(a Attribute) string { return a.ObjectID + "/" + a.Name },
+			func(a Attribute) string { return a.Name },
+			func(a Attribute) string { return diffSig(a.Type, a.Required, a.Bind, a.Mask, a.Note) },
+			&diff.Attributes)
+	} else {
+		diff.Attributes = DiffList{Changed: []string{"(旧版本快照未记录属性,仅对比对象/关系/行动)"}}
+	}
+	return diff, nil
+}
+
+func diffSig(fields ...any) string {
+	parts := make([]string, 0, len(fields))
+	for _, f := range fields {
+		parts = append(parts, fmt.Sprintf("%v", f))
+	}
+	return strings.Join(parts, "|")
+}
+
+func diffByKey[T any](a, b []T, key func(T) string, label func(T) string, sig func(T) string, out *DiffList) {
+	ma, mb := map[string]T{}, map[string]T{}
+	for _, v := range a {
+		ma[key(v)] = v
+	}
+	for _, v := range b {
+		mb[key(v)] = v
+	}
+	for k, v := range mb {
+		if _, ok := ma[k]; !ok {
+			out.Added = append(out.Added, label(v))
+		} else if sig(ma[k]) != sig(v) {
+			out.Changed = append(out.Changed, label(v))
+		}
+	}
+	for k, v := range ma {
+		if _, ok := mb[k]; !ok {
+			out.Removed = append(out.Removed, label(v))
+		}
+	}
+	if out.Added == nil {
+		out.Added = []string{}
+	}
+	if out.Removed == nil {
+		out.Removed = []string{}
+	}
+	if out.Changed == nil {
+		out.Changed = []string{}
+	}
+}
+
+// ---- ⑤ 导入导出 ----
+
+// DomainPackage is the export/import interchange format (导出面板/导入向导).
+type DomainPackage struct {
+	Format       string             `json:"format"` // weknora-ontology-package/1
+	ExportedAt   time.Time          `json:"exportedAt"`
+	Domain       Domain             `json:"domain"`
+	Objects      []Object           `json:"objects"`
+	Attributes   []Attribute        `json:"attributes"`
+	Metrics      []Metric           `json:"metrics"`
+	Relations    []Relation         `json:"relations"`
+	Actions      []Action           `json:"actions"`
+	Vocabularies []VocabularyExport `json:"vocabularies"`
+	Shapes       []Shape            `json:"shapes"`
+	CQs          []CompetencyQuestion `json:"cqs"`
+}
+
+// VocabularyExport carries one vocabulary with its terms.
+type VocabularyExport struct {
+	Vocabulary Vocabulary       `json:"vocabulary"`
+	Terms      []VocabularyTerm `json:"terms"`
+}
+
+// ExportDomain builds the JSON package for one domain.
+func (e *Engine) ExportDomain(ctx context.Context, tenantID uint64, domainID string) (*DomainPackage, error) {
+	d, err := e.repo.GetDomain(ctx, tenantID, domainID)
+	if err != nil {
+		return nil, err
+	}
+	pkg := &DomainPackage{Format: "weknora-ontology-package/1", ExportedAt: time.Now(), Domain: *d}
+	objs, _ := e.repo.ListObjects(ctx, tenantID, domainID)
+	pkg.Objects = objs
+	for _, o := range objs {
+		attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
+		pkg.Attributes = append(pkg.Attributes, attrs...)
+		metrics, _ := e.repo.ListMetrics(ctx, tenantID, o.ID)
+		pkg.Metrics = append(pkg.Metrics, metrics...)
+	}
+	pkg.Relations, _ = e.repo.ListRelations(ctx, tenantID, domainID)
+	pkg.Actions, _ = e.repo.ListActions(ctx, tenantID, domainID)
+	vocabs, _ := e.repo.ListVocabularies(ctx, tenantID, domainID)
+	for _, v := range vocabs {
+		terms, _ := e.repo.ListTerms(ctx, tenantID, v.ID)
+		pkg.Vocabularies = append(pkg.Vocabularies, VocabularyExport{Vocabulary: v, Terms: terms})
+	}
+	pkg.Shapes, _ = e.repo.ListShapes(ctx, tenantID, domainID)
+	pkg.CQs, _ = e.repo.ListCQs(ctx, tenantID, domainID)
+	return pkg, nil
+}
+
+// ImportPreview is the step-② diff of an import against the current draft.
+type ImportPreview struct {
+	Format     string          `json:"format"` // package | ttl
+	DomainName string          `json:"domainName"`
+	Objects    ImportCounts    `json:"objects"`
+	Attributes ImportCounts    `json:"attributes"`
+	Relations  ImportCounts    `json:"relations"`
+	Actions    ImportCounts    `json:"actions"`
+	VocabTerms ImportCounts    `json:"vocabTerms"`
+	CQs        ImportCounts    `json:"cqs"`
+	Notes      []string        `json:"notes"`
+	added      map[string]bool // 内部:apply 阶段防重(对象名)
+}
+
+type ImportCounts struct {
+	New      int      `json:"new"`
+	Skipped  int      `json:"skipped"`
+	Updated  int      `json:"updated"`
+	Detail   []string `json:"detail"`
+}
+
+// parseImport turns package-JSON or our-dialect TTL into a normalized package.
+func parseImport(format, content string) (*DomainPackage, error) {
+	switch format {
+	case "package", "json":
+		var pkg DomainPackage
+		if err := json.Unmarshal([]byte(content), &pkg); err != nil {
+			return nil, fmt.Errorf("JSON 包解析失败: %w", err)
+		}
+		if len(pkg.Objects) == 0 && len(pkg.Relations) == 0 && len(pkg.Vocabularies) == 0 {
+			return nil, fmt.Errorf("包里没有可导入的本体元素")
+		}
+		return &pkg, nil
+	case "ttl":
+		pkg, err := parseTTLImport(content)
+		if err != nil {
+			return nil, err
+		}
+		return pkg, nil
+	default:
+		return nil, fmt.Errorf("不支持的导入格式: %s", format)
+	}
+}
+
+// PreviewImport computes the step-② preview (不写库).
+func (e *Engine) PreviewImport(ctx context.Context, tenantID uint64, domainID, format, content string) (*ImportPreview, error) {
+	pkg, err := parseImport(format, content)
+	if err != nil {
+		return nil, err
+	}
+	d, err := e.repo.GetDomain(ctx, tenantID, domainID)
+	if err != nil {
+		return nil, err
+	}
+	return e.buildImportPreview(ctx, tenantID, d, pkg), nil
+}
+
+func (e *Engine) buildImportPreview(ctx context.Context, tenantID uint64, d *Domain, pkg *DomainPackage) *ImportPreview {
+	prev := &ImportPreview{Format: "package", DomainName: d.Name, added: map[string]bool{}}
+	existing, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
+	haveObj := map[string]string{} // lower name → id
+	for _, o := range existing {
+		haveObj[strings.ToLower(o.Name)] = o.ID
+	}
+	existingRels, _ := e.repo.ListRelations(ctx, tenantID, d.ID)
+	haveRel := map[string]bool{}
+	for _, r := range existingRels {
+		haveRel[strings.ToLower(r.DomainID+"/"+r.Name)] = true
+	}
+	for _, o := range pkg.Objects {
+		if _, ok := haveObj[strings.ToLower(o.Name)]; ok {
+			prev.Objects.Skipped++
+			prev.Objects.Detail = append(prev.Objects.Detail, "已存在,跳过: "+o.Name)
+		} else {
+			prev.Objects.New++
+			prev.added[strings.ToLower(o.Name)] = true
+			prev.Objects.Detail = append(prev.Objects.Detail, "新增: "+o.Name)
+		}
+	}
+	for _, a := range pkg.Attributes {
+		if oid, ok := haveObj[strings.ToLower(objNameOf(pkg.Objects, a.ObjectID))]; !ok || oid == "" {
+			// 挂在新建对象上的属性
+			prev.Attributes.New++
+			prev.Attributes.Detail = append(prev.Attributes.Detail, "随对象新增: "+a.Name)
+		} else {
+			prev.Attributes.Skipped++
+		}
+	}
+	for _, r := range pkg.Relations {
+		if haveRel[strings.ToLower(d.ID+"/"+r.Name)] {
+			prev.Relations.Skipped++
+		} else {
+			prev.Relations.New++
+			prev.Relations.Detail = append(prev.Relations.Detail, "新增: "+r.Name)
+		}
+	}
+	prev.Actions.New = len(pkg.Actions)
+	prev.CQs.New = len(pkg.CQs)
+	for _, v := range pkg.Vocabularies {
+		prev.VocabTerms.New += len(v.Terms)
+	}
+	prev.Notes = append(prev.Notes, "导入永远落入草稿区(origin=import),发布仍走 BLOCKER 门禁")
+	return prev
+}
+
+// ApplyImport writes the package into the domain's draft area (origin=import).
+func (e *Engine) ApplyImport(ctx context.Context, tenantID uint64, userID, domainID, format, content, mode string) (*ImportPreview, error) {
+	pkg, err := parseImport(format, content)
+	if err != nil {
+		return nil, err
+	}
+	d, err := e.repo.GetDomain(ctx, tenantID, domainID)
+	if err != nil {
+		return nil, err
+	}
+	prev := e.buildImportPreview(ctx, tenantID, d, pkg)
+	if mode == "preview" {
+		return prev, nil
+	}
+	oldToNew := map[string]string{} // 包内对象ID → 新对象ID
+	for _, o := range pkg.Objects {
+		name := o.Name
+		created := &Object{
+			ID: newID(), TenantID: tenantID, DomainID: d.ID, Name: name,
+			Alias: o.Alias, ParentID: o.ParentID, SortGroup: o.SortGroup,
+			Description: o.Description, Status: ObjectDraft, CreatedBy: userID,
+		}
+		if err := e.repo.CreateObject(ctx, created); err != nil {
+			// 同名已存在 → 跳过(preview 里标 skipped)
+			continue
+		}
+		oldToNew[o.ID] = created.ID
+		e.logChange(ctx, tenantID, d.ID, userID, "对象", "新建",
+			fmt.Sprintf("导入对象「%s」(origin=import)", name), OriginImport)
+	}
+	// 属性:跟随对象;挂在已存在对象上的属性也导入(append)
+	existing, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
+	haveObj := map[string]string{}
+	for _, o := range existing {
+		haveObj[strings.ToLower(o.Name)] = o.ID
+	}
+	attrCount := 0
+	for _, a := range pkg.Attributes {
+		oid := oldToNew[a.ObjectID]
+		if oid == "" {
+			// 对象在包内但被跳过(同名)或跨包引用:按对象名解析
+			if id, ok := haveObj[strings.ToLower(objNameOf(pkg.Objects, a.ObjectID))]; ok {
+				oid = id
+			}
+		}
+		if oid == "" {
+			continue
+		}
+		if err := e.repo.CreateAttribute(ctx, &Attribute{
+			ID: newID(), TenantID: tenantID, ObjectID: oid, Name: a.Name,
+			Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask,
+			VocabID: "", Note: a.Note, SortOrder: a.SortOrder,
+		}); err != nil {
+			continue
+		}
+		attrCount++
+	}
+	relCount := 0
+	for _, r := range pkg.Relations {
+		from := oldToNew[r.FromObjectID]
+		if from == "" {
+			if id, ok := haveObj[strings.ToLower(objNameOf(pkg.Objects, r.FromObjectID))]; ok {
+				from = id
+			}
+		}
+		to := oldToNew[r.ToObjectID]
+		if to == "" {
+			if id, ok := haveObj[strings.ToLower(objNameOf(pkg.Objects, r.ToObjectID))]; ok {
+				to = id
+			}
+		}
+		if from == "" || to == "" {
+			continue
+		}
+		if err := e.repo.CreateRelation(ctx, &Relation{
+			ID: newID(), TenantID: tenantID, DomainID: d.ID, Name: r.Name,
+			FromObjectID: from, ToObjectID: to, Cardinality: r.Cardinality,
+			ViaType: r.ViaType, ViaNote: r.ViaNote, Description: r.Description,
+			Status: ObjectDraft, CreatedBy: userID,
+		}); err != nil {
+			continue
+		}
+		relCount++
+		e.logChange(ctx, tenantID, d.ID, userID, "关系", "新建",
+			fmt.Sprintf("导入关系「%s」(origin=import)", r.Name), OriginImport)
+	}
+	for _, v := range pkg.Vocabularies {
+		labels := make([]string, 0, len(v.Terms))
+		for _, t := range v.Terms {
+			labels = append(labels, t.Label)
+		}
+		if _, err := e.CreateVocabulary(ctx, tenantID, userID, &Vocabulary{
+			TenantID: tenantID, DomainID: d.ID, Name: v.Vocabulary.Name,
+			Purpose: v.Vocabulary.Purpose, CreatedBy: userID,
+		}, labels); err != nil {
+			logger.Warnf(ctx, "[ontology] import vocabulary %s failed: %v", v.Vocabulary.Name, err)
+		}
+	}
+	for _, c := range pkg.CQs {
+		_ = e.repo.CreateCQ(ctx, &CompetencyQuestion{
+			ID: newID(), TenantID: tenantID, DomainID: d.ID, Question: c.Question,
+			Priority: c.Priority, Category: c.Category, Status: CQUnanswerable,
+			Note: c.Note, CreatedBy: userID,
+		})
+	}
+	e.audit(ctx, tenantID, userID, "domain.import", "domain:"+d.Name,
+		map[string]any{"objects": len(oldToNew), "attributes": attrCount, "relations": relCount})
+	prev.Objects.New = len(oldToNew)
+	prev.Attributes.New = attrCount
+	prev.Relations.New = relCount
+	return prev, nil
+}
+
+// parseTTLImport extracts our dialect's owl:Class / owl:ObjectProperty /
+// owl:DatatypeProperty declarations from a Turtle document (round-trips with
+// ProjectTTL exports and accepts hand-authored TTL in the same shape).
+func parseTTLImport(content string) (*DomainPackage, error) {
+	if !strings.Contains(content, "owl:Class") && !strings.Contains(content, "<http://www.w3.org/2002/07/owl#Class>") {
+		return nil, fmt.Errorf("TTL 中没有 owl:Class 声明,不是可导入的本体文档")
+	}
+	pkg := &DomainPackage{Format: "weknora-ontology-package/1"}
+	classes := map[string]*Object{}
+	props := []ttlProp{}
+	// 逐语句切分(本方言每条语句以 " ." 结尾)
+	stmts := splitTTLStatements(content)
+	for _, st := range stmts {
+		st = strings.TrimSpace(st)
+		if st == "" || strings.HasPrefix(st, "@") {
+			continue
+		}
+		subj, pred, rest := cutTTLSubject(st)
+		if subj == "" || pred != "a" {
+			continue
+		}
+		local := ttlLocalName(subj)
+		// rdf:type 三元组:subj a <type> ; ... → 按类型对象分类
+		rf := strings.Fields(rest)
+		if len(rf) == 0 {
+			continue
+		}
+		typeIRI := strings.TrimSuffix(rf[0], ";")
+		switch {
+		case strings.HasSuffix(typeIRI, "Class"):
+			label := ttlLabel(rest)
+			if label == "" {
+				label = local
+			}
+			classes[local] = &Object{Name: label, Description: ttlComment(rest)}
+		case strings.HasSuffix(typeIRI, "ObjectProperty"):
+			props = append(props, ttlProp{local: local, kind: "obj", rest: rest})
+		case strings.HasSuffix(typeIRI, "DatatypeProperty"):
+			props = append(props, ttlProp{local: local, kind: "data", rest: rest})
+		}
+	}
+	if len(classes) == 0 {
+		return nil, fmt.Errorf("TTL 中没有可识别的 owl:Class")
+	}
+	idOf := map[string]string{}
+	i := 0
+	for local, o := range classes {
+		i++
+		o.ID = fmt.Sprintf("ttl-obj-%d", i)
+		idOf[local] = o.ID
+		pkg.Objects = append(pkg.Objects, *o)
+	}
+	ai := 0
+	for _, p := range props {
+		label := ttlLabel(p.rest)
+		if label == "" {
+			label = p.local
+		}
+		if p.kind == "obj" {
+			from := ttlLocalName(ttlTagValue(p.rest, "rdfs:domain"))
+			to := ttlLocalName(ttlTagValue(p.rest, "rdfs:range"))
+			if idOf[from] == "" || idOf[to] == "" {
+				continue
+			}
+			pkg.Relations = append(pkg.Relations, Relation{
+				ID: fmt.Sprintf("ttl-rel-%d", len(pkg.Relations)+1), Name: label,
+				FromObjectID: idOf[from], ToObjectID: idOf[to], Status: ObjectDraft,
+			})
+			continue
+		}
+		dom := ttlLocalName(ttlTagValue(p.rest, "rdfs:domain"))
+		if idOf[dom] == "" {
+			continue
+		}
+		ai++
+		attrType := AttrString
+		switch rng := ttlTagValue(p.rest, "rdfs:range"); {
+		case strings.Contains(rng, "integer"):
+			attrType = AttrInteger
+		case strings.Contains(rng, "decimal"), strings.Contains(rng, "double"), strings.Contains(rng, "float"):
+			attrType = AttrDecimal
+		case strings.Contains(rng, "date"):
+			attrType = AttrDate
+		case strings.Contains(rng, "boolean"):
+			attrType = AttrBoolean
+		}
+		pkg.Attributes = append(pkg.Attributes, Attribute{
+			ID: fmt.Sprintf("ttl-attr-%d", ai), ObjectID: idOf[dom], Name: label,
+			Type: attrType, SortOrder: ai,
+		})
+	}
+	return pkg, nil
+}
+
+type ttlProp struct {
+	local string
+	kind  string // obj | data
+	rest  string
+}
+
+// splitTTLStatements splits on " ." at statement ends (本方言无多行嵌套 except sh:property;
+// sh:property 块的 "]" 后跟 " ." 仍按同一规则切分,导入只关心 Class/Property 声明).
+func splitTTLStatements(content string) []string {
+	lines := strings.Split(content, "\n")
+	var stmts []string
+	var cur strings.Builder
+	for _, ln := range lines {
+		trimmed := strings.TrimSpace(ln)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		cur.WriteString(ln)
+		if strings.HasSuffix(trimmed, " .") {
+			stmts = append(stmts, strings.TrimSuffix(cur.String(), "."))
+			cur.Reset()
+		} else {
+			cur.WriteString(" ")
+		}
+	}
+	return stmts
+}
+
+func cutTTLSubject(stmt string) (subj, pred, rest string) {
+	// 形如 "kg:X a owl:Class ; rdfs:label \"...\"" 或多谓词
+	fields := strings.SplitN(stmt, " ", 3)
+	if len(fields) < 3 {
+		return "", "", ""
+	}
+	return fields[0], fields[1], fields[2]
+}
+
+func ttlLocalName(iri string) string {
+	iri = strings.TrimSpace(iri)
+	if i := strings.LastIndexAny(iri, ":#/"); i >= 0 {
+		return iri[i+1:]
+	}
+	return iri
+}
+
+func ttlTagValue(stmt, tag string) string {
+	i := strings.Index(stmt, tag+" ")
+	if i < 0 {
+		return ""
+	}
+	val := strings.TrimSpace(stmt[i+len(tag)+1:])
+	val = strings.TrimSuffix(strings.Fields(val)[0], " ;")
+	return val
+}
+
+func ttlLabel(stmt string) string {
+	return ttlQuoted(stmt, "rdfs:label")
+}
+
+func ttlComment(stmt string) string {
+	return ttlQuoted(stmt, "rdfs:comment")
+}
+
+func ttlQuoted(stmt, tag string) string {
+	i := strings.Index(stmt, tag+" ")
+	if i < 0 {
+		return ""
+	}
+	rest := stmt[i+len(tag)+1:]
+	j := strings.Index(rest, `"`)
+	if j < 0 {
+		return ""
+	}
+	rest = rest[j+1:]
+	k := strings.Index(rest, `"`)
+	if k < 0 {
+		return ""
+	}
+	return strings.ReplaceAll(rest[:k], `\"`, `"`)
+}
+
+// ---- ⑥ 图谱实例端点(纯本域,§5.4) ----
+
+// GraphNode / GraphEdge 是探索抽屉的纯本域子图载荷。
+type GraphNode struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	AttrCount int    `json:"attrCount"`
+	BindCount int    `json:"bindCount"`
+}
+
+type GraphEdge struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	FromID      string `json:"fromId"`
+	ToID        string `json:"toId"`
+	Cardinality string `json:"cardinality"`
+	ViaType     string `json:"viaType"`
+	Status      string `json:"status"`
+}
+
+type DomainGraph struct {
+	DomainID string      `json:"domainId"`
+	Nodes    []GraphNode `json:"nodes"`
+	Edges    []GraphEdge `json:"edges"`
+}
+
+// DomainGraph renders the domain-scoped subgraph (跨域一律不进画布).
+func (e *Engine) DomainGraph(ctx context.Context, tenantID uint64, domainID string) (*DomainGraph, error) {
+	d, err := e.repo.GetDomain(ctx, tenantID, domainID)
+	if err != nil {
+		return nil, err
+	}
+	objs, _ := e.repo.ListObjects(ctx, tenantID, domainID)
+	g := &DomainGraph{DomainID: d.ID}
+	for _, o := range objs {
+		attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
+		binds := 0
+		for _, a := range attrs {
+			if a.Bind != "" {
+				binds++
+			}
+		}
+		g.Nodes = append(g.Nodes, GraphNode{ID: o.ID, Name: o.Name, Status: o.Status,
+			AttrCount: len(attrs), BindCount: binds})
+	}
+	rels, _ := e.repo.ListRelations(ctx, tenantID, domainID)
+	for _, r := range rels {
+		g.Edges = append(g.Edges, GraphEdge{ID: r.ID, Name: r.Name, FromID: r.FromObjectID,
+			ToID: r.ToObjectID, Cardinality: r.Cardinality, ViaType: r.ViaType, Status: r.Status})
+	}
+	return g, nil
+}
+
+// LiveSample is the entity-detail second pane: live business data pushed down
+// to the source connection (实体详情两段式:知识属性 + 实时业务数据).
+type LiveSample struct {
+	Source  string         `json:"source"`
+	SQL     string         `json:"sql"`
+	Columns []string       `json:"columns"`
+	Rows    []map[string]any `json:"rows"`
+	Limited bool           `json:"limited"`
+}
+
+// ObjectLiveSample groups the object's bound attributes by connection.table and
+// reads up to 10 rows of the bound columns (read-only, whitelisted identifiers).
+func (e *Engine) ObjectLiveSample(ctx context.Context, tenantID uint64, objectID string, limit int) (*LiveSample, error) {
+	o, err := e.repo.GetObject(ctx, tenantID, objectID)
+	if err != nil {
+		return nil, err
+	}
+	attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
+	// 取第一个非空绑定确定 连接.表
+	connName, table := "", ""
+	var cols []string
+	for _, a := range attrs {
+		if a.Bind == "" {
+			continue
+		}
+		parts := strings.SplitN(a.Bind, ".", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		if connName == "" {
+			connName, table = parts[0], parts[1]
+		}
+		if parts[0] == connName && parts[1] == table {
+			cols = append(cols, parts[2])
+		}
+	}
+	if connName == "" {
+		return nil, fmt.Errorf("对象「%s」还没有物理绑定,无法下推取数", o.Name)
+	}
+	conn, err := e.repo.GetConnectionByName(ctx, tenantID, connName)
+	if err != nil {
+		return nil, fmt.Errorf("绑定引用的连接「%s」不存在", connName)
+	}
+	if conn.Kind == ConnKindKB {
+		res, err := e.KBDocumentQuery(ctx, tenantID, conn, nil, limit)
+		if err != nil {
+			return nil, err
+		}
+		return &LiveSample{Source: res.Source, SQL: res.SQL, Columns: res.Columns, Rows: res.Rows, Limited: true}, nil
+	}
+	if conn.Kind != ConnKindDB {
+		return nil, fmt.Errorf("连接「%s」类型(%s)暂不支持数据下推预览", connName, conn.Kind)
+	}
+decrypted, err := decryptSecret(e.cfg.SecretKey, conn.PasswordEnc)
+	if err != nil {
+		return nil, fmt.Errorf("凭据解密失败: %w", err)
+	}
+	if limit <= 0 || limit > 20 {
+		limit = 10
+	}
+	cfg := &dbinspector.ConnectionConfig{Host: conn.Host, Port: conn.Port, Database: conn.Database,
+		Username: conn.Username, Password: decrypted}
+	db, closer, err := dbinspector.OpenForQuery(ctx, conn.DBType, cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer closer()
+	sel := make([]string, 0, len(cols))
+	for _, c := range cols {
+		sel = append(sel, dbinspector.QuoteIdent(c))
+	}
+	sqlText := fmt.Sprintf("SELECT %s FROM %s LIMIT %d", strings.Join(sel, ", "), dbinspector.QuoteIdent(table), limit)
+	rows := []map[string]any{}
+	if err := db.WithContext(ctx).Raw(sqlText).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("下推查询失败: %w", err)
+	}
+	return &LiveSample{Source: fmt.Sprintf("%s · %s.%s · 只读下推", connName, conn.Database, table),
+		SQL: sqlText, Columns: cols, Rows: rows, Limited: len(rows) >= limit}, nil
+}
+
+// ---- ⑦ 提案评论 + 角色主体 ----
+
+// ProposalComment is one review comment on a proposal (提案评论,§5.3.2).
+type ProposalComment struct {
+	ID         string    `json:"id"`
+	TenantID   uint64    `gorm:"index" json:"tenantId"`
+	ProposalID string    `gorm:"type:varchar(36);index" json:"proposalId"`
+	UserID     string    `gorm:"type:varchar(64)" json:"userId"`
+	UserName   string    `gorm:"type:varchar(128)" json:"userName"`
+	Content    string    `gorm:"type:text" json:"content"`
+	CreatedAt  time.Time `json:"createdAt"`
+}
+
+// TableName 显式表名。
+func (ProposalComment) TableName() string { return "ontology_proposal_comments" }
+
+const AuditProposalComment = "proposal.comment"
+
+func (r *Repository) ListProposalComments(ctx context.Context, tenantID uint64, proposalID string) ([]ProposalComment, error) {
+	return listT[ProposalComment](r, ctx, tenantID, "created_at ASC", func(q *gorm.DB) *gorm.DB {
+		return q.Where("proposal_id = ?", proposalID)
+	})
+}
+
+func (r *Repository) CreateProposalComment(ctx context.Context, c *ProposalComment) error {
+	return r.create(ctx, c)
+}
+
+// AddProposalComment appends a review comment.
+func (e *Engine) AddProposalComment(ctx context.Context, tenantID uint64, userID, proposalID, content string) (*ProposalComment, error) {
+	if strings.TrimSpace(content) == "" {
+		return nil, fmt.Errorf("评论内容不能为空")
+	}
+	if _, err := e.repo.GetProposal(ctx, tenantID, proposalID); err != nil {
+		return nil, err
+	}
+	c := &ProposalComment{ID: newID(), TenantID: tenantID, ProposalID: proposalID,
+		UserID: userID, Content: strings.TrimSpace(content), CreatedAt: time.Now()}
+	if err := e.repo.CreateProposalComment(ctx, c); err != nil {
+		return nil, err
+	}
+	e.audit(ctx, tenantID, userID, AuditProposalComment, "proposal:"+proposalID, nil)
+	return c, nil
+}
+
+// domainRoleFor computes the effective domain role, now honouring role-subject
+// grants (主体=平台角色 owner/admin/contributor/viewer) in addition to user grants.
+func (e *Engine) domainRoleFor(ctx context.Context, tenantID uint64, userID string, isAdmin bool, domainID string) (string, error) {
+	if isAdmin {
+		return "admin", nil
+	}
+	grants, err := e.repo.ListGrants(ctx, tenantID, domainID)
+	if err != nil {
+		return "", err
+	}
+	platformRole := string(types.TenantRoleFromContext(ctx))
+	role := ""
+	for _, g := range grants {
+		switch g.SubjectType {
+		case SubjectUser:
+			if g.SubjectID == userID {
+				role = bestRole(role, g.Role)
+			}
+		case SubjectRole:
+			if platformRole != "" && (g.SubjectID == platformRole ||
+				(g.SubjectID == "owner" && platformRole == "owner")) {
+				role = bestRole(role, g.Role)
+			}
+		}
+	}
+	return role, nil
+}
+
+// ---- ⑧ KB 文档抽取候选 ----
+
+// KBExtractResult reports extracted vocabulary-term candidates from a mounted
+// knowledge base (知识库文档抽取候选:标题词频,origin=extract).
+type KBExtractResult struct {
+	Vocabulary string   `json:"vocabulary"`
+	Terms      []string `json:"terms"`
+	Docs       int      `json:"docs"`
+}
+
+// ExtractKBTerms pulls mounted-KB document titles and proposes frequent
+// keywords as draft vocabulary terms. LLM 管线不可用时这是确定性归纳。
+func (e *Engine) ExtractKBTerms(ctx context.Context, tenantID uint64, userID, domainID, connectionID string, vocabularyName string) (*KBExtractResult, error) {
+	conn, err := e.repo.GetConnection(ctx, tenantID, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	if conn.Kind != ConnKindKB {
+		return nil, fmt.Errorf("连接「%s」不是知识库挂载类型", conn.Name)
+	}
+	d, err := e.repo.GetDomain(ctx, tenantID, domainID)
+	if err != nil {
+		return nil, err
+	}
+	res, err := e.KBDocumentQuery(ctx, tenantID, conn, nil, 50)
+	if err != nil {
+		return nil, err
+	}
+	freq := map[string]int{}
+	for _, row := range res.Rows {
+		title, _ := row["title"].(string)
+		for _, kw := range extractKeywords(title) {
+			freq[kw]++
+		}
+	}
+	type kv struct {
+		k string
+		v int
+	}
+	var kvs []kv
+	for k, v := range freq {
+		if v >= 2 && len([]rune(k)) >= 2 { // 至少出现在 2 个文档
+			kvs = append(kvs, kv{k, v})
+		}
+	}
+	sort.Slice(kvs, func(i, j int) bool { return kvs[i].v > kvs[j].v })
+	if len(kvs) > 20 {
+		kvs = kvs[:20]
+	}
+	if vocabularyName == "" {
+		vocabularyName = "知识库术语候选"
+	}
+	labels := make([]string, 0, len(kvs))
+	for _, x := range kvs {
+		labels = append(labels, x.k)
+	}
+	if len(labels) == 0 {
+		return &KBExtractResult{Vocabulary: vocabularyName, Terms: labels, Docs: len(res.Rows)}, nil
+	}
+	v, err := e.CreateVocabulary(ctx, tenantID, userID, &Vocabulary{
+		TenantID: tenantID, DomainID: domainID, Name: vocabularyName,
+		Purpose: fmt.Sprintf("来自知识库「%s」的文档标题词频候选(origin=extract)", conn.Name),
+		CreatedBy: userID,
+	}, labels)
+	if err != nil {
+		return nil, err
+	}
+	e.logChange(ctx, tenantID, domainID, userID, "词表", "新建",
+		fmt.Sprintf("知识库抽取候选词表「%s」(%d 个术语,来自 %d 个文档)", v.Name, len(labels), len(res.Rows)), OriginExtract)
+	e.audit(ctx, tenantID, userID, "kb.extract", "domain:"+d.Name, map[string]any{"terms": len(labels)})
+	return &KBExtractResult{Vocabulary: v.Name, Terms: labels, Docs: len(res.Rows)}, nil
+}
+
+// extractKeywords splits a Chinese/English mixed title into candidate keywords:
+// ASCII words + CJK bigrams grouped by punctuation.
+var asciiWordRe = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9_]{1,}`)
+
+func extractKeywords(title string) []string {
+	var out []string
+	for _, w := range asciiWordRe.FindAllString(strings.ToLower(title), -1) {
+		out = append(out, w)
+	}
+	var cjk []rune
+	flush := func() {
+		for i := 0; i+1 < len(cjk); i++ {
+			out = append(out, string(cjk[i:i+2]))
+		}
+		cjk = nil
+	}
+	for _, r := range title {
+		if unicode.Is(unicode.Han, r) {
+			cjk = append(cjk, r)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	return out
+}

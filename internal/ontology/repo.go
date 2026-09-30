@@ -402,10 +402,12 @@ func (r *Repository) SaveAudit(ctx context.Context, a *AuditLog) {
 }
 
 // elementStates 是版本快照/回滚使用的最小元素状态集。
+// attributes 自 2026-09 起进入快照(版本对比);旧快照该字段为空,读取端兼容。
 type elementState struct {
-	Objects   []Object   `json:"objects"`
-	Relations []Relation `json:"relations"`
-	Actions   []Action   `json:"actions"`
+	Objects    []Object    `json:"objects"`
+	Attributes []Attribute `json:"attributes,omitempty"`
+	Relations  []Relation  `json:"relations"`
+	Actions    []Action    `json:"actions"`
 }
 
 // snapshotTenant serialises every domain's publishable element state.
@@ -422,7 +424,14 @@ func (r *Repository) snapshotTenant(ctx context.Context, tenantID uint64) (*elem
 	if err != nil {
 		return nil, err
 	}
-	return &elementState{Objects: objs, Relations: rels, Actions: acts}, nil
+	var attrs []Attribute
+	for i := range objs {
+		oa, _ := listT[Attribute](r, ctx, tenantID, "sort_order ASC", func(q *gorm.DB) *gorm.DB {
+			return q.Where("object_id = ?", objs[i].ID)
+		})
+		attrs = append(attrs, oa...)
+	}
+	return &elementState{Objects: objs, Attributes: attrs, Relations: rels, Actions: acts}, nil
 }
 
 // restoreTenant replays a snapshot's element states (回滚 = 状态重投影)：

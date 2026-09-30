@@ -93,6 +93,7 @@ const (
 const (
 	SubjectGroup = "group"
 	SubjectUser  = "user"
+	SubjectRole  = "role" // 平台角色主体:owner/admin/contributor/viewer
 
 	GrantOwner  = "owner"
 	GrantEditor = "editor"

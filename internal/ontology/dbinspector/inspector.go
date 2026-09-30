@@ -214,3 +214,14 @@ func extraKeyAllowed(k string) bool {
 func quoteIdent(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, "'", ""), "`", "")
 }
+
+// QuoteIdent sanitises an identifier for interpolated SQL (whitelist: the only
+// allowed source is the structure snapshot, never user input).
+func QuoteIdent(s string) string { return quoteIdent(s) }
+
+// OpenForQuery opens a read-only session for push-down sampling
+// (ObjectLiveSample). Caller must invoke the returned closer.
+func OpenForQuery(ctx context.Context, connType string, cfg *ConnectionConfig) (*gorm.DB, func(), error) {
+	db, _, closer, err := open(ctx, connType, cfg)
+	return db, closer, err
+}

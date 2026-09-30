@@ -153,11 +153,27 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	// 提案评审（读 viewer；提交/评审 contributor+；发布 admin）
 	og.GET("/proposals", h.ListProposals)
 	og.POST("/proposals", contributor, h.SubmitProposal)
+	og.GET("/proposals/:id/comments", h.ListProposalComments)
+	og.POST("/proposals/:id/comments", contributor, h.AddProposalComment)
 	og.POST("/proposals/:id/approve", contributor, h.ApproveProposal)
 	og.POST("/proposals/:id/reject", contributor, h.RejectProposal)
 	og.POST("/proposals/:id/publish", admin, h.PublishProposal)
 	// AI 起草（从连接结构归纳候选,落草稿区）
 	og.POST("/domains/:id/ai-draft", contributor, h.AiDraft)
+	og.POST("/domains/:id/extract-kb", contributor, h.ExtractKB)
+	// 治理审计（§5.6:对齐合并/知识缺口/脱敏候选）
+	og.GET("/governance/alignments", h.AlignmentCandidates)
+	og.POST("/governance/merge", contributor, h.MergeObjects)
+	og.GET("/governance/gaps", h.KnowledgeGaps)
+	og.GET("/governance/mask-candidates", h.MaskCandidates)
+	// 版本对比 / 导入导出（v1.9）
+	og.GET("/versions/:id/compare/:other", h.CompareVersions)
+	og.GET("/domains/:id/export", h.ExportDomain)
+	og.POST("/domains/:id/import/preview", contributor, h.PreviewImport)
+	og.POST("/domains/:id/import", contributor, h.ApplyImport)
+	// 图谱探索（§5.4 纯本域子图 + 实体下推）
+	og.GET("/domains/:id/graph", h.DomainGraph)
+	og.GET("/objects/:id/live-sample", h.ObjectLiveSample)
 	// 审计（admin）
 	og.GET("/audit", admin, h.ListAudits)
 }

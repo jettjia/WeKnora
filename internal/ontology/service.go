@@ -81,20 +81,7 @@ func (e *Engine) logChange(ctx context.Context, tenantID uint64, domainID, userI
 // myDomainRole resolves the caller's role over a domain: platform admin wins,
 // then the grant matrix, else empty (未授权 → 域列表锁定灰显).
 func (e *Engine) myDomainRole(ctx context.Context, tenantID uint64, userID string, isAdmin bool, domainID string) (string, error) {
-	if isAdmin {
-		return "admin", nil
-	}
-	grants, err := e.repo.ListGrants(ctx, tenantID, domainID)
-	if err != nil {
-		return "", err
-	}
-	role := ""
-	for _, g := range grants {
-		if g.SubjectType == SubjectUser && g.SubjectID == userID {
-			role = bestRole(role, g.Role)
-		}
-	}
-	return role, nil
+	return e.domainRoleFor(ctx, tenantID, userID, isAdmin, domainID)
 }
 
 func bestRole(cur, cand string) string {
