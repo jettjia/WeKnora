@@ -1293,3 +1293,377 @@ func (e *Engine) GraphPath(ctx context.Context, tenantID uint64, domainID, fromI
 	}
 	return rev, nil
 }
+
+// ---- 治理审计 §5.6(v1.6 交互补全):分级校验报告/可见性矩阵/决策链/缺口采纳 ----
+
+// ViolationRow is one SHACL-report row (级别/概念.属性/约束类型/说明/操作)。
+type ViolationRow struct {
+	Level    string `json:"level"` // BLOCKER | 警告 | 提示
+	DomainID string `json:"domainId"`
+	Domain   string `json:"domain"`
+	Target   string `json:"target"` // 概念.属性
+	Kind     string `json:"kind"`   // 约束类型 minCount/unique/pattern/…
+	Detail   string `json:"detail"`
+	Action   string `json:"action"` // fix | merge | mask | later | advice
+	GoTo     string `json:"goTo"`   // objects|relations|shapes|align|mask
+	ObjectID string `json:"objectId,omitempty"`
+	AttrID   string `json:"attrId,omitempty"`
+}
+
+// PublishBlock is one publish-gate record (发布拦截记录)。
+type PublishBlock struct {
+	At      time.Time `json:"at"`
+	Passed  bool      `json:"passed"`
+	Title   string    `json:"title"`
+	Sub     string    `json:"sub"`
+}
+
+// ValidationReport is the gv1 tab payload.
+type ValidationReport struct {
+	Blockers  int            `json:"blockers"`
+	Warnings  int            `json:"warnings"`
+	Hints     int            `json:"hints"`
+	CheckedAt *time.Time     `json:"checkedAt"`
+	Rows      []ViolationRow `json:"rows"`
+	Publishes []PublishBlock `json:"publishes"`
+}
+
+// hintKind 给提示级启发式一个约束类型名。
+func hintKind(name, attrType string) (string, string) {
+	lower := strings.ToLower(name)
+	switch {
+	case strings.Contains(lower, "描述") || strings.Contains(lower, "备注") || strings.Contains(lower, "说明") ||
+		strings.Contains(lower, "remark") || strings.Contains(lower, "desc") || strings.Contains(lower, "note") ||
+		strings.Contains(lower, "content") || strings.Contains(lower, "text"):
+		return "maxCount", "长文本属性建议挂载知识库而非直接绑定"
+	case strings.Contains(lower, "名称") || strings.Contains(lower, "编码") || strings.Contains(lower, "编号") ||
+		strings.Contains(lower, "name") || strings.Contains(lower, "code") || strings.Contains(lower, "no"):
+		return "minLength", "建议增加 minLength=2 约束拦截脏数据"
+	default:
+		return "", ""
+	}
+}
+
+// ValidationReport 分级校验:BLOCKER=发布门禁;警告=疑似敏感未脱敏;提示=建模建议。
+func (e *Engine) ValidationReport(ctx context.Context, tenantID uint64) (*ValidationReport, error) {
+	rep := &ValidationReport{Rows: []ViolationRow{}, Publishes: []PublishBlock{}}
+	domains, _ := e.repo.ListDomains(ctx, tenantID)
+	domName := map[string]string{}
+	for _, d := range domains {
+		domName[d.ID] = d.Name
+	}
+	for _, d := range domains {
+		objs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
+		attrs := map[string][]Attribute{}
+		for _, o := range objs {
+			attrs[o.ID], _ = e.repo.ListAttributes(ctx, tenantID, o.ID)
+		}
+		rels, _ := e.repo.ListRelations(ctx, tenantID, d.ID)
+		// BLOCKER:发布门禁同源
+		for _, b := range ComputeBlockers(objs, attrs, rels) {
+			target := b.Name
+			if b.Section == "对象" {
+				target = b.Name
+			}
+			rep.Rows = append(rep.Rows, ViolationRow{Level: "BLOCKER", DomainID: d.ID, Domain: d.Name,
+				Target: target, Kind: map[string]string{"对象": "minCount", "关系": "viaPath"}[b.Section],
+				Detail: b.Reason, Action: "fix", GoTo: "shapes", ObjectID: b.ID})
+		}
+		for _, o := range objs {
+			for _, a := range attrs[o.ID] {
+				if level, reason := matchPII(a.Name, a.Note, a.Bind); level != "" && a.Mask == MaskNone {
+					rep.Rows = append(rep.Rows, ViolationRow{Level: "警告", DomainID: d.ID, Domain: d.Name,
+						Target: o.Name + "." + a.Name, Kind: "pattern",
+						Detail: reason + " · 问数出口将按明文返回,建议设置" + map[string]string{MaskMask: "掩码", MaskHash: "哈希"}[level],
+						Action: "mask", GoTo: "mask", ObjectID: o.ID, AttrID: a.ID})
+				}
+				if kind, text := hintKind(a.Name, a.Type); kind != "" {
+					rep.Rows = append(rep.Rows, ViolationRow{Level: "提示", DomainID: d.ID, Domain: d.Name,
+						Target: o.Name + "." + a.Name, Kind: kind, Detail: text, Action: "advice"})
+				}
+			}
+		}
+	}
+	for _, r := range rep.Rows {
+		switch r.Level {
+		case "BLOCKER":
+			rep.Blockers++
+		case "警告":
+			rep.Warnings++
+		case "提示":
+			rep.Hints++
+		}
+	}
+	// 发布拦截/放行记录(审计流)
+	audits, _ := e.repo.ListAudits(ctx, tenantID, 200)
+	for _, a := range audits {
+		var det map[string]any
+		_ = json.Unmarshal(a.Detail, &det)
+		switch a.Action {
+		case AuditPublishBlocked:
+			nBlockers, _ := det["blockers"].(float64)
+			rep.Publishes = append(rep.Publishes, PublishBlock{At: a.CreatedAt, Passed: false,
+				Title: "发布预检被拦截 " + a.Target,
+				Sub:   fmt.Sprintf("%s · BLOCKER ×%d · %s", a.CreatedAt.Format("01-02 15:04"), int(nBlockers), a.UserID)})
+		case AuditVersionPublish:
+			rep.Publishes = append(rep.Publishes, PublishBlock{At: a.CreatedAt, Passed: true,
+				Title: "发布放行 " + a.Target,
+				Sub:   fmt.Sprintf("%s · 发布门禁通过 · %s", a.CreatedAt.Format("01-02 15:04"), a.UserID)})
+		}
+		if len(rep.Publishes) >= 8 {
+			break
+		}
+	}
+	now := time.Now()
+	rep.CheckedAt = &now
+	return rep, nil
+}
+
+// VisibilityRow 字段可见性矩阵一行(BFF 出口统一执行的展示层推导)。
+type VisibilityRow struct {
+	Domain  string `json:"domain"`
+	Object  string `json:"object"`
+	Admin   string `json:"admin"`
+	Biz     string `json:"biz"`
+	Agent   string `json:"agent"`
+	MaskedN int    `json:"maskedN"`
+}
+
+// VisibilityMatrix 概念 × 主体(管理员/业务用户/智能体):有脱敏属性即「脱敏后」,否则本租户。
+func (e *Engine) VisibilityMatrix(ctx context.Context, tenantID uint64) ([]VisibilityRow, error) {
+	domains, _ := e.repo.ListDomains(ctx, tenantID)
+	domName := map[string]string{}
+	for _, d := range domains {
+		domName[d.ID] = d.Name
+	}
+	objs, _ := listT[Object](e.repo, ctx, tenantID, "")
+	out := []VisibilityRow{}
+	for _, o := range objs {
+		attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
+		masked := 0
+		for _, a := range attrs {
+			if a.Mask != MaskNone {
+				masked++
+			}
+		}
+		biz := "本租户"
+		agent := "本租户"
+		if masked > 0 {
+			biz = "脱敏后"
+			agent = "脱敏后"
+		}
+		out = append(out, VisibilityRow{Domain: domName[o.DomainID], Object: o.Name,
+			Admin: "全量", Biz: biz, Agent: agent, MaskedN: masked})
+	}
+	return out, nil
+}
+
+// DecisionRow 决策链回放列表行(来自 kg.query / 版本发布审计)。
+type DecisionRow struct {
+	ID        string    `json:"id"`
+	At        time.Time `json:"at"`
+	Kind      string    `json:"kind"` // 问数 | 行动 | 发布
+	Title     string    `json:"title"`
+	Sub       string    `json:"sub"`
+	Detail    types.JSON `json:"detail"`
+}
+
+// Decisions lists replayable decisions (record_decision 的平台侧账本)。
+func (e *Engine) Decisions(ctx context.Context, tenantID uint64) ([]DecisionRow, error) {
+	audits, _ := e.repo.ListAudits(ctx, tenantID, 300)
+	out := []DecisionRow{}
+	for _, a := range audits {
+		var det map[string]any
+		_ = json.Unmarshal(a.Detail, &det)
+		switch a.Action {
+		case "kg.query":
+			tool, _ := det["tool"].(string)
+			rows, _ := det["rows"].(float64)
+			sub := fmt.Sprintf("%s · %s", a.CreatedAt.Format("01-02 15:04"), tool)
+			if tool == "kg_query_sql" || tool == "live_sample" {
+				sub += " · SQL 下推(白名单)"
+			} else {
+				sub += " · 图查询"
+			}
+			if rows > 0 {
+				sub += fmt.Sprintf(" · %d 行", int(rows))
+			}
+			out = append(out, DecisionRow{ID: a.ID, At: a.CreatedAt, Kind: "问数",
+				Title: toolLabel(tool) + " " + strings.TrimPrefix(a.Target, "tool:"), Sub: sub, Detail: a.Detail})
+		case AuditVersionPublish:
+			out = append(out, DecisionRow{ID: a.ID, At: a.CreatedAt, Kind: "发布",
+				Title: "本体发布 " + a.Target,
+				Sub:   fmt.Sprintf("%s · 发布门禁通过 · 已投影引擎", a.CreatedAt.Format("01-02 15:04")), Detail: a.Detail})
+		}
+		if len(out) >= 10 {
+			break
+		}
+	}
+	return out, nil
+}
+
+func toolLabel(tool string) string {
+	switch tool {
+	case "kg_query_sql":
+		return "问数:"
+	case "kg_search":
+		return "检索:"
+	case "kg_trace_path":
+		return "路径:"
+	case "live_sample":
+		return "下推:"
+	}
+	return "问数:"
+}
+
+// DecisionReplay renders the six-stage replay + PROV-O projection from one
+// audit record (决策链回放弹层;内容全部来自真实审计,确定性生成)。
+func (e *Engine) DecisionReplay(ctx context.Context, tenantID uint64, auditID string) (map[string]any, error) {
+	var a AuditLog
+	if err := e.repo.DB().WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, auditID).First(&a).Error; err != nil {
+		return nil, ErrNotFound
+	}
+	var det map[string]any
+	_ = json.Unmarshal(a.Detail, &det)
+	tool, _ := det["tool"].(string)
+	rowsF, _ := det["rows"].(float64)
+	rows := int(rowsF)
+	summary, _ := det["summary"].(string)
+	sqlText, _ := det["sql"].(string)
+	var stages [][2]string
+	who := a.UserID
+	if who == "" {
+		who = "系统"
+	}
+	switch a.Action {
+	case "kg.query":
+		ask := "工具调用 · " + toolLabel(tool)
+		if summary != "" {
+			ask = summary + " · " + who
+		} else {
+			ask += " · " + who
+		}
+		stages = [][2]string{
+			{"请求", ask + " · " + a.CreatedAt.Format("2006-01-02 15:04:05")},
+			{"意图识别", "category=question_answer · 工具=" + tool + " · 域授权裁剪后可见范围"},
+			{"本体映射", "仅使用已发布本体元素(快照) · 未发布概念不参与"},
+			{"路由决策", routeText(tool)},
+			{"安全执行", safetyText(tool, sqlText)},
+			{"结果", fmt.Sprintf("%d 行 · 审计 %s", rows, a.ID[:8])},
+		}
+	default:
+		stages = [][2]string{
+			{"请求", "本体发布 · " + who + " · " + a.CreatedAt.Format("2006-01-02 15:04:05")},
+			{"意图识别", "category=publish · 发布门禁"},
+			{"前置校验", "SHACL 双检:BLOCKER 一票否决 · 存量数据兼容性验证"},
+			{"执行", "草稿 → 已发布 · 不可变快照落库 · 变更集置为已发布"},
+			{"结果", "引擎投影完成 · PROV-O 记录本条"},
+		}
+	}
+	prov := provProjection(a, tool, rows)
+	return map[string]any{
+		"id": a.ID, "title": decisionTitle(a, tool), "stages": stages, "prov": prov,
+	}, nil
+}
+
+func decisionTitle(a AuditLog, tool string) string {
+	if a.Action == AuditVersionPublish {
+		return "决策链回放 · 本体发布 " + a.Target
+	}
+	return "决策链回放 · " + toolLabel(tool) + " " + a.Target
+}
+
+func routeText(tool string) string {
+	switch tool {
+	case "kg_query_sql", "live_sample":
+		return "SQL 下推 → 绑定连接(只读) · 知识库挂载走元数据白名单"
+	case "kg_search":
+		return "图检索 → 已发布本体元素(对象/属性/关系)"
+	case "kg_trace_path":
+		return "图查询 → 已发布关系 BFS(≤6 跳)"
+	}
+	return "SQL 下推 → 绑定连接"
+}
+
+func safetyText(tool, sqlText string) string {
+	base := "只读账号 · 列白名单(仅绑定列) · 行级租户过滤 · 强制 LIMIT"
+	if sqlText != "" {
+		base += " · " + sqlText
+	} else if tool == "kg_query_sql" || tool == "live_sample" {
+		base += " · 平台合成 SELECT(模型不给自由 SQL)"
+	}
+	return base
+}
+
+// provProjection renders a deterministic PROV-O Turtle snippet from the audit.
+func provProjection(a AuditLog, tool string, rows int) string {
+	var b strings.Builder
+	b.WriteString("@prefix kg: <http://weknora.dev/kg#> .\n")
+	b.WriteString("@prefix prov: <http://www.w3.org/ns/prov#> .\n")
+	b.WriteString("@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\n")
+	kind := "prov:Activity"
+	if a.Action == AuditVersionPublish {
+		kind = "prov:Publish"
+	}
+	b.WriteString(fmt.Sprintf("kg:decision-%s a %s ;\n", a.ID[:8], kind))
+	b.WriteString("  prov:used kg:Ontology/published ;        # 本体快照\n")
+	b.WriteString("  prov:wasAssociatedWith kg:WeKnora-KG ;   # 执行代理\n")
+	if a.UserID != "" {
+		b.WriteString(fmt.Sprintf("  prov:wasAttributedTo kg:User/%s ;\n", sanitizeIRIFrag(a.UserID)))
+	}
+	if tool != "" {
+		b.WriteString(fmt.Sprintf("  prov:generatedBy kg:Tool/%s ;\n", sanitizeIRIFrag(tool)))
+	}
+	if rows > 0 {
+		b.WriteString(fmt.Sprintf("  prov:generated %d row(s) ;\n", rows))
+	}
+	b.WriteString(fmt.Sprintf("  prov:endedAtTime \"%s\" .\n", a.CreatedAt.Format("2006-01-02T15:04:05")))
+	return b.String()
+}
+
+func sanitizeIRIFrag(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' {
+			return r
+		}
+		return -1
+	}, s)
+}
+
+// AdoptGapInput 缺口采纳:预填建概念(对象)+建议属性,落草稿区走提案流。
+type AdoptGapInput struct {
+	DomainID   string   `json:"domainId"`
+	Title      string   `json:"title"`
+	Attributes []string `json:"attributes"`
+}
+
+// AdoptGap 采纳知识缺口:创建草稿对象与建议属性(origin=manual,审计 gap.adopt)。
+func (e *Engine) AdoptGap(ctx context.Context, tenantID uint64, userID string, in *AdoptGapInput) (*Object, error) {
+	if strings.TrimSpace(in.Title) == "" {
+		return nil, fmt.Errorf("概念名称不能为空")
+	}
+	if _, err := e.repo.GetDomain(ctx, tenantID, in.DomainID); err != nil {
+		return nil, fmt.Errorf("请选择归属域")
+	}
+	o, err := e.CreateObject(ctx, tenantID, userID, &Object{
+		DomainID: in.DomainID, Name: strings.TrimSpace(in.Title),
+		Description: "来自知识缺口采纳", Status: ObjectDraft,
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i, name := range in.Attributes {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if _, err := e.CreateAttribute(ctx, tenantID, userID, &Attribute{
+			ObjectID: o.ID, Name: name, Type: AttrString, SortOrder: i, Note: "缺口采纳建议属性",
+		}); err != nil {
+			logger.Warnf(ctx, "[ontology] adopt-gap attribute %s failed: %v", name, err)
+		}
+	}
+	e.audit(ctx, tenantID, userID, "gap.adopt", "object:"+o.Name,
+		map[string]any{"domain": in.DomainID, "attrs": len(in.Attributes)})
+	return o, nil
+}

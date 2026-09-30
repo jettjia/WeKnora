@@ -614,3 +614,52 @@ export const extractKBTerms = (domainId: string, connectionId: string, vocabular
 // 图谱两点路径追踪(限本域)
 export const traceDomainPath = (domainId: string, fromId: string, toId: string) =>
   get<{ path: GraphNode[] }>(`${BASE}/domains/${domainId}/graph/path?from=${fromId}&to=${toId}`)
+
+// ---- 治理审计 §5.6(v1.6):分级校验/可见性矩阵/决策链/缺口采纳 ----
+
+export interface ViolationRow {
+  level: 'BLOCKER' | '警告' | '提示'
+  domainId: string
+  domain: string
+  target: string
+  kind: string
+  detail: string
+  action: 'fix' | 'merge' | 'mask' | 'later' | 'advice'
+  goTo: string
+  objectId?: string
+  attrId?: string
+}
+
+export interface ValidationReport {
+  blockers: number
+  warnings: number
+  hints: number
+  checkedAt: string | null
+  rows: ViolationRow[]
+  publishes: { at: string; passed: boolean; title: string; sub: string }[]
+}
+
+export const validationReport = () => get<ValidationReport>(`${BASE}/governance/validation-report`)
+
+export const visibilityMatrix = () =>
+  get<{ rows: { domain: string; object: string; admin: string; biz: string; agent: string; maskedN: number }[] }>(
+    `${BASE}/governance/visibility-matrix`,
+  )
+
+export interface DecisionRow {
+  id: string
+  at: string
+  kind: string
+  title: string
+  sub: string
+  detail: Record<string, unknown>
+}
+
+export const decisions = () => get<{ decisions: DecisionRow[] }>(`${BASE}/governance/decisions`)
+export const decisionReplay = (id: string) =>
+  get<{ id: string; title: string; stages: [string, string][]; prov: string }>(
+    `${BASE}/governance/decisions/${id}/replay`,
+  )
+
+export const adoptGap = (domainId: string, title: string, attributes: string[]) =>
+  post<OntObject>(`${BASE}/governance/gaps/adopt`, { domainId, title, attributes })

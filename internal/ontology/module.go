@@ -166,6 +166,11 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/governance/merge", contributor, h.MergeObjects)
 	og.GET("/governance/gaps", h.KnowledgeGaps)
 	og.GET("/governance/mask-candidates", h.MaskCandidates)
+	og.GET("/governance/validation-report", h.ValidationReportHandler)
+	og.GET("/governance/visibility-matrix", h.VisibilityMatrixHandler)
+	og.GET("/governance/decisions", h.Decisions)
+	og.GET("/governance/decisions/:id/replay", h.DecisionReplayHandler)
+	og.POST("/governance/gaps/adopt", contributor, h.AdoptGapHandler)
 	// 版本对比 / 导入导出（v1.9）
 	og.GET("/versions/:id/compare/:other", h.CompareVersions)
 	og.GET("/domains/:id/export", h.ExportDomain)

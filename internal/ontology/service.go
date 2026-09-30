@@ -1332,10 +1332,19 @@ func auditToRecent(a AuditLog) (RecentRow, bool) {
 	return RecentRow{}, false
 }
 
-// RecordKGQuery 写一条问数审计(近 7 日问数与时间线的计数来源)。
-func (e *Engine) RecordKGQuery(ctx context.Context, tenantID uint64, userID, tool string) {
+// RecordKGQuery 写一条问数审计(近 7 日问数/时间线/决策链回放的来源)。
+// detail 记录工具、结果行数与 SQL(决策回放六段 + PROV-O 投影取材于此)。
+func (e *Engine) RecordKGQuery(ctx context.Context, tenantID uint64, userID, tool string, extra map[string]any) {
+	detail := map[string]any{"tool": tool}
+	for k, v := range extra {
+		detail[k] = v
+	}
+	raw, err := json.Marshal(detail)
+	if err != nil {
+		raw = types.JSON(`{"tool":"?"}`)
+	}
 	_ = e.repo.CreateAudit(ctx, &AuditLog{ID: newID(), TenantID: tenantID,
-		UserID: userID, Action: "kg.query", Target: "tool:" + tool, CreatedAt: time.Now()})
+		UserID: userID, Action: "kg.query", Target: "tool:" + tool, Detail: types.JSON(raw), CreatedAt: time.Now()})
 }
 
 // ---- 提案评审 + AI 起草（批次 7）----

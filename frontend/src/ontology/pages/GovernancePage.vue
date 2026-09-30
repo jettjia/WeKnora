@@ -1,118 +1,287 @@
 <template>
     <div>
         <div class="gv-headrow">
-            <h2>{{ t('kg.nav.governance') }}</h2>
+            <div>
+                <h2>{{ t('kg.nav.governance') }}</h2>
+                <p class="gv-sub">{{ t('kg.gov.subtitle') }}</p>
+            </div>
+            <t-button size="small" variant="outline" @click="exportReport">⬇ {{ t('kg.gov.exportReport') }}</t-button>
         </div>
         <t-tabs v-model="tab">
-            <!-- 校验报告 -->
-            <t-tab-panel value="report" :label="t('kg.gov.report')">
-                <div class="gv-toolbar">
-                    <t-select v-model="reportDomain" style="width: 200px" clearable>
-                        <t-option v-for="d in domains" :key="d.id" :value="d.id" :label="d.name" />
-                    </t-select>
-                    <t-button size="small" :disabled="!reportDomain" @click="validateSelected">{{ t('kg.gov.rerun') }}</t-button>
+            <!-- gv1 校验报告:分级统计卡 + 违规明细 + 发布拦截记录 -->
+            <t-tab-panel value="report">
+                <template #label>{{ t('kg.gov.report') }}</template>
+                <div class="gv-statgrid">
+                    <div class="gv-stat">
+                        <span>{{ t('kg.gov.blocker') }}</span>
+                        <b class="is-err">{{ report?.blockers ?? 0 }}</b>
+                    </div>
+                    <div class="gv-stat">
+                        <span>{{ t('kg.gov.warn') }}</span>
+                        <b class="is-warn">{{ report?.warnings ?? 0 }}</b>
+                    </div>
+                    <div class="gv-stat">
+                        <span>{{ t('kg.gov.hint') }}</span>
+                        <b class="is-muted">{{ report?.hints ?? 0 }}</b>
+                    </div>
+                    <div class="gv-stat">
+                        <span>{{ t('kg.gov.checkedAt') }}</span>
+                        <b class="gv-stat--time">{{ checkedAtText }}</b>
+                    </div>
                 </div>
-                <div v-for="r in reports" :key="r.domainId" class="gv-report">
-                    <b>{{ r.domainName }}</b>
-                    <t-tag :theme="r.conforms ? 'success' : 'danger'" variant="light" size="small">
-                        {{ r.conforms ? t('kg.shape.conforms') : t('kg.shape.notConforms') }}
-                    </t-tag>
-                    <span v-if="r.message" class="gv-reason">{{ r.message }}</span>
+                <div class="gv-panel">
+                    <div class="gv-panel__hd">
+                        <h4>{{ t('kg.gov.vioDetail') }}</h4>
+                        <div class="gv-panel__hdr">
+                            <span class="cn-muted">{{ t('kg.gov.vioNote') }}</span>
+                            <t-button size="small" variant="outline" :loading="validating" @click="loadReport">{{ t('kg.gov.rerun') }}</t-button>
+                        </div>
+                    </div>
+                    <t-table row-key="_k" size="small" :data="visibleRows" :columns="vioCols" max-height="380">
+                        <template #level="{ row }">
+                            <t-tag size="small" variant="light" :theme="row.level === 'BLOCKER' ? 'danger' : row.level === '警告' ? 'warning' : 'default'">{{ row.level }}</t-tag>
+                        </template>
+                        <template #op="{ row }">
+                            <t-button v-if="row.action === 'fix'" variant="text" size="small" @click="jumpFix(row)">{{ t('kg.gov.goFix') }}</t-button>
+                            <t-button v-else-if="row.action === 'mask' && row.attrId" variant="text" size="small" @click="quickMask(row)">{{ t('kg.gov.goMask') }}</t-button>
+                            <t-button v-else-if="row.action === 'later'" variant="text" size="small" @click="laterRow(row)">{{ t('kg.gov.later') }}</t-button>
+                            <span v-else class="cn-muted">{{ t('kg.gov.advice') }}</span>
+                        </template>
+                    </t-table>
                 </div>
-                <p v-if="!reports.length" class="gv-empty">{{ t('kg.common.empty') }}</p>
-            </t-tab-panel>
-
-            <!-- 脱敏与权限:已设置清单 + 启发式候选(步骤④,一键应用三态) -->
-            <t-tab-panel value="mask" :label="t('kg.gov.mask')">
-                <div class="gv-subhead">
-                    <b>{{ t('kg.gov.maskSet') }}</b>
-                </div>
-                <t-table row-key="id" size="small" :data="maskedAttrs" :columns="[
-                    { colKey: 'name', title: () => t('kg.object.attr') },
-                    { colKey: 'mask', title: () => t('kg.object.mask'), width: 100, cell: (_h: unknown, { row }: any) => maskLabel(row.mask) },
-                    { colKey: 'bind', title: () => t('kg.object.bind') },
-                ]" />
-                <p v-if="!maskedAttrs.length" class="gv-empty">{{ t('kg.common.empty') }}</p>
-
-                <div class="gv-subhead">
-                    <b>{{ t('kg.gov.maskCands') }}</b>
-                    <t-button size="small" variant="outline" :loading="maskLoading" @click="loadMaskCandidates">{{ t('kg.gov.rescan') }}</t-button>
-                </div>
-                <t-table row-key="attrId" size="small" :data="maskCandidates" :columns="maskCandCols">
-                    <template #suggest="{ row }">
-                        <t-tag size="small" variant="light" :theme="row.suggest === 'hash' ? 'danger' : 'warning'">
-                            {{ row.suggest === 'hash' ? t('kg.object.maskHash') : t('kg.object.maskMask') }}
+                <div class="gv-panel">
+                    <div class="gv-panel__hd"><h4>{{ t('kg.gov.publishRecords') }}</h4></div>
+                    <div v-for="(p, i) in report?.publishes || []" :key="i" class="gv-rowitem">
+                        <t-tag size="small" :theme="p.passed ? 'success' : 'danger'" variant="light">
+                            {{ p.passed ? t('kg.gov.passed') : 'BLOCKER' }}
                         </t-tag>
-                    </template>
-                    <template #apply="{ row }">
-                        <t-dropdown :options="[
-                            { content: t('kg.object.maskMask'), value: 'mask' },
-                            { content: t('kg.object.maskHash'), value: 'hash' },
-                            { content: t('kg.object.maskNone'), value: '' },
-                        ]" trigger="click" @click="(item: any) => applyMask(row, item.value)">
-                            <t-button size="small" variant="outline">{{ t('kg.gov.applyMask') }}</t-button>
-                        </t-dropdown>
-                    </template>
-                </t-table>
-                <p v-if="!maskCandidates.length && !maskLoading" class="gv-empty">{{ t('kg.gov.noMaskCands') }}</p>
+                        <div class="gv-rowitem__main">
+                            <div class="gv-rowitem__title">{{ p.title }}</div>
+                            <div class="gv-rowitem__sub">{{ p.sub }}</div>
+                        </div>
+                        <span class="cn-muted">{{ p.passed ? t('kg.gov.effective') : t('kg.gov.blocking') }}</span>
+                    </div>
+                    <p v-if="!(report?.publishes || []).length" class="gv-empty">{{ t('kg.common.empty') }}</p>
+                </div>
             </t-tab-panel>
 
-            <!-- 对齐与合并:候选清单 + 合并执行 -->
+            <!-- gv2 脱敏与权限:脱敏规则(三态轮换·回写审计)+ 候选 + 可见性矩阵 -->
+            <t-tab-panel value="mask">
+                <template #label>{{ t('kg.gov.mask') }}</template>
+                <div class="gv-cols">
+                    <div class="gv-panel">
+                        <div class="gv-panel__hd">
+                            <h4>{{ t('kg.gov.maskRules') }}</h4>
+                            <span class="cn-muted">{{ t('kg.gov.maskCycleNote') }}</span>
+                        </div>
+                        <t-table row-key="id" size="small" max-height="300" :data="maskRules" :columns="maskRuleCols">
+                            <template #policy="{ row }">
+                                <t-tag size="small" :theme="maskTheme(row.mask)" variant="light">{{ maskLabel(row.mask) }}</t-tag>
+                            </template>
+                            <template #sample="{ row }">{{ maskSample(row.mask) }}</template>
+                            <template #cycle="{ row }">
+                                <t-button variant="text" size="small" :loading="cycling === row.id" @click="cycleMask(row)">{{ t('kg.gov.cycle') }}</t-button>
+                            </template>
+                        </t-table>
+                        <p class="cn-note">{{ t('kg.gov.maskRulesTip') }}</p>
+                        <div class="gv-panel__hd" style="margin-top:10px">
+                            <h4>{{ t('kg.gov.maskCands') }}</h4>
+                            <t-button size="small" variant="text" :loading="maskLoading" @click="loadMaskAll">{{ t('kg.gov.rescan') }}</t-button>
+                        </div>
+                        <t-table row-key="attrId" size="small" max-height="220" :data="maskCandidates" :columns="maskCandCols">
+                            <template #suggest="{ row }">
+                                <t-tag size="small" variant="light" :theme="row.suggest === 'hash' ? 'danger' : 'warning'">
+                                    {{ row.suggest === 'hash' ? t('kg.object.maskHash') : t('kg.object.maskMask') }}
+                                </t-tag>
+                            </template>
+                            <template #apply="{ row }">
+                                <t-dropdown :options="[
+                                    { content: t('kg.object.maskMask'), value: 'mask' },
+                                    { content: t('kg.object.maskHash'), value: 'hash' },
+                                ]" trigger="click" @click="(opt: any) => applyMask(row, String(opt.value))">
+                                    <t-button size="small" variant="outline">{{ t('kg.gov.applyMask') }}</t-button>
+                                </t-dropdown>
+                            </template>
+                        </t-table>
+                        <p v-if="!maskCandidates.length && !maskLoading" class="gv-empty">{{ t('kg.gov.noMaskCands') }}</p>
+                    </div>
+                    <div class="gv-panel">
+                        <div class="gv-panel__hd">
+                            <h4>{{ t('kg.gov.visMatrix') }}</h4>
+                            <span class="cn-muted">{{ t('kg.gov.visNote') }}</span>
+                        </div>
+                        <t-table row-key="object" size="small" max-height="420" :data="visRows" :columns="visCols">
+                            <template #admin="{ row }">
+                                <t-tag size="small" theme="success" variant="light">{{ row.admin }}</t-tag>
+                            </template>
+                            <template #biz="{ row }">
+                                <t-tag size="small" :theme="row.biz === '脱敏后' ? 'warning' : 'success'" variant="light">{{ row.biz }}</t-tag>
+                            </template>
+                            <template #agent="{ row }">
+                                <t-tag size="small" :theme="row.agent === '脱敏后' ? 'warning' : 'success'" variant="light">{{ row.agent }}</t-tag>
+                            </template>
+                        </t-table>
+                        <p class="cn-note">{{ t('kg.gov.whitelistTip') }}</p>
+                    </div>
+                </div>
+            </t-tab-panel>
+
+            <!-- gv5 对齐与合并:实体去重裁决 + 概念对齐建议 -->
             <t-tab-panel value="align">
                 <template #label>
                     {{ t('kg.gov.align') }}
                     <t-badge v-if="alignments.length" :count="alignments.length" size="small" />
                 </template>
-                <t-button size="small" variant="outline" class="gv-rescan" :loading="alignLoading" @click="loadAlignments">{{ t('kg.gov.rescan') }}</t-button>
-                <t-table row-key="mergeId" size="small" :data="alignments" :columns="alignCols">
-                    <template #kind="{ row }">
-                        <t-tag size="small" variant="light" :theme="row.kind === '重名' ? 'danger' : row.kind === '同源绑定' ? 'warning' : 'primary'">{{ row.kind }}</t-tag>
-                    </template>
-                    <template #merge="{ row }">
-                        <t-popconfirm :content="t('kg.gov.mergeConfirm', { keep: row.keepName, merge: row.mergeName })" width="320"
-                            @confirm="doMerge(row)">
-                            <t-button size="small" theme="warning" variant="outline">{{ t('kg.gov.merge') }}</t-button>
-                        </t-popconfirm>
-                    </template>
-                </t-table>
-                <p v-if="!alignments.length && !alignLoading" class="gv-empty">{{ t('kg.gov.noAlign') }}</p>
+                <div class="gv-cols">
+                    <div class="gv-panel">
+                        <div class="gv-panel__hd">
+                            <h4>{{ t('kg.gov.dedup') }}</h4>
+                            <t-button size="small" variant="text" :loading="alignLoading" @click="loadAlignments">{{ t('kg.gov.rescan') }}</t-button>
+                        </div>
+                        <div class="gv-panel__sub"><span class="cn-muted">{{ t('kg.gov.dedupNote') }}</span></div>
+                        <div v-for="(a, i) in shownAlignments" :key="a.mergeId" class="gv-rowitem">
+                            <t-tag size="small" :theme="a.kind === '重名' ? 'danger' : a.kind === '同源绑定' ? 'warning' : 'default'" variant="light">{{ a.kind }}</t-tag>
+                            <div class="gv-rowitem__main">
+                                <div class="gv-rowitem__title">{{ a.keepName }} ↔ {{ a.mergeName }}</div>
+                                <div class="gv-rowitem__sub">{{ a.reason }}<template v-if="a.sharedAttrs"> · {{ t('kg.gov.sharedBinds', { n: a.sharedAttrs }) }}</template> · {{ a.domainName }}</div>
+                            </div>
+                            <t-button size="small" variant="outline" @click="openMerge(a)">{{ t('kg.gov.adjudicate') }}</t-button>
+                            <t-button size="small" variant="text" @click="laterAlign(alignments.indexOf(a))">{{ t('kg.gov.laterShort') }}</t-button>
+                        </div>
+                        <p v-if="!shownAlignments.length && !alignLoading" class="gv-empty">{{ t('kg.gov.noAlign') }}</p>
+                    </div>
+                    <div class="gv-panel">
+                        <div class="gv-panel__hd">
+                            <h4>{{ t('kg.gov.alignSug') }}</h4>
+                        </div>
+                        <div class="gv-panel__sub"><span class="cn-muted">{{ t('kg.gov.alignSugNote') }}</span></div>
+                        <p class="gv-empty">{{ t('kg.gov.alignSugEmpty') }}</p>
+                    </div>
+                </div>
             </t-tab-panel>
 
-            <!-- 审计与决策 -->
-            <t-tab-panel value="audit" :label="t('kg.gov.audit')">
-                <t-table row-key="id" size="small" :data="audits" :columns="auditCols">
-                    <template #detail="{ row }">
-                        <t-button variant="text" size="small" @click="showAudit(row)">{{ t('kg.gov.detail') }}</t-button>
-                    </template>
-                </t-table>
+            <!-- gv3 审计与决策:平台操作审计(筛选)+ 决策链回放 -->
+            <t-tab-panel value="audit">
+                <template #label>{{ t('kg.gov.audit') }}</template>
+                <div class="gv-cols">
+                    <div class="gv-panel">
+                        <div class="gv-panel__hd">
+                            <h4>{{ t('kg.gov.auditList') }}</h4>
+                            <span class="cn-muted">{{ t('kg.gov.auditNote') }}</span>
+                        </div>
+                        <div class="gv-pills">
+                            <button v-for="f in auditFilters" :key="f.value" class="gv-pill" :class="{ 'is-on': auditFilter === f.value }"
+                                @click="auditFilter = f.value">{{ f.label }}</button>
+                        </div>
+                        <div class="gv-auditlist">
+                            <div v-for="a in filteredAudits" :key="a.id" class="gv-rowitem is-click" @click="showAudit(a)">
+                                <div class="gv-rowitem__main">
+                                    <div class="gv-rowitem__title">{{ auditTitle(a) }}</div>
+                                    <div class="gv-rowitem__sub">{{ fmtTime(a.createdAt) }} · {{ auditCat(a) }} · {{ t('kg.gov.clickDetail') }}</div>
+                                </div>
+                                <span class="gv-chev">›</span>
+                            </div>
+                            <p v-if="!filteredAudits.length" class="gv-empty">{{ t('kg.common.empty') }}</p>
+                        </div>
+                    </div>
+                    <div class="gv-panel">
+                        <div class="gv-panel__hd">
+                            <h4>{{ t('kg.gov.decisions') }}</h4>
+                            <span class="cn-muted">{{ t('kg.gov.decisionsNote') }}</span>
+                            <t-button size="small" variant="text" :loading="decLoading" @click="loadDecisions">{{ t('kg.common.refresh') }}</t-button>
+                        </div>
+                        <div v-for="d in decisionRows" :key="d.id" class="gv-rowitem is-click" @click="openReplay(d)">
+                            <i class="gv-dot is-purple"></i>
+                            <div class="gv-rowitem__main">
+                                <div class="gv-rowitem__title">{{ d.title }}</div>
+                                <div class="gv-rowitem__sub">{{ d.sub }}</div>
+                            </div>
+                            <t-tag size="small" variant="outline">{{ t('kg.gov.replayable') }}</t-tag>
+                        </div>
+                        <p v-if="!decisionRows.length && !decLoading" class="gv-empty">{{ t('kg.gov.noDecisions') }}</p>
+                    </div>
+                </div>
             </t-tab-panel>
 
-            <!-- 知识缺口:六类发现 + 直达 -->
+            <!-- gv4 知识缺口:清单 + 采纳(预填建概念入提案流) -->
             <t-tab-panel value="gap">
                 <template #label>
                     {{ t('kg.gov.gap') }}
                     <t-badge v-if="gapCount" :count="gapCount" size="small" />
                 </template>
-                <t-button size="small" variant="outline" class="gv-rescan" :loading="gapLoading" @click="loadGaps">{{ t('kg.gov.rescan') }}</t-button>
-                <div class="gv-gaplist">
-                    <div v-for="(g, i) in gaps" :key="i" class="gv-gap" :class="`is-${g.severity}`">
+                <div class="gv-panel">
+                    <div class="gv-panel__hd">
+                        <h4>{{ t('kg.gov.gapList') }}</h4>
+                        <span class="cn-muted">{{ t('kg.gov.gapNote') }}</span>
+                        <t-button size="small" variant="text" :loading="gapLoading" @click="loadGaps">{{ t('kg.gov.rescan') }}</t-button>
+                    </div>
+                    <div v-for="(g, i) in gaps" :key="i" class="gv-rowitem" :class="`is-${g.severity}`">
                         <t-tag size="small" variant="light" :theme="g.severity === 'high' ? 'danger' : g.severity === 'mid' ? 'warning' : 'default'">
                             {{ g.severity === 'high' ? t('kg.gov.sevHigh') : g.severity === 'mid' ? t('kg.gov.sevMid') : t('kg.gov.sevLow') }}
                         </t-tag>
-                        <div class="gv-gap__body">
-                            <b>{{ g.kind }}</b>
-                            <span class="gv-gap__title">{{ g.title }}</span>
-                            <span class="gv-gap__sug">{{ g.suggestion }} · {{ g.domainName }}</span>
+                        <div class="gv-rowitem__main">
+                            <div class="gv-rowitem__title">{{ g.title }}</div>
+                            <div class="gv-rowitem__sub">{{ g.kind }} · {{ g.suggestion }} · {{ g.domainName }}</div>
                         </div>
-                        <t-button size="small" variant="text" @click="jumpTo(g)">{{ t('kg.gov.goto') }}</t-button>
+                        <t-button v-if="g.goTo === 'mask' && g.targetId" size="small" variant="outline" @click="emit('jump', { domainId: g.domainId, tab: 'mask' })">{{ t('kg.gov.goMask') }}</t-button>
+                        <t-button v-else size="small" variant="outline" @click="openAdopt(g)">{{ t('kg.gov.adopt') }}</t-button>
+                        <t-button size="small" variant="text" @click="emit('jump', { domainId: g.domainId, tab: g.goTo })">{{ t('kg.gov.goto') }}</t-button>
                     </div>
+                    <p v-if="!gaps.length && !gapLoading" class="gv-empty">{{ t('kg.gov.noGaps') }}</p>
                 </div>
-                <p v-if="!gaps.length && !gapLoading" class="gv-empty">{{ t('kg.gov.noGaps') }}</p>
             </t-tab-panel>
         </t-tabs>
 
-        <t-dialog v-model:visible="auditVisible" :header="t('kg.gov.detail')" width="560px" :footer="false">
+        <!-- 审计详情弹层 -->
+        <t-dialog v-model:visible="auditVisible" :header="t('kg.gov.auditDetail')" width="560px" :footer="false">
             <pre class="gv-json">{{ auditDetailText }}</pre>
+            <p class="cn-note">{{ t('kg.gov.auditTip') }}</p>
+        </t-dialog>
+
+        <!-- 合并裁决弹层(实体去重) -->
+        <t-dialog v-model:visible="mergeVisible" :header="t('kg.gov.mergeTitle')" width="520px"
+            :confirm-btn="{ content: t('kg.gov.merge'), theme: 'warning' }" @confirm="doMerge">
+            <p class="cn-note">{{ t('kg.gov.mergeConfirmText', { merge: mergePair?.mergeName, keep: mergePair?.keepName }) }}</p>
+            <div class="cn-kv"><span class="k">{{ t('kg.gov.alignKeep') }}</span><span class="v"><b>{{ mergePair?.keepName }}</b> · {{ t('kg.gov.mergeKeepHint') }}</span></div>
+            <div class="cn-kv"><span class="k">{{ t('kg.gov.alignMerge') }}</span><span class="v"><b>{{ mergePair?.mergeName }}</b> · {{ t('kg.gov.mergeIntoHint') }}</span></div>
+            <p class="cn-note">{{ t('kg.gov.mergeAuditNote') }}</p>
+        </t-dialog>
+
+        <!-- 决策链回放弹层(六段 + PROV-O) -->
+        <t-dialog v-model:visible="replayVisible" :header="replay?.title || t('kg.gov.replayTitle')" width="680px" :footer="false">
+            <template v-if="replay">
+                <div class="gv-replaytags">
+                    <t-tag size="small" theme="primary" variant="light">{{ replay.id.slice(0, 8) }}</t-tag>
+                    <t-tag size="small" variant="outline">record_decision · {{ t('kg.gov.replayable') }}</t-tag>
+                </div>
+                <table class="gv-stagetable">
+                    <tbody>
+                        <tr v-for="(s, i) in replay.stages" :key="i">
+                            <td class="k">{{ s[0] }}</td>
+                            <td>{{ s[1] }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <h4 class="cn-sectitle">{{ t('kg.gov.provTitle') }}</h4>
+                <pre class="gv-json">{{ replay.prov }}</pre>
+                <t-button size="small" variant="outline" @click="copyProv">{{ t('kg.gov.copyProv') }}</t-button>
+            </template>
+        </t-dialog>
+
+        <!-- 缺口采纳弹层(预填新建概念) -->
+        <t-dialog v-model:visible="adoptVisible" :header="t('kg.gov.adoptTitle')" width="520px" @confirm="doAdopt">
+            <p class="cn-note">{{ t('kg.gov.adoptNote') }}</p>
+            <t-form label-width="88px">
+                <t-form-item :label="t('kg.nav.domains')">
+                    <t-select v-model="adoptForm.domainId">
+                        <t-option v-for="d in domains" :key="d.id" :value="d.id" :label="d.name" />
+                    </t-select>
+                </t-form-item>
+                <t-form-item :label="t('kg.common.name')"><t-input v-model="adoptForm.title" /></t-form-item>
+                <t-form-item :label="t('kg.object.attr')">
+                    <t-textarea v-model="adoptForm.attributes" :autosize="{ minRows: 2 }" :placeholder="t('kg.vocab.initial')" />
+                </t-form-item>
+            </t-form>
         </t-dialog>
     </div>
 </template>
@@ -122,65 +291,138 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import * as api from '../api'
-import type { AlignmentCandidate, AuditEntry, DomainView, Gap, MaskCandidate } from '../api'
+import type {
+    AlignmentCandidate, AuditEntry, DecisionRow, DomainView, Gap, MaskCandidate, ViolationRow,
+} from '../api'
 
 const emit = defineEmits<{ (e: 'jump', payload: { domainId: string; tab: string }): void }>()
-
 const { t } = useI18n()
+
 const tab = ref('report')
 const domains = ref<DomainView[]>([])
-const reportDomain = ref('')
-const reports = ref<{ domainId: string; domainName: string; conforms: boolean; message?: string }[]>([])
+const report = ref<api.ValidationReport | null>(null)
+const validating = ref(false)
 const audits = ref<AuditEntry[]>([])
+const auditFilter = ref('all')
 const auditVisible = ref(false)
 const auditDetailText = ref('')
-
 const alignments = ref<AlignmentCandidate[]>([])
 const alignLoading = ref(false)
 const gaps = ref<Gap[]>([])
 const gapLoading = ref(false)
 const maskCandidates = ref<MaskCandidate[]>([])
 const maskLoading = ref(false)
+const maskRules = ref<{ id: string; object: string; name: string; mask: string; domain: string }[]>([])
+const cycling = ref('')
+const visRows = ref<{ domain: string; object: string; admin: string; biz: string; agent: string; maskedN: number }[]>([])
+const decisionRows = ref<DecisionRow[]>([])
+const decLoading = ref(false)
+const replayVisible = ref(false)
+const replay = ref<{ id: string; title: string; stages: [string, string][]; prov: string } | null>(null)
+const mergeVisible = ref(false)
+const mergePair = ref<AlignmentCandidate | null>(null)
+const adoptVisible = ref(false)
+const adoptForm = ref({ domainId: '', title: '', attributes: '' })
+const laterAlignIdx = ref<Set<number>>(new Set())
+const laterRowKeys = ref<Set<string>>(new Set())
 
-const maskedAttrs = computed(() => masked.value)
-const masked = ref<{ id: string; name: string; mask: string; bind: string }[]>([])
 const gapCount = computed(() => gaps.value.filter((g) => g.severity !== 'low').length)
+const checkedAtText = computed(() => {
+    if (!report.value?.checkedAt) return '—'
+    const d = new Date(report.value.checkedAt)
+    const now = new Date()
+    return d.toDateString() === now.toDateString()
+        ? t('kg.ov.today') + ' ' + d.toTimeString().slice(0, 5)
+        : `${d.getMonth() + 1}-${d.getDate()} ${d.toTimeString().slice(0, 5)}`
+})
+const visibleRows = computed(() =>
+    (report.value?.rows || [])
+        .map((r, i) => ({ ...r, _k: `${i}-${r.target}` }))
+        .filter((r) => !laterRowKeys.value.has(r._k)),
+)
+const shownAlignments = computed(() => alignments.value.filter((_, i) => !laterAlignIdx.value.has(i)))
 
-const auditCols = [
-    { colKey: 'createdAt', title: () => t('kg.gov.time'), width: 170, cell: (_h: unknown, { row }: any) => new Date(row.createdAt).toLocaleString() },
-    { colKey: 'action', title: () => t('kg.gov.action'), width: 170 },
-    { colKey: 'target', title: () => t('kg.gov.target') },
-    { colKey: 'userId', title: () => t('kg.gov.user'), width: 120 },
-    { colKey: 'detail', title: '', width: 90, cell: 'detail' },
+const auditFilters = computed(() => [
+    { value: 'all', label: t('kg.chips.all') },
+    { value: 'onto', label: t('kg.gov.catOnto') },
+    { value: 'gov', label: t('kg.gov.catGov') },
+    { value: 'conn', label: t('kg.nav.connections') },
+    { value: 'kg', label: t('kg.gov.catAsk') },
+])
+const filteredAudits = computed(() =>
+    audits.value.filter((a) => auditFilter.value === 'all' || auditCat(a) === auditFilter.value),
+)
+
+function auditCat(a: AuditEntry): string {
+    const act = a.action || ''
+    if (act.startsWith('connection.')) return 'conn'
+    if (act === 'kg.query') return 'kg'
+    if (act.startsWith('grant.') || act === 'gap.adopt' || act === 'proposal.comment') return 'gov'
+    return 'onto'
+}
+function auditTitle(a: AuditEntry) {
+    // userId 是 UUID,展示取前 8 位;target 剥掉 "connection:" 等前缀
+    const uid = a.userId ? (a.userId.includes('-') ? a.userId.slice(0, 8) : a.userId) : '—'
+    const target = (a.target || '').replace(/^[a-z]+:/, '')
+    return `${uid} · ${a.action} · ${target}`
+}
+
+const vioCols = [
+    { colKey: 'level', title: () => t('kg.gov.level'), width: 92, cell: 'level' },
+    { colKey: 'target', title: () => t('kg.gov.conceptAttr'), width: 190 },
+    { colKey: 'kind', title: () => t('kg.gov.constraint'), width: 96 },
+    { colKey: 'detail', title: () => t('kg.common.desc') },
+    { colKey: 'domain', title: () => t('kg.nav.domains'), width: 100 },
+    { colKey: 'op', title: () => t('kg.common.actions'), width: 96, cell: 'op' },
 ]
 
-const alignCols = [
-    { colKey: 'domainName', title: () => t('kg.nav.domains'), width: 110 },
-    { colKey: 'kind', title: () => t('kg.gov.alignKind'), width: 96, cell: 'kind' },
-    { colKey: 'keepName', title: () => t('kg.gov.alignKeep'), width: 130 },
-    { colKey: 'mergeName', title: () => t('kg.gov.alignMerge'), width: 130 },
-    { colKey: 'reason', title: () => t('kg.gov.alignReason') },
-    { colKey: 'merge', title: '', width: 110, cell: 'merge' },
+const maskRuleCols = [
+    { colKey: 'name', title: () => t('kg.gov.field'), cell: (_h: unknown, { row }: any) => `${row.object}.${row.name}` },
+    { colKey: 'mask', title: () => t('kg.gov.policy'), width: 92, cell: 'policy' },
+    { colKey: 'sample', title: () => t('kg.gov.sample'), width: 130, cell: 'sample' },
+    { colKey: 'scope', title: () => t('kg.gov.scope'), width: 140, cell: (_h: unknown, { row }: any) => (row.mask ? t('kg.gov.scopeMasked') : t('kg.gov.scopePlain')) },
+    { colKey: 'cycle', title: () => t('kg.gov.cycleOp'), width: 76, cell: 'cycle' },
 ]
 
 const maskCandCols = [
-    { colKey: 'objectName', title: () => t('kg.dw.objects'), width: 120 },
-    { colKey: 'attrName', title: () => t('kg.object.attr'), width: 140 },
-    { colKey: 'bind', title: () => t('kg.object.bind') },
-    { colKey: 'reason', title: () => t('kg.gov.alignReason'), width: 180 },
-    { colKey: 'suggest', title: () => t('kg.gov.suggest'), width: 90, cell: 'suggest' },
-    { colKey: 'apply', title: '', width: 120, cell: 'apply' },
+    { colKey: 'objectName', title: () => t('kg.dw.objects'), width: 110 },
+    { colKey: 'attrName', title: () => t('kg.object.attr'), width: 130 },
+    { colKey: 'reason', title: () => t('kg.gov.alignReason'), width: 160 },
+    { colKey: 'suggest', title: () => t('kg.gov.suggest'), width: 84, cell: 'suggest' },
+    { colKey: 'apply', title: '', width: 92, cell: 'apply' },
+]
+
+const visCols = [
+    { colKey: 'object', title: () => t('kg.dw.objects'), width: 150 },
+    { colKey: 'admin', title: () => t('kg.gov.roleAdmin'), width: 96, cell: 'admin' },
+    { colKey: 'biz', title: () => t('kg.gov.roleBiz'), width: 96, cell: 'biz' },
+    { colKey: 'agent', title: () => t('kg.gov.roleAgent'), width: 96, cell: 'agent' },
 ]
 
 async function load() {
     domains.value = (await api.listDomains()) || []
-    audits.value = (await api.listAudit()) || []
+    loadReport()
+    loadAudits()
     loadAlignments()
     loadGaps()
-    loadMaskCandidates()
+    loadMaskAll()
+    loadVis()
+    loadDecisions()
+}
+onMounted(load)
+
+async function loadReport() {
+    validating.value = true
+    try {
+        report.value = await api.validationReport()
+    } finally {
+        validating.value = false
+    }
 }
 
-onMounted(load)
+async function loadAudits() {
+    audits.value = (await api.listAudit()) || []
+}
 
 async function loadAlignments() {
     alignLoading.value = true
@@ -200,162 +442,358 @@ async function loadGaps() {
     }
 }
 
-async function loadMaskCandidates() {
+async function loadMaskAll() {
     maskLoading.value = true
     try {
         maskCandidates.value = (await api.listMaskCandidates()).candidates || []
     } finally {
         maskLoading.value = false
     }
+    // 脱敏规则清单:全部对象属性(轮换操作直接作用于属性)
+    const rows: { id: string; object: string; name: string; mask: string; domain: string }[] = []
+    for (const d of domains.value) {
+        const objs = (await api.listObjects(d.id)) || []
+        for (const o of objs) {
+            const detail = await api.getObject(o.id)
+            for (const a of detail.attributes || []) {
+                rows.push({ id: a.id, object: o.name, name: a.name, mask: a.mask, domain: d.name })
+            }
+        }
+    }
+    maskRules.value = rows
 }
 
-async function doMerge(row: AlignmentCandidate) {
-    await api.mergeObjects(row.keepId, row.mergeId)
-    MessagePlugin.success(t('kg.gov.merged', { keep: row.keepName, merge: row.mergeName }))
-    await loadAlignments()
+async function loadVis() {
+    visRows.value = (await api.visibilityMatrix()).rows || []
 }
 
+async function loadDecisions() {
+    decLoading.value = true
+    try {
+        decisionRows.value = (await api.decisions()).decisions || []
+    } finally {
+        decLoading.value = false
+    }
+}
+
+// gv1 操作
+function jumpFix(row: ViolationRow) {
+    emit('jump', { domainId: row.domainId, tab: row.goTo === 'shapes' ? 'shapes' : row.goTo })
+}
+async function quickMask(row: ViolationRow) {
+    if (!row.attrId) return
+    await api.setAttrMask(row.attrId, 'mask')
+    MessagePlugin.success(t('kg.gov.maskApplied', { name: row.target }))
+    loadReport()
+    loadMaskAll()
+}
+function laterRow(row: { _k: string }) {
+    laterRowKeys.value = new Set([...laterRowKeys.value, row._k])
+    MessagePlugin.success(t('kg.gov.laterAdded'))
+}
+function exportReport() {
+    if (!report.value) return
+    const blob = new Blob([JSON.stringify(report.value, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `governance-report-${new Date().toISOString().slice(0, 10)}.json`
+    a.click()
+    URL.revokeObjectURL(url)
+}
+
+// gv2:三态轮换(明文→掩码→哈希),后端 UpdateAttribute 自动回写审计
+async function cycleMask(row: { id: string; mask: string; object: string; name: string }) {
+    cycling.value = row.id
+    try {
+        const next = row.mask === '' ? 'mask' : row.mask === 'mask' ? 'hash' : ''
+        await api.setAttrMask(row.id, next as '' | 'mask' | 'hash')
+        MessagePlugin.success(t('kg.gov.cycled', { name: `${row.object}.${row.name}`, to: maskLabel(next) }))
+        await loadMaskAll()
+        loadReport()
+    } finally {
+        cycling.value = ''
+    }
+}
 async function applyMask(row: MaskCandidate, mask: string) {
     await api.setAttrMask(row.attrId, mask as '' | 'mask' | 'hash')
     MessagePlugin.success(t('kg.gov.maskApplied', { name: `${row.objectName}.${row.attrName}` }))
-    await loadMaskCandidates()
+    await loadMaskAll()
+    loadReport()
 }
-
-// 缺口直达:切到域工作台对应页签(mask 类跳对象页签)
-function jumpTo(g: Gap) {
-    emit('jump', { domainId: g.domainId, tab: g.goTo === 'mask' ? 'mask' : g.goTo })
-}
-
-async function validateSelected() {
-    if (!reportDomain.value) return
-    const r = await api.validateDomain(reportDomain.value)
-    const d = domains.value.find((x) => x.id === reportDomain.value)
-    const existing = reports.value.findIndex((x) => x.domainId === reportDomain.value)
-    const entry = { domainId: reportDomain.value, domainName: d?.name || reportDomain.value, conforms: r.conforms, message: r.message }
-    if (existing >= 0) reports.value.splice(existing, 1, entry)
-    else reports.value.push(entry)
-    // 顺带拉取该域的脱敏清单
-    const objs = (await api.listObjects(reportDomain.value)) || []
-    const rows: { id: string; name: string; mask: string; bind: string }[] = []
-    for (const o of objs) {
-        const detail = await api.getObject(o.id)
-        for (const a of detail.attributes || []) {
-            if (a.mask) rows.push({ id: a.id, name: `${o.name}.${a.name}`, mask: a.mask, bind: a.bind })
-        }
-    }
-    masked.value = rows
-}
-
 function maskLabel(m: string) {
     return m === 'mask' ? t('kg.object.maskMask') : m === 'hash' ? t('kg.object.maskHash') : t('kg.object.maskNone')
 }
+function maskTheme(m: string) {
+    return m === 'mask' ? 'warning' : m === 'hash' ? 'danger' : 'success'
+}
+function maskSample(m: string) {
+    if (m === 'mask') return '138****6688'
+    if (m === 'hash') return 'a3f****9'
+    return '13800006688'
+}
 
+// gv5:合并裁决
+function openMerge(a: AlignmentCandidate) {
+    mergePair.value = a
+    mergeVisible.value = true
+}
+async function doMerge() {
+    if (!mergePair.value) return
+    const { keepId, keepName, mergeId, mergeName } = mergePair.value
+    await api.mergeObjects(keepId, mergeId)
+    MessagePlugin.success(t('kg.gov.merged', { keep: keepName, merge: mergeName }))
+    mergeVisible.value = false
+    await loadAlignments()
+    loadReport()
+}
+function laterAlign(i: number) {
+    laterAlignIdx.value = new Set([...laterAlignIdx.value, i])
+    MessagePlugin.success(t('kg.gov.laterAdded'))
+}
+
+// gv3:审计详情 + 决策回放
 function showAudit(row: AuditEntry) {
-    auditDetailText.value = JSON.stringify({ ...row, detail: row.detail }, null, 2)
+    auditDetailText.value = JSON.stringify(row, null, 2)
     auditVisible.value = true
+}
+async function openReplay(d: DecisionRow) {
+    replay.value = await api.decisionReplay(d.id)
+    replayVisible.value = true
+}
+async function copyProv() {
+    if (!replay.value) return
+    try {
+        await navigator.clipboard.writeText(replay.value.prov)
+        MessagePlugin.success(t('kg.gov.provCopied'))
+    } catch {
+        MessagePlugin.warning(replay.value.prov)
+    }
+}
+
+// gv4:缺口采纳(预填建概念,落草稿区走提案流)
+function openAdopt(g: Gap) {
+    adoptForm.value = {
+        domainId: g.domainId,
+        title: g.title.replace(/「|」/g, '').split('「')[0].slice(0, 40),
+        attributes: '',
+    }
+    adoptVisible.value = true
+}
+async function doAdopt() {
+    const attrs = adoptForm.value.attributes.split(/[\n,，、;；]/).map((s) => s.trim()).filter(Boolean)
+    const obj = await api.adoptGap(adoptForm.value.domainId, adoptForm.value.title, attrs)
+    MessagePlugin.success(t('kg.gov.adopted', { name: obj.name }))
+    adoptVisible.value = false
+    await loadGaps()
+}
+
+function fmtTime(v: string) {
+    const d = new Date(v)
+    const now = new Date()
+    return d.toDateString() === now.toDateString()
+        ? t('kg.ov.today') + ' ' + d.toTimeString().slice(0, 5)
+        : `${d.getMonth() + 1}-${d.getDate()} ${d.toTimeString().slice(0, 5)}`
 }
 </script>
 
 <style lang="less" scoped>
-.gv-headrow h2 {
-    margin: 0 0 12px;
-    font-size: var(--app-text-2xl, 20px);
-    font-weight: 600;
+.gv-headrow {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+
+    h2 {
+        margin: 0;
+        font-size: var(--app-text-2xl, 20px);
+        font-weight: 600;
+    }
 }
 
-.gv-toolbar {
-    display: flex;
-    gap: 8px;
+.gv-sub {
+    color: var(--td-text-color-secondary);
+    font-size: 13px;
+    margin: 4px 0 0;
+}
+
+.gv-statgrid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
     margin-bottom: 12px;
 }
 
-.gv-subhead {
+.gv-stat {
+    background: var(--td-bg-color-container);
+    border: 1px solid var(--td-component-stroke);
+    border-radius: 8px;
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+
+    span { color: var(--td-text-color-secondary); font-size: 12px; }
+
+    b { font-size: 26px; }
+
+    .is-err { color: var(--td-error-color); }
+    .is-warn { color: var(--td-warning-color); }
+    .is-muted { color: var(--td-text-color-secondary); }
+
+    .gv-stat--time { font-size: var(--app-text-2xl, 20px); }
+}
+
+.gv-panel {
+    border: 1px solid var(--td-component-stroke);
+    border-radius: 8px;
+    padding: 14px;
+    margin-bottom: 12px;
+
+    &__hd {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 10px;
+
+        h4 { margin: 0; font-size: 13px; }
+    }
+
+    &__hdr {
+        margin-left: auto;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+
+    &__sub { margin: -4px 0 8px; }
+}
+
+.gv-cols {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    align-items: start;
+}
+
+.gv-rowitem {
     display: flex;
     align-items: center;
     gap: 10px;
-    margin: 14px 0 8px;
-    font-size: 13px;
-}
-
-.gv-rescan {
-    margin-bottom: 10px;
-}
-
-.gv-report {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 8px 0;
+    padding: 9px 0;
     border-bottom: 1px solid var(--td-component-stroke);
-    font-size: 13px;
+
+    &:last-of-type { border-bottom: none; }
+
+    &.is-click { cursor: pointer; }
+
+    &.is-high { border-left: 3px solid var(--td-error-color); padding-left: 10px; }
+    &.is-mid { border-left: 3px solid var(--td-warning-color); padding-left: 10px; }
+    &.is-low { border-left: 3px solid var(--td-component-stroke); padding-left: 10px; }
+
+    &__main { flex: 1; min-width: 0; }
+
+    &__title { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    &__sub {
+        color: var(--td-text-color-secondary);
+        font-size: 12px;
+        margin-top: 2px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
 }
 
-.gv-reason {
-    color: var(--td-text-color-secondary);
-    font-size: 12px;
+.gv-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+
+    &.is-purple { background: var(--app-accent-purple, #8c6fd1); }
 }
+
+.gv-chev { color: var(--td-text-color-secondary); }
+
+.gv-pills {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+}
+
+.gv-pill {
+    border: 1px solid var(--td-component-stroke);
+    background: var(--td-bg-color-container);
+    border-radius: 14px;
+    padding: 3px 12px;
+    font-size: 12px;
+    cursor: pointer;
+
+    &.is-on {
+        background: var(--td-brand-color);
+        border-color: var(--td-brand-color);
+        color: #fff;
+    }
+}
+
+.gv-auditlist { max-height: 420px; overflow: auto; }
 
 .gv-empty {
     color: var(--td-text-color-secondary);
     font-size: 13px;
 }
 
-.gv-gaplist {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
-.gv-gap {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 10px 12px;
-    border: 1px solid var(--td-component-stroke);
-    border-radius: 8px;
-    background: var(--td-bg-color-container);
-
-    &.is-high {
-        border-left: 3px solid var(--td-error-color);
-    }
-
-    &.is-mid {
-        border-left: 3px solid var(--td-warning-color);
-    }
-
-    &.is-low {
-        border-left: 3px solid var(--td-component-stroke);
-    }
-
-    &__body {
-        flex: 1;
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-        font-size: 13px;
-
-        b {
-            font-size: 13px;
-        }
-    }
-
-    &__title {
-        color: var(--td-text-color-primary);
-    }
-
-    &__sug {
-        color: var(--td-text-color-secondary);
-        font-size: 12px;
-    }
-}
-
 .gv-json {
-    max-height: 420px;
+    max-height: 320px;
     overflow: auto;
     font-size: 12px;
     background: var(--td-bg-color-secondarycontainer, #f6f6f6);
     padding: 12px;
     border-radius: 8px;
     white-space: pre-wrap;
+    margin-bottom: 8px;
+}
+
+.gv-replaytags { display: flex; gap: 8px; margin-bottom: 10px; }
+
+.gv-stagetable {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+
+    td { border-bottom: 1px solid var(--td-component-stroke); padding: 8px 10px; vertical-align: top; }
+
+    .k {
+        width: 96px;
+        color: var(--td-text-color-secondary);
+        white-space: nowrap;
+    }
+}
+
+.cn-note {
+    color: var(--td-text-color-secondary);
+    font-size: 12px;
+    margin: 6px 0;
+}
+
+.cn-muted {
+    color: var(--td-text-color-secondary);
+    font-size: 12px;
+}
+
+.cn-kv {
+    display: flex;
+    gap: 10px;
+    padding: 3px 0;
+    font-size: 13px;
+
+    .k { color: var(--td-text-color-secondary); width: 88px; flex-shrink: 0; }
+    .v { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+}
+
+.cn-sectitle {
+    margin: 14px 0 8px;
+    font-size: 13px;
 }
 </style>

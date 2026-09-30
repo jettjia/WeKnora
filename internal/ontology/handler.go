@@ -1576,9 +1576,14 @@ func (h *Handler) ObjectLiveSample(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	defer h.engine.RecordKGQuery(c.Request.Context(), tenantID, userID, "live_sample")
 	limit, _ := strconv.Atoi(c.Query("limit"))
 	res, err := h.engine.ObjectLiveSample(c.Request.Context(), tenantID, pathID(c), limit)
+	detail := map[string]any{"summary": "实体详情下推预览"}
+	if res != nil {
+		detail["rows"] = len(res.Rows)
+		detail["sql"] = res.SQL
+	}
+	h.engine.RecordKGQuery(c.Request.Context(), tenantID, userID, "live_sample", detail)
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -1659,4 +1664,84 @@ func (h *Handler) DomainGraphPath(c *gin.Context) {
 		return
 	}
 	h.ok(c, gin.H{"path": path})
+}
+
+// ValidationReportHandler returns the §5.6 校验报告分级明细.
+func (h *Handler) ValidationReportHandler(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	rep, err := h.engine.ValidationReport(c.Request.Context(), tenantID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, rep)
+}
+
+// VisibilityMatrixHandler returns the 字段可见性矩阵.
+func (h *Handler) VisibilityMatrixHandler(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	rows, err := h.engine.VisibilityMatrix(c.Request.Context(), tenantID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, gin.H{"rows": rows})
+}
+
+// Decisions lists replayable decision-chain records.
+func (h *Handler) Decisions(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	list, err := h.engine.Decisions(c.Request.Context(), tenantID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, gin.H{"decisions": list})
+}
+
+// DecisionReplayHandler renders one decision replay (六段 + PROV-O 投影).
+func (h *Handler) DecisionReplayHandler(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	rep, err := h.engine.DecisionReplay(c.Request.Context(), tenantID, pathID(c))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, rep)
+}
+
+// AdoptGapHandler 采纳知识缺口:预填建概念入草稿区.
+func (h *Handler) AdoptGapHandler(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req AdoptGapInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	obj, err := h.engine.AdoptGap(c.Request.Context(), tenantID, userID, &req)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, obj)
 }
