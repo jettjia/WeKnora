@@ -959,7 +959,7 @@ func (e *Engine) DomainGraph(ctx context.Context, tenantID uint64, domainID stri
 		return nil, err
 	}
 	objs, _ := e.repo.ListObjects(ctx, tenantID, domainID)
-	g := &DomainGraph{DomainID: d.ID}
+	g := &DomainGraph{DomainID: d.ID, Nodes: []GraphNode{}, Edges: []GraphEdge{}}
 	for _, o := range objs {
 		attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
 		binds := 0

@@ -3380,7 +3380,7 @@ async function loadKgDomains() {
     if (!info?.enabled) { kgDomainsLoaded.value = true; return; }
     const domains = (await listDomains()) || [];
     kgDomainOptions.value = domains
-      .filter((d: any) => (d.stats?.published ?? 0) > 0 || d.status === 'active')
+      .filter((d: any) => (d.stats?.published ?? 0) > 0)
       .map((d: any) => ({ value: d.id, label: d.name }));
   } catch { /* 模块未启用时保持空选项 */ }
   kgDomainsLoaded.value = true;

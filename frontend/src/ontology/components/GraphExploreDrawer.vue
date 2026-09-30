@@ -4,9 +4,15 @@
         <div class="gx-body">
             <div class="gx-toolbar">
                 <t-tag theme="primary" variant="light">{{ t('kg.dw.overview') }}: {{ domainName }}</t-tag>
-                <!-- 对象筛选 chips -->
-                <t-check-tag v-for="o in objects" :key="o.id" :checked="filterIds.has(o.id)" size="small"
-                    @change="toggleFilter(o.id)">{{ o.name }}</t-check-tag>
+                <!-- 对象筛选 chips(≤15 个对象时);大域改用搜索/路径选择 -->
+                <template v-if="objects.length <= 15">
+                    <t-check-tag v-for="o in objects" :key="o.id" :checked="filterIds.has(o.id)" size="small"
+                        @change="toggleFilter(o.id)">{{ o.name }}</t-check-tag>
+                </template>
+                <t-tag v-else size="small" variant="light">{{ objects.length }} 个对象,请用搜索或路径选择定位</t-tag>
+                <t-tag v-if="truncated > 0" size="small" theme="warning" variant="light">
+                    画布仅渲染前 80 个(其余 {{ truncated }} 个请筛选)
+                </t-tag>
                 <t-input v-model="keyword" class="gx-search" :placeholder="t('kg.common.search')" clearable />
                 <!-- 两点路径追踪(限本域) -->
                 <t-select v-model="pathFrom" class="gx-pathsel" size="small" clearable :placeholder="t('kg.gx.from')">
@@ -130,6 +136,7 @@ const sampleError = ref('')
 const pathFrom = ref('')
 const pathTo = ref('')
 const pathResult = ref<GraphNode[] | null>(null)
+const truncated = ref(0)
 
 function toggleFilter(id: string) {
     const next = new Set(filterIds.value)
@@ -149,9 +156,15 @@ const nodes = computed<Positioned[]>(() => {
         if (filterIds.value.size && !filterIds.value.has(n.id)) return false
         return !keyword.value || n.name.toLowerCase().includes(keyword.value.toLowerCase())
     })
-    const radius = Math.max(filtered.length, 1) > 8 ? 210 : 170
-    return filtered.map((n, i) => {
-        const angle = (2 * Math.PI * i) / Math.max(filtered.length, 1)
+    // 大域保护:画布最多渲染 80 个节点(已发布优先),超出提示用筛选/搜索缩小
+    const MAX_NODES = 80
+    const ranked = filtered.length > MAX_NODES
+        ? [...filtered].sort((a, b) => (a.status === 'published' ? 0 : 1) - (b.status === 'published' ? 0 : 1)).slice(0, MAX_NODES)
+        : filtered
+    truncated.value = filtered.length - ranked.length
+    const radius = ranked.length > 8 ? 210 : 170
+    return ranked.map((n, i) => {
+        const angle = (2 * Math.PI * i) / Math.max(ranked.length, 1)
         return { ...n, x: 400 + radius * Math.cos(angle), y: 240 + 150 * Math.sin(angle) }
     })
 })
@@ -227,6 +240,7 @@ watch(() => [props.visible, props.domainId], async ([v]) => {
     pathTo.value = ''
     pathResult.value = null
     sample.value = null
+    truncated.value = 0
     const domains = (await api.listDomains()) || []
     domainName.value = domains.find((d) => d.id === props.domainId)?.name || ''
     graph.value = await api.domainGraph(props.domainId)

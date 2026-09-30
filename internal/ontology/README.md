@@ -20,7 +20,9 @@
 | crypto.go | 连接凭据 AES-GCM（ONTOLOGY_SECRET_KEY 派生，不回显不进日志） |
 | query.go | 语义问数供给侧：检索/关系路径 BFS/O2SQL 白名单下推（§5.5） |
 | shacl.go | Go 侧降级实现：SHACL Turtle 投影、发布 BLOCKER 判定、CQ trace_to_elements 关键词匹配 |
+| governance.go | 治理审计后端：脱敏候选启发式、对齐与合并、知识缺口、版本对比（快照 diff）、域包导入导出+TTL 解析、纯本域子图/两点路径、实体下推采样、提案评论、角色主体授权、KB 词频抽取 |
 | ontology_test.go | 生命周期 e2e（建域→绑定→词表→约束→发布→回滚，引擎离线降级路径） |
+| governance_test.go | 治理/合并/缺口/对比/导入导出/TTL/评论/图谱/角色授权/PII 启发式单测 |
 
 ## 上游冲突面（本模块对官方代码的全部改动）
 
@@ -28,11 +30,13 @@
 |---|---|---|
 | internal/router/router.go | +1 import（gorm）、RouterParams +`DB *gorm.DB` 字段、+1 行 `RegisterOntologyRoutes` 调用 | 纯增量 |
 | internal/router/routes_ontology.go | 新文件（模块在 router 包的唯一落点） | 新文件 |
-| migrations/fork*/ | 新目录（fork 迁移序列；000001-000004 为 feat/jett-0.8.2 线保留，本模块从 000005 起） | 新文件 |
+| migrations/fork*/ | 新目录（fork 迁移序列；000001-000004 为 feat/jett-0.8.2 线保留，本模块 000005-000008） | 新文件 |
 | internal/database/migration.go | 双序列迁移（与 feat/jett-0.8.2 的 3eb07996 同架构；fork 目录为空自动跳过） | 纯增量 |
 | internal/database/migration_*_test.go | fork 水位断言 | 纯增量 |
 | .env.example | C3 节（ONTOLOGY_* 变量文档） | 纯增量 |
 | internal/application/service/agent_service.go | 工具注册 switch +3 case（kg_search/kg_query_sql/kg_trace_path） | 纯增量 |
+| internal/agent/tools/kg_tools.go | 新文件（kg_* 三工具 + WithDomainScope 绑定域过滤） | 新文件 |
+| internal/types/agent.go | AgentConfig +`KgDomains` 字段（json: kg_domains） | 纯增量 |
 | internal/agent/tools/definitions.go | AvailableToolDefinitions +3 条目（智能体编辑器可选工具） | 纯增量 |
 | internal/modelcontext/tool_policy.go | 工具输出句柄策略 +3 条目 | 纯增量 |
 | Makefile | dev-engine / dev-engine-stop 目标 | 纯增量 |

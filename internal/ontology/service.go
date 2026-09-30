@@ -223,6 +223,8 @@ type DomainStats struct {
 	Shapes    int `json:"shapes"`
 	CQs       int `json:"competencyQuestions"`
 	Grants    int `json:"grants"`
+	// Published 已发布对象数(智能体「知识图谱」绑定节的候选过滤,§8)
+	Published int `json:"published"`
 }
 
 func (e *Engine) DomainStats(ctx context.Context, tenantID uint64, domainID string) (*DomainStats, error) {
@@ -230,6 +232,11 @@ func (e *Engine) DomainStats(ctx context.Context, tenantID uint64, domainID stri
 	objs, err := e.repo.ListObjects(ctx, tenantID, domainID)
 	if err != nil {
 		return nil, err
+	}
+	for _, o := range objs {
+		if o.Status == ObjectPublished {
+			st.Published++
+		}
 	}
 	st.Objects = len(objs)
 	st.Relations = len(_list(e.repo.ListRelations(ctx, tenantID, domainID)))
