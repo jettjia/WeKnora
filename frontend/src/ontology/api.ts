@@ -28,8 +28,17 @@ export interface Overview {
   relations: number
   connections: number
   cqAnswerRate: number
-  engine: EngineStatus
   pendingChanges: number
+  objectsDraft: number
+  relationsDraft: number
+  cqTotal: number
+  kgQueries7d: number
+  provEvents: number
+  health: { id: string; name: string; kind: string; status: string; structureAt: string | null }[]
+  pending: { kind: string; level: string; title: string; sub: string; goTo: string; domainId?: string; tab?: string }[]
+  recent: { at: string; dot: string; title: string; sub: string; tag: string }[]
+  domainBars: { id: string; name: string; status: string; audience: string; objects: number; drafts: number; myRole: string }[]
+  engine: EngineStatus
 }
 
 export const getOverview = () => get<Overview>(`${BASE}/overview`)

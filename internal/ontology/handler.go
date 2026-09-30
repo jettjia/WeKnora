@@ -1571,11 +1571,12 @@ func (h *Handler) DomainGraph(c *gin.Context) {
 
 // ObjectLiveSample pushes a read-only sample query down to the bound source.
 func (h *Handler) ObjectLiveSample(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
+	defer h.engine.RecordKGQuery(c.Request.Context(), tenantID, userID, "live_sample")
 	limit, _ := strconv.Atoi(c.Query("limit"))
 	res, err := h.engine.ObjectLiveSample(c.Request.Context(), tenantID, pathID(c), limit)
 	if err != nil {

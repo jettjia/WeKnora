@@ -117,10 +117,13 @@ func (t *KgQuerySQLTool) Execute(ctx context.Context, args json.RawMessage) (*ty
 		return &types.ToolResult{Success: false, Error: fmt.Sprintf("parse args: %v", err)}, nil
 	}
 	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
+	userID, _ := ctx.Value(types.UserIDContextKey).(string)
 	result, err := eng.ExecuteObjectQueryScoped(ctx, tenantID, input.Object, input.Filters, input.Limit, t.domainScope)
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}
+	// 问数审计(总览「近 7 日问数」计数来源,§5.1)
+	eng.RecordKGQuery(ctx, tenantID, userID, "kg_query_sql")
 	raw, _ := json.Marshal(result)
 	return &types.ToolResult{Success: true, Output: string(raw), Data: map[string]any{"json": string(raw)}}, nil
 }
@@ -163,7 +166,9 @@ func (t *KgTracePathTool) Execute(ctx context.Context, args json.RawMessage) (*t
 		return &types.ToolResult{Success: false, Error: fmt.Sprintf("parse args: %v", err)}, nil
 	}
 	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
+	userID, _ := ctx.Value(types.UserIDContextKey).(string)
 	paths, err := eng.TracePathScoped(ctx, tenantID, input.FromObject, input.ToObject, t.domainScope)
+	eng.RecordKGQuery(ctx, tenantID, userID, "kg_trace_path")
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}

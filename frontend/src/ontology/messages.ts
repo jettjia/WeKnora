@@ -5,6 +5,21 @@ const zhCN = {
   menu: { knowledgeGraph: '知识图谱' },
   kg: {
     nav: { overview: '总览', domains: '本体建模', connections: '数据连接', governance: '治理审计' },
+    ov: {
+      subtitle: '知识资产健康度 · 连接状态 · 提案与版本动态',
+      manageConn: '管理数据连接', enterModeling: '进入本体建模',
+      conceptRel: '概念 / 关系', draftN: '草稿 {n}', pureLink: '纯链接 · 不搬数据',
+      cqRate: '能力问题可答率', cqDetail: '{n} 题中 {m} 题全可答', queries7d: '近 7 日问数',
+      connHealth: '连接健康', connHealthSub: '只反映「连接可用性」与「结构快照新鲜度」 · 不含任何数据同步',
+      stale: '结构待复核', kbMount: '知识库挂载',
+      todo: '待处理', items: '项', retest: '去重测', review: '去评审', fix: '去处理', allClear: '没有待处理事项',
+      recent: '最近动态', recentSub: '建模与知识入库 · 无任何定时数据搬运', today: '今天',
+      domainBars: '业务域交付条', domainBarsSub: '每域:交付对象 / 概念数 / 草稿数 · 点击直达该域',
+      graphStore: '图存储', engineVer: '引擎版本', provEvents: '溯源事件数',
+      validatePolicy: '校验策略', validatePolicyV: 'SHACL 双检（发布门禁）',
+      dataPlace: '数据放置', dataPlaceV: '不搬数据 · 问数下推回源',
+      upgradePath: '升级档', upgradePathV: 'Neo4j（compose --profile）',
+    },
     engine: { label: '语义引擎', online: '在线', offline: '离线（降级模式）', storage: '内嵌 RDF 图存储', note: '不搬数据 · 下推回源 · 无定时任务' },
     common: {
       status: '状态', actions: '操作', name: '名称', desc: '说明', edit: '编辑', delete: '删除',
@@ -104,6 +119,21 @@ const enUS: typeof zhCN = {
   menu: { knowledgeGraph: 'Knowledge Graph' },
   kg: {
     nav: { overview: 'Overview', domains: 'Ontology', connections: 'Connections', governance: 'Governance' },
+    ov: {
+      subtitle: 'Knowledge-asset health · connection status · proposal & version activity',
+      manageConn: 'Manage connections', enterModeling: 'Enter ontology',
+      conceptRel: 'Concepts / Relations', draftN: '{n} drafts', pureLink: 'Pure link · no data copy',
+      cqRate: 'CQ answer rate', cqDetail: '{m} of {n} fully answerable', queries7d: 'Queries (7d)',
+      connHealth: 'Connection health', connHealthSub: 'Reflects availability & snapshot freshness only · no data sync',
+      stale: 'Snapshot stale', kbMount: 'KB mount',
+      todo: 'Needs attention', items: 'items', retest: 'Retest', review: 'Review', fix: 'Fix', allClear: 'Nothing pending',
+      recent: 'Recent activity', recentSub: 'Modeling & knowledge ingestion · no scheduled data movement', today: 'Today',
+      domainBars: 'Domain delivery', domainBarsSub: 'Per domain: audience / concepts / drafts · click to open',
+      graphStore: 'Graph store', engineVer: 'Engine version', provEvents: 'Provenance events',
+      validatePolicy: 'Validation policy', validatePolicyV: 'SHACL dual-check (publish gate)',
+      dataPlace: 'Data placement', dataPlaceV: 'No copy · pushdown at query time',
+      upgradePath: 'Upgrade path', upgradePathV: 'Neo4j (compose --profile)',
+    },
     engine: { label: 'Semantic Engine', online: 'online', offline: 'offline (degraded)', storage: 'Embedded RDF store', note: 'No data copy · pushdown queries · no cron' },
     common: {
       status: 'Status', actions: 'Actions', name: 'Name', desc: 'Description', edit: 'Edit', delete: 'Delete',

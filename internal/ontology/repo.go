@@ -593,3 +593,10 @@ func (r *Repository) AllBinds(ctx context.Context, tenantID uint64) ([]string, e
 		Pluck("bind", &binds).Error
 	return binds, err
 }
+
+// CountAudits returns the module audit stream size (溯源事件数,总览引擎卡)。
+func (r *Repository) CountAudits(ctx context.Context, tenantID uint64) (int64, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Model(&AuditLog{}).Where("tenant_id = ?", tenantID).Count(&n).Error
+	return n, err
+}

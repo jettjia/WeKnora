@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1083,6 +1084,57 @@ type Overview struct {
 	CQAnswerRate   int           `json:"cqAnswerRate"`
 	Engine         *EngineStatus `json:"engine"`
 	PendingChanges int           `json:"pendingChanges"`
+
+	// ---- §5.1 总览全区块(2026-09-30 补全) ----
+	ObjectsDraft   int          `json:"objectsDraft"`   // 草稿对象数(统计卡 delta)
+	RelationsDraft int          `json:"relationsDraft"` // 草稿关系数
+	CQTotal        int          `json:"cqTotal"`        // 可答率分母("N 题中 M 题全可答")
+	KgQueries7d    int64        `json:"kgQueries7d"`    // 近 7 日问数(kg.query 审计计数)
+	ProvEvents     int64        `json:"provEvents"`     // 溯源事件数(模块审计流 = 平台侧 PROV-O 账本)
+	Health         []ConnHealth `json:"health"`         // 连接健康条
+	Pending        []PendingRow `json:"pending"`        // 待处理四类
+	Recent         []RecentRow  `json:"recent"`         // 最近动态时间线
+	DomainBars     []DomainBar  `json:"domainBars"`     // 业务域交付条(§5.3.0)
+}
+
+// ConnHealth 连接健康条一段色带(绿=正常 红=失败 黄=结构待复核 紫=知识库挂载)。
+type ConnHealth struct {
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	Kind        string     `json:"kind"`
+	Status      string     `json:"status"`
+	StructureAt *time.Time `json:"structureAt"`
+}
+
+// PendingRow 待处理行(kind: shacl|conn|proposal|gap)。
+type PendingRow struct {
+	Kind     string `json:"kind"`
+	Level    string `json:"level"` // red | warn | purple
+	Title    string `json:"title"`
+	Sub      string `json:"sub"`
+	GoTo     string `json:"goTo"` // domains|connections|governance
+	DomainID string `json:"domainId,omitempty"`
+	Tab      string `json:"tab,omitempty"`
+}
+
+// RecentRow 最近动态时间线行(提案/评审/发布/结构快照/问数;条目里不存在"同步")。
+type RecentRow struct {
+	At    time.Time `json:"at"`
+	Dot   string    `json:"dot"` // green|warn|purple|red
+	Title string    `json:"title"`
+	Sub   string    `json:"sub"`
+	Tag   string    `json:"tag"`
+}
+
+// DomainBar 业务域交付条:每域 交付对象/概念数/草稿数/我的角色,点击直达该域。
+type DomainBar struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	Audience  string `json:"audience"`
+	Objects   int    `json:"objects"`
+	Drafts    int    `json:"drafts"`
+	MyRole    string `json:"myRole"`
 }
 
 func (e *Engine) Overview(ctx context.Context, tenantID uint64) (*Overview, error) {
@@ -1093,7 +1145,18 @@ func (e *Engine) Overview(ctx context.Context, tenantID uint64) (*Overview, erro
 	ov.Objects = len(objs)
 	rels, _ := listT[Relation](e.repo, ctx, tenantID, "")
 	ov.Relations = len(rels)
+	for _, o := range objs {
+		if o.Status == ObjectDraft {
+			ov.ObjectsDraft++
+		}
+	}
+	for _, r := range rels {
+		if r.Status == ObjectDraft {
+			ov.RelationsDraft++
+		}
+	}
 	cqs, _ := listT[CompetencyQuestion](e.repo, ctx, tenantID, "")
+	ov.CQTotal = len(cqs)
 	if len(cqs) > 0 {
 		ok := 0
 		for _, c := range cqs {
@@ -1105,7 +1168,174 @@ func (e *Engine) Overview(ctx context.Context, tenantID uint64) (*Overview, erro
 	}
 	changes, _ := e.repo.ListChanges(ctx, tenantID, "", ChangePending)
 	ov.PendingChanges = len(changes)
+	conns, _ := e.repo.ListConnections(ctx, tenantID)
+	ov.Connections = len(conns)
+
+	// 连接健康条(§5.1):绿=ok 红=fail 黄=其余(结构待复核) 紫=知识库挂载
+	for _, c := range conns {
+		ov.Health = append(ov.Health, ConnHealth{ID: c.ID, Name: c.Name, Kind: c.Kind,
+			Status: c.Status, StructureAt: c.StructureAt})
+	}
+
+	// 待处理四类:SHACL 未通过 / 连接失败源 / 待评审提案 / 知识缺口
+	blockerTotal := 0
+	var blockerSample []string
+	var blockerDomain string
+	for _, d := range domains {
+		dobjs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
+		attrs := map[string][]Attribute{}
+		for _, o := range dobjs {
+			attrs[o.ID], _ = e.repo.ListAttributes(ctx, tenantID, o.ID)
+		}
+		drels, _ := e.repo.ListRelations(ctx, tenantID, d.ID)
+		bl := ComputeBlockers(dobjs, attrs, drels)
+		if len(bl) > 0 {
+			blockerTotal += len(bl)
+			if blockerDomain == "" {
+				blockerDomain = d.ID
+			}
+			for i, b := range bl {
+				if i >= 2 {
+					break
+				}
+				blockerSample = append(blockerSample, b.Reason)
+			}
+		}
+	}
+	if blockerTotal > 0 {
+		ov.Pending = append(ov.Pending, PendingRow{Kind: "shacl", Level: "red",
+			Title: fmt.Sprintf("SHACL 校验未通过 %d 项", blockerTotal),
+			Sub:   strings.Join(blockerSample, "；") + " · BLOCKER 级 · 阻断发布",
+			GoTo:  "domains", DomainID: blockerDomain, Tab: "shapes"})
+	}
+	for _, c := range conns {
+		if c.Status == ConnFail {
+			at := ""
+			if c.LastTestedAt != nil {
+				at = c.LastTestedAt.Format("01-02 15:04")
+			}
+			ov.Pending = append(ov.Pending, PendingRow{Kind: "conn", Level: "red",
+				Title: fmt.Sprintf("连接「%s」测试失败", c.Name),
+				Sub:   fmt.Sprintf("%s 手动测试 · 问数下推将受影响", at),
+				GoTo:  "connections"})
+		}
+	}
+	proposals, _ := e.repo.ListProposals(ctx, tenantID, ProposalProposed)
+	if len(proposals) > 0 {
+		var pre struct {
+			Blockers int `json:"blockers"`
+		}
+		_ = json.Unmarshal(proposals[0].ShaclPreflight, &pre)
+		ov.Pending = append(ov.Pending, PendingRow{Kind: "proposal", Level: "warn",
+			Title: fmt.Sprintf("提案待评审 %d 项", len(proposals)),
+			Sub:   proposals[0].Title + " · SHACL 预检 BLOCKER " + strconv.Itoa(pre.Blockers),
+			GoTo:  "domains"})
+	}
+	gaps, _ := e.KnowledgeGaps(ctx, tenantID)
+	gapHigh := 0
+	for _, g := range gaps {
+		if g.Severity != "low" {
+			gapHigh++
+		}
+	}
+	if gapHigh > 0 {
+		ov.Pending = append(ov.Pending, PendingRow{Kind: "gap", Level: "purple",
+			Title: fmt.Sprintf("知识缺口 %d 条待处理", gapHigh),
+			Sub:   "完整清单见治理审计 · 知识缺口页签",
+			GoTo:  "governance"})
+	}
+
+	// 最近动态:模块审计流(提案/评审/发布/结构快照/问数;条目里不存在"同步")
+	audits, _ := e.repo.ListAudits(ctx, tenantID, 12)
+	for _, a := range audits {
+		row, ok := auditToRecent(a)
+		if ok {
+			ov.Recent = append(ov.Recent, row)
+		}
+	}
+
+	// 业务域交付条(§5.3.0:交付对象/概念数/草稿数)
+	for _, d := range domains {
+		dobjs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
+		drafts := 0
+		for _, o := range dobjs {
+			if o.Status == ObjectDraft {
+				drafts++
+			}
+		}
+		ov.DomainBars = append(ov.DomainBars, DomainBar{ID: d.ID, Name: d.Name,
+			Status: d.Status, Audience: d.Audience, Objects: len(dobjs), Drafts: drafts})
+	}
+
+	// 近 7 日问数 + 溯源事件数(审计流计数)
+	weekAgo := time.Now().AddDate(0, 0, -7)
+	for _, a := range audits {
+		if a.Action == "kg.query" && a.CreatedAt.After(weekAgo) {
+			ov.KgQueries7d++
+		}
+	}
+	total, _ := e.repo.CountAudits(ctx, tenantID)
+	ov.ProvEvents = total
 	return ov, nil
+}
+
+// auditToRecent maps one audit entry onto a timeline row (unknown actions out).
+func auditToRecent(a AuditLog) (RecentRow, bool) {
+	at := a.CreatedAt
+	// 展示用:剥掉 "connection:"/"domain:"/"version:" 等前缀与 snap 哈希
+	audTarget := func() string {
+		t := a.Target
+		if i := strings.Index(t, ":"); i >= 0 {
+			t = t[i+1:]
+		}
+		if i := strings.Index(t, " "); i >= 0 {
+			t = t[:i]
+		}
+		return t
+	}()
+	switch a.Action {
+	case AuditProposalSubmit:
+		return RecentRow{at, "warn", "提交提案评审", audTarget, "待评审"}, true
+	case AuditProposalApprove:
+		return RecentRow{at, "warn", "提案批准", audTarget, "已批准"}, true
+	case AuditProposalPublish:
+		return RecentRow{at, "green", "提案发布生效", audTarget, "已生效"}, true
+	case AuditVersionPublish:
+		return RecentRow{at, "green", "版本发布 " + audTarget, "发布门禁通过 · 已投影引擎", "已生效"}, true
+	case AuditVersionRollback:
+		return RecentRow{at, "warn", "版本回滚 " + audTarget, "快照重放完成", "回滚"}, true
+	case AuditConnRefresh:
+		return RecentRow{at, "green", "重新读取结构 " + audTarget, "内省比对完成 · 映射不受影响时无需调整", "结构快照"}, true
+	case AuditConnTest:
+		return RecentRow{at, "green", "连接测试 " + audTarget, "手动探测", "连接"}, true
+	case AuditConnCreate:
+		return RecentRow{at, "purple", "接入数据连接 " + audTarget, "连接即链接 · 不搬数据", "新连接"}, true
+	case AuditObjectCreate:
+		return RecentRow{at, "green", "新建对象", audTarget, "建模"}, true
+	case AuditShapeValidate:
+		return RecentRow{at, "green", "SHACL 全量校验", audTarget, "校验"}, true
+	case "kg.query":
+		return RecentRow{at, "purple", "语义问数下推", audTarget, "问数"}, true
+	case "domain.import":
+		return RecentRow{at, "purple", "本体导入落草稿区", audTarget, "导入"}, true
+	case AuditConnDelete:
+		return RecentRow{at, "red", "移除数据连接", audTarget, "连接"}, true
+	case AuditDomainDelete:
+		return RecentRow{at, "red", "删除业务域", audTarget, "域"}, true
+	case AuditDomainCreate:
+		return RecentRow{at, "green", "新建业务域", audTarget, "域"}, true
+	case AuditGrantCreate:
+		return RecentRow{at, "purple", "域授权变更", audTarget, "授权"}, true
+	case "kb.extract":
+		return RecentRow{at, "purple", "知识库文档词频抽取", audTarget, "知识入库"}, true
+	}
+	return RecentRow{}, false
+}
+
+// RecordKGQuery 写一条问数审计(近 7 日问数与时间线的计数来源)。
+func (e *Engine) RecordKGQuery(ctx context.Context, tenantID uint64, userID, tool string) {
+	_ = e.repo.CreateAudit(ctx, &AuditLog{ID: newID(), TenantID: tenantID,
+		UserID: userID, Action: "kg.query", Target: "tool:" + tool, CreatedAt: time.Now()})
 }
 
 // ---- 提案评审 + AI 起草（批次 7）----

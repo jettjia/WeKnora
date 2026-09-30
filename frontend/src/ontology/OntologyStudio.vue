@@ -27,7 +27,7 @@
 
         <!-- 页面内容区 -->
         <section class="kg-content">
-            <OverviewPage v-if="activeView === 'overview'" :engine-info="engineInfo" @goto="switchView" />
+            <OverviewPage v-if="activeView === 'overview'" :engine-info="engineInfo" @goto="onOverviewGoto" />
             <DomainsPage v-else-if="activeView === 'domains'" :key="jumpKey" :initial-domain-id="jumpDomain"
                 :initial-tab="jumpTab" />
             <ConnectionsPage v-else-if="activeView === 'connections'" @mapped="switchView('domains')" />
@@ -67,6 +67,21 @@ const navItems = [
 
 function switchView(key: string) {
     activeView.value = key as typeof activeView.value
+}
+
+// 总览跳转:支持带域/页签定位(统计卡/待处理「去处理」直达)
+function onOverviewGoto(payload: { view: string; domainId?: string; tab?: string } | string) {
+    if (typeof payload === 'string') {
+        switchView(payload)
+        return
+    }
+    if (payload.view === 'domains' && payload.domainId) {
+        const map: Record<string, string> = { mask: 'objects', vocabularies: 'vocab' }
+        jumpDomain.value = payload.domainId
+        jumpTab.value = map[payload.tab || ''] || payload.tab || ''
+        jumpKey.value = `${payload.domainId}-${jumpTab.value}-${Date.now()}`
+    }
+    switchView(payload.view)
 }
 
 // 治理页缺口「直达」:切换到域工作台的目标页签(mask→对象页签,词表页签名是 vocab)
