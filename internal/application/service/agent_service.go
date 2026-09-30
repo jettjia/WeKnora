@@ -1261,11 +1261,11 @@ func (s *agentService) registerTools(
 			toolToRegister = tools.NewDatabaseQueryTool(s.db, config.SearchTargets)
 		// 知识图谱·语义问数工具族(§8):模块未启用时工具 Execute 返回不可用提示。
 		case tools.ToolKgSearch:
-			toolToRegister = tools.NewKgSearchTool()
+			toolToRegister = tools.NewKgSearchTool().WithDomainScope(config.KgDomains)
 		case tools.ToolKgQuerySQL:
-			toolToRegister = tools.NewKgQuerySQLTool()
+			toolToRegister = tools.NewKgQuerySQLTool().WithDomainScope(config.KgDomains)
 		case tools.ToolKgTracePath:
-			toolToRegister = tools.NewKgTracePathTool()
+			toolToRegister = tools.NewKgTracePathTool().WithDomainScope(config.KgDomains)
 		case tools.ToolWebSearch:
 			toolToRegister = tools.NewWebSearchTool(
 				s.webSearchService,

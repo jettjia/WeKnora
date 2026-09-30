@@ -1231,3 +1231,65 @@ func extractKeywords(title string) []string {
 	flush()
 	return out
 }
+
+// GraphPath answers the drawer's two-point trace restricted to the domain
+// subgraph (两点路径追踪,限本域;不连通即拒绝)。BFS over domain relations.
+func (e *Engine) GraphPath(ctx context.Context, tenantID uint64, domainID, fromID, toID string) ([]GraphNode, error) {
+	if _, err := e.repo.GetDomain(ctx, tenantID, domainID); err != nil {
+		return nil, err
+	}
+	objs, _ := e.repo.ListObjects(ctx, tenantID, domainID)
+	meta := map[string]GraphNode{}
+	adj := map[string][]string{}
+	rels, _ := e.repo.ListRelations(ctx, tenantID, domainID)
+	for _, o := range objs {
+		attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
+		binds := 0
+		for _, a := range attrs {
+			if a.Bind != "" {
+				binds++
+			}
+		}
+		meta[o.ID] = GraphNode{ID: o.ID, Name: o.Name, Status: o.Status, AttrCount: len(attrs), BindCount: binds}
+	}
+	for _, r := range rels {
+		adj[r.FromObjectID] = append(adj[r.FromObjectID], r.ToObjectID)
+		// 无向追踪:设计原型允许反向找路
+		adj[r.ToObjectID] = append(adj[r.ToObjectID], r.FromObjectID)
+	}
+	if _, ok := meta[fromID]; !ok {
+		return nil, fmt.Errorf("起点不在本域")
+	}
+	if _, ok := meta[toID]; !ok {
+		return nil, fmt.Errorf("终点不在本域")
+	}
+	prev := map[string]string{fromID: ""}
+	queue := []string{fromID}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if cur == toID {
+			break
+		}
+		for _, next := range adj[cur] {
+			if _, seen := prev[next]; !seen {
+				prev[next] = cur
+				queue = append(queue, next)
+			}
+		}
+	}
+	if _, ok := prev[toID]; !ok {
+		return []GraphNode{}, nil // 不连通 → 空路径(前端显示「不连通」)
+	}
+	var rev []GraphNode
+	for cur := toID; cur != ""; cur = prev[cur] {
+		rev = append(rev, meta[cur])
+		if cur == fromID {
+			break
+		}
+	}
+	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
+		rev[i], rev[j] = rev[j], rev[i]
+	}
+	return rev, nil
+}

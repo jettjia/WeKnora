@@ -43,8 +43,8 @@
 
         <!-- 域工作台视图 -->
         <template v-else>
-            <DomainWorkbench :domain-id="activeDomainId" :my-role="activeRole" :engine-mode="engineMode"
-                @back="activeDomainId = ''" @explore="openExplore" @reload="loadDomains" />
+            <DomainWorkbench :key="activeDomainId + (props.initialTab || '')" :domain-id="activeDomainId" :my-role="activeRole" :engine-mode="engineMode"
+                :initial-tab="props.initialTab" @back="activeDomainId = ''" @explore="openExplore" @reload="loadDomains" />
         </template>
 
         <!-- 新建域 -->
@@ -72,11 +72,13 @@
             </ul>
         </t-dialog>
 
-        <!-- AI 起草:从连接结构归纳候选(origin=extract,永不直接生效) -->
-        <t-dialog v-model:visible="aiVisible" :header="t('kg.ai.draft')" width="480px" @confirm="runAiDraft">
-            <p class="dp-hint">{{ t('kg.ai.draftFrom') }}</p>
+        <!-- AI 起草:从连接结构归纳候选(origin=extract,永不直接生效);
+             知识库挂载连接 → 词频抽取词表候选 -->
+        <t-dialog v-model:visible="aiVisible" :header="t('kg.ai.draft')" width="480px"
+            :confirm-btn="aiConnKind === 'kb' ? t('kg.gov.kbExtract') : t('kg.common.confirm')" @confirm="aiConnKind === 'kb' ? runKbExtract() : runAiDraft()">
+            <p class="dp-hint">{{ aiConnKind === 'kb' ? t('kg.gov.kbExtractHint') : t('kg.ai.draftFrom') }}</p>
             <t-select v-model="aiConnId" :placeholder="t('kg.ai.pickConn')">
-                <t-option v-for="c in pickerConns" :key="c.id" :value="c.id" :label="c.name" />
+                <t-option v-for="c in pickerConns" :key="c.id" :value="c.id" :label="`${c.name}（${c.kind}）`" />
             </t-select>
         </t-dialog>
 
@@ -98,6 +100,20 @@
                     <t-button v-if="p.status === 'proposed'" size="small" variant="outline" @click="review(p, 'approve')">批准</t-button>
                     <t-button v-if="p.status === 'proposed'" size="small" variant="outline" theme="danger" @click="review(p, 'reject')">驳回</t-button>
                     <t-button v-if="p.status === 'approved'" size="small" theme="primary" @click="review(p, 'publish')">发布</t-button>
+                    <t-button size="small" variant="text" @click="openComments(p)">{{ t('kg.gov.comments') }}<t-badge v-if="commentCount(p.id)" :count="commentCount(p.id)" size="small" /></t-button>
+                </div>
+                <!-- 行内评论列表 -->
+                <div v-if="commentsFor === p.id" class="dp-prop__comments">
+                    <div v-for="cm in comments" :key="cm.id" class="dp-prop__comment">
+                        <b>{{ cm.userId }}</b>
+                        <span>{{ cm.content }}</span>
+                        <i>{{ new Date(cm.createdAt).toLocaleString() }}</i>
+                    </div>
+                    <p v-if="!comments.length" class="dp-empty">{{ t('kg.gov.noComments') }}</p>
+                    <div class="dp-prop__cmtrow">
+                        <t-input v-model="commentDraft" size="small" :placeholder="t('kg.gov.addComment')" @enter="sendComment(p)" />
+                        <t-button size="small" variant="outline" @click="sendComment(p)">{{ t('kg.gov.sendComment') }}</t-button>
+                    </div>
                 </div>
             </div>
             <p v-if="!proposals.length" class="dp-empty">暂无提案</p>
@@ -118,9 +134,11 @@ import GraphExploreDrawer from '../components/GraphExploreDrawer.vue'
 import * as api from '../api'
 import type { DomainView, Proposal } from '../api'
 
+const props = defineProps<{ initialDomainId?: string; initialTab?: string }>()
+
 const { t } = useI18n()
 const domains = ref<DomainView[]>([])
-const activeDomainId = ref('')
+const activeDomainId = ref(props.initialDomainId || '')
 const activeRole = ref('admin')
 const engineMode = ref('engine')
 const createVisible = ref(false)
@@ -134,6 +152,30 @@ const aiConnId = ref('')
 const pickerConns = ref<{ id: string; name: string }[]>([])
 const propVisible = ref(false)
 const proposals = ref<Proposal[]>([])
+const commentsFor = ref('')
+const comments = ref<api.ProposalComment[]>([])
+const commentDraft = ref('')
+
+function commentCount(pid: string) {
+    return commentsFor.value === pid ? comments.value.length : 0
+}
+
+async function openComments(p: Proposal) {
+    if (commentsFor.value === p.id) {
+        commentsFor.value = ''
+        return
+    }
+    commentsFor.value = p.id
+    comments.value = (await api.listProposalComments(p.id)).comments || []
+}
+
+async function sendComment(p: Proposal) {
+    const content = commentDraft.value.trim()
+    if (!content) return
+    await api.addProposalComment(p.id, content)
+    commentDraft.value = ''
+    comments.value = (await api.listProposalComments(p.id)).comments || []
+}
 const openProposals = computed(() => proposals.value.filter((p) => p.status === 'proposed').length)
 const pendingCount = computed(() => 0)
 
@@ -144,6 +186,18 @@ async function openProposalsDrawer() {
 
 function propTheme(s: string) {
     return s === 'approved' ? 'primary' : s === 'published' ? 'success' : s === 'rejected' ? 'danger' : 'warning'
+}
+
+const aiConnKind = computed(() => pickerConns.value.find((c) => c.id === aiConnId.value)?.kind || 'db')
+
+async function runKbExtract() {
+    if (!aiConnId.value) return
+    const target = domains.value.find((d) => d.myRole !== '')
+    if (!target) return
+    const r = await api.extractKBTerms(target.id, aiConnId.value)
+    MessagePlugin.success(t('kg.gov.kbExtractOK', { v: r.vocabulary, n: r.terms.length, d: r.docs }))
+    aiVisible.value = false
+    await loadDomains()
 }
 
 async function runAiDraft() {
@@ -219,7 +273,14 @@ async function loadDomains() {
     domains.value = (await api.listDomains()) || []
 }
 
-onMounted(loadDomains)
+onMounted(async () => {
+    await loadDomains()
+    // 治理页「直达」跳转:打开指定域工作台的目标页签
+    if (props.initialDomainId && props.initialTab) {
+        const d = domains.value.find((x) => x.id === props.initialDomainId)
+        if (d) onCardClick(d)
+    }
+})
 
 function onCardClick(d: DomainView) {
     if (d.myRole === '') {

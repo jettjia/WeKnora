@@ -1644,3 +1644,18 @@ func (h *Handler) ExtractKB(c *gin.Context) {
 	}
 	h.ok(c, res)
 }
+
+// DomainGraphPath handles the drawer's two-point trace (限本域).
+func (h *Handler) DomainGraphPath(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	path, err := h.engine.GraphPath(c.Request.Context(), tenantID, pathID(c), c.Query("from"), c.Query("to"))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, gin.H{"path": path})
+}

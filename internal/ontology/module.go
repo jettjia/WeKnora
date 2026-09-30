@@ -173,6 +173,7 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/domains/:id/import", contributor, h.ApplyImport)
 	// 图谱探索（§5.4 纯本域子图 + 实体下推）
 	og.GET("/domains/:id/graph", h.DomainGraph)
+	og.GET("/domains/:id/graph/path", h.DomainGraphPath)
 	og.GET("/objects/:id/live-sample", h.ObjectLiveSample)
 	// 审计（admin）
 	og.GET("/audit", admin, h.ListAudits)

@@ -1528,6 +1528,23 @@
             </div>
           </div>
 
+          <!-- 知识图谱绑定节(§8):限定 kg_* 语义问数工具可见的已发布域 -->
+          <div class="setting-row" data-guide="agent-create-knowledge-graph">
+            <div class="setting-info">
+              <label>{{ $t('agent.editor.kgBinding') }}</label>
+              <p class="desc">{{ $t('agent.editor.kgBindingDesc') }}</p>
+            </div>
+            <div class="setting-control">
+              <t-select v-model="formData.config.kg_domains" multiple filterable clearable
+                :placeholder="$t('agent.editor.kgBindingAll')" :min-collapsed-num="3">
+                <t-option v-for="d in kgDomainOptions" :key="d.value" :value="d.value" :label="d.label">
+                  <span>{{ d.label }}</span>
+                  <t-tag size="small" variant="light" theme="success" style="margin-left: 8px">已发布</t-tag>
+                </t-option>
+              </t-select>
+            </div>
+          </div>
+
           <!-- 支持的文件类型（限制用户可选择的文件类型） -->
           <div v-if="hasKnowledgeBase" class="setting-row">
             <div class="setting-info">
@@ -2038,6 +2055,7 @@ const onAgentEditorFocusSection = (event: Event) => {
 
 onMounted(() => {
   window.addEventListener(AGENT_EDITOR_FOCUS_SECTION_EVENT, onAgentEditorFocusSection)
+  loadKgDomains()
 })
 
 onBeforeUnmount(() => {
@@ -2801,6 +2819,8 @@ const defaultFormData = {
     agent_mode: 'smart-reasoning' as 'quick-answer' | 'smart-reasoning',
     system_prompt: '',
     context_template: '',
+    // 知识图谱绑定节(§8):kg_* 工具可见的已发布域;空 = 全部
+    kg_domains: [] as string[],
     // 模型设置
     model_id: '',
     rerank_model_id: '',
@@ -3348,6 +3368,23 @@ const filteredKbOptionsForPreset = computed(() => {
   });
 });
 const filteredMyKbOptions = computed(() => filteredKbOptionsForPreset.value.filter(kb => !kb.shared));
+
+// 知识图谱绑定节(§8):可选域 = 本空间已发布版本覆盖的域(来自本体建模模块)
+const kgDomainOptions = ref<{ value: string; label: string }[]>([]);
+const kgDomainsLoaded = ref(false);
+async function loadKgDomains() {
+  if (kgDomainsLoaded.value) return;
+  try {
+    const { getModuleInfo, listDomains } = await import('@/ontology/api');
+    const info = await getModuleInfo();
+    if (!info?.enabled) { kgDomainsLoaded.value = true; return; }
+    const domains = (await listDomains()) || [];
+    kgDomainOptions.value = domains
+      .filter((d: any) => (d.stats?.published ?? 0) > 0 || d.status === 'active')
+      .map((d: any) => ({ value: d.id, label: d.name }));
+  } catch { /* 模块未启用时保持空选项 */ }
+  kgDomainsLoaded.value = true;
+}
 const filteredSharedKbOptions = computed(() => filteredKbOptionsForPreset.value.filter(kb => kb.shared));
 
 // 当前选中的 KB 中，有多少个在新预设 / 模式下会被禁用（用于保存前提示）。

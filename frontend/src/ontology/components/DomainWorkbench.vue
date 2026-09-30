@@ -155,6 +155,9 @@
             <t-tab-panel value="versions" :label="`${t('kg.dw.versions')} (${versions.length})`">
                 <div class="dw-actions dw-add">
                     <t-button size="small" :disabled="!canPublish" @click="pubVisible = true">{{ t('kg.dw.publishWizard') }}</t-button>
+                    <t-button size="small" variant="outline" :disabled="!canPublish" @click="impVisible = true">{{ t('kg.gov.importWiz') }}</t-button>
+                    <t-button size="small" variant="outline" @click="doExport">{{ t('kg.gov.expPanel') }}</t-button>
+                    <t-button size="small" variant="outline" :disabled="versions.length < 2" @click="cmpVisible = true">{{ t('kg.gov.compare') }}</t-button>
                 </div>
                 <h4 class="dw-sub">{{ t('kg.dw.draftChanges') }}</h4>
                 <div v-for="c in pendingChanges" :key="c.id" class="dw-change">
@@ -327,6 +330,69 @@
         </t-dialog>
 
         <!-- 发布向导 -->
+        <!-- 版本对比弹层(v1.9) -->
+        <t-dialog v-model:visible="cmpVisible" :header="t('kg.gov.compare')" width="640px" :footer="false">
+            <div class="dw-cmpsel">
+                <t-select v-model="cmpA" size="small" style="width: 180px" :placeholder="t('kg.gov.compareWith')">
+                    <t-option v-for="v in versions" :key="v.id" :value="v.id" :label="v.version" />
+                </t-select>
+                <span>→</span>
+                <t-select v-model="cmpB" size="small" style="width: 180px" :placeholder="versions[0]?.version || ''">
+                    <t-option v-for="v in versions" :key="v.id" :value="v.id" :label="v.version" />
+                </t-select>
+            </div>
+            <template v-if="cmpDiff">
+                <div v-for="sec in (['objects','relations','attributes','actions'] as const)" :key="sec" class="dw-cmpsec">
+                    <b>{{ t('kg.gov.objAdded') && sec }}</b>
+                    <div class="dw-cmprow is-add" v-for="(x, i) in cmpDiff[sec].added" :key="`a${i}`">+ {{ x }}</div>
+                    <div class="dw-cmprow is-del" v-for="(x, i) in cmpDiff[sec].removed" :key="`r${i}`">− {{ x }}</div>
+                    <div class="dw-cmprow is-chg" v-for="(x, i) in cmpDiff[sec].changed" :key="`c${i}`">~ {{ x }}</div>
+                </div>
+            </template>
+            <t-button size="small" variant="outline" :disabled="!cmpA || !cmpB || cmpA === cmpB" class="dw-cmprun" @click="runCompare">{{ t('kg.gov.compare') }}</t-button>
+        </t-dialog>
+
+        <!-- 导入五步向导:①选格式 ②粘贴/上传 ③解析预览 ④确认落草稿 ⑤结果 -->
+        <t-dialog v-model:visible="impVisible" :header="t('kg.gov.importWiz')" width="620px"
+            :confirm-btn="impStep === 4 ? { content: t('kg.common.confirm') } : null" :footer="impStep === 4"
+            @confirm="doImport">
+            <div v-if="impStep === 1" class="dw-impstep">
+                <p class="dw-sub">① {{ t('kg.gov.importWiz') }} — {{ t('kg.gov.alignKind') }}</p>
+                <t-radio-group v-model="impFormat">
+                    <t-radio value="package">JSON {{ t('kg.gov.expPanel') }} 包</t-radio>
+                    <t-radio value="ttl">TTL (Turtle)</t-radio>
+                </t-radio-group>
+            </div>
+            <div v-else-if="impStep === 2" class="dw-impstep">
+                <p class="dw-sub">② {{ t('kg.common.desc') }}</p>
+                <t-textarea v-model="impContent" :autosize="{ minRows: 6 }" placeholder="JSON package 或 TTL 文档内容" />
+                <input type="file" accept=".json,.ttl" class="dw-impfile" @change="onImportFile" />
+            </div>
+            <div v-else-if="impStep === 3" class="dw-impstep">
+                <p class="dw-sub">③ {{ t('kg.gov.compare') }} / {{ t('kg.gov.suggest') }}</p>
+                <template v-if="impPreview">
+                    <p>对象 +{{ impPreview.objects.new }} / 跳过 {{ impPreview.objects.skipped }} · 属性 +{{ impPreview.attributes.new }} · 关系 +{{ impPreview.relations.new }} · 词表术语 +{{ impPreview.vocabTerms.new }} · CQ +{{ impPreview.cqs.new }}</p>
+                    <p v-for="(n, i) in impPreview.notes" :key="i" class="dw-impnote">{{ n }}</p>
+                </template>
+                <p v-if="impError" class="dw-imperr">{{ impError }}</p>
+            </div>
+            <div v-else-if="impStep === 4" class="dw-impstep">
+                <p class="dw-sub">④ {{ t('kg.common.confirm') }}</p>
+                <p>{{ t('kg.ai.draftFrom') }}</p>
+            </div>
+            <div v-else-if="impStep === 5" class="dw-impstep">
+                <p class="dw-sub">⑤ {{ t('kg.common.status') }}</p>
+                <t-tag v-if="impDone" theme="success" variant="light">+{{ impDone.objects.new }} / {{ impDone.attributes.new }} / {{ impDone.relations.new }}</t-tag>
+            </div>
+            <div class="dw-impnav">
+                <t-button size="small" variant="outline" :disabled="impStep <= 1" @click="impStep--">{{ t('kg.common.cancel') }}</t-button>
+                <t-button v-if="impStep === 2" size="small" theme="primary" :disabled="!impContent.trim()" @click="runPreview">{{ t('kg.gov.compare') }}</t-button>
+                <t-button v-else-if="impStep === 3" size="small" theme="primary" :disabled="!impPreview" @click="impStep = 4">{{ t('kg.common.confirm') }}</t-button>
+                <t-button v-else-if="impStep < 5" size="small" theme="primary" :disabled="impStep === 4" @click="impStep++">{{ t('kg.common.confirm') }}</t-button>
+                <t-button v-if="impStep === 5" size="small" @click="impVisible = false">{{ t('kg.common.save') }}</t-button>
+            </div>
+        </t-dialog>
+
         <t-dialog v-model:visible="pubVisible" :header="t('kg.dw.publishWizard')" width="560px" @confirm="publish">
             <p class="dw-hint">{{ t('kg.engine.note') }}</p>
             <t-textarea v-model="changelog" :placeholder="t('kg.dw.changeLog')" :autosize="{ minRows: 3 }" />
@@ -355,11 +421,11 @@ import ObjectWorkbench from './ObjectWorkbench.vue'
 import * as api from '../api'
 import type { Action, Attribute, Change, CQ, DomainStats, Grant, OntObject, Relation, Shape, Version, VocabularyWithTerms } from '../api'
 
-const props = defineProps<{ domainId: string; myRole: string; engineMode: string }>()
+const props = defineProps<{ domainId: string; myRole: string; engineMode: string; initialTab?: string }>()
 const emit = defineEmits<{ (e: 'back'): void; (e: 'explore', domainId: string): void; (e: 'reload'): void }>()
 const { t } = useI18n()
 
-const tab = ref('overview')
+const tab = ref(props.initialTab || 'overview')
 const domain = ref<api.DomainView | null>(null)
 const stats = ref<DomainStats | null>(null)
 const objects = ref<OntObject[]>([])
@@ -412,6 +478,51 @@ const cqForm = reactive<Partial<CQ>>({})
 const grantVisible = ref(false)
 const grantForm = reactive({ subjectType: 'user', subjectId: '', role: 'viewer' })
 const pubVisible = ref(false)
+// 版本对比 / 导入导出(批次收尾)
+const cmpVisible = ref(false)
+const cmpA = ref('')
+const cmpB = ref('')
+const cmpDiff = ref<api.VersionDiff | null>(null)
+const impVisible = ref(false)
+const impStep = ref(1)
+const impFormat = ref('package')
+const impContent = ref('')
+const impPreview = ref<api.ImportPreview | null>(null)
+const impError = ref('')
+const impDone = ref<api.ImportPreview | null>(null)
+
+async function runCompare() {
+    cmpDiff.value = await api.compareVersions(cmpA.value, cmpB.value)
+}
+
+function doExport() {
+    api.exportDomain(props.domainId)
+}
+
+async function onImportFile(e: Event) {
+    const f = (e.target as HTMLInputElement).files?.[0]
+    if (!f) return
+    impContent.value = await f.text()
+    if (f.name.toLowerCase().endsWith('.ttl')) impFormat.value = 'ttl'
+}
+
+async function runPreview() {
+    impError.value = ''
+    try {
+        impPreview.value = await api.previewImport(props.domainId, impFormat.value, impContent.value)
+        impStep.value = 3
+    } catch (e: any) {
+        impPreview.value = null
+        impError.value = e?.message || String(e)
+    }
+}
+
+async function doImport() {
+    impDone.value = await api.applyImport(props.domainId, impFormat.value, impContent.value)
+    impStep.value = 5
+    await reload()
+    emit('reload')
+}
 const changelog = ref('')
 const ttlVisible = ref(false)
 const ttlText = ref('')

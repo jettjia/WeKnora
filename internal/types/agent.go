@@ -110,6 +110,8 @@ type AgentConfig struct {
 	Temperature    float64  `json:"temperature"`             // LLM temperature for agent
 	KnowledgeBases []string `json:"knowledge_bases"`         // Accessible knowledge base IDs
 	KnowledgeIDs   []string `json:"knowledge_ids"`           // Accessible knowledge IDs (individual documents)
+	// KgDomains 知识图谱绑定节(§8):限定 kg_* 工具可见的已发布域;空 = 全部已发布域。
+	KgDomains []string `json:"kg_domains,omitempty"`
 	SystemPrompt   string   `json:"system_prompt,omitempty"` // Unified system prompt (uses web_search_status placeholder for dynamic behavior)
 	// Deprecated: Use SystemPrompt instead. Kept for backward compatibility during migration.
 	SystemPromptWebEnabled  string        `json:"system_prompt_web_enabled,omitempty"`  // Deprecated: Custom prompt when web search is enabled

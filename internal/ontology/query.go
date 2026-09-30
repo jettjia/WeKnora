@@ -26,8 +26,14 @@ type SearchHit struct {
 	Keywords   []string `json:"keywords,omitempty"`
 }
 
-// SearchPublished searches published ontology elements by keyword.
+// SearchPublished searches published ontology elements by keyword (全域).
 func (e *Engine) SearchPublished(ctx context.Context, tenantID uint64, keyword string) ([]SearchHit, error) {
+	return e.SearchPublishedScoped(ctx, tenantID, keyword, nil)
+}
+
+// SearchPublishedScoped narrows the search to the given domains (智能体知识图谱
+// 绑定节,§8);nil/空 = 全部已发布域。
+func (e *Engine) SearchPublishedScoped(ctx context.Context, tenantID uint64, keyword string, domainIDs []string) ([]SearchHit, error) {
 	kw := strings.ToLower(strings.TrimSpace(keyword))
 	if kw == "" {
 		return nil, nil
@@ -35,6 +41,19 @@ func (e *Engine) SearchPublished(ctx context.Context, tenantID uint64, keyword s
 	domains, err := e.repo.ListDomains(ctx, tenantID)
 	if err != nil {
 		return nil, err
+	}
+	if len(domainIDs) > 0 {
+		allow := map[string]bool{}
+		for _, id := range domainIDs {
+			allow[id] = true
+		}
+		filtered := domains[:0]
+		for _, d := range domains {
+			if allow[d.ID] {
+				filtered = append(filtered, d)
+			}
+		}
+		domains = filtered
 	}
 	domName := map[string]string{}
 	for _, d := range domains {
@@ -89,9 +108,27 @@ func objNameOf(objs []Object, id string) string {
 
 // TracePath finds the shortest relation path between two published objects (BFS).
 func (e *Engine) TracePath(ctx context.Context, tenantID uint64, fromName, toName string) ([][]string, error) {
+	return e.TracePathScoped(ctx, tenantID, fromName, toName, nil)
+}
+
+// TracePathScoped narrows the BFS to the given domains (nil/空 = 全域)。
+func (e *Engine) TracePathScoped(ctx context.Context, tenantID uint64, fromName, toName string, domainIDs []string) ([][]string, error) {
 	domains, err := e.repo.ListDomains(ctx, tenantID)
 	if err != nil {
 		return nil, err
+	}
+	if len(domainIDs) > 0 {
+		allow := map[string]bool{}
+		for _, id := range domainIDs {
+			allow[id] = true
+		}
+		filtered := domains[:0]
+		for _, d := range domains {
+			if allow[d.ID] {
+				filtered = append(filtered, d)
+			}
+		}
+		domains = filtered
 	}
 	type node struct {
 		name  string
@@ -171,7 +208,26 @@ type QueryResult struct {
 // ExecuteObjectQuery synthesizes and executes a whitelisted SELECT against the
 // published object's bound physical table (Ontology2SQL 白名单,§5.5).
 func (e *Engine) ExecuteObjectQuery(ctx context.Context, tenantID uint64, objectName string, filters map[string]string, limit int) (*QueryResult, error) {
+	return e.ExecuteObjectQueryScoped(ctx, tenantID, objectName, filters, limit, nil)
+}
+
+// ExecuteObjectQueryScoped limits object resolution to the given domains
+// (nil/空 = 全域;智能体绑定节语义)。
+func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, objectName string, filters map[string]string, limit int, domainIDs []string) (*QueryResult, error) {
 	domains, _ := e.repo.ListDomains(ctx, tenantID)
+	if len(domainIDs) > 0 {
+		allow := map[string]bool{}
+		for _, id := range domainIDs {
+			allow[id] = true
+		}
+		filtered := domains[:0]
+		for _, d := range domains {
+			if allow[d.ID] {
+				filtered = append(filtered, d)
+			}
+		}
+		domains = filtered
+	}
 	var target *Object
 	var attrs []Attribute
 	var conn *Connection

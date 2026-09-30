@@ -1,6 +1,6 @@
 // 知识图谱·本体建模模块 API 客户端 — 全部走 WeKnora BFF(/api/v1/ontology/*),
 // 引擎永不对浏览器暴露(§2.1 铁律)。
-import { get, post, put, del } from '@/utils/request'
+import { get, post, put, del, getDown } from '@/utils/request'
 
 const BASE = '/api/v1/ontology'
 
@@ -444,3 +444,160 @@ export const publishProposal = (id: string) =>
   post<{ version: string; published: boolean }>(`${BASE}/proposals/${id}/publish`, {})
 export const aiDraft = (domainId: string, connectionId: string) =>
   post<{ count: number }>(`${BASE}/domains/${domainId}/ai-draft`, { connectionId })
+
+// ---- 治理审计(§5.6):对齐合并/知识缺口/脱敏候选(批次收尾) ----
+
+export interface AlignmentCandidate {
+  domainId: string
+  domainName: string
+  kind: string // 重名 | 包含 | 同源绑定
+  keepId: string
+  keepName: string
+  mergeId: string
+  mergeName: string
+  reason: string
+  sharedAttrs: number
+}
+
+export interface Gap {
+  kind: string
+  severity: 'high' | 'mid' | 'low'
+  domainId: string
+  domainName: string
+  targetId: string
+  title: string
+  suggestion: string
+  goTo: string
+}
+
+export interface MaskCandidate {
+  domainId: string
+  domainName: string
+  objectId: string
+  objectName: string
+  attrId: string
+  attrName: string
+  bind: string
+  suggest: 'mask' | 'hash'
+  reason: string
+}
+
+export const listAlignments = () => get<{ candidates: AlignmentCandidate[] }>(`${BASE}/governance/alignments`)
+export const mergeObjects = (keepId: string, mergeId: string) =>
+  post<OntObject>(`${BASE}/governance/merge`, { keepId, mergeId })
+export const listGaps = () => get<{ gaps: Gap[] }>(`${BASE}/governance/gaps`)
+export const listMaskCandidates = () => get<{ candidates: MaskCandidate[] }>(`${BASE}/governance/mask-candidates`)
+export const setAttrMask = (attrId: string, mask: '' | 'mask' | 'hash') =>
+  put<Attribute>(`${BASE}/attributes/${attrId}`, { mask })
+
+// ---- 版本对比 / 导入导出(v1.9) ----
+
+export interface DiffList {
+  added: string[]
+  removed: string[]
+  changed: string[]
+}
+
+export interface VersionDiff {
+  fromVersion: string
+  toVersion: string
+  objects: DiffList
+  relations: DiffList
+  attributes: DiffList
+  actions: DiffList
+}
+
+export const compareVersions = (aId: string, bId: string) =>
+  get<VersionDiff>(`${BASE}/versions/${aId}/compare/${bId}`)
+
+export const exportDomain = async (id: string) => {
+  const blob = await getDown(`${BASE}/domains/${id}/export`)
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `ontology-export-${id}.json`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
+export interface ImportCounts {
+  new: number
+  skipped: number
+  updated: number
+  detail: string[]
+}
+
+export interface ImportPreview {
+  format: string
+  domainName: string
+  objects: ImportCounts
+  attributes: ImportCounts
+  relations: ImportCounts
+  actions: ImportCounts
+  vocabTerms: ImportCounts
+  cqs: ImportCounts
+  notes: string[]
+}
+
+export const previewImport = (domainId: string, format: string, content: string) =>
+  post<ImportPreview>(`${BASE}/domains/${domainId}/import/preview`, { format, content, mode: 'preview' })
+export const applyImport = (domainId: string, format: string, content: string) =>
+  post<ImportPreview>(`${BASE}/domains/${domainId}/import`, { format, content, mode: 'apply' })
+
+// ---- 图谱探索(§5.4 纯本域子图) ----
+
+export interface GraphNode {
+  id: string
+  name: string
+  status: string
+  attrCount: number
+  bindCount: number
+}
+
+export interface GraphEdge {
+  id: string
+  name: string
+  fromId: string
+  toId: string
+  cardinality: string
+  viaType: string
+  status: string
+}
+
+export interface DomainGraph {
+  domainId: string
+  nodes: GraphNode[]
+  edges: GraphEdge[]
+}
+
+export const domainGraph = (domainId: string) => get<DomainGraph>(`${BASE}/domains/${domainId}/graph`)
+export const objectLiveSample = (objectId: string, limit = 10) =>
+  get<{ source: string; sql: string; columns: string[]; rows: Record<string, unknown>[]; limited: boolean }>(
+    `${BASE}/objects/${objectId}/live-sample?limit=${limit}`,
+  )
+
+// ---- 提案评论 + KB 抽取 ----
+
+export interface ProposalComment {
+  id: string
+  proposalId: string
+  userId: string
+  userName: string
+  content: string
+  createdAt: string
+}
+
+export const listProposalComments = (proposalId: string) =>
+  get<{ comments: ProposalComment[] }>(`${BASE}/proposals/${proposalId}/comments`)
+export const addProposalComment = (proposalId: string, content: string) =>
+  post<ProposalComment>(`${BASE}/proposals/${proposalId}/comments`, { content })
+
+export const extractKBTerms = (domainId: string, connectionId: string, vocabularyName = '') =>
+  post<{ vocabulary: string; terms: string[]; docs: number }>(
+    `${BASE}/domains/${domainId}/extract-kb`,
+    { connectionId, vocabularyName },
+  )
+
+// 图谱两点路径追踪(限本域)
+export const traceDomainPath = (domainId: string, fromId: string, toId: string) =>
+  get<{ path: GraphNode[] }>(`${BASE}/domains/${domainId}/graph/path?from=${fromId}&to=${toId}`)

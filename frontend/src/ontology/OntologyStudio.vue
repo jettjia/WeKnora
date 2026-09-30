@@ -28,9 +28,10 @@
         <!-- 页面内容区 -->
         <section class="kg-content">
             <OverviewPage v-if="activeView === 'overview'" :engine-info="engineInfo" @goto="switchView" />
-            <DomainsPage v-else-if="activeView === 'domains'" />
+            <DomainsPage v-else-if="activeView === 'domains'" :key="jumpKey" :initial-domain-id="jumpDomain"
+                :initial-tab="jumpTab" />
             <ConnectionsPage v-else-if="activeView === 'connections'" @mapped="switchView('domains')" />
-            <GovernancePage v-else />
+            <GovernancePage v-else @jump="onGovernanceJump" />
         </section>
     </div>
 </template>
@@ -66,6 +67,18 @@ const navItems = [
 
 function switchView(key: string) {
     activeView.value = key as typeof activeView.value
+}
+
+// 治理页缺口「直达」:切换到域工作台的目标页签(mask→对象页签,词表页签名是 vocab)
+const jumpDomain = ref('')
+const jumpTab = ref('')
+const jumpKey = ref('')
+function onGovernanceJump(payload: { domainId: string; tab: string }) {
+    const map: Record<string, string> = { mask: 'objects', vocabularies: 'vocab' }
+    jumpDomain.value = payload.domainId
+    jumpTab.value = map[payload.tab] || payload.tab
+    jumpKey.value = `${payload.domainId}-${jumpTab.value}-${Date.now()}`
+    switchView('domains')
 }
 
 onMounted(async () => {

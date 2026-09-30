@@ -46,9 +46,16 @@ type KgSearchInput struct {
 
 type KgSearchTool struct {
 	BaseTool
+	domainScope []string
 }
 
 func NewKgSearchTool() *KgSearchTool { return &KgSearchTool{BaseTool: kgSearchTool} }
+
+// WithDomainScope narrows results to the agent's 知识图谱绑定域 (§8)。
+func (t *KgSearchTool) WithDomainScope(domains []string) *KgSearchTool {
+	t.domainScope = domains
+	return t
+}
 
 func (t *KgSearchTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
 	eng := ontology.Default()
@@ -60,7 +67,7 @@ func (t *KgSearchTool) Execute(ctx context.Context, args json.RawMessage) (*type
 		return &types.ToolResult{Success: false, Error: fmt.Sprintf("parse args: %v", err)}, nil
 	}
 	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
-	hits, err := eng.SearchPublished(ctx, tenantID, input.Query)
+	hits, err := eng.SearchPublishedScoped(ctx, tenantID, input.Query, t.domainScope)
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}
@@ -89,9 +96,16 @@ type KgQuerySQLInput struct {
 
 type KgQuerySQLTool struct {
 	BaseTool
+	domainScope []string
 }
 
 func NewKgQuerySQLTool() *KgQuerySQLTool { return &KgQuerySQLTool{BaseTool: kgQuerySQLTool} }
+
+// WithDomainScope limits object resolution to the agent's 绑定域 (§8)。
+func (t *KgQuerySQLTool) WithDomainScope(domains []string) *KgQuerySQLTool {
+	t.domainScope = domains
+	return t
+}
 
 func (t *KgQuerySQLTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
 	eng := ontology.Default()
@@ -103,7 +117,7 @@ func (t *KgQuerySQLTool) Execute(ctx context.Context, args json.RawMessage) (*ty
 		return &types.ToolResult{Success: false, Error: fmt.Sprintf("parse args: %v", err)}, nil
 	}
 	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
-	result, err := eng.ExecuteObjectQuery(ctx, tenantID, input.Object, input.Filters, input.Limit)
+	result, err := eng.ExecuteObjectQueryScoped(ctx, tenantID, input.Object, input.Filters, input.Limit, t.domainScope)
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}
@@ -128,9 +142,16 @@ type KgTracePathInput struct {
 
 type KgTracePathTool struct {
 	BaseTool
+	domainScope []string
 }
 
 func NewKgTracePathTool() *KgTracePathTool { return &KgTracePathTool{BaseTool: kgTracePathTool} }
+
+// WithDomainScope narrows the BFS to the agent's 绑定域 (§8)。
+func (t *KgTracePathTool) WithDomainScope(domains []string) *KgTracePathTool {
+	t.domainScope = domains
+	return t
+}
 
 func (t *KgTracePathTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
 	eng := ontology.Default()
@@ -142,7 +163,7 @@ func (t *KgTracePathTool) Execute(ctx context.Context, args json.RawMessage) (*t
 		return &types.ToolResult{Success: false, Error: fmt.Sprintf("parse args: %v", err)}, nil
 	}
 	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
-	paths, err := eng.TracePath(ctx, tenantID, input.FromObject, input.ToObject)
+	paths, err := eng.TracePathScoped(ctx, tenantID, input.FromObject, input.ToObject, t.domainScope)
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}
