@@ -351,9 +351,13 @@ export interface Connection {
   structureAt: string | null
   lastTestedAt: string | null
   lastLatencyMS: number
+  authUpdatedAt: string | null
   refCount: number
+  refs: string[]
   mappedTables: number
   totalTables: number
+  tableMeta: { name: string; columns: number; mapped: boolean; sensitive: string[] }[]
+  maskSuggest: string[]
 }
 
 export interface ConnectionInput {

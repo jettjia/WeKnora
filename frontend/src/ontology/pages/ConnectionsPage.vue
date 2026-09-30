@@ -5,206 +5,306 @@
                 <h2>{{ t('kg.nav.connections') }}</h2>
                 <p class="cn-sub">{{ t('kg.conn.subtitle') }}</p>
             </div>
-            <t-button theme="primary" size="small" @click="openWizard()">{{ t('kg.conn.add') }}</t-button>
+            <t-button theme="primary" size="small" @click="openWizard()">＋ {{ t('kg.conn.add') }}</t-button>
         </div>
 
-        <!-- 类型筛选 chips -->
+        <!-- 结构变更黄条(平台只提示,绝不代改) -->
+        <div v-if="staleHint" class="cn-stale">
+            <span>⚠</span><span>{{ staleHint }}</span>
+        </div>
+
+        <!-- 类型筛选 chips(全部/数据库/API/文件/知识库) -->
         <div class="cn-chips">
-            <t-tag v-for="k in kinds" :key="k.value" size="medium" class="cn-chip"
-                :theme="filter === k.value ? 'primary' : 'default'" :variant="filter === k.value ? 'light' : 'outline'"
-                @click="filter = k.value">
-                {{ k.label }}
-            </t-tag>
+            <button v-for="k in kindChips" :key="k.value" class="cn-chipbtn" :class="{ 'is-on': filter === k.value }"
+                @click="filter = k.value">{{ k.label }}</button>
         </div>
 
+        <!-- 卡片网格:图标块+名称 / 摘要行 / 状态 tags / 两行底部 / ⋯菜单 -->
         <div class="cn-grid">
             <div v-for="c in filtered" :key="c.id" class="cn-card" @click="openDetail(c)">
+                <t-dropdown :options="cardMenu(c)" trigger="click" @click="(_, opt: any) => onCardMenu(String(opt.value), c)">
+                    <button class="cn-card__more" @click.stop>⋯</button>
+                </t-dropdown>
                 <div class="cn-card__head">
-                    <span class="cn-icon" v-html="kindIcon(c.kind)"></span>
-                    <b>{{ c.name }}</b>
-                    <t-tag size="small" variant="light" :theme="statusTheme(c.status)">{{ statusLabel(c.status) }}</t-tag>
+                    <span class="cn-iconblock" :class="`ic-${c.kind}`" v-html="kindIcon(c.kind)"></span>
+                    <span class="cn-card__title">{{ c.name }}</span>
                 </div>
-                <p class="cn-card__meta">{{ c.kind === 'db' ? `${c.dbType} · ${c.host}:${c.port}/${c.database}` : c.url }}</p>
-                <p class="cn-card__meta">
-                    {{ t('kg.conn.snapshotN', { n: c.totalTables ?? c.structureSnapshot?.length ?? 0 }) }} ·
-                    {{ c.mappedTables }} 已映射
-                    · {{ t('kg.conn.readAt', { t: fmtTime(c.structureAt) }) }}
-                    <t-tag v-if="c.refCount" size="small" variant="outline">bind ×{{ c.refCount }}</t-tag>
-                </p>
+                <p class="cn-card__desc">{{ kindLabel(c.kind) === t('kg.chips.api') ? 'REST' : c.dbType.toUpperCase() }} · {{ hostText(c) }}</p>
+                <div class="cn-card__tags">
+                    <t-tag size="small" :theme="statusTheme(c.status)" variant="light">
+                        <i class="cn-dot" :class="dotClass(c)"></i>{{ statusLabel(c.status) }}
+                    </t-tag>
+                    <t-tag size="small" variant="outline">{{ kindLabel(c.kind) }}</t-tag>
+                    <t-tag v-if="c.status === 'fail'" size="small" theme="danger" variant="light">{{ t('kg.conn.affectsPush') }}</t-tag>
+                </div>
+                <div class="cn-card__bottom">
+                    <template v-if="c.kind === 'kb'">
+                        <span>{{ t('kg.conn.kbIngest') }}</span>
+                        <span>{{ fmtTime(c.structureAt) }}</span>
+                    </template>
+                    <template v-else>
+                        <span>{{ t('kg.conn.snapshotMapped', { n: c.totalTables ?? 0, x: c.mappedTables ?? 0, y: mappedPct(c) }) }}</span>
+                        <span>{{ t('kg.conn.readAt', { t: fmtTime(c.structureAt) }) }}</span>
+                    </template>
+                </div>
             </div>
             <p v-if="!filtered.length" class="cn-empty">{{ t('kg.common.empty') }}</p>
         </div>
 
-        <p class="cn-doctrine">{{ t('kg.conn.whyNoSync') }}</p>
+        <!-- 底部常驻:为什么这里没有「同步」? -->
+        <div class="cn-doctrine">
+            <b>{{ t('kg.conn.whyTitle') }}</b>　{{ t('kg.conn.whyNoSync') }}
+        </div>
 
-        <!-- 连接详情抽屉(SettingDrawer 范式,560px) -->
-        <t-drawer v-model:visible="detailVisible" size="560px" :header="detail?.name">
+        <!-- 连接详情抽屉(560px,SettingDrawer 范式) -->
+        <t-drawer v-model:visible="detailVisible" size="560px" :footer="false">
+            <template #header>
+                <div class="cn-dwhead">
+                    <span class="cn-iconblock" :class="`ic-${detail?.kind}`" v-html="kindIcon(detail?.kind || 'db')"></span>
+                    <b>{{ detail?.name }}</b>
+                </div>
+            </template>
             <template v-if="detail">
-                <div class="cn-sec">
-                    <h4>{{ t('kg.common.status') }}</h4>
+                <!-- 连接信息 -->
+                <h4 class="cn-sectitle">{{ t('kg.ov.connHealth') === '' ? '' : t('kg.dw.connInfo') }}</h4>
+                <div class="cn-kv"><span class="k">{{ t('kg.conn.dbType') }}</span><span class="v">{{ kindLabel(detail.kind) === t('kg.chips.api') ? 'REST' : detail.dbType.toUpperCase() }}</span></div>
+                <div class="cn-kv"><span class="k">{{ t('kg.conn.hostAddr') }}</span><span class="v">{{ hostText(detail) }}</span></div>
+                <div class="cn-kv">
+                    <span class="k">{{ t('kg.common.status') }}</span>
+                    <span class="v">
+                        <t-tag size="small" :theme="statusTheme(detail.status)" variant="light"><i class="cn-dot" :class="dotClass(detail)"></i>{{ statusLabel(detail.status) }}</t-tag>
+                        <t-button size="small" variant="text" :loading="testing" @click="test(detail.id)">{{ t('kg.conn.retest') }}</t-button>
+                    </span>
+                </div>
+                <div class="cn-kv"><span class="k">{{ t('kg.ov.dataPlace') }}</span><span class="v">{{ t('kg.conn.placeNote') }}</span></div>
+
+                <!-- 认证(API 连接,密钥不回显) -->
+                <template v-if="detail.kind === 'api'">
+                    <h4 class="cn-sectitle">{{ t('kg.conn.auth') }}</h4>
                     <div class="cn-kv">
-                        <t-tag :theme="statusTheme(detail.status)" variant="light" size="small">{{ statusLabel(detail.status) }}</t-tag>
-                        <span v-if="detail.lastLatencyMS">{{ detail.lastLatencyMS }}ms</span>
-                        <t-button size="small" variant="outline" :loading="testing" @click="test(detail.id)">{{ t('kg.conn.test') }}</t-button>
+                        <span class="k">{{ t('kg.conn.authType') }}</span>
+                        <span class="v">
+                            <t-tag size="small" variant="outline">{{ authLabel(detail.authType) }}</t-tag>
+                            <span class="cn-muted">🔐 {{ t('kg.conn.authEnc') }}<template v-if="detail.authUpdatedAt"> · {{ t('kg.conn.authUpdated', { t: fmtTime(detail.authUpdatedAt) }) }}</template></span>
+                            <t-button size="small" variant="text" @click="openWizard(true)">{{ t('kg.conn.updateAuth') }}</t-button>
+                        </span>
                     </div>
-                    <p class="cn-note">{{ t('kg.conn.placeNote') }}</p>
-                </div>
-                <div class="cn-sec">
-                    <h4>{{ t('kg.conn.auth') }}</h4>
-                    <div class="cn-kv">
-                        <t-tag size="small" variant="outline">{{ authLabel(detail.authType) }}</t-tag>
-                        <span class="cn-note">🔐 {{ t('kg.conn.authEnc') }}</span>
+                </template>
+
+                <!-- 知识库:知识入库情况 -->
+                <template v-if="detail.kind === 'kb'">
+                    <h4 class="cn-sectitle">{{ t('kg.conn.kbIngestTitle') }}</h4>
+                    <p class="cn-note">{{ t('kg.conn.kbIngestNote') }}</p>
+                </template>
+
+                <!-- 被本体引用 -->
+                <template v-if="detail.kind !== 'kb'">
+                    <h4 class="cn-sectitle">{{ t('kg.conn.refsTitle') }} <span class="cn-pill">{{ (detail.refs || []).length }} {{ t('kg.ov.items') }}</span></h4>
+                    <div class="cn-reftags">
+                        <t-tag v-for="r in detail.refs || []" :key="r" size="small" variant="outline">{{ r }}</t-tag>
+                        <span v-if="!(detail.refs || []).length" class="cn-muted">{{ t('kg.common.empty') }}</span>
                     </div>
-                </div>
-                <div class="cn-sec">
-                    <h4>{{ t('kg.conn.snapshotN', { n: detail.structureSnapshot?.length ?? 0 }) }}</h4>
-                    <t-table row-key="name" size="small" max-height="240" :data="detail.structureSnapshot || []" :columns="snapCols" />
-                    <t-button size="small" variant="outline" class="cn-refresh" :loading="refreshing" @click="refresh(detail.id)">
-                        {{ t('kg.conn.refresh') }}
-                    </t-button>
-                    <p v-if="diffSummary" class="cn-note">✓ {{ diffSummary }}</p>
-                </div>
-                <div class="cn-sec">
-                    <h4>{{ t('kg.conn.stepType') }}</h4>
-                    <t-table row-key="name" size="small" max-height="200" :data="detail.structureSnapshot || []"
-                        v-model:selected-row-keys="selTable"
-                        :columns="[{ colKey: 'row-select', type: 'single' }, { colKey: 'name', title: () => t('kg.picker.table'), width: 160 }, { colKey: 'columns', title: () => t('kg.object.attr'), cell: (_h: unknown, { row }: any) => (row.columns?.length ?? 0) }]" />
-                    <p class="cn-note">勾选建模候选可见范围的基准表(重读结构后仍保留该范围)。</p>
+
+                    <!-- 结构快照:表/端点 | 列数 | 映射状态 | 脱敏 -->
+                    <h4 class="cn-sectitle">{{ t('kg.conn.snapTitle') }} <span class="cn-muted cn-plain">{{ t('kg.conn.snapSub', { t: fmtTime(detail.structureAt) }) }}</span></h4>
+                    <t-table row-key="name" size="small" max-height="260" :data="detail.tableMeta || []" :columns="snapCols">
+                        <template #mapped="{ row }">
+                            <t-tag size="small" :theme="row.mapped ? 'success' : 'warning'" variant="light">
+                                {{ row.mapped ? t('kg.conn.mappedYes') : t('kg.conn.mappedNo') }}
+                            </t-tag>
+                        </template>
+                        <template #sensitive="{ row }">
+                            <t-tag v-for="sc in row.sensitive || []" :key="sc" size="small" theme="danger" variant="light">{{ sc }}</t-tag>
+                        </template>
+                    </t-table>
+                    <p class="cn-note">{{ t('kg.conn.snapNote') }}</p>
+
+                    <!-- 重新读取结构:四段进度 + 差异结论 -->
+                    <div v-if="opVisible" class="cn-op">
+                        <div class="cn-op__row"><span class="cn-spin">◌</span><span>{{ opStage }}</span></div>
+                        <div class="cn-op__bar"><div class="cn-op__fill" :style="{ width: opPct + '%' }"></div></div>
+                    </div>
+                    <p v-if="diffSummary" class="cn-diff">✓ {{ diffSummary }}</p>
+                    <p v-if="diffNeedsFix" class="cn-stale cn-stale--inline">⚠ {{ t('kg.conn.staleCheck') }}</p>
+                </template>
+
+                <!-- 纳入建模候选范围(多选) -->
+                <template v-if="detail.kind === 'db'">
+                    <h4 class="cn-sectitle">{{ t('kg.conn.scopeTitle') }}</h4>
+                    <t-select v-model="scopeTables" multiple :min-collapsed-num="6" size="small">
+                        <t-option v-for="tm in detail.tableMeta || []" :key="tm.name" :value="tm.name" :label="tm.name" />
+                    </t-select>
+                    <p class="cn-note">{{ t('kg.conn.scopeNote') }}</p>
                     <t-button size="small" variant="outline" @click="saveTables">{{ t('kg.common.save') }}</t-button>
-                </div>
-                <div class="cn-sec cn-danger">
-                    <t-button size="small" variant="outline" @click="toggleEnabled">{{ detail.status === 'off' ? t('kg.conn.test') : t('kg.conn.disable') }}</t-button>
-                    <t-button size="small" theme="danger" variant="outline" @click="remove(detail.id)">{{ t('kg.common.delete') }}</t-button>
+                </template>
+            </template>
+
+            <!-- 底部操作 -->
+            <template #footer v-if="detail">
+                <div class="cn-dwft">
+                    <t-button size="small" variant="outline" @click="openWizard(true)">{{ t('kg.conn.editConn') }}</t-button>
+                    <t-button size="small" variant="outline" :loading="testing" @click="test(detail.id)">{{ t('kg.conn.test') }}</t-button>
+                    <t-button v-if="detail.kind !== 'kb'" size="small" theme="primary" :loading="refreshing" @click="refresh(detail.id)">{{ t('kg.conn.refresh') }}</t-button>
                 </div>
             </template>
         </t-drawer>
 
-        <!-- 添加连接 = 全屏 4 步向导(§5.2) -->
-        <t-dialog v-model:visible="wizardVisible" :header="t('kg.conn.add')" width="640px" :footer="false">
-            <t-steps :current="step" class="cn-steps">
-                <t-step :title="t('kg.conn.stepType')" />
-                <t-step :title="t('kg.conn.stepConfig')" />
-                <t-step :title="t('kg.conn.stepStructure')" />
-                <t-step :title="t('kg.conn.stepDone')" />
-            </t-steps>
-
-            <div v-if="step === 1" class="cn-stepbody">
-                <div class="cn-typegrid">
-                    <div v-for="k in ['mysql', 'postgres', 'clickhouse', 'sqlserver']" :key="k"
-                        class="cn-type" :class="{ 'is-active': form.dbType === k && form.kind === 'db' }"
-                        @click="form.kind = 'db'; form.dbType = k">
-                        <b>{{ k }}</b>
-                    </div>
-                    <div class="cn-type" :class="{ 'is-active': form.kind === 'api' }" @click="form.kind = 'api'">
-                        <b>HTTP API</b>
-                    </div>
-                    <div class="cn-type" :class="{ 'is-active': form.kind === 'file' }" @click="form.kind = 'file'"><b>Excel / CSV</b></div>
-                    <div class="cn-type" :class="{ 'is-active': form.kind === 'kb' }" @click="form.kind = 'kb'"><b>知识库挂载</b></div>
+        <!-- 添加连接 = 全屏 4 步向导(§5.2 fswiz 范式) -->
+        <teleport to="body">
+            <div v-if="wizardVisible" class="fswiz">
+                <div class="fswiz__hd">
+                    <div class="fswiz__title">{{ editMode ? t('kg.conn.editConn') : t('kg.conn.wizTitle') }}</div>
+                    <span class="cn-muted">{{ t('kg.conn.wizSub') }}</span>
+                    <button class="fswiz__x" @click="wizardVisible = false">✕</button>
                 </div>
-                <p class="cn-note">协议兼容(MariaDB / TiDB / OceanBase / Doris,零成本):</p>
-                <div class="cn-typegrid">
-                    <div v-for="k in ['mariadb', 'tidb', 'oceanbase', 'doris']" :key="k"
-                        class="cn-type" :class="{ 'is-active': form.dbType === k && form.kind === 'db' }"
-                        @click="form.kind = 'db'; form.dbType = k">
-                        <b>{{ k }}</b>
+                <!-- 步骤条 -->
+                <div class="fswiz__steps">
+                    <template v-for="(s, i) in wizSteps" :key="s">
+                        <div class="fstep" :class="{ 'is-cur': step === i + 1, 'is-done': step > i + 1 }">
+                            <span class="fstep__n">{{ step > i + 1 ? '✓' : i + 1 }}</span>{{ s }}
+                        </div>
+                        <span v-if="i < wizSteps.length - 1" class="fstep__line" :class="{ 'is-done': step > i + 1 }"></span>
+                    </template>
+                </div>
+
+                <div class="fswiz__bd">
+                    <!-- ① 选类型:精选 + 折叠(协议兼容) + 置灰(评估中) -->
+                    <div v-if="step === 1">
+                        <p class="cn-seclabel">{{ t('kg.conn.pickedTypes') }}</p>
+                        <div class="cn-typegrid">
+                            <div v-for="tp in pickedTypes" :key="tp.key" class="cn-typecard" :class="{ 'is-on': isTypePicked(tp) }" @click="pickType(tp)">
+                                <span class="cn-iconblock" :class="`ic-${tp.cat}`" v-html="kindIcon(tp.cat)"></span>
+                                <div class="cn-typecard__txt"><b>{{ tp.name }}</b><span>{{ tp.desc }}</span></div>
+                                <span class="cn-typecard__check" v-if="isTypePicked(tp)">✓</span>
+                            </div>
+                        </div>
+                        <p class="cn-seclabel">{{ t('kg.conn.moreTypes') }}</p>
+                        <div class="cn-typegrid">
+                            <div v-for="tp in moreTypes" :key="tp.key" class="cn-typecard" :class="{ 'is-on': isTypePicked(tp), 'is-disabled': !tp.ok }"
+                                @click="tp.ok && pickType(tp)">
+                                <span class="cn-iconblock ic-db" v-html="kindIcon('db')"></span>
+                                <div class="cn-typecard__txt"><b>{{ tp.name }}</b><span>{{ tp.ok ? tp.desc : t('kg.conn.evaluating') }}</span></div>
+                                <span class="cn-typecard__check" v-if="isTypePicked(tp)">✓</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- ② 连接配置:按类型动态表单;API 六认证动态区 -->
+                    <div v-else-if="step === 2">
+                        <t-form label-width="110px">
+                            <t-form-item :label="t('kg.common.name')"><t-input v-model="form.name" /></t-form-item>
+                            <template v-if="form.kind === 'db'">
+                                <t-form-item :label="t('kg.conn.host')"><t-input v-model="form.host" /></t-form-item>
+                                <t-form-item :label="t('kg.conn.port')"><t-input-number v-model="form.port" :min="0" :max="65535" style="width: 160px" /></t-form-item>
+                                <t-form-item :label="t('kg.conn.db')"><t-input v-model="form.database" /></t-form-item>
+                                <t-form-item :label="t('kg.conn.username')"><t-input v-model="form.username" /></t-form-item>
+                                <t-form-item :label="t('kg.conn.password')"><t-input v-model="form.password" type="password" /></t-form-item>
+                                <p class="cn-note">{{ t('kg.conn.readonlyAccount') }}</p>
+                            </template>
+                            <template v-else-if="form.kind === 'api'">
+                                <t-form-item label="URL"><t-input v-model="form.url" /></t-form-item>
+                                <t-form-item :label="t('kg.conn.authType')">
+                                    <t-select v-model="form.authType">
+                                        <t-option value="none" :label="t('kg.conn.authNone')" />
+                                        <t-option value="apikey" :label="t('kg.conn.authApikey')" />
+                                        <t-option value="bearer" :label="t('kg.conn.authBearer')" />
+                                        <t-option value="basic" :label="t('kg.conn.authBasic')" />
+                                        <t-option value="oauth2" :label="t('kg.conn.authOauth2')" />
+                                        <t-option value="sig" :label="t('kg.conn.authSig')" />
+                                    </t-select>
+                                </t-form-item>
+                                <template v-if="form.authType === 'apikey'">
+                                    <t-form-item :label="t('kg.conn.authIn')">
+                                        <t-select v-model="authData.in"><t-option value="header" :label="t('kg.conn.authHeader')" /><t-option value="query" :label="t('kg.conn.authQuery')" /></t-select>
+                                    </t-form-item>
+                                    <t-form-item :label="t('kg.conn.authParam')"><t-input v-model="authData.param" /></t-form-item>
+                                    <t-form-item :label="t('kg.conn.authKey')"><t-input v-model="authData.key" type="password" /></t-form-item>
+                                </template>
+                                <template v-else-if="form.authType === 'bearer'">
+                                    <t-form-item :label="t('kg.conn.authToken')"><t-input v-model="authData.token" type="password" /></t-form-item>
+                                    <t-form-item :label="t('kg.conn.authPrefix')"><t-input v-model="authData.prefix" placeholder="Bearer" /></t-form-item>
+                                    <t-form-item :label="t('kg.conn.authExpire')"><t-input v-model="authData.expire" placeholder="2026-12-31" /></t-form-item>
+                                </template>
+                                <template v-else-if="form.authType === 'basic'">
+                                    <t-form-item :label="t('kg.conn.authUser')"><t-input v-model="authData.username" /></t-form-item>
+                                    <t-form-item :label="t('kg.conn.authPass')"><t-input v-model="authData.password" type="password" /></t-form-item>
+                                </template>
+                                <template v-else-if="form.authType === 'oauth2'">
+                                    <t-form-item :label="t('kg.conn.authURL')"><t-input v-model="authData.tokenUrl" /></t-form-item>
+                                    <t-form-item :label="t('kg.conn.authClient')"><t-input v-model="authData.clientId" /></t-form-item>
+                                    <t-form-item :label="t('kg.conn.authSecret')"><t-input v-model="authData.secret" type="password" /></t-form-item>
+                                    <t-form-item :label="t('kg.conn.authScope')"><t-input v-model="authData.scope" /></t-form-item>
+                                </template>
+                                <template v-else-if="form.authType === 'sig'">
+                                    <t-form-item :label="t('kg.conn.authAk')"><t-input v-model="authData.accessKey" /></t-form-item>
+                                    <t-form-item :label="t('kg.conn.authSk')"><t-input v-model="authData.secretKey" type="password" /></t-form-item>
+                                    <t-form-item :label="t('kg.conn.authSign')"><t-input v-model="authData.signHeader" /></t-form-item>
+                                </template>
+                            </template>
+                            <template v-else-if="form.kind === 'file'">
+                                <t-form-item :label="t('kg.conn.fileLabel')"><input type="file" accept=".xlsx,.csv" @change="onFilePick" /></t-form-item>
+                                <p v-if="fileTables.length" class="cn-note">✓ {{ t('kg.conn.fileParsed', { n: fileTables.length }) }}</p>
+                            </template>
+                            <template v-else-if="form.kind === 'kb'">
+                                <t-form-item :label="t('kg.chips.kb')">
+                                    <t-select v-model="form.kbId" :placeholder="t('kg.conn.kbPick')">
+                                        <t-option v-for="kb in kbList" :key="kb.id" :value="kb.id" :label="`${kb.name}(${kb.documents})`" />
+                                    </t-select>
+                                </t-form-item>
+                                <p class="cn-note">{{ t('kg.conn.kbNote') }}</p>
+                            </template>
+                        </t-form>
+                        <t-button variant="outline" size="small" :loading="testing" @click="testDraft">{{ t('kg.conn.test') }}</t-button>
+                        <p v-if="draftStatus" class="cn-diff">✓ {{ t('kg.conn.testOK') }}</p>
+                    </div>
+
+                    <!-- ③ 读取结构:四段进度 + 只读声明 + 快照表 -->
+                    <div v-else-if="step === 3">
+                        <div class="cn-op" v-if="opVisible">
+                            <div class="cn-op__row"><span class="cn-spin">◌</span><span>{{ opStage }}</span></div>
+                            <div class="cn-op__bar"><div class="cn-op__fill" :style="{ width: opPct + '%' }"></div></div>
+                        </div>
+                        <p class="cn-note">{{ t('kg.conn.step3Note') }}</p>
+                        <t-table v-if="savedSnapshot.length" row-key="name" size="small" max-height="240" :data="savedSnapshot"
+                            :columns="[
+                                { colKey: 'name', title: () => t('kg.picker.table') },
+                                { colKey: 'columns', title: () => t('kg.conn.colCount'), width: 90, cell: (_h: unknown, { row }: any) => (row.columns?.length ?? 0) },
+                            ]" />
+                        <p v-if="!savedSnapshot.length && !opVisible" class="cn-empty">{{ t('kg.common.empty') }}</p>
+                    </div>
+
+                    <!-- ④ 完成接入:勾选纳入快照的表 + 脱敏候选识别 + 引导;终点=本体建模 -->
+                    <div v-else>
+                        <p class="cn-seclabel">{{ t('kg.conn.scopeTitle') }}</p>
+                        <t-select v-model="scopeTables" multiple :min-collapsed-num="8" size="small">
+                            <t-option v-for="tm in wizardMeta" :key="tm.name" :value="tm.name" :label="`${tm.name}(${tm.columns})`" />
+                        </t-select>
+                        <p class="cn-note">{{ t('kg.conn.scopeNote') }}</p>
+
+                        <p class="cn-seclabel">{{ t('kg.gov.maskCands') }}</p>
+                        <div v-if="wizardSensitive.length" class="cn-reftags">
+                            <t-tag v-for="sc in wizardSensitive" :key="sc" size="small" theme="danger" variant="light">{{ sc }}</t-tag>
+                        </div>
+                        <p v-else class="cn-note">{{ t('kg.gov.noMaskCands') }}</p>
+                        <p class="cn-note">{{ t('kg.conn.maskNote') }}</p>
+
+                        <div class="cn-done-tip">
+                            <b>{{ t('kg.conn.whatNext') }}</b>
+                            <p>{{ t('kg.conn.step4Note') }}</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="fswiz__ft">
+                    <t-button v-if="step > 1" variant="text" size="small" @click="step--">{{ t('kg.conn.prev') }}</t-button>
+                    <div class="fswiz__ft-r">
+                        <t-button v-if="step === 2" variant="outline" size="small" :loading="testing" @click="testDraft">{{ t('kg.conn.test') }}</t-button>
+                        <t-button v-if="step < 4" theme="primary" size="small" :disabled="!canNext" @click="nextStep">{{ t('kg.conn.next') }}</t-button>
+                        <t-button v-else theme="primary" size="small" @click="finishWizard">{{ t('kg.nav.domains') }} →</t-button>
                     </div>
                 </div>
             </div>
-
-            <div v-else-if="step === 2" class="cn-stepbody">
-                <t-form label-width="100px">
-                    <t-form-item :label="t('kg.common.name')"><t-input v-model="form.name" /></t-form-item>
-                    <template v-if="form.kind === 'db'">
-                        <t-form-item :label="t('kg.conn.host')"><t-input v-model="form.host" /></t-form-item>
-                        <t-form-item :label="t('kg.conn.port')"><t-input-number v-model="form.port" :min="0" :max="65535" style="width: 160px" /></t-form-item>
-                        <t-form-item :label="t('kg.conn.db')"><t-input v-model="form.database" /></t-form-item>
-                        <t-form-item :label="t('kg.conn.username')"><t-input v-model="form.username" /></t-form-item>
-                        <t-form-item :label="t('kg.conn.password')"><t-input v-model="form.password" type="password" /></t-form-item>
-                        <p class="cn-note">{{ t('kg.conn.readonlyAccount') }}</p>
-                    </template>
-                    <template v-else-if="form.kind === 'api'">
-                        <t-form-item :label="'URL'"><t-input v-model="form.url" /></t-form-item>
-                        <t-form-item :label="t('kg.conn.authType')">
-                            <t-select v-model="form.authType">
-                                <t-option value="none" :label="t('kg.conn.authNone')" />
-                                <t-option value="apikey" :label="t('kg.conn.authApikey')" />
-                                <t-option value="bearer" :label="t('kg.conn.authBearer')" />
-                                <t-option value="basic" :label="t('kg.conn.authBasic')" />
-                                <t-option value="oauth2" :label="t('kg.conn.authOauth2')" />
-                                <t-option value="sig" :label="t('kg.conn.authSig')" />
-                            </t-select>
-                        </t-form-item>
-                        <!-- 六种认证方式动态表单(§5.2 v1.5) -->
-                        <template v-if="form.authType === 'apikey'">
-                            <t-form-item :label="t('kg.conn.authIn')">
-                                <t-select v-model="authData.in"><t-option value="header" :label="t('kg.conn.authHeader')" /><t-option value="query" :label="t('kg.conn.authQuery')" /></t-select>
-                            </t-form-item>
-                            <t-form-item :label="t('kg.conn.authParam')"><t-input v-model="authData.param" /></t-form-item>
-                            <t-form-item :label="t('kg.conn.authKey')"><t-input v-model="authData.key" type="password" /></t-form-item>
-                        </template>
-                        <template v-else-if="form.authType === 'bearer'">
-                            <t-form-item :label="t('kg.conn.authToken')"><t-input v-model="authData.token" type="password" /></t-form-item>
-                            <t-form-item :label="t('kg.conn.authPrefix')"><t-input v-model="authData.prefix" placeholder="Bearer" /></t-form-item>
-                        </template>
-                        <template v-else-if="form.authType === 'basic'">
-                            <t-form-item :label="t('kg.conn.authUser')"><t-input v-model="authData.username" /></t-form-item>
-                            <t-form-item :label="t('kg.conn.authPass')"><t-input v-model="authData.password" type="password" /></t-form-item>
-                        </template>
-                        <template v-else-if="form.authType === 'oauth2'">
-                            <t-form-item :label="t('kg.conn.authURL')"><t-input v-model="authData.tokenUrl" /></t-form-item>
-                            <t-form-item :label="t('kg.conn.authClient')"><t-input v-model="authData.clientId" /></t-form-item>
-                            <t-form-item :label="t('kg.conn.authSecret')"><t-input v-model="authData.secret" type="password" /></t-form-item>
-                            <t-form-item :label="t('kg.conn.authScope')"><t-input v-model="authData.scope" /></t-form-item>
-                        </template>
-                        <template v-else-if="form.authType === 'sig'">
-                            <t-form-item :label="t('kg.conn.authAk')"><t-input v-model="authData.accessKey" /></t-form-item>
-                            <t-form-item :label="t('kg.conn.authSk')"><t-input v-model="authData.secretKey" type="password" /></t-form-item>
-                            <t-form-item :label="t('kg.conn.authSign')"><t-input v-model="authData.signHeader" /></t-form-item>
-                        </template>
-                    </template>
-                    <template v-else-if="form.kind === 'file'">
-                        <t-form-item :label="'文件'">
-                            <input type="file" accept=".xlsx,.csv" @change="onFilePick" />
-                        </t-form-item>
-                        <p v-if="fileTables.length" class="cn-note">✓ 解析出 {{ fileTables.length }} 个工作表(只取元数据,不拷数据)</p>
-                    </template>
-                    <template v-else-if="form.kind === 'kb'">
-                        <t-form-item :label="'知识库'">
-                            <t-select v-model="form.kbId" :placeholder="'选择要挂载的知识库'">
-                                <t-option v-for="kb in kbList" :key="kb.id" :value="kb.id" :label="`${kb.name}(${kb.documents})`" />
-                            </t-select>
-                        </t-form-item>
-                        <p class="cn-note">挂载 = 选库 + 授权:文档元数据(title/type/file_name 等)可被本体绑定,文档内容由知识库 RAG 既有链路处理。</p>
-                    </template>
-                    <template v-else>
-                        <t-form-item :label="'URL'"><t-input v-model="form.url" /></t-form-item>
-                    </template>
-                </t-form>
-                <t-button variant="outline" size="small" :loading="testing" @click="testDraft">{{ t('kg.conn.test') }}</t-button>
-                <p v-if="draftStatus" class="cn-note">✓ {{ t('kg.conn.testOK') }}</p>
-            </div>
-
-            <div v-else-if="step === 3" class="cn-stepbody">
-                <p class="cn-note">{{ t('kg.conn.readonlyAccount') }}</p>
-                <t-button variant="outline" size="small" :loading="refreshing" :disabled="!savedId" @click="refresh(savedId!)">
-                    {{ t('kg.conn.refresh') }}
-                </t-button>
-                <p v-if="diffSummary" class="cn-note">✓ {{ diffSummary }}</p>
-                <t-table v-if="savedSnapshot.length" row-key="name" size="small" max-height="220" :data="savedSnapshot" :columns="snapCols" />
-            </div>
-
-            <div v-else class="cn-stepbody">
-                <p class="cn-note">{{ t('kg.conn.step4Note') }}</p>
-            </div>
-
-            <div class="cn-wizfoot">
-                <t-button v-if="step > 1" variant="outline" size="small" @click="step--">{{ t('kg.common.cancel') }}</t-button>
-                <t-button v-if="step < 4" theme="primary" size="small" :disabled="!canNext" @click="nextStep">
-                    {{ step === 3 ? t('kg.common.confirm') : t('kg.common.confirm') }}
-                </t-button>
-                <t-button v-if="step === 4" theme="primary" size="small" @click="finishWizard">{{ t('kg.nav.domains') }} →</t-button>
-            </div>
-        </t-dialog>
+        </teleport>
     </div>
 </template>
 
@@ -225,20 +325,28 @@ const detail = ref<Connection | null>(null)
 const testing = ref(false)
 const refreshing = ref(false)
 const diffSummary = ref('')
+const diffNeedsFix = ref(false)
+const staleHint = ref('')
 const wizardVisible = ref(false)
+const editMode = ref(false)
 const step = ref(1)
 const savedId = ref('')
 const savedSnapshot = ref<SnapshotTable[]>([])
 const draftStatus = ref(false)
 const fileTables = ref<SnapshotTable[]>([])
 const kbList = ref<{ id: string; name: string; documents: number }[]>([])
+const scopeTables = ref<string[]>([])
+const wizardMeta = ref<{ name: string; columns: number; sensitive: string[] }[]>([])
+const opVisible = ref(false)
+const opStage = ref('')
+const opPct = ref(0)
 
-const kinds = computed(() => [
-    { value: '', label: 'All' },
-    { value: 'db', label: 'DB' },
-    { value: 'api', label: 'API' },
-    { value: 'file', label: 'File' },
-    { value: 'kb', label: 'KB' },
+const kindChips = computed(() => [
+    { value: '', label: t('kg.chips.all') },
+    { value: 'db', label: t('kg.chips.db') },
+    { value: 'api', label: t('kg.chips.api') },
+    { value: 'file', label: t('kg.chips.file') },
+    { value: 'kb', label: t('kg.chips.kb') },
 ])
 const filtered = computed(() => connections.value.filter((c) => !filter.value || c.kind === filter.value))
 
@@ -247,17 +355,43 @@ const form = reactive<ConnectionInput>({
     password: '', url: '', authType: 'none', authData: {}, kbId: '',
 })
 const authData = reactive<Record<string, string>>({
-    in: 'header', param: '', key: '', token: '', prefix: '', username: '', password: '',
+    in: 'header', param: '', key: '', token: '', prefix: '', expire: '', username: '', password: '',
     tokenUrl: '', clientId: '', secret: '', scope: '', accessKey: '', secretKey: '', signHeader: '',
 })
 
+// 类型注册表(§5.2 ①):精选 + 协议兼容 + 评估中置灰
+interface TypeCard { key: string; name: string; desc: string; cat: string; ok: boolean; dbType?: string }
+const pickedTypes = computed<TypeCard[]>(() => [
+    { key: 'mysql', name: 'MySQL', desc: t('kg.conn.tMysql'), cat: 'db', ok: true, dbType: 'mysql' },
+    { key: 'postgres', name: 'PostgreSQL', desc: t('kg.conn.tPg'), cat: 'db', ok: true, dbType: 'postgres' },
+    { key: 'api', name: 'HTTP API', desc: t('kg.conn.tApi'), cat: 'api', ok: true },
+    { key: 'file', name: 'Excel / CSV', desc: t('kg.conn.tFile'), cat: 'file', ok: true },
+    { key: 'kb', name: t('kg.chips.kb'), desc: t('kg.conn.tKb'), cat: 'kb', ok: true },
+])
+const moreTypes = computed<TypeCard[]>(() => [
+    { key: 'mariadb', name: 'MariaDB', desc: t('kg.conn.tCompat'), cat: 'db', ok: true, dbType: 'mariadb' },
+    { key: 'tidb', name: 'TiDB', desc: t('kg.conn.tCompat'), cat: 'db', ok: true, dbType: 'tidb' },
+    { key: 'oceanbase', name: 'OceanBase', desc: t('kg.conn.tCompat'), cat: 'db', ok: true, dbType: 'oceanbase' },
+    { key: 'doris', name: 'Doris', desc: t('kg.conn.tCompat'), cat: 'db', ok: true, dbType: 'doris' },
+    { key: 'clickhouse', name: 'ClickHouse', desc: '', cat: 'db', ok: true, dbType: 'clickhouse' },
+    { key: 'sqlserver', name: 'SQL Server', desc: '', cat: 'db', ok: true, dbType: 'sqlserver' },
+    { key: 'oracle', name: 'Oracle', desc: '', cat: 'db', ok: false },
+    { key: 'sap', name: 'SAP OData', desc: '', cat: 'db', ok: false },
+])
+
+const wizSteps = computed(() => [
+    t('kg.conn.stepType'), t('kg.conn.stepConfig'), t('kg.conn.stepStructure'), t('kg.conn.stepDone'),
+])
+
 const snapCols = [
-    { colKey: 'name', title: () => t('kg.picker.table'), width: 160 },
-    { colKey: 'columns', title: () => t('kg.object.attr'), cell: (_h: unknown, { row }: any) => (row.columns?.length ?? 0) },
+    { colKey: 'name', title: () => t('kg.picker.table') },
+    { colKey: 'columns', title: () => t('kg.conn.colCount'), width: 80 },
+    { colKey: 'mapped', title: () => t('kg.conn.mappedCol'), width: 96, cell: 'mapped' },
+    { colKey: 'sensitive', title: () => t('kg.gov.mask'), width: 160, cell: 'sensitive' },
 ]
 
 const canNext = computed(() => {
-    if (step.value === 1) return form.kind === 'db' ? !!form.dbType : !!form.kind
+    if (step.value === 1) return isTypePickedCurrent.value
     if (step.value === 2) {
         if (!form.name) return false
         if (form.kind === 'file') return fileTables.value.length > 0
@@ -266,25 +400,89 @@ const canNext = computed(() => {
     }
     return true
 })
+const isTypePickedCurrent = computed(() =>
+    form.kind === 'db' ? !!form.dbType : !!form.kind)
+
+const wizardSensitive = computed(() => wizardMeta.value.flatMap((m) => m.sensitive.map((c) => `${m.name}.${c}`)))
+
+function isTypePicked(tp: TypeCard) {
+    if (tp.cat === 'db') return form.kind === 'db' && form.dbType === tp.dbType
+    return form.kind === tp.cat
+}
+function pickType(tp: TypeCard) {
+    form.kind = tp.cat as ConnectionInput['kind']
+    if (tp.dbType) form.dbType = tp.dbType
+    if (!editMode.value) form.name = form.name || tp.name
+}
 
 const kindIcon = (kind: string) => {
     if (kind === 'db') return '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><ellipse cx="9" cy="4.5" rx="6" ry="2.5" stroke="currentColor" stroke-width="1.3"/><path d="M3 4.5v9c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-9M3 9c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5" stroke="currentColor" stroke-width="1.3"/></svg>'
     if (kind === 'api') return '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><path d="m7 6-3 3 3 3m4-6 3 3-3 3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>'
+    if (kind === 'kb') return '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><path d="M9 3.5C7.5 2.4 5.4 2 3 2v12c2.4 0 4.5.4 6 1.5 1.5-1.1 3.6-1.5 6-1.5V2c-2.4 0-4.5.4-6 1.5Zm0 0V15" stroke="currentColor" stroke-width="1.3"/></svg>'
     return '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><path d="M5 2h5.5L14 5.5V16H5V2Z" stroke="currentColor" stroke-width="1.3"/></svg>'
 }
 
+function kindLabel(kind: string) {
+    return kind === 'db' ? t('kg.chips.db') : kind === 'api' ? t('kg.chips.api') : kind === 'file' ? t('kg.chips.file') : t('kg.chips.kb')
+}
 function statusLabel(s: string) {
     return s === 'ok' ? t('kg.conn.ok') : s === 'fail' ? t('kg.conn.fail') : s === 'off' ? t('kg.conn.off') : t('kg.conn.unverified')
 }
 function statusTheme(s: string) {
-    return s === 'ok' ? 'success' : s === 'fail' ? 'danger' : 'warning'
+    return s === 'ok' ? 'success' : s === 'fail' ? 'danger' : s === 'off' ? 'default' : 'warning'
+}
+function dotClass(c: Connection) {
+    if (c.kind === 'kb') return 'is-purple'
+    return c.status === 'ok' ? 'is-green' : c.status === 'fail' ? 'is-red' : c.status === 'off' ? 'is-gray' : 'is-warn'
 }
 function authLabel(a: string) {
     const m: Record<string, string> = { none: t('kg.conn.authNone'), apikey: t('kg.conn.authApikey'), bearer: t('kg.conn.authBearer'), basic: t('kg.conn.authBasic'), oauth2: t('kg.conn.authOauth2'), sig: t('kg.conn.authSig') }
     return m[a] || a
 }
-function fmtTime(v: string | null) {
-    return v ? new Date(v).toLocaleString() : '—'
+function hostText(c: Connection) {
+    if (c.kind === 'db') return `${c.host}:${c.port}/${c.database}`
+    if (c.kind === 'api') return c.url
+    if (c.kind === 'file') return c.url || '—'
+    return c.url || c.database || '—'
+}
+function mappedPct(c: Connection) {
+    const total = c.totalTables ?? 0
+    return total ? Math.round(((c.mappedTables ?? 0) / total) * 100) : 0
+}
+function fmtTime(v: string | null | undefined) {
+    if (!v) return '—'
+    const d = new Date(v)
+    const today = new Date()
+    if (d.toDateString() === today.toDateString()) return t('kg.ov.today') + ' ' + d.toTimeString().slice(0, 5)
+    return `${d.getMonth() + 1}-${d.getDate()} ${d.toTimeString().slice(0, 5)}`
+}
+
+function cardMenu(c: Connection) {
+    return [
+        { content: t('kg.conn.test'), value: 'test' },
+        { content: t('kg.conn.refresh'), value: 'refresh', disabled: c.kind === 'kb' },
+        { content: t('kg.conn.editConn'), value: 'edit' },
+        { content: c.status === 'off' ? t('kg.conn.enable') : t('kg.conn.disable'), value: 'toggle' },
+        { content: t('kg.common.delete'), value: 'delete' },
+    ]
+}
+
+async function onCardMenu(value: string, c: Connection) {
+    if (value === 'test') { detailVisible.value = true; detail.value = c; await test(c.id) }
+    else if (value === 'refresh') { detailVisible.value = true; detail.value = c; await refresh(c.id) }
+    else if (value === 'edit') { openDetail(c); openWizard(true) }
+    else if (value === 'toggle') {
+        detail.value = await api.setConnectionEnabled(c.id, c.status === 'off')
+        await load()
+    } else if (value === 'delete') {
+        if ((c.refCount ?? 0) > 0) {
+            MessagePlugin.warning(t('kg.conn.refGuard', { n: c.refCount }))
+            return
+        }
+        await api.deleteConnection(c.id)
+        await load()
+        MessagePlugin.success(t('kg.conn.deleted', { name: c.name }))
+    }
 }
 
 async function load() {
@@ -295,16 +493,22 @@ onMounted(load)
 function openDetail(c: Connection) {
     detail.value = c
     diffSummary.value = ''
+    diffNeedsFix.value = false
+    scopeTables.value = (c.tableMeta || []).filter((tm) => tm.mapped).map((tm) => tm.name)
     detailVisible.value = true
 }
 
-function openWizard() {
-    step.value = 1
-    savedId.value = ''
+function openWizard(edit = false) {
+    editMode.value = edit
+    step.value = edit ? 2 : 1
+    savedId.value = edit && detail.value ? detail.value.id : ''
     savedSnapshot.value = []
     draftStatus.value = false
     diffSummary.value = ''
-    Object.assign(form, { name: '', kind: 'db', dbType: 'mysql', host: '', port: 3306, database: '', username: '', password: '', url: '', authType: 'none', authData: {}, kbId: '' })
+    fileTables.value = []
+    if (!edit) {
+        Object.assign(form, { name: '', kind: 'db', dbType: 'mysql', host: '', port: 3306, database: '', username: '', password: '', url: '', authType: 'none', authData: {}, kbId: '' })
+    }
     wizardVisible.value = true
 }
 
@@ -324,6 +528,7 @@ async function testDraft() {
     testing.value = true
     try {
         if (savedId.value) {
+            await api.updateConnection(savedId.value, { ...form, authData: { ...authData }, fileTables: fileTables.value })
             await api.testConnection(savedId.value)
         } else {
             const created = await api.createConnection({ ...form, authData: { ...authData }, fileTables: fileTables.value })
@@ -340,9 +545,38 @@ async function testDraft() {
     }
 }
 
+// 四段进度文案(连接源库→拉取清单→与快照比对→完成)
+async function runStages(id: string, refreshOp: () => Promise<StructureDiff & { connection: Connection }>) {
+    opVisible.value = true
+    const stages = [t('kg.conn.stage1'), t('kg.conn.stage2'), t('kg.conn.stage3')]
+    for (let i = 0; i < stages.length; i++) {
+        opStage.value = stages[i]
+        opPct.value = 8 + i * 28
+        if (i === 2) {
+            const r = await refreshOp()
+            savedSnapshot.value = r.connection.structureSnapshot || []
+            diffSummary.value = t('kg.conn.diffSummary', { s: r.diff.summary })
+            diffNeedsFix.value = r.diff.needsFix
+            if (r.diff.needsFix) {
+                staleHint.value = t('kg.conn.staleHint')
+                MessagePlugin.warning(staleHint.value)
+            }
+        } else {
+            await new Promise((res) => setTimeout(res, 350))
+        }
+    }
+    opStage.value = t('kg.conn.stage4')
+    opPct.value = 100
+    setTimeout(() => { opVisible.value = false }, 600)
+    await load()
+    if (detail.value?.id === id) {
+        detail.value = connections.value.find((x) => x.id === id) || detail.value
+        scopeTables.value = (detail.value.tableMeta || []).filter((tm) => tm.mapped).map((tm) => tm.name)
+    }
+}
+
 async function nextStep() {
     if (step.value === 2 && !savedId.value) {
-        // 步骤②进入③时保存连接(含凭据)
         try {
             const created = await api.createConnection({ ...form, authData: { ...authData }, fileTables: fileTables.value })
             savedId.value = created.id
@@ -351,18 +585,23 @@ async function nextStep() {
             return
         }
     }
+    if (step.value === 3) {
+        // 读取结构:四段进度
+        if (!savedId.value) return
+        await runStages(savedId.value, async () => await api.refreshStructure(savedId.value))
+        const view = connections.value.find((x) => x.id === savedId.value)
+        wizardMeta.value = (view?.tableMeta || []).map((tm) => ({ name: tm.name, columns: tm.columns, sensitive: tm.sensitive || [] }))
+        scopeTables.value = (view?.tableMeta || []).map((tm) => tm.name)
+        step.value = 4
+        return
+    }
     step.value++
 }
 
 async function refresh(id: string) {
     refreshing.value = true
     try {
-        const r = await api.refreshStructure(id)
-        savedSnapshot.value = r.connection.structureSnapshot || []
-        diffSummary.value = r.diff.summary
-        if (r.diff.needsFix) MessagePlugin.warning(t('kg.conn.diffSummary', { s: r.diff.summary }))
-        await load()
-        if (detail.value?.id === id) detail.value = r.connection
+        await runStages(id, async () => await api.refreshStructure(id))
     } finally {
         refreshing.value = false
     }
@@ -378,29 +617,11 @@ async function test(id: string) {
     }
 }
 
-const selTable = ref('')
-
 async function saveTables() {
-    if (!detail.value || !selTable.value) return
-    detail.value = await api.setConnectionTables(detail.value.id, [selTable.value])
+    if (!detail.value) return
+    detail.value = await api.setConnectionTables(detail.value.id, scopeTables.value)
     await load()
     MessagePlugin.success(t('kg.common.save'))
-}
-
-async function toggleEnabled() {
-    if (!detail.value) return
-    detail.value = await api.setConnectionEnabled(detail.value.id, detail.value.status === 'off')
-    await load()
-}
-
-async function remove(id: string) {
-    try {
-        await api.deleteConnection(id)
-        detailVisible.value = false
-        await load()
-    } catch (e: unknown) {
-        MessagePlugin.warning(String((e as Error)?.message || e))
-    }
 }
 
 function finishWizard() {
@@ -428,52 +649,146 @@ function finishWizard() {
     margin: 4px 0 0;
 }
 
+.cn-stale {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 12px 0;
+    padding: 9px 12px;
+    border: 1px solid color-mix(in srgb, var(--td-warning-color) 40%, var(--td-component-stroke));
+    background: color-mix(in srgb, var(--td-warning-color) 8%, transparent);
+    border-radius: 8px;
+    color: var(--td-text-color-primary);
+    font-size: 13px;
+
+    &--inline { margin: 8px 0 0; }
+}
+
 .cn-chips {
     display: flex;
     gap: 8px;
     margin: 12px 0;
 }
 
-.cn-chip {
+.cn-chipbtn {
+    border: 1px solid var(--td-component-stroke);
+    background: var(--td-bg-color-container);
+    border-radius: 16px;
+    padding: 4px 14px;
+    font-size: 13px;
     cursor: pointer;
+    color: var(--td-text-color-primary);
+
+    &.is-on {
+        background: var(--td-brand-color);
+        border-color: var(--td-brand-color);
+        color: #fff;
+    }
 }
 
 .cn-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
     gap: 12px;
 }
 
 .cn-card {
+    position: relative;
     border: 1px solid var(--td-component-stroke);
-    border-radius: 8px;
+    border-radius: 10px;
     padding: 14px;
     cursor: pointer;
     display: flex;
     flex-direction: column;
     gap: 8px;
-    min-height: 120px;
+    background: var(--td-bg-color-container);
 
     &:hover {
-        border-color: color-mix(in srgb, var(--td-brand-color) 40%, var(--td-component-stroke));
+        border-color: color-mix(in srgb, var(--td-brand-color) 45%, var(--td-component-stroke));
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+    }
+
+    &__more {
+        position: absolute;
+        top: 8px;
+        right: 8px;
+        border: none;
+        background: transparent;
+        font-size: 16px;
+        color: var(--td-text-color-secondary);
+        cursor: pointer;
+        padding: 2px 6px;
+        border-radius: 4px;
+
+        &:hover { background: var(--td-bg-color-container-hover); }
     }
 
     &__head {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 10px;
     }
 
-    &__meta {
+    &__title {
+        font-size: 14px;
+        font-weight: 600;
+    }
+
+    &__desc {
         color: var(--td-text-color-secondary);
         font-size: 12px;
         margin: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    &__tags {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+    }
+
+    &__bottom {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        border-top: 1px solid var(--td-component-stroke);
+        padding-top: 8px;
+        color: var(--td-text-color-secondary);
+        font-size: 12px;
+        flex-wrap: wrap;
     }
 }
 
-.cn-icon {
+.cn-iconblock {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
     display: inline-flex;
-    color: var(--td-brand-color);
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+
+    &.ic-db { background: color-mix(in srgb, var(--td-brand-color) 12%, transparent); color: var(--td-brand-color); }
+    &.ic-api { background: color-mix(in srgb, var(--td-success-color) 12%, transparent); color: var(--td-success-color); }
+    &.ic-file { background: color-mix(in srgb, var(--td-warning-color) 14%, transparent); color: var(--td-warning-color); }
+    &.ic-kb { background: color-mix(in srgb, var(--app-accent-purple, #8c6fd1) 14%, transparent); color: var(--app-accent-purple, #8c6fd1); }
+}
+
+.cn-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    margin-right: 4px;
+
+    &.is-green { background: var(--td-success-color); }
+    &.is-red { background: var(--td-error-color); }
+    &.is-warn { background: var(--td-warning-color); }
+    &.is-purple { background: var(--app-accent-purple, #8c6fd1); }
+    &.is-gray { background: var(--td-text-color-disabled); }
 }
 
 .cn-empty {
@@ -483,24 +798,64 @@ function finishWizard() {
 .cn-doctrine {
     color: var(--td-text-color-secondary);
     font-size: 12px;
-    border-top: 1px dashed var(--td-component-stroke);
-    padding-top: 12px;
+    background: var(--td-bg-color-secondarycontainer, #f6f6f6);
+    border-radius: 8px;
+    padding: 10px 14px;
     margin-top: 16px;
+    max-width: 860px;
+    line-height: 1.7;
 }
 
-.cn-sec {
-    margin-bottom: 16px;
-
-    h4 {
-        margin: 0 0 8px;
-        font-size: 13px;
-    }
+// 详情抽屉
+.cn-dwhead {
+    display: flex;
+    align-items: center;
+    gap: 10px;
 }
 
-.cn-kv {
+.cn-sectitle {
+    margin: 16px 0 8px;
+    font-size: 13px;
     display: flex;
     align-items: center;
     gap: 8px;
+}
+
+.cn-seclabel {
+    margin: 14px 0 8px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.cn-plain { font-weight: 400; }
+
+.cn-kv {
+    display: flex;
+    gap: 10px;
+    padding: 3px 0;
+    font-size: 13px;
+
+    .k { color: var(--td-text-color-secondary); width: 88px; flex-shrink: 0; }
+    .v { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; word-break: break-all; }
+}
+
+.cn-muted {
+    color: var(--td-text-color-secondary);
+    font-size: 12px;
+}
+
+.cn-pill {
+    background: var(--td-bg-color-secondarycontainer);
+    border-radius: 10px;
+    font-size: 11px;
+    padding: 1px 8px;
+    color: var(--td-text-color-secondary);
+}
+
+.cn-reftags {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
 }
 
 .cn-note {
@@ -509,47 +864,204 @@ function finishWizard() {
     margin: 6px 0;
 }
 
-.cn-danger {
-    border-top: 1px solid var(--td-component-stroke);
-    padding-top: 12px;
+.cn-op {
+    margin: 10px 0;
+
+    &__row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--td-text-color-secondary);
+        margin-bottom: 6px;
+    }
+
+    &__bar {
+        height: 6px;
+        border-radius: 3px;
+        background: var(--td-bg-color-secondarycontainer);
+        overflow: hidden;
+    }
+
+    &__fill {
+        height: 100%;
+        border-radius: 3px;
+        background: var(--td-brand-color);
+        transition: width 0.4s ease;
+    }
 }
 
-.cn-steps {
-    margin: 8px 0 16px;
+.cn-spin { display: inline-block; animation: cn-rotate 1s linear infinite; }
+@keyframes cn-rotate { to { transform: rotate(360deg); } }
+
+.cn-diff {
+    color: var(--td-success-color);
+    font-size: 12px;
+    margin: 8px 0 0;
 }
 
-.cn-stepbody {
-    min-height: 200px;
+.cn-dwft {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+}
+
+// 全屏向导(fswiz 范式)
+.fswiz {
+    position: fixed;
+    inset: 0;
+    z-index: 1600;
+    background: var(--td-bg-color-page, var(--td-bg-color-container));
+    display: flex;
+    flex-direction: column;
+
+    &__hd {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 14px 22px;
+        border-bottom: 1px solid var(--td-component-stroke);
+    }
+
+    &__title { font-size: 16px; font-weight: 600; }
+
+    &__x {
+        margin-left: auto;
+        border: none;
+        background: transparent;
+        font-size: 15px;
+        cursor: pointer;
+        color: var(--td-text-color-secondary);
+        padding: 4px 8px;
+        border-radius: 4px;
+
+        &:hover { background: var(--td-bg-color-container-hover); }
+    }
+
+    &__steps {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 14px 22px;
+    }
+
+    &__bd {
+        flex: 1;
+        overflow: auto;
+        padding: 6px 22px 20px;
+    }
+
+    &__ft {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 22px;
+        border-top: 1px solid var(--td-component-stroke);
+
+        &-r { display: flex; gap: 8px; }
+    }
+}
+
+.fstep {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    color: var(--td-text-color-secondary);
+
+    &__n {
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        border: 1px solid var(--td-component-stroke);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 11px;
+        background: var(--td-bg-color-container);
+    }
+
+    &.is-cur {
+        color: var(--td-text-color-primary);
+        font-weight: 600;
+
+        .fstep__n { border-color: var(--td-brand-color); color: var(--td-brand-color); }
+    }
+
+    &.is-done {
+        color: var(--td-success-color);
+
+        .fstep__n { border-color: var(--td-success-color); background: var(--td-success-color); color: #fff; }
+    }
+
+    &__line {
+        width: 46px;
+        height: 1px;
+        background: var(--td-component-stroke);
+
+        &.is-done { background: var(--td-success-color); }
+    }
 }
 
 .cn-typegrid {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
     gap: 10px;
+    margin-bottom: 6px;
 }
 
-.cn-type {
+.cn-typecard {
+    display: flex;
+    align-items: center;
+    gap: 10px;
     border: 1px solid var(--td-component-stroke);
-    border-radius: 8px;
-    padding: 18px 12px;
-    text-align: center;
+    border-radius: 10px;
+    padding: 12px;
     cursor: pointer;
+    position: relative;
+    background: var(--td-bg-color-container);
 
-    &.is-active {
+    &:hover { border-color: color-mix(in srgb, var(--td-brand-color) 45%, var(--td-component-stroke)); }
+
+    &.is-on {
         border-color: var(--td-brand-color);
+        background: color-mix(in srgb, var(--td-brand-color) 6%, transparent);
+    }
+
+    &.is-disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    &__txt {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+
+        b { font-size: 13px; }
+        span { color: var(--td-text-color-secondary); font-size: 12px; }
+    }
+
+    &__check {
+        position: absolute;
+        top: 8px;
+        right: 10px;
         color: var(--td-brand-color);
-        background: color-mix(in srgb, var(--td-brand-color) 8%, transparent);
+        font-size: 13px;
     }
 }
 
-.cn-refresh {
-    margin-top: 8px;
-}
+.cn-done-tip {
+    margin-top: 14px;
+    border: 1px solid color-mix(in srgb, var(--td-brand-color) 35%, var(--td-component-stroke));
+    background: color-mix(in srgb, var(--td-brand-color) 5%, transparent);
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-size: 13px;
 
-.cn-wizfoot {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 16px;
+    b { display: block; margin-bottom: 4px; }
+
+    p { margin: 0; color: var(--td-text-color-secondary); font-size: 12px; }
 }
 </style>

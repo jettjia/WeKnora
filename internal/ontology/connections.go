@@ -21,9 +21,20 @@ import (
 // ConnectionView is the credential-free DTO returned to the frontend.
 type ConnectionView struct {
 	Connection
-	RefCount     int `json:"refCount"`     // 被本体绑定的属性数（反向依赖）
-	MappedTables int `json:"mappedTables"` // 已映射表数
-	TotalTables  int `json:"totalTables"`  // 结构快照表数
+	RefCount     int        `json:"refCount"`     // 被本体绑定的属性数（反向依赖）
+	Refs         []string   `json:"refs"`         // 引用该连接的概念名列表（详情抽屉「被本体引用」）
+	MappedTables int        `json:"mappedTables"` // 已映射表数
+	TotalTables  int        `json:"totalTables"`  // 结构快照表数
+	TableMeta    []TableMeta `json:"tableMeta"`   // 每表映射状态（已映射/未映射）
+	MaskSuggest  []string   `json:"maskSuggest"`  // 脱敏候选列（PII 启发式，步骤④）
+}
+
+// TableMeta is one snapshot table with its mapping status.
+type TableMeta struct {
+	Name    string   `json:"name"`
+	Columns int      `json:"columns"`
+	Mapped  bool     `json:"mapped"`
+	Sensitive []string `json:"sensitive,omitempty"` // 该表内命中 PII 启发式的列
 }
 
 // ConnectionInput is the create/update payload; secrets pass once, never echoed.
@@ -445,15 +456,67 @@ func (e *Engine) ListConnections(ctx context.Context, tenantID uint64) ([]Connec
 		return nil, err
 	}
 	binds, _ := e.repo.AllBinds(ctx, tenantID)
+	objNames := e.objectNameMap(ctx, tenantID)
 	out := make([]ConnectionView, 0, len(conns))
 	for i := range conns {
 		c := conns[i]
-		n, _, _ := e.repo.CountBindReferences(ctx, tenantID, c.Name)
-		view := ConnectionView{Connection: c, RefCount: n}
+		n, refAttrs, _ := e.repo.CountBindReferences(ctx, tenantID, c.Name)
+		view := ConnectionView{Connection: c, RefCount: n, Refs: []string{}, TableMeta: []TableMeta{}, MaskSuggest: []string{}}
+		seen := map[string]bool{}
+		for _, a := range refAttrs {
+			if name := objNames[a.ObjectID]; name != "" && !seen[name] {
+				seen[name] = true
+				view.Refs = append(view.Refs, name)
+			}
+		}
+		view.TableMeta = tableMetaOf(&c, binds)
 		view.MappedTables, view.TotalTables = mappedStats(&c, binds)
+		for _, tm := range view.TableMeta {
+			view.MaskSuggest = append(view.MaskSuggest, tm.Sensitive...)
+		}
 		out = append(out, view)
 	}
 	return out, nil
+}
+
+// objectNameMap loads id→name for reverse-dependency display.
+func (e *Engine) objectNameMap(ctx context.Context, tenantID uint64) map[string]string {
+	objs, _ := listT[Object](e.repo, ctx, tenantID, "")
+	m := map[string]string{}
+	for _, o := range objs {
+		m[o.ID] = o.Name
+	}
+	return m
+}
+
+// tableMetaOf computes per-table mapping status + PII column suggestions
+// （结构快照表的映射状态与脱敏候选,§5.2 步骤④）。
+func tableMetaOf(c *Connection, binds []string) []TableMeta {
+	var snap []SnapshotTable
+	if len(c.StructureSnapshot) > 0 {
+		_ = json.Unmarshal(c.StructureSnapshot, &snap)
+	}
+	boundTables := map[string]bool{}
+	prefix := c.Name + "."
+	for _, b := range binds {
+		if strings.HasPrefix(b, prefix) {
+			rest := strings.TrimPrefix(b, prefix)
+			if parts := strings.SplitN(rest, ".", 2); len(parts) == 2 {
+				boundTables[parts[0]] = true
+			}
+		}
+	}
+	out := make([]TableMeta, 0, len(snap))
+	for _, t := range snap {
+		tm := TableMeta{Name: t.Name, Columns: len(t.Columns), Mapped: boundTables[t.Name], Sensitive: []string{}}
+		for _, col := range t.Columns {
+			if level, _ := matchPII(col.Name, "", c.Name+"."+t.Name+"."+col.Name); level != "" {
+				tm.Sensitive = append(tm.Sensitive, col.Name)
+			}
+		}
+		out = append(out, tm)
+	}
+	return out
 }
 
 // mappedStats counts distinct bound tables for one connection vs snapshot size.
