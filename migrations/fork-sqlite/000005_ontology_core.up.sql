@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS ontology_object_metrics (
     object_id VARCHAR(36) NOT NULL DEFAULT '',
     name VARCHAR(128) NOT NULL,
     expr TEXT DEFAULT '',
-    window VARCHAR(64) DEFAULT '',
+    time_window VARCHAR(64) DEFAULT '',
     owner_name VARCHAR(64) DEFAULT '',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
