@@ -144,14 +144,14 @@
             </t-form>
         </t-dialog>
 
-        <!-- 提案评审抽屉 -->
-        <t-drawer v-model:visible="propVisible" size="560px" :header="t('kg.gov.proposals')">
+        <!-- 提案评审弹层(原型 modal-lg 680px,内容单行不被挤压) -->
+        <t-dialog v-model:visible="propVisible" :header="t('kg.gov.proposals')" width="680px" :footer="false">
             <div v-for="p in proposals" :key="p.id" class="dp-prop">
                 <div class="dp-prop__head">
                     <b>{{ p.title }}</b>
                     <t-tag size="small" :theme="propTheme(p.status)" variant="light">{{ p.status }}</t-tag>
                 </div>
-                <p class="dp-prop__meta">{{ p.submittedBy }} · {{ new Date(p.createdAt).toLocaleString() }} · source: {{ p.source }}</p>
+                <p class="dp-prop__meta">{{ shortUser(p.submittedBy) }} · {{ new Date(p.createdAt).toLocaleString('zh-CN') }} · source: {{ p.source }}</p>
                 <div class="dp-prop__changes">
                     <span v-for="(c, i) in (p.changes || []).slice(0, 5)" :key="i">{{ c.section }} · {{ c.op }} — {{ c.description }}</span>
                 </div>
@@ -180,7 +180,7 @@
             </div>
             <p v-if="!proposals.length" class="dp-empty">暂无提案</p>
             <t-button v-if="pendingCount" block variant="outline" @click="submitProposalFromDraft">将 {{ pendingCount }} 条草稿变更提交评审</t-button>
-        </t-drawer>
+        </t-dialog>
 
         <!-- 图谱探索抽屉(批次 6) -->
         <GraphExploreDrawer v-model:visible="exploreVisible" :domain-id="exploreDomainId" />
@@ -259,6 +259,10 @@ const pendingCount = computed(() => 0)
 async function openProposalsDrawer() {
     proposals.value = (await api.listProposals()) || []
     propVisible.value = true
+}
+
+function shortUser(u: string) {
+    return u && u.length > 12 ? u.slice(0, 8) + '…' : u || '—'
 }
 
 function propTheme(s: string) {
