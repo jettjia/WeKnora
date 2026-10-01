@@ -1,6 +1,6 @@
 <template>
     <div class="dp">
-        <!-- 域列表视图 -->
+        <!-- 域列表视图(v1.14/v1.16:域卡片 + 悬停 ⋯ 浮动菜单) -->
         <template v-if="!activeDomainId">
             <div class="dp-headrow">
                 <div>
@@ -8,33 +8,43 @@
                     <p class="dp-sub">{{ t('kg.domain.subtitle') }}</p>
                 </div>
                 <div class="dp-headbtns">
-                    <t-button size="small" variant="outline" @click="aiVisible = true">✨ {{ t('kg.ai.draft') }}</t-button>
-                    <t-badge :count="openProposals" size="small">
-                        <t-button size="small" variant="outline" @click="openProposalsDrawer">{{ t('kg.gov.detail') === '' ? '' : '提案评审' }}</t-button>
-                    </t-badge>
+                    <t-button size="small" variant="outline" @click="openAi()">✨ {{ t('kg.ai.draft') }}</t-button>
+                    <button class="dp-chip" @click="openProposalsDrawer">
+                        {{ t('kg.gov.proposals') }}
+                        <span v-if="openProposals" class="dp-chip__num">{{ openProposals }}</span>
+                    </button>
+                    <template v-if="isGlobalAdmin">
+                        <t-button size="small" variant="outline" @click="mgrVisible = true">{{ t('kg.domain.mgr') }}</t-button>
+                        <t-button size="small" theme="primary" @click="openEditor()">＋ {{ t('kg.domain.create') }}</t-button>
+                    </template>
                 </div>
             </div>
             <div class="dp-grid">
-                <div v-for="d in visibleDomains" :key="d.id" class="dp-card"
-                    :class="{ 'is-locked': d.myRole === '' }" @click="onCardClick(d)">
-                    <div class="dp-card__head">
+                <div v-for="d in domains" :key="d.id" class="dp-card" :class="{ 'is-locked': d.myRole === '' }"
+                    @click="onCardClick(d)">
+                    <div v-if="d.myRole !== ''" class="dp-card__more" :title="t('kg.common.actions')"
+                        @click.stop="toggleMenu($event, d)">
+                        <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor">
+                            <circle cx="3" cy="8" r="1.4" /><circle cx="8" cy="8" r="1.4" /><circle cx="13" cy="8" r="1.4" />
+                        </svg>
+                    </div>
+                    <div class="dp-card__title">
                         <b>{{ d.name }}</b>
-                        <t-tag size="small" :theme="d.status === 'active' ? 'success' : 'default'" variant="light">
+                        <t-tag size="small" :theme="d.status === 'active' ? 'success' : 'warning'" variant="light">
                             {{ d.status === 'active' ? t('kg.common.active') : t('kg.common.prepare') }}
                         </t-tag>
-                        <span v-if="d.myRole === ''" class="dp-lock">🔒</span>
+                        <t-tag size="small" variant="light" :theme="roleTheme(d.myRole)" class="dp-card__role">
+                            <span v-if="d.myRole === ''" class="dp-card__lock">🔒</span>{{ roleLabel(d.myRole) }}
+                        </t-tag>
                     </div>
-                    <p class="dp-card__desc">{{ d.description }}</p>
+                    <p class="dp-card__desc">{{ d.description || '—' }}</p>
                     <div class="dp-card__counts">
-                        <span v-for="s in countChips(d)" :key="s.k">{{ s.k }} {{ s.v }}</span>
+                        <span v-for="s in countChips(d)" :key="s.k"><b>{{ s.v }}</b> {{ s.k }}</span>
                     </div>
                     <div class="dp-card__foot">
-                        <span>{{ t('kg.domain.audience') }}: {{ d.audience || '—' }}</span>
-                        <t-tag size="small" variant="light" :theme="roleTheme(d.myRole)">{{ roleLabel(d.myRole) }}</t-tag>
-                        <span>{{ t('kg.domain.grantsN', { n: d.stats?.grants ?? 0 }) }}</span>
-                        <t-dropdown v-if="d.myRole !== ''" :options="cardMenu" trigger="click" @click="(item: any) => onCardMenu(item.value, d)">
-                            <t-button variant="text" size="small" @click.stop>⋯</t-button>
-                        </t-dropdown>
+                        <span>{{ t('kg.domain.deliverTo') }}{{ d.audience || '—' }} · {{ t('kg.domain.grantsN', { n: d.stats?.grants ?? 0 }) }}</span>
+                        <span v-if="d.myRole === ''" class="dp-card__apply">{{ t('kg.domain.applyAccess') }}</span>
+                        <span v-else class="dp-card__enter">{{ t('kg.domain.enterWork') }} →</span>
                     </div>
                 </div>
                 <p v-if="!domains.length" class="dp-empty">{{ t('kg.common.empty') }}</p>
@@ -43,24 +53,62 @@
 
         <!-- 域工作台视图 -->
         <template v-else>
-            <DomainWorkbench :key="activeDomainId + (props.initialTab || '')" :domain-id="activeDomainId" :my-role="activeRole" :engine-mode="engineMode"
-                :initial-tab="props.initialTab" @back="activeDomainId = ''" @explore="openExplore" @reload="loadDomains" />
+            <DomainWorkbench :key="activeDomainId + entryTab" :domain-id="activeDomainId" :my-role="activeRole" :engine-mode="engineMode"
+                :initial-tab="entryTab" @back="activeDomainId = ''" @explore="openExplore" @reload="loadDomains"
+                @ai-draft="openAi" />
         </template>
 
-        <!-- 新建域 -->
-        <t-dialog v-model:visible="createVisible" :header="t('kg.domain.create')" width="520px" @confirm="createDomain">
-            <t-form label-width="88px">
-                <t-form-item :label="t('kg.common.name')"><t-input v-model="form.name" /></t-form-item>
-                <t-form-item :label="t('kg.common.desc')"><t-textarea v-model="form.description" :autosize="{ minRows: 2 }" /></t-form-item>
+        <!-- 卡片 ⋯ 浮动菜单(参考知识库卡片交互,光标处弹出) -->
+        <div v-if="menuDom" class="dp-menu-mask" @click="menuDom = null" />
+        <div v-if="menuDom" class="dp-menu" :style="menuStyle">
+            <div class="dp-menu__item" @click="menuAct('open')">{{ t('kg.domain.openWork') }}</div>
+            <div v-if="menuDom.myRole === 'admin'" class="dp-menu__item" @click="menuAct('edit')">{{ t('kg.domain.editInfo') }}</div>
+            <div v-if="menuDom.myRole === 'admin'" class="dp-menu__item" @click="menuAct('duplicate')">{{ t('kg.domain.duplicate') }}</div>
+            <div v-if="canEditDom(menuDom)" class="dp-menu__item" @click="menuAct('export')">{{ t('kg.domain.exportOnt') }}</div>
+            <template v-if="menuDom.myRole === 'admin'">
+                <div class="dp-menu__sep" />
+                <div class="dp-menu__item is-danger" @click="menuAct('delete')">{{ t('kg.domain.del') }}</div>
+            </template>
+        </div>
+
+        <!-- 新建/编辑域(v1.13:域名称/状态/交付对象/负责人/域描述) -->
+        <t-dialog v-model:visible="editorVisible" :header="editId ? t('kg.domain.editInfo') : t('kg.domain.create')" width="560px"
+            @confirm="saveDomain">
+            <t-form label-width="150px">
+                <t-form-item :label="t('kg.common.name')"><t-input v-model="form.name" :placeholder="t('kg.domain.namePh')" /></t-form-item>
                 <t-form-item :label="t('kg.common.status')">
-                    <t-select v-model="form.status">
+                    <t-select v-model="form.status" style="width: 140px">
                         <t-option value="active" :label="t('kg.common.active')" />
                         <t-option value="draft" :label="t('kg.common.prepare')" />
                     </t-select>
                 </t-form-item>
-                <t-form-item :label="t('kg.domain.audience')"><t-input v-model="form.audience" /></t-form-item>
+                <t-form-item :label="t('kg.domain.audience')"><t-input v-model="form.audience" :placeholder="t('kg.domain.audiencePh')" /></t-form-item>
                 <t-form-item :label="t('kg.domain.owner')"><t-input v-model="form.ownerName" /></t-form-item>
+                <t-form-item :label="t('kg.common.desc')"><t-textarea v-model="form.description" :autosize="{ minRows: 2 }" /></t-form-item>
             </t-form>
+            <p class="dp-hint">{{ t('kg.domain.deliverTip') }}</p>
+        </t-dialog>
+
+        <!-- 域总表(admin) -->
+        <t-dialog v-model:visible="mgrVisible" :header="t('kg.domain.mgrTitle')" width="860px" :footer="false">
+            <p class="dp-hint">{{ t('kg.domain.mgrTip') }}</p>
+            <t-table row-key="id" size="small" :data="domains" :columns="mgrCols">
+                <template #name="{ row }">
+                    <b>{{ row.name }}</b>
+                    <div class="dp-mgrdesc">{{ row.description }}</div>
+                </template>
+                <template #drafts="{ row }">{{ row.stats?.objects ?? 0 }}</template>
+                <template #status="{ row }">
+                    <t-tag size="small" :theme="row.status === 'active' ? 'success' : 'warning'" variant="light">
+                        {{ row.status === 'active' ? t('kg.common.active') : t('kg.common.prepare') }}
+                    </t-tag>
+                </template>
+                <template #op="{ row }">
+                    <t-button variant="text" size="small" :disabled="row.myRole !== 'admin'" @click="openEditor(row)">{{ t('kg.common.edit') }}</t-button>
+                    <t-button variant="text" size="small" @click="mgrGoto(row)">{{ t('kg.domain.enterWork') }}</t-button>
+                </template>
+            </t-table>
+            <p class="dp-hint">{{ t('kg.domain.mgrFoot') }}</p>
         </t-dialog>
 
         <!-- 删除确认(级联清单先行,§5.3.0) -->
@@ -77,13 +125,22 @@
         <t-dialog v-model:visible="aiVisible" :header="t('kg.ai.draft')" width="480px"
             :confirm-btn="aiConnKind === 'kb' ? t('kg.gov.kbExtract') : t('kg.common.confirm')" @confirm="aiConnKind === 'kb' ? runKbExtract() : runAiDraft()">
             <p class="dp-hint">{{ aiConnKind === 'kb' ? t('kg.gov.kbExtractHint') : t('kg.ai.draftFrom') }}</p>
-            <t-select v-model="aiConnId" :placeholder="t('kg.ai.pickConn')">
-                <t-option v-for="c in pickerConns" :key="c.id" :value="c.id" :label="`${c.name}（${c.kind}）`" />
-            </t-select>
+            <t-form label-width="88px">
+                <t-form-item :label="t('kg.dw.domain')">
+                    <t-select v-model="aiDomainId">
+                        <t-option v-for="d in domains.filter((x) => x.myRole !== '')" :key="d.id" :value="d.id" :label="d.name" />
+                    </t-select>
+                </t-form-item>
+                <t-form-item :label="t('kg.ai.pickConn')">
+                    <t-select v-model="aiConnId" :placeholder="t('kg.ai.pickConn')">
+                        <t-option v-for="c in pickerConns" :key="c.id" :value="c.id" :label="`${c.name}（${c.kind}）`" />
+                    </t-select>
+                </t-form-item>
+            </t-form>
         </t-dialog>
 
         <!-- 提案评审抽屉 -->
-        <t-drawer v-model:visible="propVisible" size="560px" header="提案评审">
+        <t-drawer v-model:visible="propVisible" size="560px" :header="t('kg.gov.proposals')">
             <div v-for="p in proposals" :key="p.id" class="dp-prop">
                 <div class="dp-prop__head">
                     <b>{{ p.title }}</b>
@@ -141,20 +198,35 @@ const domains = ref<DomainView[]>([])
 const activeDomainId = ref(props.initialDomainId || '')
 const activeRole = ref('admin')
 const engineMode = ref('engine')
-const createVisible = ref(false)
+const editorVisible = ref(false)
+const editId = ref('')
+const mgrVisible = ref(false)
 const delVisible = ref(false)
 const exploreVisible = ref(false)
 const exploreDomainId = ref('')
 const delTarget = ref<DomainView | null>(null)
 const form = reactive({ name: '', description: '', status: 'draft', audience: '', ownerName: '' })
 const aiVisible = ref(false)
+const aiDomainId = ref('')
 const aiConnId = ref('')
-const pickerConns = ref<{ id: string; name: string }[]>([])
+const pickerConns = ref<{ id: string; name: string; kind: string }[]>([])
 const propVisible = ref(false)
 const proposals = ref<Proposal[]>([])
 const commentsFor = ref('')
 const comments = ref<api.ProposalComment[]>([])
 const commentDraft = ref('')
+const menuDom = ref<DomainView | null>(null)
+const menuStyle = ref<Record<string, string>>({})
+// 治理页「直达」页签只在第一次进入时生效;之后从卡片进入默认概览
+const entryTab = ref(props.initialTab || '')
+const tabOnce = ref(true)
+
+const isGlobalAdmin = computed(() => domains.value.some((d) => d.myRole === 'admin'))
+const editableDomains = computed(() => domains.value.filter((d) => canEditDom(d)))
+
+function canEditDom(d: DomainView) {
+    return d.myRole === 'admin' || d.myRole === 'owner' || d.myRole === 'editor'
+}
 
 function commentCount(pid: string) {
     return commentsFor.value === pid ? comments.value.length : 0
@@ -190,22 +262,29 @@ function propTheme(s: string) {
 
 const aiConnKind = computed(() => pickerConns.value.find((c) => c.id === aiConnId.value)?.kind || 'db')
 
+async function openAi(domainId?: string) {
+    aiDomainId.value = domainId || editableDomains.value[0]?.id || ''
+    if (!pickerConns.value.length) {
+        try {
+            pickerConns.value = await api.connectionsForPicker()
+        } catch {
+            pickerConns.value = []
+        }
+    }
+    aiVisible.value = true
+}
+
 async function runKbExtract() {
-    if (!aiConnId.value) return
-    const target = domains.value.find((d) => d.myRole !== '')
-    if (!target) return
-    const r = await api.extractKBTerms(target.id, aiConnId.value)
+    if (!aiConnId.value || !aiDomainId.value) return
+    const r = await api.extractKBTerms(aiDomainId.value, aiConnId.value)
     MessagePlugin.success(t('kg.gov.kbExtractOK', { v: r.vocabulary, n: r.terms.length, d: r.docs }))
     aiVisible.value = false
     await loadDomains()
 }
 
 async function runAiDraft() {
-    if (!aiConnId.value) return
-    // AI 起草作用于选择的域:无选中域时提示先进某个域;简化——对第一个有权限域执行
-    const target = domains.value.find((d) => d.myRole !== '')
-    if (!target) return
-    const r = await api.aiDraft(target.id, aiConnId.value)
+    if (!aiConnId.value || !aiDomainId.value) return
+    const r = await api.aiDraft(aiDomainId.value, aiConnId.value)
     MessagePlugin.success(t('kg.ai.generated', { n: r.count }))
     aiVisible.value = false
     await loadDomains()
@@ -223,7 +302,6 @@ async function submitProposalFromDraft() {
     proposals.value = (await api.listProposals()) || []
 }
 
-const visibleDomains = computed(() => domains.value)
 const cascade = computed(() => {
     const s = delTarget.value?.stats
     return s
@@ -239,11 +317,14 @@ const cascade = computed(() => {
         : []
 })
 
-const cardMenu = [
-    { value: 'open', label: () => t('kg.domain.enterWork') },
-    { value: 'edit', label: () => t('kg.domain.editInfo') },
-    { value: 'duplicate', label: () => t('kg.domain.duplicate') },
-    { value: 'delete', label: () => t('kg.domain.del') },
+const mgrCols = [
+    { colKey: 'name', title: () => t('kg.domain.mgrName'), width: 220, cell: 'name' },
+    { colKey: 'audience', title: () => t('kg.domain.audience'), width: 130 },
+    { colKey: 'ownerName', title: () => t('kg.domain.owner'), width: 90 },
+    { colKey: 'drafts', title: () => t('kg.domain.mgrConcepts'), width: 80, cell: 'drafts' },
+    { colKey: 'grantsN', title: () => t('kg.domain.mgrGrants'), width: 90, cell: (_h: unknown, { row }: any) => `${row.stats?.grants ?? 0} 项` },
+    { colKey: 'status', title: () => t('kg.common.status'), width: 90, cell: 'status' },
+    { colKey: 'op', title: () => t('kg.common.actions'), width: 150, cell: 'op' },
 ]
 
 function countChips(d: DomainView) {
@@ -263,10 +344,13 @@ function roleLabel(r: string) {
     if (r === 'owner') return t('kg.dw.owner')
     if (r === 'editor') return t('kg.dw.editor')
     if (r === 'viewer') return t('kg.dw.viewerRole')
-    return '—'
+    return t('kg.domain.unauthorized')
 }
 function roleTheme(r: string) {
-    return r ? 'primary' : 'default'
+    if (r === 'admin' || r === 'owner') return 'primary'
+    if (r === 'editor') return 'warning'
+    if (r === 'viewer') return 'success'
+    return 'default'
 }
 
 async function loadDomains() {
@@ -287,31 +371,70 @@ function onCardClick(d: DomainView) {
         MessagePlugin.warning(t('kg.domain.noPermission'))
         return
     }
+    if (!tabOnce.value) entryTab.value = ''
+    tabOnce.value = false
     activeDomainId.value = d.id
     activeRole.value = d.myRole || 'viewer'
 }
 
-function onCardMenu(value: string, d: DomainView) {
-    if (value === 'open') onCardClick(d)
-    else if (value === 'duplicate') duplicate(d)
-    else if (value === 'delete') {
+// ---- 卡片 ⋯ 浮动菜单(光标处弹出,点外部关闭) ----
+function toggleMenu(ev: MouseEvent, d: DomainView) {
+    menuDom.value = d
+    const w = 168
+    const h = 210
+    const x = Math.max(8, Math.min(ev.clientX, window.innerWidth - w - 12))
+    const y = Math.max(8, Math.min(ev.clientY + 6, window.innerHeight - h - 12))
+    menuStyle.value = { left: `${x}px`, top: `${y}px` }
+}
+
+async function menuAct(act: string) {
+    const d = menuDom.value
+    menuDom.value = null
+    if (!d) return
+    if (act === 'open') onCardClick(d)
+    else if (act === 'edit') openEditor(d)
+    else if (act === 'duplicate') duplicate(d)
+    else if (act === 'export') exportOnt(d)
+    else if (act === 'delete') {
         delTarget.value = d
         delVisible.value = true
     }
 }
 
-async function createDomain() {
-    await api.createDomain({ ...form })
-    createVisible.value = false
-    Object.assign(form, { name: '', description: '', status: 'draft', audience: '', ownerName: '' })
+async function exportOnt(d: DomainView) {
+    await api.exportDomain(d.id)
+    MessagePlugin.success(t('kg.domain.exportOK', { n: d.name }))
+}
+
+function openEditor(d?: DomainView) {
+    editId.value = d?.id || ''
+    Object.assign(form, d
+        ? { name: d.name, description: d.description, status: d.status, audience: d.audience, ownerName: d.ownerName }
+        : { name: '', description: '', status: 'draft', audience: '', ownerName: '' })
+    editorVisible.value = true
+}
+
+async function saveDomain() {
+    if (!form.name.trim() || !form.audience.trim()) {
+        MessagePlugin.warning(t('kg.domain.required'))
+        return
+    }
+    if (editId.value) await api.updateDomain(editId.value, { ...form })
+    else await api.createDomain({ ...form })
+    editorVisible.value = false
     await loadDomains()
     MessagePlugin.success(t('kg.common.save'))
+}
+
+function mgrGoto(d: DomainView) {
+    mgrVisible.value = false
+    onCardClick(d)
 }
 
 async function duplicate(d: DomainView) {
     await api.duplicateDomain(d.id)
     await loadDomains()
-    MessagePlugin.success(t('kg.common.save'))
+    MessagePlugin.success(t('kg.domain.dupOK', { a: d.name }))
 }
 
 async function doDelete() {
@@ -319,6 +442,7 @@ async function doDelete() {
     await api.deleteDomain(delTarget.value.id)
     delVisible.value = false
     await loadDomains()
+    MessagePlugin.success(t('kg.domain.delOK', { n: delTarget.value.name }))
 }
 
 function openExplore(domainId: string) {
@@ -332,6 +456,41 @@ function openExplore(domainId: string) {
     display: flex;
     gap: 8px;
     align-items: center;
+}
+
+/* 提案评审 pill(原型 hdr-chip:圆角胶囊 + 红色数字角标) */
+.dp-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 16px;
+    border: 1px solid var(--td-component-border);
+    background: var(--td-bg-color-container);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    color: var(--td-text-color-primary);
+
+    &:hover {
+        border-color: var(--td-brand-color);
+        color: var(--td-brand-color);
+    }
+
+    &__num {
+        min-width: 16px;
+        height: 16px;
+        padding: 0 4px;
+        border-radius: 8px;
+        background: var(--td-error-color);
+        color: #fff;
+        font-size: 11px;
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
 }
 
 .dp-hint {
@@ -395,40 +554,85 @@ function openExplore(domainId: string) {
 
 .dp-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-    gap: 12px;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 14px;
 }
 
 .dp-card {
+    position: relative;
+    background: var(--td-bg-color-container);
     border: 1px solid var(--td-component-stroke);
-    border-radius: 8px;
-    padding: 14px;
+    border-radius: 10px;
+    padding: 16px;
     cursor: pointer;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    min-height: 132px;
+    transition: border-color 0.2s, box-shadow 0.2s, transform 0.2s;
 
     &:hover {
-        border-color: color-mix(in srgb, var(--td-brand-color) 40%, var(--td-component-stroke));
+        border-color: var(--td-brand-color);
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.09);
+        transform: translateY(-2px);
+
+        .dp-card__more {
+            opacity: 1;
+        }
     }
 
     &.is-locked {
         opacity: 0.55;
-        filter: grayscale(0.4);
+
+        &:hover {
+            border-color: var(--td-component-stroke);
+            box-shadow: none;
+            transform: none;
+        }
     }
 
-    &__head {
+    &__more {
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        width: 26px;
+        height: 26px;
+        border-radius: 6px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--td-text-color-secondary);
+        cursor: pointer;
+        opacity: 0;
+        transition: opacity 0.15s, background 0.15s;
+
+        &:hover {
+            background: var(--td-bg-color-container-hover);
+            color: var(--td-text-color-primary);
+        }
+    }
+
+    &__title {
         display: flex;
         align-items: center;
         gap: 8px;
+        padding-right: 26px;
+
+        b {
+            font-size: 15px;
+        }
+    }
+
+    &__role {
+        margin-left: auto;
+    }
+
+    &__lock {
+        font-size: 11px;
+        margin-right: 2px;
     }
 
     &__desc {
         color: var(--td-text-color-secondary);
-        font-size: 12px;
-        margin: 0;
-        flex: 1;
+        font-size: 13px;
+        margin: 8px 0 10px;
+        min-height: 36px;
         overflow: hidden;
         text-overflow: ellipsis;
         display: -webkit-box;
@@ -438,38 +642,91 @@ function openExplore(domainId: string) {
 
     &__counts {
         display: flex;
+        gap: 10px;
         flex-wrap: wrap;
-        gap: 8px;
         color: var(--td-text-color-secondary);
         font-size: 11px;
 
-        span::before {
-            content: '· ';
-        }
-
-        span:first-child::before {
-            content: '';
+        b {
+            color: var(--td-text-color-primary);
         }
     }
 
     &__foot {
         display: flex;
         align-items: center;
-        gap: 8px;
-        font-size: 12px;
+        justify-content: space-between;
+        margin-top: 10px;
+        padding-top: 10px;
+        border-top: 1px solid var(--td-component-stroke);
+        font-size: 11px;
         color: var(--td-text-color-secondary);
 
-        span:first-child {
-            flex: 1;
+        > span:first-child {
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
         }
     }
+
+    &__enter {
+        color: var(--td-brand-color);
+        flex-shrink: 0;
+        cursor: pointer;
+    }
+
+    &__apply {
+        flex-shrink: 0;
+    }
 }
 
-.dp-lock {
-    margin-left: auto;
+/* ⋯ 浮动菜单(原型 dom-menu:fixed 定位 + 分隔线 + 危险项) */
+.dp-menu-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 2690;
+}
+
+.dp-menu {
+    position: fixed;
+    z-index: 2700;
+    min-width: 152px;
+    background: var(--td-bg-color-container);
+    border: 1px solid var(--td-component-stroke);
+    border-radius: 8px;
+    box-shadow: var(--td-shadow-3, 0 8px 24px rgba(0, 0, 0, 0.12));
+    padding: 5px;
+
+    &__item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 10px;
+        border-radius: 6px;
+        font-size: 13px;
+        cursor: pointer;
+        color: var(--td-text-color-primary);
+        white-space: nowrap;
+
+        &:hover {
+            background: var(--td-bg-color-container-hover);
+        }
+
+        &.is-danger {
+            color: var(--td-error-color);
+        }
+    }
+
+    &__sep {
+        height: 1px;
+        background: var(--td-component-stroke);
+        margin: 4px 6px;
+    }
+}
+
+.dp-mgrdesc {
+    color: var(--td-text-color-secondary);
+    font-size: 11px;
 }
 
 .dp-empty {

@@ -1,8 +1,8 @@
-// 知识图谱·本体建模模块文案（模块级 i18n，不改上游 locale 文件）。
+// 建模中心·本体建模模块文案（模块级 i18n，不改上游 locale 文件）。
 // zh-CN 为权威文案；en-US 为英文版；ja/ru/ko 暂复用 zh 文案（键位对齐，后续翻译）。
 
 const zhCN = {
-  menu: { knowledgeGraph: '知识图谱' },
+  menu: { knowledgeGraph: '建模中心' },
   kg: {
     nav: { overview: '总览', domains: '本体建模', connections: '数据连接', governance: '治理审计' },
     ov: {
@@ -28,12 +28,22 @@ const zhCN = {
       crossDomain: '跨域', empty: '暂无数据，先去创建', refresh: '刷新',
     },
     domain: {
-      subtitle: '业务域是本体的组织单元与交付单元：点进域集中管理对象 / 关系 / 行动 / 词表 / 约束 / 能力问题 / 版本 / 权限',
+      subtitle: '域 = 本体的组织与交付单元 · 点击域卡片进入工作台，集中管理对象 / 关系 / 行动 / 词表 / 约束 / 能力问题 / 版本 / 权限',
       create: '新建域', editInfo: '编辑域信息', duplicate: '复制域', del: '删除域',
       audience: '交付对象', owner: '负责人', enterWork: '进入工作台',
       grantsN: '{n} 项授权', deleteCascade: '删除域将级联清除以下要素（审计与溯源保留）：',
-      noPermission: '你未被授权访问该域，请联系域所有者申请',
-      back: '域列表',
+      noPermission: '该域未授权当前身份 · 向域所有者申请后按推导链可见',
+      back: '本体建模 · 域列表',
+      mgr: '域总表', mgrTitle: '业务域管理 · 域 = 本体组织单元 + 交付单元',
+      mgrTip: '业务域把本体元素组织成「交付包」。授权在域工作台 · 权限中维护（主体：用户组 / 用户 × 角色：所有者 / 可编辑 / 可查看）；跨域关系以 API 方式调用，问数与行动按域鉴权。',
+      mgrFoot: '词表（SKOS 受控字典）为跨域共享资产，不按域切分；约束随目标概念归属域。',
+      mgrName: '业务域', mgrConcepts: '概念', mgrGrants: '授权成员',
+      openWork: '打开工作台', exportOnt: '导出本体', exportOK: '已导出「{n}」本体包（TTL + JSON + 词表）',
+      applyAccess: '申请访问', deliverTo: '交付：', unauthorized: '未授权',
+      namePh: '如：物流域', audiencePh: '如：物流运营团队',
+      deliverTip: '交付即授权：域的交付对象映射到 WeKnora 用户组体系，授权该域元素对业务用户可见（图谱探索 / 智能体问数）；筹备中的域仅建模团队可见。',
+      required: '请填写域名称与交付对象', dupOK: '已复制域「{a}」：要素以草稿态复制，授权需重新配置',
+      delOK: '已删除域「{n}」· 关联要素与授权已级联清理（审计与 PROV-O 保留）',
     },
     dw: {
       overview: '概览', objects: '对象', relations: '关系', actions: '行动', vocab: '词表', connInfo: '连接信息',
@@ -46,6 +56,28 @@ const zhCN = {
       grantAdd: '添加授权', subject: '主体', subjectType: '类型', role: '角色',
       group: '用户组', user: '用户', owner: '所有者', editor: '可编辑', viewerRole: '可查看',
       via: '来源', by: '授予人', at: '时间', remove: '移除',
+      workbench: '工作台', myRole: '我的角色', domain: '域', items: '项',
+      roTip: '当前身份对本域为「可查看」：可浏览全部要素与已发布内容；草稿区编辑需「可编辑」及以上角色',
+      domainInfo: '域信息', elemOverview: '要素概览', elemHint: '点击卡片跳转对应页签维护',
+      accessSummary: '访问摘要', verDraft: '版本与草稿', currentPub: '当前发布',
+      fullSnap: '全域快照 · 不可变 · 回滚 = 发布 rollback 新版本',
+      draftNote: '发布时全部入版本提案 · 抽取候选永不直接生效',
+      deliverNote: '用户组 · 组内成员自动继承本域可见性', iriNote: '由命名空间管理器生成',
+      objHint: '对象 = 建模核心枢纽：内含模型（属性）/ 关系 / 行动',
+      cqHint: '能力问题是本体建模的起点与验收标准：先登记业务要问的问题，再让每个问题追溯到概念 / 属性 / 关系；答不上的就是建模缺口。',
+      verTip: '版本快照为全域粒度：发布 / 回滚作用于全部域的已确认变更（引擎按本体全量重投影）· 此处为本域管理就近入口',
+      grantTip: '授权在域级配置，向下推导：域 → 类 → 类型 → 实例（无需逐对象授权）。用户经 WeKnora 用户组继承授权；未授权用户在本体建模域列表看到锁定灰显域，问数证据被过滤。授权变更全部落审计。',
+      grantDerive: '授权在域级配置，向下推导：域 → 类 → 类型 → 实例；用户经用户组继承，未授权用户在本体建模域列表看到锁定灰显域。',
+      grantTabLink: '权限页签', verTabLink: '版本页签',
+      giEmpty: '该域尚无图谱要素：建模发布并接通抽取 / 绑定后，这里将展示要素规模统计。',
+      giFoot: '实体随发布投影到引擎 · 实体详情实时下推源库取数，PROV-O 溯源到原文',
+    },
+    hl: {
+      tip: '引擎定期评估（ontology evaluator + quality gate）· 可答率以能力问题为基准',
+      issues: '待办问题（issues）', fix: '去处理',
+      foot: '评估维度：完备性（缺类/缺属性）· 关系完备性 · 能力问题可答率（CQ coverage）· 命名规范 · 约束健康（SHACL 覆盖）',
+      completeness: '完备性', rel: '关系完备性', cq: '能力问题可答率', naming: '命名规范', shape: '约束健康',
+      reqUnbound: '必填属性未绑定物理字段', relMissing: '物理路径待补充（路径类型/说明缺失）',
     },
     object: {
       create: '新建对象', model: '模型', relOut: '关系出入', actTab: '行动', gov: '约束·问题',
@@ -110,6 +142,7 @@ const zhCN = {
       step4Note: '接入完成后：到「本体建模」AI 起草或手工建模；本平台不做定时同步、不做实体化入图。',
     },
     gov: {
+      proposals: '提案评审',
       subtitle: '校验报告 · 脱敏与权限 · 对齐与合并 · 决策溯源（PROV-O）',
       exportReport: '导出报告',
       blocker: 'BLOCKER', warn: '警告', hint: '提示', checkedAt: '最近全检',
@@ -169,7 +202,7 @@ const zhCN = {
 }
 
 const enUS: typeof zhCN = {
-  menu: { knowledgeGraph: 'Knowledge Graph' },
+  menu: { knowledgeGraph: 'Modeling Hub' },
   kg: {
     nav: { overview: 'Overview', domains: 'Ontology', connections: 'Connections', governance: 'Governance' },
     ov: {
@@ -195,12 +228,22 @@ const enUS: typeof zhCN = {
       crossDomain: 'cross-domain', empty: 'No data yet', refresh: 'Refresh',
     },
     domain: {
-      subtitle: 'Business domains group the ontology and act as delivery units: enter a domain to manage objects, relations, actions, vocabularies, shapes, competency questions, versions and grants',
+      subtitle: 'A domain is the organization & delivery unit of the ontology · click a card to open its workbench: objects / relations / actions / vocabularies / shapes / competency questions / versions / grants',
       create: 'New domain', editInfo: 'Edit domain', duplicate: 'Duplicate', del: 'Delete domain',
       audience: 'Deliver to', owner: 'Owner', enterWork: 'Enter workbench',
       grantsN: '{n} grants', deleteCascade: 'Deleting the domain cascades the following (audits and provenance are kept):',
-      noPermission: 'You are not granted this domain; ask the domain owner for access',
-      back: 'Domains',
+      noPermission: 'This domain is not granted to you · apply to the domain owner (visibility follows the derivation chain)',
+      back: 'Modeling · Domain list',
+      mgr: 'Domain register', mgrTitle: 'Domain register · domain = ontology unit + delivery unit',
+      mgrTip: 'Domains group ontology elements into delivery packages. Grants are managed in the workbench · Grants tab (subject: group / user × role: owner / editor / viewer); cross-domain relations call via API; queries and actions are authorized per domain.',
+      mgrFoot: 'Vocabularies (SKOS controlled dictionaries) are shared across domains; shapes belong to the domain of their target object.',
+      mgrName: 'Domain', mgrConcepts: 'Concepts', mgrGrants: 'Grants',
+      openWork: 'Open workbench', exportOnt: 'Export ontology', exportOK: 'Exported "{n}" ontology package (TTL + JSON + vocabularies)',
+      applyAccess: 'Apply for access', deliverTo: 'Deliver to: ', unauthorized: 'No access',
+      namePh: 'e.g. Logistics', audiencePh: 'e.g. Logistics ops team',
+      deliverTip: 'Delivery = authorization: the audience maps to WeKnora user groups, making this domain visible to business users (graph explore / agent queries); preparing domains are visible to the modeling team only.',
+      required: 'Domain name and audience are required', dupOK: 'Domain "{a}" duplicated: elements copied as drafts, grants must be re-configured',
+      delOK: 'Domain "{n}" deleted · elements and grants cascaded (audits and PROV-O retained)',
     },
     dw: {
       overview: 'Overview', objects: 'Objects', relations: 'Relations', actions: 'Actions', vocab: 'Vocabularies', connInfo: 'Connection info',
@@ -213,6 +256,28 @@ const enUS: typeof zhCN = {
       grantAdd: 'Add grant', subject: 'Subject', subjectType: 'Type', role: 'Role',
       group: 'Group', user: 'User', owner: 'Owner', editor: 'Editor', viewerRole: 'Viewer',
       via: 'Via', by: 'By', at: 'At', remove: 'Remove',
+      workbench: 'Workbench', myRole: 'My role', domain: 'Domain', items: ' items',
+      roTip: 'Your role on this domain is "viewer": browse all elements and published content; editing drafts requires the editor role or above',
+      domainInfo: 'Domain info', elemOverview: 'Element overview', elemHint: 'Click a tile to jump to its tab',
+      accessSummary: 'Access summary', verDraft: 'Version & drafts', currentPub: 'Current release',
+      fullSnap: 'Full snapshot · immutable · rollback = publish a rollback version',
+      draftNote: 'All drafts join the version proposal on publish · extraction candidates never take effect directly',
+      deliverNote: 'user group · members inherit visibility automatically', iriNote: 'generated by the namespace manager',
+      objHint: 'Objects are the modeling hub: model (attributes) / relations / actions inside',
+      cqHint: 'Competency questions are the starting point and acceptance bar of modeling: register business questions first, then trace each to concepts / attributes / relations; unanswerable ones are modeling gaps.',
+      verTip: 'Version snapshots are global: publish / rollback covers confirmed changes of all domains (full re-projection to the engine) · this tab is the per-domain entry',
+      grantTip: 'Grants are configured at domain level and derive downward: domain → class → type → instance (no per-object grants). Users inherit via WeKnora user groups; ungranted users see locked domains in the list and their query evidence is filtered. All grant changes are audited.',
+      grantDerive: 'Grants are configured at domain level and derive downward: domain → class → type → instance; users inherit via groups, ungranted users see locked domains.',
+      grantTabLink: 'Grants tab', verTabLink: 'Versions tab',
+      giEmpty: 'No graph elements yet: after modeling, binding and publishing, element scale stats show up here.',
+      giFoot: 'Instances are projected to the engine on publish · entity details are fetched live from the source with PROV-O provenance',
+    },
+    hl: {
+      tip: 'Engine evaluation (ontology evaluator + quality gate) · answerability is measured by competency questions',
+      issues: 'Pending issues', fix: 'Fix',
+      foot: 'Dimensions: completeness (missing classes/attributes) · relation completeness · CQ coverage · naming · shape health (SHACL coverage)',
+      completeness: 'Completeness', rel: 'Relation completeness', cq: 'CQ coverage', naming: 'Naming', shape: 'Shape health',
+      reqUnbound: 'required attribute not bound to a physical field', relMissing: 'physical path missing (via type / note)',
     },
     object: {
       create: 'New object', model: 'Model', relOut: 'Relations', actTab: 'Actions', gov: 'Shapes · CQs',
@@ -277,6 +342,7 @@ const enUS: typeof zhCN = {
       step4Note: 'After onboarding: draft in Ontology (AI or manual). No scheduled sync, no materialization.',
     },
     gov: {
+      proposals: 'Proposals',
       subtitle: 'Validation · masking & access · alignment & merge · decision provenance (PROV-O)',
       exportReport: 'Export report',
       blocker: 'BLOCKER', warn: 'Warnings', hint: 'Hints', checkedAt: 'Last full check',

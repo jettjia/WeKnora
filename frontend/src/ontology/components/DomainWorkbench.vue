@@ -1,203 +1,363 @@
 <template>
     <div class="dw">
-        <!-- 面包屑 + 头部操作 -->
+        <!-- 壳层:面包屑 + 工作台头 + 只读提示 + chip 页签(v1.15 renderDomView) -->
         <div class="dw-crumb">
-            <t-button variant="text" size="small" @click="$emit('back')">← {{ t('kg.domain.back') }}</t-button>
-            <span class="dw-crumb__name">{{ domain?.name }}</span>
-            <t-tag v-if="domain" size="small" :theme="domain.status === 'active' ? 'success' : 'default'" variant="light">
+            <span class="dw-crumb__link" @click="$emit('back')">← {{ t('kg.domain.back') }}</span>
+            <span class="dw-crumb__sep">/</span>
+            <b>{{ domain?.name }}</b>
+            <t-tag v-if="domain" size="small" :theme="domain.status === 'active' ? 'success' : 'warning'" variant="light">
                 {{ domain.status === 'active' ? t('kg.common.active') : t('kg.common.prepare') }}
             </t-tag>
-            <t-tag v-if="!canEdit" theme="danger" variant="light" size="small">{{ t('kg.common.readonlyTip') }}</t-tag>
+            <t-tag size="small" :theme="isDomainAdmin ? 'primary' : 'warning'" variant="light">{{ myRoleLabel }}</t-tag>
         </div>
-        <div class="dw-headrow">
-            <p class="dw-sub">{{ domain?.description }}</p>
+        <div class="dw-head">
+            <div>
+                <div class="dw-title">{{ domain?.name }} · {{ t('kg.dw.workbench') }}</div>
+                <div class="dw-sub">{{ domain?.description }}</div>
+            </div>
             <div class="dw-actions">
-                <t-button size="small" variant="outline" :disabled="!canEdit" @click="editVisible = true">{{ t('kg.domain.editInfo') }}</t-button>
-                <t-button size="small" variant="outline" @click="openTTL">TTL</t-button>
+                <t-button v-if="isDomainAdmin" size="small" variant="outline" @click="editVisible = true">{{ t('kg.domain.editInfo') }}</t-button>
+                <t-button v-if="canEdit" size="small" variant="outline" @click="$emit('ai-draft', domainId)">✨ {{ t('kg.ai.draft') }}</t-button>
+                <t-button size="small" variant="outline" @click="openHealth">{{ t('kg.dw.health') }}</t-button>
+                <t-button v-if="canPublish" size="small" theme="primary" @click="pubVisible = true">{{ t('kg.dw.publish') }}</t-button>
             </div>
         </div>
+        <div v-if="isViewer" class="dw-rotip">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3">
+                <path d="M1.5 8s2.6-4.5 6.5-4.5S14.5 8 14.5 8 11.9 12.5 8 12.5 1.5 8 1.5 8Z" /><circle cx="8" cy="8" r="2" />
+            </svg>
+            {{ t('kg.dw.roTip') }}
+        </div>
+        <div class="dw-chiprow">
+            <button v-for="ct in tabChips" :key="ct.key" class="dw-chip" :class="{ on: tab === ct.key }" @click="tab = ct.key">
+                {{ ct.label }}<span v-if="ct.n !== null" class="dw-chip__n">{{ ct.n }}</span>
+            </button>
+        </div>
 
-        <t-tabs v-model="tab" class="dw-tabs">
-            <!-- ① 概览 -->
-            <t-tab-panel value="overview" :label="t('kg.dw.overview')">
-                <div class="dw-grid">
-                    <div class="dw-card" v-for="s in statTiles" :key="s.label">
-                        <b>{{ s.value }}</b>
-                        <span>{{ s.label }}</span>
+        <div class="dw-body">
+            <!-- ① 概览(v1.16 dwOverviewHTML:域信息/要素概览/图谱信息/访问摘要/版本与草稿) -->
+            <template v-if="tab === 'overview'">
+                <div class="dw-panel">
+                    <div class="dw-panel__hd"><div class="dw-panel__title">{{ t('kg.dw.domainInfo') }}</div></div>
+                    <div class="dw-panel__bd">
+                        <div class="dw-kvrow"><span class="k">{{ t('kg.common.desc') }}</span><span class="v">{{ domain?.description || '—' }}</span></div>
+                        <div class="dw-kvrow"><span class="k">{{ t('kg.domain.audience') }}</span><span class="v">{{ domain?.audience || '—' }}（{{ t('kg.dw.deliverNote') }}）</span></div>
+                        <div class="dw-kvrow"><span class="k">{{ t('kg.domain.owner') }}</span><span class="v">{{ domain?.ownerName || '—' }}</span></div>
+                        <div class="dw-kvrow"><span class="k">域 IRI</span><span class="v"><code class="dw-iri">{{ domain?.iri }}</code> · {{ t('kg.dw.iriNote') }}</span></div>
                     </div>
                 </div>
                 <div class="dw-panel">
-                    <div class="dw-panel__head">
-                        <h4>{{ t('kg.dw.graphInfo') }}</h4>
-                        <t-button size="small" variant="outline" @click="$emit('explore', domainId)">{{ t('kg.dw.enterExplore') }}</t-button>
+                    <div class="dw-panel__hd">
+                        <div class="dw-panel__title">{{ t('kg.dw.elemOverview') }}</div>
+                        <span class="dw-panel__hint">{{ t('kg.dw.elemHint') }}</span>
                     </div>
-                    <div class="dw-kv">
-                        <span>{{ t('kg.engine.label') }}</span>
-                        <code>{{ engineMode }}</code>
-                        <span>{{ t('kg.engine.note') }}</span>
-                    </div>
-                </div>
-                <div class="dw-panel">
-                    <h4>{{ t('kg.dw.version') }}</h4>
-                    <div class="dw-kv">
-                        <b>{{ currentVersion || '—' }}</b>
-                        <span>{{ pendingChanges.length }} {{ t('kg.dw.draftChanges') }}</span>
-                    </div>
-                </div>
-            </t-tab-panel>
-
-            <!-- ② 对象 -->
-            <t-tab-panel value="objects" :label="`${t('kg.dw.objects')} (${stats?.objects ?? 0})`">
-                <t-button size="small" class="dw-add" :disabled="!canEdit" @click="openObject()">＋ {{ t('kg.object.create') }}</t-button>
-                <div class="dw-objgrid">
-                    <div v-for="o in objects" :key="o.id" class="dw-obj" @click="openWorkbench(o.id)">
-                        <div class="dw-obj__head">
-                            <b>{{ o.name }}</b>
-                            <t-tag size="small" :theme="o.status === 'published' ? 'success' : 'warning'" variant="light">
-                                {{ o.status === 'published' ? t('kg.common.published') : t('kg.common.draft') }}
-                            </t-tag>
+                    <div class="dw-panel__bd">
+                        <div class="dw-gwstats">
+                            <div v-for="s in statTiles" :key="s.tab" class="dw-gwstat is-link" @click="tab = s.tab">
+                                <b>{{ s.value }}</b>
+                                <div class="dw-gwstat__label">{{ s.label }}</div>
+                            </div>
                         </div>
-                        <span class="dw-obj__desc">{{ o.description || o.alias }}</span>
                     </div>
-                    <p v-if="!objects.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
                 </div>
-            </t-tab-panel>
+                <div class="dw-panel">
+                    <div class="dw-panel__hd">
+                        <div class="dw-panel__title">{{ t('kg.dw.graphInfo') }}</div>
+                        <t-button variant="text" size="small" @click="$emit('explore', domainId)">{{ t('kg.dw.enterExplore') }} →</t-button>
+                    </div>
+                    <div class="dw-panel__bd">
+                        <template v-if="graph && graph.nodes.length">
+                            <div class="dw-gwstats">
+                                <div class="dw-gwstat"><b>{{ graph.nodes.length }}</b><div class="dw-gwstat__label">{{ t('kg.dw.objects') }}</div></div>
+                                <div class="dw-gwstat"><b>{{ graph.edges.length }}</b><div class="dw-gwstat__label">{{ t('kg.dw.relations') }}</div></div>
+                                <div class="dw-gwstat"><b>{{ attrTotal }}</b><div class="dw-gwstat__label">{{ t('kg.gx.attrs') }}</div></div>
+                                <div class="dw-gwstat"><b>{{ bindTotal }}</b><div class="dw-gwstat__label">{{ t('kg.gx.bound') }}</div></div>
+                            </div>
+                            <div class="dw-dist">
+                                <div v-for="nd in graphDist" :key="nd.id" class="dw-dist__row">
+                                    <span class="dw-dist__name">{{ nd.name }}</span>
+                                    <span class="dw-dist__bar"><i :style="{ width: nd.pct + '%' }" /></span>
+                                    <span class="dw-dist__num">{{ nd.attrCount }}</span>
+                                </div>
+                            </div>
+                            <p class="dw-hint">{{ t('kg.dw.giFoot') }}</p>
+                        </template>
+                        <p v-else class="dw-hint">{{ t('kg.dw.giEmpty') }}</p>
+                    </div>
+                </div>
+                <div class="dw-cols2">
+                    <div class="dw-panel">
+                        <div class="dw-panel__hd">
+                            <div class="dw-panel__title">{{ t('kg.dw.accessSummary') }}</div>
+                            <t-button variant="text" size="small" @click="tab = 'grants'">{{ t('kg.dw.grantTabLink') }}</t-button>
+                        </div>
+                        <div class="dw-panel__bd">
+                            <div class="dw-roletags">
+                                <t-tag size="small" theme="primary" variant="light">{{ t('kg.dw.owner') }} {{ grantCounts.owner }}</t-tag>
+                                <t-tag size="small" theme="warning" variant="light">{{ t('kg.dw.editor') }} {{ grantCounts.editor }}</t-tag>
+                                <t-tag size="small" theme="success" variant="light">{{ t('kg.dw.viewerRole') }} {{ grantCounts.viewer }}</t-tag>
+                            </div>
+                            <p class="dw-hint">{{ t('kg.dw.grantDerive') }}</p>
+                        </div>
+                    </div>
+                    <div class="dw-panel">
+                        <div class="dw-panel__hd">
+                            <div class="dw-panel__title">{{ t('kg.dw.verDraft') }}</div>
+                            <t-button variant="text" size="small" @click="tab = 'versions'">{{ t('kg.dw.verTabLink') }}</t-button>
+                        </div>
+                        <div class="dw-panel__bd">
+                            <div class="dw-rowitem">
+                                <t-tag size="small" theme="success" variant="light">{{ t('kg.dw.currentPub') }} {{ currentVersion || '—' }}</t-tag>
+                                <span class="dw-rowitem__t">{{ t('kg.dw.fullSnap') }}</span>
+                            </div>
+                            <div class="dw-rowitem">
+                                <t-tag size="small" theme="warning" variant="light">{{ t('kg.dw.draftChanges') }} {{ pendingChanges.length }} {{ t('kg.dw.items') }}</t-tag>
+                                <span class="dw-rowitem__t">{{ t('kg.dw.draftNote') }}</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </template>
+
+            <!-- ② 对象(panel-hd:域内对象 + 枢纽说明 + 新建;卡片带 属性/关系/行动 计数) -->
+            <template v-else-if="tab === 'objects'">
+                <div class="dw-panel">
+                    <div class="dw-panel__hd">
+                        <div class="dw-panel__title">{{ t('kg.dw.objects') }} <span class="dw-pill">{{ objects.length }}</span></div>
+                        <span class="dw-panel__hint">{{ t('kg.dw.objHint') }}</span>
+                        <t-button v-if="canEdit" size="small" theme="primary" @click="openObject()">＋ {{ t('kg.object.create') }}</t-button>
+                    </div>
+                    <div class="dw-panel__bd">
+                        <div class="dw-objgrid">
+                            <div v-for="o in objects" :key="o.id" class="dw-obj" @click="openWorkbench(o.id)">
+                                <div class="dw-obj__head">
+                                    <b>{{ o.name }}</b>
+                                    <t-tag size="small" :theme="o.status === 'published' ? 'success' : 'warning'" variant="light" style="margin-left: auto">
+                                        {{ o.status === 'published' ? t('kg.common.published') : t('kg.common.draft') }}
+                                    </t-tag>
+                                </div>
+                                <div class="dw-obj__counts">
+                                    {{ attrCounts[o.id] ?? 0 }} {{ t('kg.gx.attrs') }} · {{ relCountOf(o.id) }} {{ t('kg.dw.relations') }} · {{ actCountOf(o.id) }} {{ t('kg.dw.actions') }}
+                                </div>
+                            </div>
+                            <p v-if="!objects.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
+                        </div>
+                    </div>
+                </div>
+            </template>
 
             <!-- ③ 关系 -->
-            <t-tab-panel value="relations" :label="`${t('kg.dw.relations')} (${stats?.relations ?? 0})`">
-                <t-button size="small" class="dw-add" :disabled="!canEdit" @click="openRel()">＋ {{ t('kg.rel.create') }}</t-button>
-                <t-table row-key="id" size="small" :data="relations" :columns="relCols">
-                    <template #flow="{ row }">
-                        <span class="dw-flow">{{ objName(row.fromObjectId) }} → {{ objName(row.toObjectId) }}</span>
-                    </template>
-                    <template #op="{ row }">
-                        <t-button variant="text" size="small" :disabled="!canEdit" @click="openRel(row)">{{ t('kg.common.edit') }}</t-button>
-                        <t-popconfirm :content="t('kg.common.delete') + '?'" @confirm="removeRel(row)">
-                            <t-button variant="text" theme="danger" size="small" :disabled="!canEdit">{{ t('kg.common.delete') }}</t-button>
-                        </t-popconfirm>
-                    </template>
-                </t-table>
-            </t-tab-panel>
+            <template v-else-if="tab === 'relations'">
+                <div class="dw-panel">
+                    <div class="dw-panel__hd">
+                        <div class="dw-panel__title">{{ t('kg.dw.relations') }} <span class="dw-pill">{{ relations.length }}</span></div>
+                        <t-button v-if="canEdit" size="small" theme="primary" @click="openRel()">＋ {{ t('kg.rel.create') }}</t-button>
+                    </div>
+                    <div class="dw-panel__bd">
+                        <t-table row-key="id" size="small" :data="relations" :columns="relCols">
+                            <template #flow="{ row }">
+                                <span class="dw-flow">{{ objName(row.fromObjectId) }} → {{ objName(row.toObjectId) }}</span>
+                            </template>
+                            <template #op="{ row }">
+                                <t-button variant="text" size="small" :disabled="!canEdit" @click="openRel(row)">{{ t('kg.common.edit') }}</t-button>
+                                <t-popconfirm :content="t('kg.common.delete') + '?'" @confirm="removeRel(row)">
+                                    <t-button variant="text" theme="danger" size="small" :disabled="!canEdit">{{ t('kg.common.delete') }}</t-button>
+                                </t-popconfirm>
+                            </template>
+                        </t-table>
+                    </div>
+                </div>
+            </template>
 
             <!-- ④ 行动 -->
-            <t-tab-panel value="actions" :label="`${t('kg.dw.actions')} (${stats?.actions ?? 0})`">
-                <t-button size="small" class="dw-add" :disabled="!canEdit" @click="openAct()">＋ {{ t('kg.action.create') }}</t-button>
-                <t-table row-key="id" size="small" :data="actions" :columns="actCols">
-                    <template #op="{ row }">
-                        <t-button variant="text" size="small" :disabled="!canEdit" @click="openAct(row)">{{ t('kg.common.edit') }}</t-button>
-                        <t-popconfirm :content="t('kg.common.delete') + '?'" @confirm="removeAct(row)">
-                            <t-button variant="text" theme="danger" size="small" :disabled="!canEdit">{{ t('kg.common.delete') }}</t-button>
-                        </t-popconfirm>
-                    </template>
-                </t-table>
-            </t-tab-panel>
+            <template v-else-if="tab === 'actions'">
+                <div class="dw-panel">
+                    <div class="dw-panel__hd">
+                        <div class="dw-panel__title">{{ t('kg.dw.actions') }} <span class="dw-pill">{{ actions.length }}</span></div>
+                        <t-button v-if="canEdit" size="small" theme="primary" @click="openAct()">＋ {{ t('kg.action.create') }}</t-button>
+                    </div>
+                    <div class="dw-panel__bd">
+                        <t-table row-key="id" size="small" :data="actions" :columns="actCols">
+                            <template #op="{ row }">
+                                <t-button variant="text" size="small" :disabled="!canEdit" @click="openAct(row)">{{ t('kg.common.edit') }}</t-button>
+                                <t-popconfirm :content="t('kg.common.delete') + '?'" @confirm="removeAct(row)">
+                                    <t-button variant="text" theme="danger" size="small" :disabled="!canEdit">{{ t('kg.common.delete') }}</t-button>
+                                </t-popconfirm>
+                            </template>
+                        </t-table>
+                    </div>
+                </div>
+            </template>
 
             <!-- ⑤ 词表 -->
-            <t-tab-panel value="vocab" :label="`${t('kg.dw.vocab')} (${stats?.vocabularies ?? 0})`">
-                <t-button size="small" class="dw-add" :disabled="!canEdit" @click="openVocab()">＋ {{ t('kg.vocab.create') }}</t-button>
-                <div v-for="v in vocabs" :key="v.vocabulary.id" class="dw-vocab">
-                    <div class="dw-vocab__head">
-                        <b>{{ v.vocabulary.name }}</b>
-                        <code>{{ v.vocabulary.iri }}</code>
-                        <span class="dw-vocab__meta">{{ t('kg.vocab.usedBy') }}: {{ (v.vocabulary.usedBy || []).join(', ') || '—' }}</span>
-                        <t-button variant="text" size="small" :disabled="!canEdit" @click="addTermVisible = v.vocabulary.id">＋ {{ t('kg.vocab.addTerm') }}</t-button>
-                        <t-popconfirm :content="t('kg.vocab.deleteWarn')" @confirm="removeVocab(v.vocabulary)">
-                            <t-button variant="text" theme="danger" size="small" :disabled="!canEdit">{{ t('kg.common.delete') }}</t-button>
-                        </t-popconfirm>
+            <template v-else-if="tab === 'vocab'">
+                <div class="dw-panel">
+                    <div class="dw-panel__hd">
+                        <div class="dw-panel__title">{{ t('kg.dw.vocab') }} <span class="dw-pill">{{ vocabs.length }}</span></div>
+                        <t-button v-if="canEdit" size="small" theme="primary" @click="openVocab()">＋ {{ t('kg.vocab.create') }}</t-button>
                     </div>
-                    <div class="dw-vocab__terms">
-                        <t-tag v-for="term in v.terms" :key="term.id" class="dw-term"
-                            @click="canEdit && renameTerm(v.vocabulary.id, term)">
-                            {{ term.label }}
-                        </t-tag>
-                        <span v-if="!v.terms.length" class="dw-empty">{{ t('kg.common.empty') }}</span>
+                    <div class="dw-panel__bd">
+                        <div v-for="v in vocabs" :key="v.vocabulary.id" class="dw-vocab">
+                            <div class="dw-vocab__head">
+                                <b>{{ v.vocabulary.name }}</b>
+                                <code>{{ v.vocabulary.iri }}</code>
+                                <span class="dw-vocab__meta">{{ t('kg.vocab.usedBy') }}: {{ (v.vocabulary.usedBy || []).join(', ') || '—' }}</span>
+                                <t-button variant="text" size="small" :disabled="!canEdit" @click="addTermVisible = v.vocabulary.id">＋ {{ t('kg.vocab.addTerm') }}</t-button>
+                                <t-popconfirm :content="t('kg.vocab.deleteWarn')" @confirm="removeVocab(v.vocabulary)">
+                                    <t-button variant="text" theme="danger" size="small" :disabled="!canEdit">{{ t('kg.common.delete') }}</t-button>
+                                </t-popconfirm>
+                            </div>
+                            <div class="dw-vocab__terms">
+                                <t-tag v-for="term in v.terms" :key="term.id" class="dw-term"
+                                    @click="canEdit && renameTerm(v.vocabulary.id, term)">
+                                    {{ term.label }}
+                                </t-tag>
+                                <span v-if="!v.terms.length" class="dw-empty">{{ t('kg.common.empty') }}</span>
+                            </div>
+                        </div>
+                        <p v-if="!vocabs.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
                     </div>
                 </div>
-            </t-tab-panel>
+            </template>
 
             <!-- ⑥ 约束 -->
-            <t-tab-panel value="shapes" :label="`${t('kg.dw.shapes')} (${stats?.shapes ?? 0})`">
-                <div class="dw-actions dw-add">
-                    <t-select v-model="qualityTier" size="small" style="width: 120px">
-                        <t-option value="standard" label="standard" />
-                        <t-option value="strict" label="strict" />
-                    </t-select>
-                    <t-button size="small" :disabled="!canEdit" @click="regen">{{ t('kg.shape.regen') }}</t-button>
-                    <t-button size="small" :disabled="!canEdit" @click="validate">{{ t('kg.shape.validate') }}</t-button>
+            <template v-else-if="tab === 'shapes'">
+                <div class="dw-panel">
+                    <div class="dw-panel__hd">
+                        <div class="dw-panel__title">{{ t('kg.dw.shapes') }} <span class="dw-pill">{{ shapes.length }}</span></div>
+                        <div class="dw-actions">
+                            <t-select v-model="qualityTier" size="small" style="width: 110px">
+                                <t-option value="standard" label="standard" />
+                                <t-option value="strict" label="strict" />
+                            </t-select>
+                            <t-button size="small" variant="outline" :disabled="!canEdit" @click="regen">{{ t('kg.shape.regen') }}</t-button>
+                            <t-button size="small" variant="outline" @click="validate">{{ t('kg.shape.validate') }}</t-button>
+                            <t-button size="small" variant="outline" @click="openTTL">{{ t('kg.shape.ttl') }}</t-button>
+                        </div>
+                    </div>
+                    <div class="dw-panel__bd">
+                        <t-table row-key="id" size="small" :data="shapes" :columns="shapeCols">
+                            <template #target="{ row }">{{ objName(row.targetObjectId) }}</template>
+                            <template #cons="{ row }">
+                                <t-tag v-for="(c, i) in row.constraints" :key="i" size="small" variant="light" class="dw-cons-chip">
+                                    {{ c.type }}: {{ shortVal(c.value) }}
+                                </t-tag>
+                            </template>
+                        </t-table>
+                    </div>
                 </div>
-                <t-table row-key="id" size="small" :data="shapes" :columns="shapeCols">
-                    <template #target="{ row }">{{ objName(row.targetObjectId) }}</template>
-                    <template #cons="{ row }">
-                        <t-tag v-for="(c, i) in row.constraints" :key="i" size="small" variant="light" class="dw-cons-chip">
-                            {{ c.type }}: {{ shortVal(c.value) }}
-                        </t-tag>
-                    </template>
-                </t-table>
-            </t-tab-panel>
+            </template>
 
             <!-- ⑦ 能力问题 -->
-            <t-tab-panel value="cqs" :label="`${t('kg.dw.cqs')} (${stats?.competencyQuestions ?? 0})`">
-                <t-button size="small" class="dw-add" :disabled="!canEdit" @click="openCQ()">＋ {{ t('kg.cq.create') }}</t-button>
-                <div v-for="c in cqs" :key="c.id" class="dw-cq">
-                    <t-tag size="small" :theme="cqTheme(c.status)">{{ cqLabel(c.status) }}</t-tag>
-                    <t-tag size="small" variant="outline">{{ c.priority }}</t-tag>
-                    <span class="dw-cq__q">{{ c.question }}</span>
-                    <t-tag v-for="(h, i) in c.trace" :key="i" size="small" class="dw-trace">{{ h.kind }}:{{ h.name }}</t-tag>
-                    <t-button variant="text" size="small" :disabled="!canEdit" @click="openCQ(c)">{{ t('kg.common.edit') }}</t-button>
-                    <t-popconfirm :content="t('kg.common.delete') + '?'" @confirm="removeCQ(c)">
-                        <t-button variant="text" theme="danger" size="small" :disabled="!canEdit">{{ t('kg.common.delete') }}</t-button>
-                    </t-popconfirm>
+            <template v-else-if="tab === 'cqs'">
+                <div class="dw-panel">
+                    <div class="dw-panel__hd">
+                        <div class="dw-panel__title">{{ t('kg.dw.cqs') }} <span class="dw-pill">{{ cqs.length }}</span></div>
+                        <t-button v-if="canEdit" size="small" theme="primary" @click="openCQ()">＋ {{ t('kg.cq.create') }}</t-button>
+                    </div>
+                    <div class="dw-panel__bd">
+                        <p class="dw-hint">{{ t('kg.dw.cqHint') }}</p>
+                        <div v-for="c in cqs" :key="c.id" class="dw-cq">
+                            <t-tag size="small" :theme="cqTheme(c.status)">{{ cqLabel(c.status) }}</t-tag>
+                            <t-tag size="small" variant="outline">{{ c.priority }}</t-tag>
+                            <span class="dw-cq__q">{{ c.question }}</span>
+                            <t-tag v-for="(h, i) in c.trace" :key="i" size="small" class="dw-trace">{{ h.kind }}:{{ h.name }}</t-tag>
+                            <t-button variant="text" size="small" :disabled="!canEdit" @click="openCQ(c)">{{ t('kg.common.edit') }}</t-button>
+                            <t-popconfirm :content="t('kg.common.delete') + '?'" @confirm="removeCQ(c)">
+                                <t-button variant="text" theme="danger" size="small" :disabled="!canEdit">{{ t('kg.common.delete') }}</t-button>
+                            </t-popconfirm>
+                        </div>
+                        <p v-if="!cqs.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
+                    </div>
                 </div>
-                <p v-if="!cqs.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
-            </t-tab-panel>
+            </template>
 
             <!-- ⑧ 版本 -->
-            <t-tab-panel value="versions" :label="`${t('kg.dw.versions')} (${versions.length})`">
-                <div class="dw-actions dw-add">
+            <template v-else-if="tab === 'versions'">
+                <p class="dw-hint">{{ t('kg.dw.verTip') }}</p>
+                <div class="dw-actions" style="margin-bottom: 12px">
                     <t-button size="small" :disabled="!canPublish" @click="pubVisible = true">{{ t('kg.dw.publishWizard') }}</t-button>
                     <t-button size="small" variant="outline" :disabled="!canPublish" @click="impVisible = true">{{ t('kg.gov.importWiz') }}</t-button>
                     <t-button size="small" variant="outline" @click="doExport">{{ t('kg.gov.expPanel') }}</t-button>
                     <t-button size="small" variant="outline" :disabled="versions.length < 2" @click="cmpVisible = true">{{ t('kg.gov.compare') }}</t-button>
                 </div>
-                <h4 class="dw-sub">{{ t('kg.dw.draftChanges') }}</h4>
-                <div v-for="c in pendingChanges" :key="c.id" class="dw-change">
-                    <t-tag size="small" variant="light" :theme="c.origin === 'manual' ? 'default' : 'warning'">{{ c.origin }}</t-tag>
-                    <t-tag size="small" variant="outline">{{ c.section }}</t-tag>
-                    <span>{{ c.op }} · {{ c.description }}</span>
+                <div class="dw-panel">
+                    <div class="dw-panel__hd">
+                        <div class="dw-panel__title">{{ t('kg.dw.draftChanges') }} <span class="dw-pill">{{ pendingChanges.length }}</span></div>
+                    </div>
+                    <div class="dw-panel__bd">
+                        <div v-for="c in pendingChanges" :key="c.id" class="dw-change">
+                            <t-tag size="small" variant="light" :theme="c.origin === 'manual' ? 'default' : 'warning'">{{ c.origin }}</t-tag>
+                            <t-tag size="small" variant="outline">{{ c.section }}</t-tag>
+                            <span>{{ c.op }} · {{ c.description }}</span>
+                        </div>
+                        <p v-if="!pendingChanges.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
+                    </div>
                 </div>
-                <p v-if="!pendingChanges.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
-                <h4 class="dw-sub">{{ t('kg.dw.history') }}</h4>
-                <div v-for="v in versions" :key="v.id" class="dw-ver">
-                    <t-tag size="small" :theme="verTheme(v.semverKind)" variant="light">{{ v.version }}</t-tag>
-                    <t-tag v-if="v.kind === 'rollback'" size="small" variant="outline">rollback</t-tag>
-                    <span class="dw-ver__note">{{ v.changelog }}</span>
-                    <code>{{ v.contentHash }}</code>
-                    <span class="dw-ver__meta">{{ v.publishedBy }} · {{ fmtTime(v.publishedAt) }}</span>
-                    <t-button variant="text" size="small" :disabled="!canPublish" @click="rollback(v)">{{ t('kg.dw.rollbackTo') }}</t-button>
+                <div class="dw-panel">
+                    <div class="dw-panel__hd">
+                        <div class="dw-panel__title">{{ t('kg.dw.history') }} <span class="dw-pill">{{ versions.length }}</span></div>
+                    </div>
+                    <div class="dw-panel__bd">
+                        <div v-for="v in versions" :key="v.id" class="dw-ver">
+                            <t-tag size="small" :theme="verTheme(v.semverKind)" variant="light">{{ v.version }}</t-tag>
+                            <t-tag v-if="v.kind === 'rollback'" size="small" variant="outline">rollback</t-tag>
+                            <span class="dw-ver__note">{{ v.changelog }}</span>
+                            <code>{{ v.contentHash }}</code>
+                            <span class="dw-ver__meta">{{ v.publishedBy }} · {{ fmtTime(v.publishedAt) }}</span>
+                            <t-button variant="text" size="small" :disabled="!canPublish" @click="rollback(v)">{{ t('kg.dw.rollbackTo') }}</t-button>
+                        </div>
+                        <p v-if="!versions.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
+                    </div>
                 </div>
-                <p v-if="!versions.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
-            </t-tab-panel>
+            </template>
 
             <!-- ⑨ 权限 -->
-            <t-tab-panel value="grants" :label="`${t('kg.dw.grants')} (${stats?.grants ?? 0})`">
-                <t-button size="small" class="dw-add" :disabled="!isAdmin" @click="openGrant()">＋ {{ t('kg.dw.grantAdd') }}</t-button>
-                <t-table row-key="id" size="small" :data="grants" :columns="grantCols">
-                    <template #role="{ row }">
-                        <t-select v-if="isAdmin" :value="row.role" size="small" style="width: 110px" @change="(v: string) => changeRole(row, v)">
-                            <t-option value="owner" :label="t('kg.dw.owner')" />
-                            <t-option value="editor" :label="t('kg.dw.editor')" />
-                            <t-option value="viewer" :label="t('kg.dw.viewerRole')" />
-                        </t-select>
-                        <span v-else>{{ row.role }}</span>
-                    </template>
-                    <template #op="{ row }">
-                        <t-popconfirm :content="t('kg.dw.remove') + '?'" @confirm="removeGrant(row)">
-                            <t-button variant="text" theme="danger" size="small" :disabled="!isAdmin">{{ t('kg.dw.remove') }}</t-button>
-                        </t-popconfirm>
-                    </template>
-                </t-table>
-            </t-tab-panel>
-        </t-tabs>
+            <template v-else-if="tab === 'grants'">
+                <div class="dw-panel">
+                    <div class="dw-panel__hd">
+                        <div class="dw-panel__title">{{ t('kg.dw.grants') }} <span class="dw-pill">{{ grants.length }}</span></div>
+                        <t-button v-if="isDomainAdmin" size="small" theme="primary" @click="openGrant()">＋ {{ t('kg.dw.grantAdd') }}</t-button>
+                    </div>
+                    <div class="dw-panel__bd">
+                        <p class="dw-hint">{{ t('kg.dw.grantTip') }}</p>
+                        <t-table row-key="id" size="small" :data="grants" :columns="grantCols">
+                            <template #role="{ row }">
+                                <t-select v-if="isDomainAdmin" :value="row.role" size="small" style="width: 110px" @change="(v: string) => changeRole(row, v)">
+                                    <t-option value="owner" :label="t('kg.dw.owner')" />
+                                    <t-option value="editor" :label="t('kg.dw.editor')" />
+                                    <t-option value="viewer" :label="t('kg.dw.viewerRole')" />
+                                </t-select>
+                                <span v-else>{{ row.role }}</span>
+                            </template>
+                            <template #op="{ row }">
+                                <t-popconfirm :content="t('kg.dw.remove') + '?'" @confirm="removeGrant(row)">
+                                    <t-button variant="text" theme="danger" size="small" :disabled="!isDomainAdmin">{{ t('kg.dw.remove') }}</t-button>
+                                </t-popconfirm>
+                            </template>
+                        </t-table>
+                    </div>
+                </div>
+            </template>
+        </div>
+
+        <!-- 健康分抽屉(v1.15 openHealth:五维条 + 待办问题) -->
+        <t-drawer v-model:visible="healthVisible" size="480px" :header="t('kg.dw.health')">
+            <p class="dw-hint">{{ t('kg.hl.tip') }}</p>
+            <div v-for="d in healthDims" :key="d.key" class="dw-hbar">
+                <span class="dw-hbar__label">{{ d.label }}</span>
+                <span class="dw-hbar__track"><i :style="{ width: d.score + '%', background: d.ok ? 'var(--td-success-color)' : 'var(--td-warning-color)' }" /></span>
+                <span class="dw-hbar__num">{{ d.score }}</span>
+            </div>
+            <h4 class="dw-sectitle">{{ t('kg.hl.issues') }}</h4>
+            <div v-for="(it, i) in healthIssues" :key="i" class="dw-rowitem">
+                <i class="dw-dot" :class="it.sev === 'critical' ? 'is-red' : 'is-warn'" />
+                <span class="dw-rowitem__t">{{ it.msg }}</span>
+                <t-button variant="text" size="small" @click="goIssue(it.tab)">{{ t('kg.hl.fix') }}</t-button>
+            </div>
+            <p v-if="!healthIssues.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
+            <p class="dw-hint" style="margin-top: 12px">{{ t('kg.hl.foot') }}</p>
+        </t-drawer>
 
         <!-- 域信息编辑 -->
         <t-dialog v-model:visible="editVisible" :header="t('kg.domain.editInfo')" width="520px" @confirm="saveDomain">
@@ -329,7 +489,6 @@
             </t-form>
         </t-dialog>
 
-        <!-- 发布向导 -->
         <!-- 版本对比弹层(v1.9) -->
         <t-dialog v-model:visible="cmpVisible" :header="t('kg.gov.compare')" width="640px" :footer="false">
             <div class="dw-cmpsel">
@@ -343,7 +502,7 @@
             </div>
             <template v-if="cmpDiff">
                 <div v-for="sec in (['objects','relations','attributes','actions'] as const)" :key="sec" class="dw-cmpsec">
-                    <b>{{ t('kg.gov.objAdded') && sec }}</b>
+                    <b>{{ sec }}</b>
                     <div class="dw-cmprow is-add" v-for="(x, i) in cmpDiff[sec].added" :key="`a${i}`">+ {{ x }}</div>
                     <div class="dw-cmprow is-del" v-for="(x, i) in cmpDiff[sec].removed" :key="`r${i}`">− {{ x }}</div>
                     <div class="dw-cmprow is-chg" v-for="(x, i) in cmpDiff[sec].changed" :key="`c${i}`">~ {{ x }}</div>
@@ -422,7 +581,7 @@ import * as api from '../api'
 import type { Action, Attribute, Change, CQ, DomainStats, Grant, OntObject, Relation, Shape, Version, VocabularyWithTerms } from '../api'
 
 const props = defineProps<{ domainId: string; myRole: string; engineMode: string; initialTab?: string }>()
-const emit = defineEmits<{ (e: 'back'): void; (e: 'explore', domainId: string): void; (e: 'reload'): void }>()
+const emit = defineEmits<{ (e: 'back'): void; (e: 'explore', domainId: string): void; (e: 'reload'): void; (e: 'ai-draft', domainId: string): void }>()
 const { t } = useI18n()
 
 const tab = ref(props.initialTab || 'overview')
@@ -439,24 +598,101 @@ const grants = ref<Grant[]>([])
 const pendingChanges = ref<Change[]>([])
 const currentVersion = ref('')
 const qualityTier = ref('strict')
+const graph = ref<api.DomainGraph | null>(null)
+const objDetails = ref<Record<string, api.ObjectDetail>>({})
+const detailsLoaded = ref(false)
+const healthVisible = ref(false)
 
 const canEdit = computed(() => props.myRole === 'admin' || props.myRole === 'owner' || props.myRole === 'editor')
-const canPublish = computed(() => canEdit.value)
-const isAdmin = computed(() => props.myRole === 'admin' || props.myRole === 'owner')
+const canPublish = computed(() => props.myRole === 'admin' || props.myRole === 'owner')
+const isDomainAdmin = computed(() => props.myRole === 'admin')
+const isViewer = computed(() => props.myRole === 'viewer')
+const myRoleLabel = computed(() => {
+    if (props.myRole === 'admin') return '管理员'
+    if (props.myRole === 'owner') return t('kg.dw.myRole') + ':' + t('kg.dw.owner')
+    if (props.myRole === 'editor') return t('kg.dw.myRole') + ':' + t('kg.dw.editor')
+    return t('kg.dw.myRole') + ':' + t('kg.dw.viewerRole')
+})
 const objNames = computed(() => {
     const m: Record<string, string> = {}
     objects.value.forEach((o) => (m[o.id] = o.name))
     return m
 })
 const objName = (id: string) => objNames.value[id] || id
+// 对象卡片属性计数:直接取 /graph 的 attrCount(免逐对象请求);健康分打开时才补属性明细
+const attrCounts = computed<Record<string, number>>(() => {
+    const m: Record<string, number> = {}
+    graph.value?.nodes.forEach((n) => { m[n.id] = n.attrCount || 0 })
+    Object.entries(objDetails.value).forEach(([id, d]) => { m[id] = d.attributes?.length ?? m[id] ?? 0 })
+    return m
+})
+const relCountOf = (id: string) => relations.value.filter((r) => r.fromObjectId === id || r.toObjectId === id).length
+const actCountOf = (id: string) => actions.value.filter((a) => a.targetObjectId === id).length
+const attrTotal = computed(() => (graph.value?.nodes || []).reduce((s, n) => s + (n.attrCount || 0), 0))
+const bindTotal = computed(() => (graph.value?.nodes || []).reduce((s, n) => s + (n.bindCount || 0), 0))
+const graphDist = computed(() => {
+    const nodes = [...(graph.value?.nodes || [])].sort((a, b) => b.attrCount - a.attrCount).slice(0, 8)
+    const max = Math.max(1, ...nodes.map((n) => n.attrCount))
+    return nodes.map((n) => ({ id: n.id, name: n.name, attrCount: n.attrCount, pct: Math.round((n.attrCount / max) * 100) }))
+})
+const grantCounts = computed(() => ({
+    owner: grants.value.filter((g) => g.role === 'owner').length,
+    editor: grants.value.filter((g) => g.role === 'editor').length,
+    viewer: grants.value.filter((g) => g.role === 'viewer').length,
+}))
 const statTiles = computed(() => [
-    { label: t('kg.dw.objects'), value: stats.value?.objects ?? 0 },
-    { label: t('kg.dw.relations'), value: stats.value?.relations ?? 0 },
-    { label: t('kg.dw.actions'), value: stats.value?.actions ?? 0 },
-    { label: t('kg.dw.vocab'), value: stats.value?.vocabularies ?? 0 },
-    { label: t('kg.dw.shapes'), value: stats.value?.shapes ?? 0 },
-    { label: t('kg.dw.cqs'), value: stats.value?.competencyQuestions ?? 0 },
+    { tab: 'objects', label: t('kg.dw.objects'), value: stats.value?.objects ?? 0 },
+    { tab: 'relations', label: t('kg.dw.relations'), value: stats.value?.relations ?? 0 },
+    { tab: 'actions', label: t('kg.dw.actions'), value: stats.value?.actions ?? 0 },
+    { tab: 'vocab', label: t('kg.dw.vocab'), value: stats.value?.vocabularies ?? 0 },
+    { tab: 'shapes', label: t('kg.dw.shapes'), value: stats.value?.shapes ?? 0 },
+    { tab: 'cqs', label: t('kg.dw.cqs'), value: stats.value?.competencyQuestions ?? 0 },
 ])
+const tabChips = computed(() => [
+    { key: 'overview', label: t('kg.dw.overview'), n: null as number | null },
+    { key: 'objects', label: t('kg.dw.objects'), n: stats.value?.objects ?? 0 },
+    { key: 'relations', label: t('kg.dw.relations'), n: stats.value?.relations ?? 0 },
+    { key: 'actions', label: t('kg.dw.actions'), n: stats.value?.actions ?? 0 },
+    { key: 'vocab', label: t('kg.dw.vocab'), n: stats.value?.vocabularies ?? 0 },
+    { key: 'shapes', label: t('kg.dw.shapes'), n: stats.value?.shapes ?? 0 },
+    { key: 'cqs', label: t('kg.dw.cqs'), n: stats.value?.competencyQuestions ?? 0 },
+    { key: 'versions', label: t('kg.dw.versions'), n: versions.value.length },
+    { key: 'grants', label: t('kg.dw.grants'), n: stats.value?.grants ?? 0 },
+])
+
+// ---- 健康分(五维 + 待办问题,openHealth 交互) ----
+const healthDims = computed(() => {
+    const objs = objects.value
+    const withReq = objs.filter((o) => (objDetails.value[o.id]?.attributes || []).some((a) => a.required))
+    const complete = withReq.filter((o) => (objDetails.value[o.id]?.attributes || []).every((a) => !a.required || a.bind)).length
+    const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 100)
+    return [
+        { key: 'completeness', label: t('kg.hl.completeness'), score: pct(complete, withReq.length), ok: pct(complete, withReq.length) >= 80 },
+        { key: 'rel', label: t('kg.hl.rel'), score: pct(relations.value.filter((r) => r.viaType && r.viaNote).length, relations.value.length), ok: relations.value.every((r) => r.viaType && r.viaNote) },
+        { key: 'cq', label: t('kg.hl.cq'), score: pct(cqs.value.filter((q) => q.status === 'ok').length, cqs.value.length), ok: cqs.value.length > 0 && cqs.value.some((q) => q.status === 'ok') },
+        { key: 'naming', label: t('kg.hl.naming'), score: pct(objs.filter((o) => o.description || o.alias).length, objs.length), ok: true },
+        { key: 'shape', label: t('kg.hl.shape'), score: pct(shapes.value.length, objs.length), ok: shapes.value.length >= objs.length },
+    ]
+})
+const healthIssues = computed(() => {
+    const out: { sev: string; msg: string; tab: string }[] = []
+    objects.value.forEach((o) => {
+        ;(objDetails.value[o.id]?.attributes || []).forEach((a) => {
+            if (a.required && !a.bind) out.push({ sev: 'critical', msg: `${o.name}.${a.name} ${t('kg.hl.reqUnbound')}`, tab: 'objects' })
+        })
+    })
+    relations.value.forEach((r) => {
+        if (!r.viaType || !r.viaNote) out.push({ sev: 'critical', msg: `${t('kg.dw.relations')}「${r.name}」${t('kg.hl.relMissing')}`, tab: 'relations' })
+    })
+    cqs.value.filter((q) => q.status === 'no').forEach((q) => {
+        out.push({ sev: 'warn', msg: `${t('kg.dw.cqs')}: ${q.question}`, tab: 'cqs' })
+    })
+    return out
+})
+function goIssue(tabKey: string) {
+    healthVisible.value = false
+    tab.value = tabKey
+}
 
 // ---- 编辑器状态 ----
 const editVisible = ref(false)
@@ -582,8 +818,26 @@ async function reload() {
         name: domain.value?.name || '', description: domain.value?.description || '',
         status: domain.value?.status || 'draft', audience: domain.value?.audience || '', ownerName: domain.value?.ownerName || '',
     })
+    // 图谱信息面板(建模口径,同时供对象卡片计数);属性明细懒加载给健康分
+    api.domainGraph(props.domainId).then((g) => (graph.value = g)).catch(() => (graph.value = null))
 }
 watch(() => props.domainId, () => reload(), { immediate: true })
+
+async function loadHealthDetails() {
+    if (detailsLoaded.value) return
+    detailsLoaded.value = true
+    const results = await Promise.allSettled(objects.value.map((o) => api.getObject(o.id)))
+    const details: Record<string, api.ObjectDetail> = {}
+    results.forEach((r, i) => {
+        if (r.status === 'fulfilled') details[objects.value[i].id] = r.value
+    })
+    objDetails.value = details
+}
+
+function openHealth() {
+    healthVisible.value = true
+    loadHealthDetails()
+}
 
 function fmtTime(v: string) {
     return v ? new Date(v).toLocaleString() : ''
@@ -780,106 +1034,345 @@ async function rollback(v: Version) {
     display: flex;
     align-items: center;
     gap: 8px;
+    margin-bottom: 12px;
+    font-size: 13px;
+    flex-wrap: wrap;
+
+    &__link {
+        color: var(--td-brand-color);
+        cursor: pointer;
+    }
+
+    &__sep {
+        color: var(--td-text-color-placeholder);
+    }
 }
 
-.dw-crumb__name {
-    font-size: var(--app-text-lg, 18px);
-    font-weight: 600;
-}
-
-.dw-headrow {
+.dw-head {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
-    margin: 6px 0 12px;
+    gap: 12px;
+}
+
+.dw-title {
+    font-size: 18px;
+    font-weight: 600;
 }
 
 .dw-sub {
     color: var(--td-text-color-secondary);
     font-size: 13px;
-    margin: 0;
+    margin: 2px 0 0;
 }
 
 .dw-actions {
     display: flex;
     gap: 8px;
     align-items: center;
+    flex-shrink: 0;
 }
 
-.dw-tabs {
-    margin-top: 4px;
+.dw-rotip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    border: 1px solid #f0d9a8;
+    background: #fdf6ea;
+    border-radius: 6px;
+    font-size: 12px;
+    color: #9c7427;
+    margin: 8px 0 4px;
+}
+
+/* chip 页签(原型 DW_TABS:胶囊 chip + 小计数) */
+.dw-chiprow {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 10px 0 12px;
+}
+
+.dw-chip {
+    height: 28px;
+    padding: 0 12px;
+    border-radius: 16px;
+    border: 1px solid var(--td-component-border);
+    background: var(--td-bg-color-container);
+    font-size: 13px;
+    color: var(--td-text-color-secondary);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    transition: all 0.15s ease;
+
+    &:hover {
+        border-color: var(--td-brand-color);
+        color: var(--td-brand-color);
+    }
+
+    &.on {
+        background: var(--td-brand-color);
+        border-color: var(--td-brand-color);
+        color: var(--td-text-color-anti, #fff);
+        font-weight: 500;
+
+        .dw-chip__n {
+            color: var(--td-text-color-anti, #fff);
+        }
+    }
+
+    &__n {
+        font-size: 11px;
+        color: var(--td-text-color-secondary);
+    }
+}
+
+/* panel(原型 .panel/.panel-hd/.p-title) */
+.dw-panel {
+    background: var(--td-bg-color-container);
+    border: 1px solid var(--td-component-stroke);
+    border-radius: 10px;
+    margin-bottom: 12px;
+
+    &__hd {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--td-component-stroke);
+    }
+
+    &__title {
+        font-size: 14px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    &__hint {
+        font-size: 11px;
+        color: var(--td-text-color-secondary);
+        flex: 1;
+    }
+
+    &__bd {
+        padding: 12px 14px;
+    }
+}
+
+.dw-pill {
+    min-width: 20px;
+    height: 18px;
+    padding: 0 6px;
+    border-radius: 9px;
+    background: var(--td-brand-color-light, color-mix(in srgb, var(--td-brand-color) 12%, transparent));
+    color: var(--td-brand-color);
+    font-size: 11px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.dw-kvrow {
+    display: flex;
+    gap: 12px;
+    padding: 5px 0;
+    font-size: 13px;
+
+    .k {
+        width: 90px;
+        flex-shrink: 0;
+        color: var(--td-text-color-secondary);
+    }
+
+    .v {
+        color: var(--td-text-color-primary);
+    }
+}
+
+.dw-iri {
+    font-size: 11px;
+    background: var(--td-bg-color-secondarycontainer, transparent);
+    padding: 1px 6px;
+    border-radius: 4px;
+}
+
+/* gw-stat(原型 .gw-stats) */
+.dw-gwstats {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.dw-gwstat {
+    border: 1px solid var(--td-component-stroke);
+    border-radius: 8px;
+    padding: 8px 14px;
+    min-width: 88px;
+    text-align: center;
+
+    b {
+        font-size: 16px;
+        color: var(--td-brand-color);
+    }
+
+    &__label {
+        font-size: 11px;
+        color: var(--td-text-color-secondary);
+        margin-top: 2px;
+    }
+}
+
+.dw-gwstat.is-link {
+    cursor: pointer;
+
+    &:hover {
+        border-color: var(--td-brand-color);
+    }
+}
+
+.dw-dist {
+    margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+
+    &__row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    &__name {
+        width: 72px;
+        text-align: right;
+        flex-shrink: 0;
+        font-size: 11px;
+        color: var(--td-text-color-secondary);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    &__bar {
+        height: 8px;
+        border-radius: 4px;
+        background: var(--td-brand-color-light, color-mix(in srgb, var(--td-brand-color) 12%, transparent));
+        flex: 1;
+        display: inline-block;
+        position: relative;
+        overflow: hidden;
+
+        i {
+            position: absolute;
+            left: 0;
+            top: 0;
+            bottom: 0;
+            border-radius: 4px;
+            background: var(--td-brand-color);
+        }
+    }
+
+    &__num {
+        width: 44px;
+        font-size: 11px;
+    }
+}
+
+.dw-cols2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    align-items: stretch;
+
+    @media (max-width: 1000px) {
+        grid-template-columns: 1fr;
+    }
+}
+
+.dw-roletags {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.dw-rowitem {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+
+    &__t {
+        font-size: 13px;
+        flex: 1;
+    }
+}
+
+.dw-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+
+    &.is-red {
+        background: var(--td-error-color);
+    }
+
+    &.is-warn {
+        background: var(--td-warning-color);
+    }
+}
+
+/* 健康分条 */
+.dw-hbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 0;
+
+    &__label {
+        width: 110px;
+        flex-shrink: 0;
+        font-size: 13px;
+    }
+
+    &__track {
+        flex: 1;
+        height: 8px;
+        border-radius: 4px;
+        background: var(--td-bg-color-secondarycontainer, #f0f0f0);
+        display: inline-block;
+        position: relative;
+        overflow: hidden;
+
+        i {
+            position: absolute;
+            left: 0;
+            top: 0;
+            bottom: 0;
+            border-radius: 4px;
+        }
+    }
+
+    &__num {
+        width: 32px;
+        text-align: right;
+        font-size: 13px;
+    }
+}
+
+.dw-sectitle {
+    margin: 14px 0 6px;
+    font-size: 13px;
 }
 
 .dw-add {
     margin-bottom: 10px;
-}
-
-.dw-grid {
-    display: grid;
-    grid-template-columns: repeat(6, 1fr);
-    gap: 10px;
-    margin-bottom: 16px;
-}
-
-.dw-card {
-    background: var(--td-bg-color-container);
-    border: 1px solid var(--td-component-stroke);
-    border-radius: 8px;
-    padding: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-
-    b {
-        font-size: var(--app-text-2xl, 24px);
-    }
-
-    span {
-        color: var(--td-text-color-secondary);
-        font-size: 12px;
-    }
-}
-
-.dw-panel {
-    border: 1px solid var(--td-component-stroke);
-    border-radius: 8px;
-    padding: 12px;
-    margin-bottom: 12px;
-
-    h4 {
-        margin: 0 0 8px;
-        font-size: 13px;
-    }
-
-    &__head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        margin-bottom: 8px;
-
-        h4 {
-            margin: 0;
-        }
-    }
-}
-
-.dw-kv {
-    display: flex;
-    gap: 10px;
-    align-items: center;
-    font-size: 13px;
-    color: var(--td-text-color-secondary);
-
-    b {
-        font-size: var(--app-text-base, 15px);
-        color: var(--td-text-color-primary);
-    }
-
-    code {
-        background: var(--td-bg-color-secondarycontainer, #f3f3f3);
-        padding: 1px 6px;
-        border-radius: 4px;
-    }
 }
 
 .dw-objgrid {
@@ -891,36 +1384,31 @@ async function rollback(v: Version) {
 .dw-obj {
     border: 1px solid var(--td-component-stroke);
     border-radius: 8px;
-    padding: 12px;
+    padding: 10px 12px;
     cursor: pointer;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
 
     &:hover {
-        border-color: color-mix(in srgb, var(--td-brand-color) 40%, var(--td-component-stroke));
+        border-color: var(--td-brand-color);
     }
 
     &__head {
         display: flex;
         align-items: center;
-        justify-content: space-between;
+        gap: 6px;
+
+        b {
+            font-size: 13px;
+        }
     }
 
-    &__desc {
+    &__counts {
+        margin-top: 4px;
+        font-size: 11px;
         color: var(--td-text-color-secondary);
-        font-size: 12px;
-        min-height: 18px;
     }
 }
 
 .dw-flow {
-    font-family: ui-monospace, monospace;
-    font-size: 12px;
-}
-
-.dw-empty {
-    color: var(--td-text-color-secondary);
     font-size: 12px;
 }
 
@@ -934,7 +1422,7 @@ async function rollback(v: Version) {
         display: flex;
         align-items: center;
         gap: 8px;
-        margin-bottom: 8px;
+        flex-wrap: wrap;
 
         code {
             font-size: 11px;
@@ -943,17 +1431,16 @@ async function rollback(v: Version) {
     }
 
     &__meta {
+        font-size: 11px;
         color: var(--td-text-color-secondary);
-        font-size: 12px;
         flex: 1;
-        overflow: hidden;
-        text-overflow: ellipsis;
     }
 
     &__terms {
         display: flex;
-        flex-wrap: wrap;
         gap: 6px;
+        flex-wrap: wrap;
+        margin-top: 8px;
     }
 }
 
@@ -961,55 +1448,36 @@ async function rollback(v: Version) {
     cursor: pointer;
 }
 
-.dw-cons-chip {
-    margin-right: 4px;
-}
-
 .dw-cq {
     display: flex;
     align-items: center;
     gap: 8px;
     padding: 6px 0;
-    border-bottom: 1px solid var(--td-component-stroke);
-    font-size: 13px;
+    flex-wrap: wrap;
 
     &__q {
+        font-size: 13px;
         flex: 1;
+        min-width: 200px;
     }
 }
 
 .dw-trace {
-    background: color-mix(in srgb, var(--app-accent-purple) 10%, transparent);
-    color: var(--app-accent-purple);
+    background: var(--td-brand-color-light, color-mix(in srgb, var(--td-brand-color) 12%, transparent));
 }
 
-.dw-change {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13px;
-    padding: 4px 0;
+.dw-cons-chip {
+    margin-right: 4px;
 }
 
+.dw-change,
 .dw-ver {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 13px;
     padding: 6px 0;
-    border-bottom: 1px solid var(--td-component-stroke);
-
-    &__note {
-        flex: 1;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
-    &__meta {
-        color: var(--td-text-color-secondary);
-        font-size: 12px;
-    }
+    font-size: 13px;
+    flex-wrap: wrap;
 
     code {
         font-size: 11px;
@@ -1017,18 +1485,98 @@ async function rollback(v: Version) {
     }
 }
 
+.dw-ver__note {
+    flex: 1;
+    min-width: 160px;
+}
+
+.dw-ver__meta {
+    font-size: 11px;
+    color: var(--td-text-color-secondary);
+}
+
+.dw-empty {
+    color: var(--td-text-color-secondary);
+    font-size: 13px;
+    padding: 8px 0;
+}
+
 .dw-hint {
+    color: var(--td-text-color-secondary);
+    font-size: 12px;
+    margin: 0 0 8px;
+}
+
+.dw-cmpsel {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 10px;
+}
+
+.dw-cmpsec {
+    margin-bottom: 8px;
+
+    b {
+        font-size: 13px;
+    }
+}
+
+.dw-cmprow {
+    font-size: 12px;
+    padding: 2px 0;
+
+    &.is-add {
+        color: var(--td-success-color);
+    }
+
+    &.is-del {
+        color: var(--td-error-color);
+    }
+
+    &.is-chg {
+        color: var(--td-warning-color);
+    }
+}
+
+.dw-cmprun {
+    margin-top: 8px;
+}
+
+.dw-impstep {
+    p {
+        margin: 4px 0;
+    }
+}
+
+.dw-impfile {
+    margin-top: 8px;
+    font-size: 12px;
+}
+
+.dw-impnote {
     color: var(--td-text-color-secondary);
     font-size: 12px;
 }
 
+.dw-imperr {
+    color: var(--td-error-color);
+    font-size: 12px;
+}
+
+.dw-impnav {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+}
+
 .dw-ttl {
-    max-height: 480px;
+    max-height: 420px;
     overflow: auto;
     font-size: 12px;
     background: var(--td-bg-color-secondarycontainer, #f6f6f6);
-    padding: 12px;
-    border-radius: 8px;
+    padding: 10px;
+    border-radius: 6px;
     white-space: pre-wrap;
 }
 </style>
