@@ -1722,7 +1722,8 @@ func (e *Engine) AlignmentSuggestions(ctx context.Context, tenantID uint64) ([]A
 			}
 		}
 	}
-	// 引擎优先:拿到非空建议则替换内置结果(引擎结果与内置不混排,口径单一)
+	// 引擎优先:结果逐行校验(objectName/targetIRI 非空)后采信;投影后引擎可能
+	// 返回全空字段行,过滤后为空则回退内置词表(引擎结果与内置不混排,口径单一)
 	if e.ec != nil {
 		names := make([]string, 0, len(out)+8)
 		for _, d := range domains {
@@ -1733,8 +1734,16 @@ func (e *Engine) AlignmentSuggestions(ctx context.Context, tenantID uint64) ([]A
 		}
 		var engineOut []AlignmentSuggestion
 		if err := e.ec.do(ctx, http.MethodPost, "/api/ontology/suggest-alignments",
-			map[string]any{"classes": names}, &engineOut); err == nil && len(engineOut) > 0 {
-			return engineOut, nil
+			map[string]any{"classes": names}, &engineOut); err == nil {
+			valid := make([]AlignmentSuggestion, 0, len(engineOut))
+			for _, sg := range engineOut {
+				if strings.TrimSpace(sg.ObjectName) != "" && strings.TrimSpace(sg.TargetIRI) != "" {
+					valid = append(valid, sg)
+				}
+			}
+			if len(valid) > 0 {
+				return valid, nil
+			}
 		}
 	}
 	return out, nil

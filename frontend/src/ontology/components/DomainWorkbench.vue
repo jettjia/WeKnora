@@ -969,7 +969,7 @@ const relCols = [
     { colKey: 'name', title: () => t('kg.common.name'), width: 120 },
     { colKey: 'flow', title: `${t('kg.rel.from')}→${t('kg.rel.to')}`, cell: 'flow' },
     { colKey: 'cardinality', title: () => t('kg.rel.card'), width: 80 },
-    { colKey: 'viaType', title: () => t('kg.rel.via'), width: 100 },
+    { colKey: 'viaType', title: () => t('kg.rel.via'), width: 220, cell: (_h: unknown, { row }: any) => (row.viaNote ? `${row.viaType} · ${row.viaNote}` : row.viaType) },
     { colKey: 'status', title: () => t('kg.common.status'), width: 90 },
     { colKey: 'op', title: () => t('kg.common.actions'), width: 140, cell: 'op' },
 ]
