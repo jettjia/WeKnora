@@ -1,6 +1,6 @@
 <template>
     <!-- 图谱探索全屏抽屉(§5.4,v1.17 纯本域子图):当前域静态锚定,跨域一律不进画布 -->
-    <t-drawer :visible="visible" size="100%" @update:visible="emit('update:visible', $event)" :header="t('kg.dw.graphInfo') + ' · ' + (domainName || '')" :footer="false">
+    <t-drawer :visible="visible" size="100%" :close-btn="true" @update:visible="emit('update:visible', $event)" :header="t('kg.dw.graphInfo') + ' · ' + (domainName || '')" :footer="false">
         <div class="gx-body">
             <div class="gx-toolbar">
                 <t-tag theme="primary" variant="light">{{ t('kg.dw.overview') }}: {{ domainName }}</t-tag>

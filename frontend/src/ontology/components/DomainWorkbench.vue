@@ -382,7 +382,7 @@
         </div>
 
         <!-- 健康分抽屉(v1.15 openHealth:五维条 + 待办问题) -->
-        <t-drawer v-model:visible="healthVisible" size="480px" :header="t('kg.dw.health')">
+        <t-drawer v-model:visible="healthVisible" size="480px" :close-btn="true" :header="t('kg.dw.health')">
             <p class="dw-hint">{{ t('kg.hl.tip') }}</p>
             <div v-for="d in healthDims" :key="d.key" class="dw-hbar">
                 <span class="dw-hbar__label">{{ d.label }}</span>
