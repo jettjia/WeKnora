@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/Tencent/WeKnora/internal/types"
 )
 
 func TestMaskCandidatesHeuristics(t *testing.T) {
@@ -355,4 +357,40 @@ func TestPascalCamelI18n(t *testing.T) {
 	// 中文直接透传(IRI 本地名允许非 ASCII;与 ProjectTTL 现状一致)
 	require.Equal(t, "订单编号", camel("订单编号"))
 	require.Equal(t, "orderNo", camel("order no"))
+}
+
+// §5.3 选表建模:勾选需要的表才生成对象(销售域只挑销售订单/客户,不是全部表)。
+func TestAiDraftTableSelection(t *testing.T) {
+	ctx := context.Background()
+	eng, _ := newTestEngine(t)
+	const tenant = uint64(21)
+	const user = "tester"
+
+	dom, _ := eng.CreateDomain(ctx, tenant, user, &Domain{Name: "销售域", Status: StatusActive})
+	conn := &Connection{ID: newID(), TenantID: tenant, Name: "销售主库", Kind: "db", DBType: "mysql",
+		StructureSnapshot: types.JSON(`[{"name":"sales_order","columns":[{"name":"order_no"},{"name":"amount"}]},{"name":"customer","columns":[{"name":"cust_name"}]},{"name":"goods","columns":[{"name":"sku"}]}]`)}
+	require.NoError(t, eng.repo.CreateConnection(ctx, conn))
+
+	// 只勾 sales_order + customer → goods 不建对象
+	created, err := eng.AiDraft(ctx, tenant, user, dom.ID, conn.ID, []string{"sales_order", "customer"})
+	require.NoError(t, err)
+	require.Len(t, created, 2)
+	objs, _ := eng.repo.ListObjects(ctx, tenant, dom.ID)
+	names := map[string]bool{}
+	for _, o := range objs {
+		names[o.Name] = true
+		attrs, _ := eng.repo.ListAttributes(ctx, tenant, o.ID)
+		require.NotEmpty(t, attrs, "选表建模应带属性绑定建议")
+		for _, a := range attrs {
+			require.NotEmpty(t, a.Bind)
+		}
+	}
+	require.True(t, names["SalesOrder"], "sales_order → SalesOrder")
+	require.True(t, names["Customer"])
+	require.False(t, names["Goods"], "未勾选的表不应建对象")
+
+	// 全量模式(空 tables)= 原有 AI 起草
+	created2, err := eng.AiDraft(ctx, tenant, user, dom.ID, conn.ID, nil)
+	require.NoError(t, err)
+	require.Len(t, created2, 1, "只剩 Goods 一个待生成")
 }

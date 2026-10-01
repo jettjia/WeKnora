@@ -120,12 +120,33 @@
                 </div>
             </template>
 
-            <!-- ② 对象(panel-hd:域内对象 + 枢纽说明 + 新建;卡片带 属性/关系/行动 计数) -->
+            <!-- ② 对象(panel-hd:域内对象 + 枢纽说明 + 新建/从连接选对象;点卡片内联下钻) -->
             <template v-else-if="tab === 'objects'">
-                <div class="dw-panel">
+                <!-- 内联子视图(原型 dwObjView=detail):子面包屑 + 对象工作台 -->
+                <template v-if="wbObjectId">
+                    <div class="dw-subcrumb">
+                        <span class="dw-crumb__link" @click="wbObjectId = ''">← {{ t('kg.dw.objInDomain') }}（{{ objects.length }}）</span>
+                        <span class="dw-crumb__sep">/</span>
+                        <b>{{ objNames[wbObjectId] }}</b>
+                        <t-tag v-if="selObj" size="small" :theme="selObj.status === 'published' ? 'success' : 'warning'" variant="light">
+                            {{ selObj.status === 'published' ? t('kg.common.published') : t('kg.common.draft') }}
+                        </t-tag>
+                    </div>
+                    <ObjectWorkbench :key="wbObjectId" :object-id="wbObjectId" :can-edit="canEdit"
+                        :object-names="objNames" :domain-name="domain?.name || ''" :refresh-key="objRefresh"
+                        @reload="reload" @edit="editSelected" @deleted="wbObjectId = ''"
+                        @goto-tab="switchFromObj"
+                        @create-relation="(fromId: string) => openRel(undefined, fromId)"
+                        @edit-relation="(r: Relation) => openRel(r)"
+                        @delete-relation="(r: Relation) => removeRel(r)"
+                        @create-action="(targetId: string) => openAct(undefined, targetId)"
+                        @edit-action="(a: Action) => openAct(a)" />
+                </template>
+                <div v-else class="dw-panel">
                     <div class="dw-panel__hd">
                         <div class="dw-panel__title">{{ t('kg.dw.objects') }} <span class="dw-pill">{{ objects.length }}</span></div>
                         <span class="dw-panel__hint">{{ t('kg.dw.objHint') }}</span>
+                        <t-button v-if="canEdit" size="small" variant="outline" @click="openFromConn">{{ t('kg.obj.fromConn') }}</t-button>
                         <t-button v-if="canEdit" size="small" theme="primary" @click="openObject()">＋ {{ t('kg.object.create') }}</t-button>
                     </div>
                     <div class="dw-panel__bd">
@@ -409,6 +430,32 @@
             </t-form>
         </t-dialog>
 
+        <!-- 从连接选对象(勾选需要的表/端点/工作表 → 生成对象+属性建议,草稿) -->
+        <t-dialog v-model:visible="fromConnVisible" :header="t('kg.obj.fromConn')" width="680px"
+            :confirm-btn="{ content: t('kg.obj.createSelected', { n: pickedTables.length }), disabled: !pickedTables.length || fromConnBusy, loading: fromConnBusy }"
+            @confirm="createFromConn">
+            <p class="dw-hint">{{ t('kg.obj.fromConnTip') }}</p>
+            <t-form label-width="88px">
+                <t-form-item :label="t('kg.picker.conn')">
+                    <t-select v-model="fromConnId" @change="pickedTables = []">
+                        <t-option v-for="c in pickerConnsAll" :key="c.id" :value="c.id" :label="`${c.name}（${c.kind}）`" />
+                    </t-select>
+                </t-form-item>
+            </t-form>
+            <template v-if="fromConn">
+                <p class="dw-hint">{{ t('kg.obj.pickTables', { n: fromConn.structure?.length ?? 0 }) }}</p>
+                <t-checkbox-group v-model="pickedTables">
+                    <div class="dw-tablerows">
+                        <label v-for="tb in fromConn.structure" :key="tb.name" class="dw-tablerow">
+                            <t-checkbox :value="tb.name">{{ tb.name }}</t-checkbox>
+                            <span class="dw-tablerow__meta">{{ tb.columns?.length ?? 0 }} {{ t('kg.gx.attrs') }}</span>
+                        </label>
+                    </div>
+                    <p v-if="!fromConn.structure?.length" class="dw-empty">{{ t('kg.obj.noStructure') }}</p>
+                </t-checkbox-group>
+            </template>
+        </t-dialog>
+
         <!-- 关系编辑 -->
         <t-dialog v-model:visible="relVisible" :header="t('kg.rel.create')" width="520px" @confirm="saveRel">
             <t-form label-width="88px">
@@ -655,13 +702,6 @@
             <pre class="dw-ttl">{{ ttlText }}</pre>
         </t-dialog>
 
-        <!-- 对象工作台(下钻) -->
-        <ObjectWorkbench v-model:visible="wbVisible" :object-id="wbObjectId" :can-edit="canEdit"
-            :object-names="objNames" @reload="reload"
-            @create-relation="(fromId: string) => { openRel(undefined, fromId) }"
-            @edit-relation="(r: Relation) => openRel(r)"
-            @create-action="(targetId: string) => openAct(undefined, targetId)"
-            @edit-action="(a: Action) => openAct(a)" />
     </div>
 </template>
 
@@ -792,8 +832,17 @@ const editVisible = ref(false)
 const editForm = reactive({ name: '', description: '', status: 'draft', audience: '', ownerName: '' })
 const objVisible = ref(false)
 const objForm = reactive<Partial<OntObject>>({})
-const wbVisible = ref(false)
 const wbObjectId = ref('')
+const objRefresh = ref(0)
+const selObj = computed(() => objects.value.find((o) => o.id === wbObjectId.value) || null)
+// 从连接选对象(选需要的表:销售域只要 销售订单/客户/商品,不是全部表;Excel/API 同样适用)
+const fromConnVisible = ref(false)
+const fromConnId = ref('')
+const fromConnBusy = ref(false)
+const pickedTables = ref<string[]>([])
+const pickerConnsAll = ref<{ id: string; name: string; kind: string; status: string; structure: { name: string; columns: { name: string }[] }[] }[]>([])
+const fromConn = computed(() => pickerConnsAll.value.find((c) => c.id === fromConnId.value) || null)
+const objRefreshBump = () => (objRefresh.value++)
 const relVisible = ref(false)
 const relForm = reactive<Partial<Relation>>({})
 const relLocked = ref(false)
@@ -1027,11 +1076,46 @@ async function saveObject() {
     else await api.createObject(objForm)
     objVisible.value = false
     await reload()
+    objRefreshBump()
     MessagePlugin.success(t('kg.common.save'))
 }
 function openWorkbench(id: string) {
     wbObjectId.value = id
-    wbVisible.value = true
+}
+
+function editSelected() {
+    if (selObj.value) openObject(selObj.value)
+}
+
+function switchFromObj(tabKey: string) {
+    tab.value = tabKey
+}
+
+async function openFromConn() {
+    if (!pickerConnsAll.value.length) {
+        try {
+            pickerConnsAll.value = await api.connectionsForPicker()
+        } catch {
+            pickerConnsAll.value = []
+        }
+    }
+    fromConnId.value = fromConnId.value || pickerConnsAll.value[0]?.id || ''
+    pickedTables.value = []
+    fromConnVisible.value = true
+}
+
+async function createFromConn() {
+    if (!fromConnId.value || !pickedTables.value.length) return
+    fromConnBusy.value = true
+    try {
+        const r = await api.aiDraft(props.domainId, fromConnId.value, pickedTables.value)
+        MessagePlugin.success(t('kg.obj.createdOK', { n: r.count }))
+        fromConnVisible.value = false
+        await reload()
+        emit('reload')
+    } finally {
+        fromConnBusy.value = false
+    }
 }
 
 // ---- 关系 ----
@@ -1049,11 +1133,13 @@ async function saveRel() {
     else await api.createRelation(relForm)
     relVisible.value = false
     await reload()
+    objRefreshBump()
     MessagePlugin.success(t('kg.common.save'))
 }
 async function removeRel(r: Relation) {
     await api.deleteRelation(r.id)
     await reload()
+    objRefreshBump()
 }
 
 // ---- 行动 ----
@@ -1070,6 +1156,7 @@ async function saveAct() {
     else await api.createAction(actForm)
     actVisible.value = false
     await reload()
+    objRefreshBump()
     MessagePlugin.success(t('kg.common.save'))
 }
 async function removeAct(a: Action) {
@@ -1352,6 +1439,38 @@ async function rollback(v: Version) {
     background: var(--td-bg-color-secondarycontainer, transparent);
     padding: 1px 6px;
     border-radius: 4px;
+}
+
+.dw-subcrumb {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    font-size: 13px;
+}
+
+.dw-tablerows {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 6px;
+    max-height: 320px;
+    overflow: auto;
+    padding: 2px;
+}
+
+.dw-tablerow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border: 1px solid var(--td-component-stroke);
+    border-radius: 6px;
+    padding: 6px 10px;
+
+    &__meta {
+        margin-left: auto;
+        font-size: 11px;
+        color: var(--td-text-color-secondary);
+    }
 }
 
 /* gw-stat(原型 .gw-stats) */

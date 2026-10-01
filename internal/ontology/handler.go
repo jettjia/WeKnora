@@ -1309,7 +1309,8 @@ func (h *Handler) PublishProposal(c *gin.Context) {
 }
 
 type AiDraftRequest struct {
-	ConnectionID string `json:"connectionId"`
+	ConnectionID string   `json:"connectionId"`
+	Tables       []string `json:"tables,omitempty"` // 选表建模:只勾选的表生成对象(空=全量 AI 起草)
 }
 
 func (h *Handler) AiDraft(c *gin.Context) {
@@ -1323,7 +1324,7 @@ func (h *Handler) AiDraft(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	objects, err := h.engine.AiDraft(c.Request.Context(), tenantID, userID, pathID(c), req.ConnectionID)
+	objects, err := h.engine.AiDraft(c.Request.Context(), tenantID, userID, pathID(c), req.ConnectionID, req.Tables)
 	if err != nil {
 		h.fail(c, err)
 		return

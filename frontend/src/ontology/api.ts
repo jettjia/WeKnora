@@ -455,8 +455,8 @@ export const approveProposal = (id: string) => post<Proposal>(`${BASE}/proposals
 export const rejectProposal = (id: string) => post<Proposal>(`${BASE}/proposals/${id}/reject`, {})
 export const publishProposal = (id: string) =>
   post<{ version: string; published: boolean }>(`${BASE}/proposals/${id}/publish`, {})
-export const aiDraft = (domainId: string, connectionId: string) =>
-  post<{ count: number }>(`${BASE}/domains/${domainId}/ai-draft`, { connectionId })
+export const aiDraft = (domainId: string, connectionId: string, tables?: string[]) =>
+  post<{ count: number }>(`${BASE}/domains/${domainId}/ai-draft`, { connectionId, tables })
 
 // ---- 治理审计(§5.6):对齐合并/知识缺口/脱敏候选(批次收尾) ----
 

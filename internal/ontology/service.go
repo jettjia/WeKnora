@@ -1449,7 +1449,7 @@ func (e *Engine) PublishProposal(ctx context.Context, tenantID uint64, userID, i
 
 // AiDraft induces draft-object candidates from a connection's structure
 // snapshot (表→概念、列→属性,origin=extract,永不直接生效——落草稿区等待人工采纳).
-func (e *Engine) AiDraft(ctx context.Context, tenantID uint64, userID, domainID, connectionID string) ([]Object, error) {
+func (e *Engine) AiDraft(ctx context.Context, tenantID uint64, userID, domainID, connectionID string, tables []string) ([]Object, error) {
 	conn, err := e.repo.GetConnection(ctx, tenantID, connectionID)
 	if err != nil {
 		return nil, err
@@ -1470,8 +1470,27 @@ func (e *Engine) AiDraft(ctx context.Context, tenantID uint64, userID, domainID,
 	for _, o := range existing {
 		have[strings.ToLower(o.Name)] = true
 	}
+	// 选表建模:只生成勾选的表(销售域只挑 销售订单/客户/商品,不是全部表);空 = 全量 AI 起草
+	if len(tables) > 0 {
+		want := map[string]bool{}
+		for _, n := range tables {
+			want[n] = true
+		}
+		filtered := snap[:0]
+		for _, t := range snap {
+			if want[t.Name] {
+				filtered = append(filtered, t)
+			}
+		}
+		snap = filtered
+	}
+	origin := OriginExtract
+	srcNote := "AI 起草候选"
+	if len(tables) > 0 {
+		origin = OriginManual
+		srcNote = "选表建模"
+	}
 	var created []Object
-	now := time.Now()
 	for _, t := range snap {
 		name := pascal(t.Name)
 		if have[strings.ToLower(name)] {
@@ -1479,7 +1498,7 @@ func (e *Engine) AiDraft(ctx context.Context, tenantID uint64, userID, domainID,
 		}
 		o := &Object{
 			ID: newID(), TenantID: tenantID, DomainID: domainID, Name: name,
-			Alias: t.Name, Description: fmt.Sprintf("AI 起草候选:来自连接「%s」的表 %s", conn.Name, t.Name),
+			Alias: t.Name, Description: fmt.Sprintf("%s:来自连接「%s」的表 %s", srcNote, conn.Name, t.Name),
 			Status: ObjectDraft, CreatedBy: userID,
 		}
 		if err := e.repo.CreateObject(ctx, o); err != nil {
@@ -1490,15 +1509,14 @@ func (e *Engine) AiDraft(ctx context.Context, tenantID uint64, userID, domainID,
 				ID: newID(), TenantID: tenantID, ObjectID: o.ID, Name: col.Name,
 				Type: AttrString, Required: !col.Nullable,
 				Bind: fmt.Sprintf("%s.%s.%s", conn.Name, t.Name, col.Name),
-				Note: "AI 起草候选", SortOrder: i,
+				Note: srcNote, SortOrder: i,
 			}); err != nil {
 				return nil, err
 			}
 		}
 		e.logChange(ctx, tenantID, domainID, userID, "对象", "新建",
-			fmt.Sprintf("AI 候选对象「%s」（%d 列，来自 %s.%s）", name, len(t.Columns), conn.Name, t.Name), OriginExtract)
+			fmt.Sprintf("%s「%s」（%d 列，来自 %s.%s）", srcNote, name, len(t.Columns), conn.Name, t.Name), origin)
 		created = append(created, *o)
-		_ = now
 	}
 	e.audit(ctx, tenantID, userID, "ai.draft", "domain:"+domain.Name, map[string]any{"candidates": len(created)})
 	return created, nil
