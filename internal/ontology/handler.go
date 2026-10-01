@@ -1745,3 +1745,58 @@ func (h *Handler) AdoptGapHandler(c *gin.Context) {
 	}
 	h.ok(c, obj)
 }
+
+// AlignmentSuggestions lists 概念对齐建议 (引擎优先,内置标准词表回退).
+func (h *Handler) AlignmentSuggestions(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	list, err := h.engine.AlignmentSuggestions(c.Request.Context(), tenantID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, gin.H{"suggestions": list})
+}
+
+// AdoptAlignment 采纳对齐建议:对象说明追加 owl:equivalentClass(落变更+审计).
+func (h *Handler) AdoptAlignment(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var in struct {
+		ObjectID  string `json:"objectId"`
+		TargetIRI string `json:"targetIRI"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil || in.ObjectID == "" || in.TargetIRI == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "objectId 与 targetIRI 必填"})
+		return
+	}
+	o, err := h.engine.AdoptAlignment(c.Request.Context(), tenantID, userID, in.ObjectID, in.TargetIRI)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, o)
+}
+
+// VersionSnapshot downloads a version's immutable snapshot (快照下载).
+func (h *Handler) VersionSnapshot(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	snap, err := h.engine.VersionSnapshot(c.Request.Context(), tenantID, pathID(c))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	name := "snapshot-" + snap.Version + ".json"
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+	c.Data(http.StatusOK, "application/json", snap.Snapshot)
+}

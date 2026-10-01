@@ -163,6 +163,8 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/domains/:id/extract-kb", contributor, h.ExtractKB)
 	// 治理审计（§5.6:对齐合并/知识缺口/脱敏候选）
 	og.GET("/governance/alignments", h.AlignmentCandidates)
+	og.GET("/governance/alignment-suggest", h.AlignmentSuggestions)
+	og.POST("/governance/alignment-suggest/adopt", contributor, h.AdoptAlignment)
 	og.POST("/governance/merge", contributor, h.MergeObjects)
 	og.GET("/governance/gaps", h.KnowledgeGaps)
 	og.GET("/governance/mask-candidates", h.MaskCandidates)
@@ -173,6 +175,7 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/governance/gaps/adopt", contributor, h.AdoptGapHandler)
 	// 版本对比 / 导入导出（v1.9）
 	og.GET("/versions/:id/compare/:other", h.CompareVersions)
+	og.GET("/versions/:id/snapshot", h.VersionSnapshot)
 	og.GET("/domains/:id/export", h.ExportDomain)
 	og.POST("/domains/:id/import/preview", contributor, h.PreviewImport)
 	og.POST("/domains/:id/import", contributor, h.ApplyImport)

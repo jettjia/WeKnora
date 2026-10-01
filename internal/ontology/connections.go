@@ -21,19 +21,19 @@ import (
 // ConnectionView is the credential-free DTO returned to the frontend.
 type ConnectionView struct {
 	Connection
-	RefCount     int        `json:"refCount"`     // 被本体绑定的属性数（反向依赖）
-	Refs         []string   `json:"refs"`         // 引用该连接的概念名列表（详情抽屉「被本体引用」）
-	MappedTables int        `json:"mappedTables"` // 已映射表数
-	TotalTables  int        `json:"totalTables"`  // 结构快照表数
-	TableMeta    []TableMeta `json:"tableMeta"`   // 每表映射状态（已映射/未映射）
-	MaskSuggest  []string   `json:"maskSuggest"`  // 脱敏候选列（PII 启发式，步骤④）
+	RefCount     int         `json:"refCount"`     // 被本体绑定的属性数（反向依赖）
+	Refs         []string    `json:"refs"`         // 引用该连接的概念名列表（详情抽屉「被本体引用」）
+	MappedTables int         `json:"mappedTables"` // 已映射表数
+	TotalTables  int         `json:"totalTables"`  // 结构快照表数
+	TableMeta    []TableMeta `json:"tableMeta"`    // 每表映射状态（已映射/未映射）
+	MaskSuggest  []string    `json:"maskSuggest"`  // 脱敏候选列（PII 启发式，步骤④）
 }
 
 // TableMeta is one snapshot table with its mapping status.
 type TableMeta struct {
-	Name    string   `json:"name"`
-	Columns int      `json:"columns"`
-	Mapped  bool     `json:"mapped"`
+	Name      string   `json:"name"`
+	Columns   int      `json:"columns"`
+	Mapped    bool     `json:"mapped"`
 	Sensitive []string `json:"sensitive,omitempty"` // 该表内命中 PII 启发式的列
 }
 

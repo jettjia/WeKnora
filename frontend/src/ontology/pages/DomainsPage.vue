@@ -123,17 +123,22 @@
         <!-- AI 起草:从连接结构归纳候选(origin=extract,永不直接生效);
              知识库挂载连接 → 词频抽取词表候选 -->
         <t-dialog v-model:visible="aiVisible" :header="t('kg.ai.draft')" width="480px"
-            :confirm-btn="aiConnKind === 'kb' ? t('kg.gov.kbExtract') : t('kg.common.confirm')" @confirm="aiConnKind === 'kb' ? runKbExtract() : runAiDraft()">
-            <p class="dp-hint">{{ aiConnKind === 'kb' ? t('kg.gov.kbExtractHint') : t('kg.ai.draftFrom') }}</p>
+            :confirm-btn="aiConfirmBtn" @confirm="aiRun">
+            <div class="dp-radiopills">
+                <button type="button" :class="{ on: aiMode === 'data' }" @click="aiMode = 'data'">{{ t('kg.ai.modeData') }}</button>
+                <button type="button" :class="{ on: aiMode === 'text' }" @click="aiMode = 'text'">{{ t('kg.ai.modeText') }}</button>
+                <button type="button" :class="{ on: aiMode === 'scratch' }" @click="aiMode = 'scratch'">{{ t('kg.ai.modeScratch') }}</button>
+            </div>
+            <p class="dp-hint">{{ aiModeHint }}</p>
             <t-form label-width="88px">
                 <t-form-item :label="t('kg.dw.domain')">
                     <t-select v-model="aiDomainId">
                         <t-option v-for="d in domains.filter((x) => x.myRole !== '')" :key="d.id" :value="d.id" :label="d.name" />
                     </t-select>
                 </t-form-item>
-                <t-form-item :label="t('kg.ai.pickConn')">
+                <t-form-item v-if="aiMode !== 'scratch'" :label="t('kg.ai.pickConn')">
                     <t-select v-model="aiConnId" :placeholder="t('kg.ai.pickConn')">
-                        <t-option v-for="c in pickerConns" :key="c.id" :value="c.id" :label="`${c.name}（${c.kind}）`" />
+                        <t-option v-for="c in aiOptions" :key="c.id" :value="c.id" :label="`${c.name}（${c.kind}）`" />
                     </t-select>
                 </t-form-item>
             </t-form>
@@ -183,7 +188,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import DomainWorkbench from '../components/DomainWorkbench.vue'
@@ -260,7 +265,26 @@ function propTheme(s: string) {
     return s === 'approved' ? 'primary' : s === 'published' ? 'success' : s === 'rejected' ? 'danger' : 'warning'
 }
 
+// 三模式(原型 md-draft):data=连接结构 / text=知识库文档 / scratch=引擎 LLM 通道(当前版本不可用,给明示)
+const aiMode = ref<'data' | 'text' | 'scratch'>('data')
+const aiOptions = computed(() => pickerConns.value.filter((c) => (aiMode.value === 'text' ? c.kind === 'kb' : c.kind !== 'kb')))
+const aiModeHint = computed(() => {
+    if (aiMode.value === 'scratch') return t('kg.ai.scratchTip')
+    if (aiMode.value === 'text') return t('kg.gov.kbExtractHint')
+    return t('kg.ai.draftFrom')
+})
+const aiConfirmBtn = computed(() => ({
+    content: aiMode.value === 'text' ? t('kg.gov.kbExtract') : t('kg.common.confirm'),
+    disabled: aiMode.value === 'scratch',
+}))
+function aiRun() {
+    if (aiMode.value === 'text') return runKbExtract()
+    if (aiMode.value === 'data') return runAiDraft()
+}
 const aiConnKind = computed(() => pickerConns.value.find((c) => c.id === aiConnId.value)?.kind || 'db')
+watch(aiMode, () => {
+    if (!aiOptions.value.some((c) => c.id === aiConnId.value)) aiConnId.value = aiOptions.value[0]?.id || ''
+})
 
 async function openAi(domainId?: string) {
     aiDomainId.value = domainId || editableDomains.value[0]?.id || ''
@@ -456,6 +480,35 @@ function openExplore(domainId: string) {
     display: flex;
     gap: 8px;
     align-items: center;
+}
+
+.dp-radiopills {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 10px;
+
+    button {
+        height: 28px;
+        padding: 0 12px;
+        border-radius: 14px;
+        border: 1px solid var(--td-component-border);
+        background: var(--td-bg-color-container);
+        font-size: 12px;
+        color: var(--td-text-color-secondary);
+        cursor: pointer;
+
+        &:hover {
+            border-color: var(--td-brand-color);
+            color: var(--td-brand-color);
+        }
+
+        &.on {
+            background: var(--td-brand-color);
+            border-color: var(--td-brand-color);
+            color: #fff;
+            font-weight: 500;
+        }
+    }
 }
 
 /* 提案评审 pill(原型 hdr-chip:圆角胶囊 + 红色数字角标) */

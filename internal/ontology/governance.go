@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"regexp"
 	"sort"
 	"strings"
@@ -178,7 +179,7 @@ func (e *Engine) AlignmentCandidates(ctx context.Context, tenantID uint64) ([]Al
 					out = append(out, AlignmentCandidate{DomainID: d.ID, DomainName: d.Name,
 						Kind: "包含", KeepID: long.ID, KeepName: long.Name,
 						MergeID: short.ID, MergeName: short.Name,
-						Reason: fmt.Sprintf("名称互为包含(「%s」⊂「%s」)", short.Name, long.Name),
+						Reason:      fmt.Sprintf("名称互为包含(「%s」⊂「%s」)", short.Name, long.Name),
 						SharedAttrs: shared})
 				default:
 					shared := 0
@@ -199,7 +200,7 @@ func (e *Engine) AlignmentCandidates(ctx context.Context, tenantID uint64) ([]Al
 						out = append(out, AlignmentCandidate{DomainID: d.ID, DomainName: d.Name,
 							Kind: "同源绑定", KeepID: keep.ID, KeepName: keep.Name,
 							MergeID: merge.ID, MergeName: merge.Name,
-							Reason: fmt.Sprintf("两个对象的物理绑定完全同源(%d 个相同字段)", shared),
+							Reason:      fmt.Sprintf("两个对象的物理绑定完全同源(%d 个相同字段)", shared),
 							SharedAttrs: shared})
 					}
 				}
@@ -286,7 +287,7 @@ func (e *Engine) MergeObjects(ctx context.Context, tenantID uint64, userID, keep
 
 // Gap is one knowledge-gap finding (知识缺口,§5.6 ⑤).
 type Gap struct {
-	Kind       string `json:"kind"` // 对象·无属性 | 必填未绑定 | 关系·孤岛对象 | 能力问题·未可答 | 词表·空词表 | 脱敏·疑似敏感未脱敏
+	Kind       string `json:"kind"`     // 对象·无属性 | 必填未绑定 | 关系·孤岛对象 | 能力问题·未可答 | 词表·空词表 | 脱敏·疑似敏感未脱敏
 	Severity   string `json:"severity"` // high | mid | low
 	DomainID   string `json:"domainId"`
 	DomainName string `json:"domainName"`
@@ -387,8 +388,8 @@ func truncRunes(s string, n int) string {
 
 // VersionDiff is the structured diff of two version snapshots.
 type VersionDiff struct {
-	FromVersion string `json:"fromVersion"`
-	ToVersion   string `json:"toVersion"`
+	FromVersion string   `json:"fromVersion"`
+	ToVersion   string   `json:"toVersion"`
 	Objects     DiffList `json:"objects"`
 	Relations   DiffList `json:"relations"`
 	Attributes  DiffList `json:"attributes"`
@@ -425,7 +426,9 @@ func (e *Engine) CompareVersions(ctx context.Context, tenantID uint64, aID, bID 
 		&diff.Objects)
 	diffByKey(sa.Relations, sb.Relations, func(r Relation) string { return r.DomainID + "/" + r.Name },
 		func(r Relation) string { return r.Name },
-		func(r Relation) string { return diffSig(r.Description, r.FromObjectID, r.ToObjectID, r.ViaType, r.ViaNote, r.Status) },
+		func(r Relation) string {
+			return diffSig(r.Description, r.FromObjectID, r.ToObjectID, r.ViaType, r.ViaNote, r.Status)
+		},
 		&diff.Relations)
 	diffByKey(sa.Actions, sb.Actions, func(a Action) string { return a.DomainID + "/" + a.Name },
 		func(a Action) string { return a.Name },
@@ -486,16 +489,16 @@ func diffByKey[T any](a, b []T, key func(T) string, label func(T) string, sig fu
 
 // DomainPackage is the export/import interchange format (导出面板/导入向导).
 type DomainPackage struct {
-	Format       string             `json:"format"` // weknora-ontology-package/1
-	ExportedAt   time.Time          `json:"exportedAt"`
-	Domain       Domain             `json:"domain"`
-	Objects      []Object           `json:"objects"`
-	Attributes   []Attribute        `json:"attributes"`
-	Metrics      []Metric           `json:"metrics"`
-	Relations    []Relation         `json:"relations"`
-	Actions      []Action           `json:"actions"`
-	Vocabularies []VocabularyExport `json:"vocabularies"`
-	Shapes       []Shape            `json:"shapes"`
+	Format       string               `json:"format"` // weknora-ontology-package/1
+	ExportedAt   time.Time            `json:"exportedAt"`
+	Domain       Domain               `json:"domain"`
+	Objects      []Object             `json:"objects"`
+	Attributes   []Attribute          `json:"attributes"`
+	Metrics      []Metric             `json:"metrics"`
+	Relations    []Relation           `json:"relations"`
+	Actions      []Action             `json:"actions"`
+	Vocabularies []VocabularyExport   `json:"vocabularies"`
+	Shapes       []Shape              `json:"shapes"`
 	CQs          []CompetencyQuestion `json:"cqs"`
 }
 
@@ -547,10 +550,10 @@ type ImportPreview struct {
 }
 
 type ImportCounts struct {
-	New      int      `json:"new"`
-	Skipped  int      `json:"skipped"`
-	Updated  int      `json:"updated"`
-	Detail   []string `json:"detail"`
+	New     int      `json:"new"`
+	Skipped int      `json:"skipped"`
+	Updated int      `json:"updated"`
+	Detail  []string `json:"detail"`
 }
 
 // parseImport turns package-JSON or our-dialect TTL into a normalized package.
@@ -982,11 +985,11 @@ func (e *Engine) DomainGraph(ctx context.Context, tenantID uint64, domainID stri
 // LiveSample is the entity-detail second pane: live business data pushed down
 // to the source connection (实体详情两段式:知识属性 + 实时业务数据).
 type LiveSample struct {
-	Source  string         `json:"source"`
-	SQL     string         `json:"sql"`
-	Columns []string       `json:"columns"`
+	Source  string           `json:"source"`
+	SQL     string           `json:"sql"`
+	Columns []string         `json:"columns"`
 	Rows    []map[string]any `json:"rows"`
-	Limited bool           `json:"limited"`
+	Limited bool             `json:"limited"`
 }
 
 // ObjectLiveSample groups the object's bound attributes by connection.table and
@@ -1032,7 +1035,7 @@ func (e *Engine) ObjectLiveSample(ctx context.Context, tenantID uint64, objectID
 	if conn.Kind != ConnKindDB {
 		return nil, fmt.Errorf("连接「%s」类型(%s)暂不支持数据下推预览", connName, conn.Kind)
 	}
-decrypted, err := decryptSecret(e.cfg.SecretKey, conn.PasswordEnc)
+	decrypted, err := decryptSecret(e.cfg.SecretKey, conn.PasswordEnc)
 	if err != nil {
 		return nil, fmt.Errorf("凭据解密失败: %w", err)
 	}
@@ -1193,7 +1196,7 @@ func (e *Engine) ExtractKBTerms(ctx context.Context, tenantID uint64, userID, do
 	}
 	v, err := e.CreateVocabulary(ctx, tenantID, userID, &Vocabulary{
 		TenantID: tenantID, DomainID: domainID, Name: vocabularyName,
-		Purpose: fmt.Sprintf("来自知识库「%s」的文档标题词频候选(origin=extract)", conn.Name),
+		Purpose:   fmt.Sprintf("来自知识库「%s」的文档标题词频候选(origin=extract)", conn.Name),
 		CreatedBy: userID,
 	}, labels)
 	if err != nil {
@@ -1312,10 +1315,10 @@ type ViolationRow struct {
 
 // PublishBlock is one publish-gate record (发布拦截记录)。
 type PublishBlock struct {
-	At      time.Time `json:"at"`
-	Passed  bool      `json:"passed"`
-	Title   string    `json:"title"`
-	Sub     string    `json:"sub"`
+	At     time.Time `json:"at"`
+	Passed bool      `json:"passed"`
+	Title  string    `json:"title"`
+	Sub    string    `json:"sub"`
 }
 
 // ValidationReport is the gv1 tab payload.
@@ -1460,12 +1463,12 @@ func (e *Engine) VisibilityMatrix(ctx context.Context, tenantID uint64) ([]Visib
 
 // DecisionRow 决策链回放列表行(来自 kg.query / 版本发布审计)。
 type DecisionRow struct {
-	ID        string    `json:"id"`
-	At        time.Time `json:"at"`
-	Kind      string    `json:"kind"` // 问数 | 行动 | 发布
-	Title     string    `json:"title"`
-	Sub       string    `json:"sub"`
-	Detail    types.JSON `json:"detail"`
+	ID     string     `json:"id"`
+	At     time.Time  `json:"at"`
+	Kind   string     `json:"kind"` // 问数 | 行动 | 发布
+	Title  string     `json:"title"`
+	Sub    string     `json:"sub"`
+	Detail types.JSON `json:"detail"`
 }
 
 // Decisions lists replayable decisions (record_decision 的平台侧账本)。
@@ -1666,4 +1669,140 @@ func (e *Engine) AdoptGap(ctx context.Context, tenantID uint64, userID string, i
 	e.audit(ctx, tenantID, userID, "gap.adopt", "object:"+o.Name,
 		map[string]any{"domain": in.DomainID, "attrs": len(in.Attributes)})
 	return o, nil
+}
+
+// ---- 概念对齐建议(§5.6 对齐与合并右栏):引擎优先,离线/空回退到内置标准词表 ----
+
+// AlignmentSuggestion maps a local concept to a standard ontology class.
+type AlignmentSuggestion struct {
+	ObjectID    string  `json:"objectId"`
+	ObjectName  string  `json:"objectName"`
+	DomainID    string  `json:"domainId"`
+	DomainName  string  `json:"domainName"`
+	TargetIRI   string  `json:"targetIRI"`
+	TargetLabel string  `json:"targetLabel"`
+	Similarity  float64 `json:"similarity"`
+	Note        string  `json:"note"`
+	Source      string  `json:"source"` // engine | builtin
+}
+
+// builtinAlignments 是内置标准本体词表(schema.org):引擎 suggest-alignments 对
+// 无状态投影返回空时的确定性回退,词面匹配可复核、不写任何数据,采纳落草稿区。
+var builtinAlignments = []struct {
+	iri, label string
+	keys       []string
+	sim        float64
+}{
+	{"https://schema.org/Person", "schema.org:Person", []string{"客户", "顾客", "用户", "联系人", "员工", "人员"}, 0.87},
+	{"https://schema.org/Organization", "schema.org:Organization", []string{"公司", "企业", "组织", "供应商", "部门"}, 0.85},
+	{"https://schema.org/Product", "schema.org:Product", []string{"商品", "产品", "货品", "物料"}, 0.87},
+	{"https://schema.org/Order", "schema.org:Order", []string{"订单", "采购单", "销售单"}, 0.90},
+	{"https://schema.org/Store", "schema.org:Store", []string{"门店", "仓库", "网点"}, 0.82},
+	{"https://schema.org/Invoice", "schema.org:Invoice", []string{"发票", "收据", "回款", "账单"}, 0.80},
+	{"https://schema.org/Contract", "schema.org:Contract", []string{"合同", "协议"}, 0.84},
+	{"https://schema.org/Task", "schema.org:Task", []string{"工单", "任务", "跟进", "待办"}, 0.83},
+	{"https://schema.org/Place", "schema.org:Place", []string{"地址", "地点", "区域"}, 0.75},
+}
+
+// AlignmentSuggestions lists per-object standard-class alignment suggestions.
+// 引擎在线且返回非空时透传引擎结果;否则按内置词表做词面匹配(名称/别名)。
+func (e *Engine) AlignmentSuggestions(ctx context.Context, tenantID uint64) ([]AlignmentSuggestion, error) {
+	domains, err := e.repo.ListDomains(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var out []AlignmentSuggestion
+	for _, d := range domains {
+		objs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
+		for i := range objs {
+			o := &objs[i]
+			sug := e.builtinSuggestionFor(o, &d)
+			if sug != nil {
+				out = append(out, *sug)
+			}
+		}
+	}
+	// 引擎优先:拿到非空建议则替换内置结果(引擎结果与内置不混排,口径单一)
+	if e.ec != nil {
+		names := make([]string, 0, len(out)+8)
+		for _, d := range domains {
+			objs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
+			for i := range objs {
+				names = append(names, objs[i].Name)
+			}
+		}
+		var engineOut []AlignmentSuggestion
+		if err := e.ec.do(ctx, http.MethodPost, "/api/ontology/suggest-alignments",
+			map[string]any{"classes": names}, &engineOut); err == nil && len(engineOut) > 0 {
+			return engineOut, nil
+		}
+	}
+	return out, nil
+}
+
+func (e *Engine) builtinSuggestionFor(o *Object, d *Domain) *AlignmentSuggestion {
+	match := func(text string, keys []string) bool {
+		if len([]rune(strings.TrimSpace(text))) < 2 {
+			return false
+		}
+		for _, k := range keys {
+			if strings.Contains(text, k) || strings.Contains(k, text) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, ba := range builtinAlignments {
+		if match(o.Name, ba.keys) || match(o.Alias, ba.keys) {
+			return &AlignmentSuggestion{
+				ObjectID: o.ID, ObjectName: o.Name, DomainID: d.ID, DomainName: d.Name,
+				TargetIRI: ba.iri, TargetLabel: ba.label, Similarity: ba.sim,
+				Note:   "采纳后在本体说明建立 owl:equivalentClass 对齐 · 便于复用标准词表",
+				Source: "builtin",
+			}
+		}
+	}
+	return nil
+}
+
+// AdoptAlignment 采纳对齐建议:对象说明追加 owl:equivalentClass 备注(草稿区可评审),
+// 落变更与审计。幂等:同 IRI 重复采纳不重复追加。
+func (e *Engine) AdoptAlignment(ctx context.Context, tenantID uint64, userID, objectID, targetIRI string) (*Object, error) {
+	o, err := e.repo.GetObject(ctx, tenantID, objectID)
+	if err != nil {
+		return nil, err
+	}
+	note := "对齐 owl:equivalentClass " + targetIRI
+	if strings.Contains(o.Description, targetIRI) {
+		return o, nil
+	}
+	desc := o.Description
+	if desc == "" {
+		desc = note
+	} else {
+		desc = desc + "；" + note
+	}
+	if err := e.repo.DB().WithContext(ctx).Model(&Object{}).Where("id = ? AND tenant_id = ?", o.ID, tenantID).
+		Update("description", desc).Error; err != nil {
+		return nil, err
+	}
+	e.logChange(ctx, tenantID, o.DomainID, userID, "对象", "修改",
+		o.Name+" 对齐标准本体 "+targetIRI, "manual")
+	e.audit(ctx, tenantID, userID, AuditObjectUpdate, "object:"+o.Name,
+		map[string]any{"align": targetIRI})
+	o.Description = desc
+	return o, nil
+}
+
+// VersionSnapshot loads one version's immutable snapshot for download.
+func (e *Engine) VersionSnapshot(ctx context.Context, tenantID uint64, versionID string) (*Version, error) {
+	var v Version
+	if err := e.repo.DB().WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, versionID).
+		First(&v).Error; err != nil {
+		return nil, fmt.Errorf("版本不存在")
+	}
+	if len(v.Snapshot) == 0 {
+		return nil, fmt.Errorf("该版本没有快照数据")
+	}
+	return &v, nil
 }

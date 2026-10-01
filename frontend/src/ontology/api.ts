@@ -533,6 +533,32 @@ export const exportDomain = async (id: string) => {
   URL.revokeObjectURL(url)
 }
 
+// ---- 概念对齐建议(引擎优先,内置标准词表回退) ----
+export interface AlignmentSuggestion {
+  objectId: string
+  objectName: string
+  domainId: string
+  domainName: string
+  targetIRI: string
+  targetLabel: string
+  similarity: number
+  note: string
+  source: 'engine' | 'builtin'
+}
+export const alignmentSuggest = () => get<{ suggestions: AlignmentSuggestion[] }>(`${BASE}/governance/alignment-suggest`)
+export const adoptAlignment = (objectId: string, targetIRI: string) =>
+  post<OntObject>(`${BASE}/governance/alignment-suggest/adopt`, { objectId, targetIRI })
+
+export const downloadVersionSnapshot = async (v: Version) => {
+  const blob = await getDown(`${BASE}/versions/${v.id}/snapshot`)
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `snapshot-${v.version}.json`
+  a.click()
+  URL.revokeObjectURL(url)
+}
+
 export interface ImportCounts {
   new: number
   skipped: number

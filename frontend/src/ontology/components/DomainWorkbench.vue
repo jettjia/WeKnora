@@ -19,7 +19,7 @@
                 <t-button v-if="isDomainAdmin" size="small" variant="outline" @click="editVisible = true">{{ t('kg.domain.editInfo') }}</t-button>
                 <t-button v-if="canEdit" size="small" variant="outline" @click="$emit('ai-draft', domainId)">✨ {{ t('kg.ai.draft') }}</t-button>
                 <t-button size="small" variant="outline" @click="openHealth">{{ t('kg.dw.health') }}</t-button>
-                <t-button v-if="canPublish" size="small" theme="primary" @click="pubVisible = true">{{ t('kg.dw.publish') }}</t-button>
+                <t-button v-if="canPublish" size="small" theme="primary" @click="openPub">{{ t('kg.dw.publish') }}</t-button>
             </div>
         </div>
         <div v-if="isViewer" class="dw-rotip">
@@ -72,6 +72,7 @@
                                 <div class="dw-gwstat"><b>{{ graph.edges.length }}</b><div class="dw-gwstat__label">{{ t('kg.dw.relations') }}</div></div>
                                 <div class="dw-gwstat"><b>{{ attrTotal }}</b><div class="dw-gwstat__label">{{ t('kg.gx.attrs') }}</div></div>
                                 <div class="dw-gwstat"><b>{{ bindTotal }}</b><div class="dw-gwstat__label">{{ t('kg.gx.bound') }}</div></div>
+                                <div class="dw-gwstat"><b>+{{ growth7 }}</b><div class="dw-gwstat__label">{{ t('kg.dw.growth7') }}</div></div>
                             </div>
                             <div class="dw-dist">
                                 <div v-for="nd in graphDist" :key="nd.id" class="dw-dist__row">
@@ -275,8 +276,12 @@
             <!-- ⑧ 版本 -->
             <template v-else-if="tab === 'versions'">
                 <p class="dw-hint">{{ t('kg.dw.verTip') }}</p>
+                <div v-if="currentVersion" class="dw-verhead">
+                    <t-tag size="small" theme="success" variant="light">{{ t('kg.dw.currentPub') }} {{ currentVersion }}</t-tag>
+                    <span class="dw-verhead__meta">{{ versions[0]?.publishedBy }} · {{ fmtTime(versions[0]?.publishedAt) }} · {{ t('kg.dw.pubSnap') }} <code>{{ versions[0]?.contentHash }}</code> · {{ t('kg.dw.pubImmutableShort') }}</span>
+                </div>
                 <div class="dw-actions" style="margin-bottom: 12px">
-                    <t-button size="small" :disabled="!canPublish" @click="pubVisible = true">{{ t('kg.dw.publishWizard') }}</t-button>
+                    <t-button size="small" :disabled="!canPublish" @click="openPub">{{ t('kg.dw.publishWizard') }}</t-button>
                     <t-button size="small" variant="outline" :disabled="!canPublish" @click="impVisible = true">{{ t('kg.gov.importWiz') }}</t-button>
                     <t-button size="small" variant="outline" @click="doExport">{{ t('kg.gov.expPanel') }}</t-button>
                     <t-button size="small" variant="outline" :disabled="versions.length < 2" @click="cmpVisible = true">{{ t('kg.gov.compare') }}</t-button>
@@ -284,28 +289,42 @@
                 <div class="dw-panel">
                     <div class="dw-panel__hd">
                         <div class="dw-panel__title">{{ t('kg.dw.draftChanges') }} <span class="dw-pill">{{ pendingChanges.length }}</span></div>
+                        <span class="dw-panel__hint">{{ t('kg.dw.draftNote') }}</span>
                     </div>
                     <div class="dw-panel__bd">
-                        <div v-for="c in pendingChanges" :key="c.id" class="dw-change">
-                            <t-tag size="small" variant="light" :theme="c.origin === 'manual' ? 'default' : 'warning'">{{ c.origin }}</t-tag>
+                        <div v-for="c in manualChanges" :key="c.id" class="dw-change">
                             <t-tag size="small" variant="outline">{{ c.section }}</t-tag>
-                            <span>{{ c.op }} · {{ c.description }}</span>
+                            <t-tag size="small" variant="light" theme="warning">{{ c.op }}</t-tag>
+                            <span>{{ c.description }}</span>
+                            <span class="dw-ver__meta">{{ t('kg.dw.srcManual') }}</span>
                         </div>
+                        <template v-if="extractChanges.length">
+                            <h4 class="dw-sectitle">{{ t('kg.dw.extractPool') }}</h4>
+                            <div v-for="c in extractChanges" :key="c.id" class="dw-change">
+                                <t-tag size="small" variant="light" theme="primary">✨ {{ t('kg.dw.extractTag') }}</t-tag>
+                                <t-tag size="small" variant="outline">{{ c.section }}</t-tag>
+                                <span>{{ c.description }}</span>
+                                <span class="dw-ver__meta">{{ t('kg.dw.srcExtract') }}</span>
+                            </div>
+                        </template>
                         <p v-if="!pendingChanges.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
                     </div>
                 </div>
                 <div class="dw-panel">
                     <div class="dw-panel__hd">
                         <div class="dw-panel__title">{{ t('kg.dw.history') }} <span class="dw-pill">{{ versions.length }}</span></div>
+                        <t-button v-if="versions.length >= 2" variant="text" size="small" @click="cmpVisible = true">{{ t('kg.gov.compare') }}</t-button>
                     </div>
                     <div class="dw-panel__bd">
-                        <div v-for="v in versions" :key="v.id" class="dw-ver">
+                        <div v-for="(v, vi) in versions" :key="v.id" class="dw-ver">
                             <t-tag size="small" :theme="verTheme(v.semverKind)" variant="light">{{ v.version }}</t-tag>
                             <t-tag v-if="v.kind === 'rollback'" size="small" variant="outline">rollback</t-tag>
                             <span class="dw-ver__note">{{ v.changelog }}</span>
                             <code>{{ v.contentHash }}</code>
                             <span class="dw-ver__meta">{{ v.publishedBy }} · {{ fmtTime(v.publishedAt) }}</span>
-                            <t-button variant="text" size="small" :disabled="!canPublish" @click="rollback(v)">{{ t('kg.dw.rollbackTo') }}</t-button>
+                            <span v-if="vi === 0" class="dw-ver__meta">{{ t('kg.dw.currentPub') }}</span>
+                            <t-button v-else variant="text" size="small" :disabled="!canPublish" @click="rollback(v)">{{ t('kg.dw.rollbackTo') }}</t-button>
+                            <t-button v-if="vi !== 0" variant="text" size="small" @click="downloadSnap(v)">{{ t('kg.dw.download') }}</t-button>
                         </div>
                         <p v-if="!versions.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
                     </div>
@@ -552,9 +571,83 @@
             </div>
         </t-dialog>
 
-        <t-dialog v-model:visible="pubVisible" :header="t('kg.dw.publishWizard')" width="560px" @confirm="publish">
-            <p class="dw-hint">{{ t('kg.engine.note') }}</p>
-            <t-textarea v-model="changelog" :placeholder="t('kg.dw.changeLog')" :autosize="{ minRows: 3 }" />
+        <!-- 发布四步向导(v1.9/§13:变更集 → 破坏性检测 → 兼容性验证 → 确认发布) -->
+        <t-dialog v-model:visible="pubVisible" :header="t('kg.dw.publishWizard')" width="680px" :footer="false">
+            <div class="dw-psteps">
+                <div v-for="(st, i) in pubSteps" :key="st" class="dw-pstep" :class="{ cur: pubStep === i + 1, done: pubStep > i + 1 }">
+                    <span class="dw-pstep__n">{{ pubStep > i + 1 ? '✓' : i + 1 }}</span>{{ st }}
+                </div>
+            </div>
+            <div v-if="pubStep === 1" class="dw-pubbody">
+                <div class="dw-panel" style="margin-bottom: 0">
+                    <div class="dw-panel__hd">
+                        <div class="dw-panel__title">{{ t('kg.dw.pubChangeSet') }}</div>
+                        <span class="dw-panel__hint">{{ t('kg.dw.pubChangeSetHint', { n: pendingChanges.length }) }}</span>
+                    </div>
+                    <div class="dw-panel__bd">
+                        <div class="dw-roletags" style="margin-bottom: 8px">
+                            <t-tag size="small" theme="success" variant="light">{{ t('kg.dw.opAdd') }} {{ pubAdds }}</t-tag>
+                            <t-tag size="small" theme="warning" variant="light">{{ t('kg.dw.opMod') }} {{ pendingChanges.length - pubAdds }}</t-tag>
+                        </div>
+                        <t-table row-key="id" size="small" :data="pendingChanges" :columns="pubCols">
+                            <template #op="{ row }">
+                                <t-tag size="small" variant="light" :theme="row.op === '新建' || row.op === '新增' ? 'success' : row.op === '删除' ? 'danger' : 'warning'">{{ row.op }}</t-tag>
+                            </template>
+                        </t-table>
+                        <p v-if="!pendingChanges.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
+                    </div>
+                </div>
+            </div>
+            <div v-else-if="pubStep === 2" class="dw-pubbody">
+                <div class="dw-panel" style="margin-bottom: 0">
+                    <div class="dw-panel__hd">
+                        <div class="dw-panel__title">{{ t('kg.dw.pubBreaking') }}</div>
+                        <t-tag v-if="pubBreaking.length" size="small" variant="light" theme="danger">{{ t('kg.dw.pubBreakingN', { n: pubBreaking.length }) }}</t-tag>
+                        <t-tag v-else size="small" variant="light" theme="success">{{ t('kg.dw.pubNoBreaking') }}</t-tag>
+                    </div>
+                    <div class="dw-panel__bd">
+                        <div v-for="c in pubBreaking" :key="c.id" class="dw-rowitem">
+                            <t-tag size="small" variant="light" theme="danger">breaking</t-tag>
+                            <span class="dw-rowitem__t">{{ c.section }} · {{ c.description }}</span>
+                        </div>
+                        <div v-for="c in pubCompat" :key="'k' + c.id" class="dw-rowitem">
+                            <t-tag size="small" variant="light" theme="success">{{ t('kg.dw.pubCompat') }}</t-tag>
+                            <span class="dw-rowitem__t">{{ c.section }} · {{ c.description }}</span>
+                        </div>
+                        <p class="dw-hint" style="margin-top: 8px">{{ t('kg.dw.pubVerSuggest', { v: pubSuggestedVer, k: pubSemver }) }}</p>
+                    </div>
+                </div>
+            </div>
+            <div v-else-if="pubStep === 3" class="dw-pubbody">
+                <div class="dw-panel" style="margin-bottom: 0">
+                    <div class="dw-panel__hd">
+                        <div class="dw-panel__title">{{ t('kg.dw.pubCompatCheck') }}</div>
+                        <t-tag v-if="pubValidating" size="small" variant="light">{{ t('kg.dw.pubChecking') }}</t-tag>
+                        <t-tag v-else-if="pubConforms" size="small" variant="light" theme="success">{{ t('kg.dw.pubPass') }}</t-tag>
+                        <t-tag v-else size="small" variant="light" theme="danger">{{ t('kg.dw.pubNotPass') }}</t-tag>
+                    </div>
+                    <div class="dw-panel__bd">
+                        <pre class="dw-ttl" style="max-height: 180px">{{ pubValidateMsg || t('kg.dw.pubChecking') }}</pre>
+                        <p class="dw-hint">{{ t('kg.dw.pubCompatTip') }}</p>
+                    </div>
+                </div>
+            </div>
+            <div v-else class="dw-pubbody">
+                <t-form label-width="90px">
+                    <t-form-item :label="t('kg.dw.changeLog')">
+                        <t-textarea v-model="changelog" :placeholder="t('kg.dw.changeLog')" :autosize="{ minRows: 2 }" />
+                    </t-form-item>
+                </t-form>
+                <div class="dw-kvrow"><span class="k">{{ t('kg.dw.version') }}</span><span class="v"><b>{{ pubSuggestedVer }}</b>（{{ pubSemver }}<template v-if="pubBreaking.length"> · breaking {{ pubBreaking.length }}</template>）</span></div>
+                <div class="dw-kvrow"><span class="k">{{ t('kg.dw.pubAfter') }}</span><span class="v">{{ t('kg.dw.pubAfterNote') }}</span></div>
+                <p class="dw-hint">{{ t('kg.dw.pubImmutable') }}</p>
+            </div>
+            <div class="dw-impnav">
+                <t-button size="small" variant="outline" :style="{ visibility: pubStep === 1 ? 'hidden' : 'visible' }" @click="pubStep--">{{ t('kg.common.cancel') }}</t-button>
+                <t-button size="small" theme="primary" :disabled="pubStep === 3 && !pubConforms && !pubValidating" @click="pubNext">
+                    {{ pubStep === 4 ? t('kg.dw.publishConfirm') : t('kg.dw.pubNext') }}
+                </t-button>
+            </div>
         </t-dialog>
 
         <!-- TTL 只读投影 -->
@@ -714,6 +807,63 @@ const cqForm = reactive<Partial<CQ>>({})
 const grantVisible = ref(false)
 const grantForm = reactive({ subjectType: 'user', subjectId: '', role: 'viewer' })
 const pubVisible = ref(false)
+const pubStep = ref(1)
+const pubValidating = ref(false)
+const pubConforms = ref(false)
+const pubValidateMsg = ref('')
+const changesAll = ref<Change[]>([])
+// 发布四步向导(§13):变更集 → 破坏性检测(§13.4 规则的确定性词面判定) → 引擎 SHACL 重放 → 确认
+const pubSteps = computed(() => [t('kg.dw.pubStep1'), t('kg.dw.pubStep2'), t('kg.dw.pubStep3'), t('kg.dw.pubStep4')])
+const pubAdds = computed(() => pendingChanges.value.filter((c) => c.op === '新建' || c.op === '新增').length)
+const pubBreaking = computed(() => pendingChanges.value.filter((c) => c.op === '删除' || /脱敏|必填|取消绑定|绑定移除/.test(c.description)))
+const pubCompat = computed(() => pendingChanges.value.filter((c) => !pubBreaking.value.includes(c)))
+const pubSemver = computed(() => (pubBreaking.value.length ? 'major' : 'minor'))
+const pubSuggestedVer = computed(() => {
+    const cur = currentVersion.value.replace(/^v/, '')
+    const [maj, min] = cur.split('.').map((x) => parseInt(x, 10) || 0)
+    return pubBreaking.value.length ? `v${maj + 1}.0` : `v${maj}.${min + 1}`
+})
+const manualChanges = computed(() => pendingChanges.value.filter((c) => c.origin === 'manual'))
+const extractChanges = computed(() => pendingChanges.value.filter((c) => c.origin !== 'manual'))
+// 近 7 日新增(全模块变更流水)
+const growth7 = computed(() => {
+    const week = Date.now() - 7 * 24 * 3600 * 1000
+    return changesAll.value.filter((c) => new Date(c.createdAt).getTime() >= week).length
+})
+const pubCols = [
+    { colKey: 'section', title: () => t('kg.dw.pubColSec'), width: 90 },
+    { colKey: 'op', title: () => t('kg.common.status'), width: 80, cell: 'op' },
+    { colKey: 'description', title: () => t('kg.common.desc') },
+]
+function openPub() {
+    pubStep.value = 1
+    changelog.value = ''
+    pubVisible.value = true
+}
+async function pubNext() {
+    if (pubStep.value < 4) {
+        pubStep.value++
+        if (pubStep.value === 3) {
+            pubValidating.value = true
+            pubConforms.value = false
+            pubValidateMsg.value = ''
+            try {
+                const r = await api.validateDomain(props.domainId)
+                pubConforms.value = !!r.conforms
+                pubValidateMsg.value = (r.conforms ? '✓ ' + t('kg.shape.conforms') : '✗ ' + t('kg.shape.notConforms')) + '\n\n' + (r.message || '')
+            } catch (e: any) {
+                pubValidateMsg.value = e?.message || String(e)
+            } finally {
+                pubValidating.value = false
+            }
+        }
+        return
+    }
+    await publish()
+}
+function downloadSnap(v: Version) {
+    api.downloadVersionSnapshot(v)
+}
 // 版本对比 / 导入导出(批次收尾)
 const cmpVisible = ref(false)
 const cmpA = ref('')
@@ -789,6 +939,7 @@ const grantCols = [
     { colKey: 'subjectName', title: () => t('kg.dw.subject'), width: 140 },
     { colKey: 'subjectType', title: () => t('kg.dw.subjectType'), width: 90 },
     { colKey: 'role', title: () => t('kg.dw.role'), width: 130, cell: 'role' },
+    { colKey: 'via', title: () => t('kg.dw.via'), width: 90, cell: (_h: unknown, { row }: any) => (row.subjectType === 'group' ? t('kg.dw.group') : t('kg.dw.directGrant')) },
     { colKey: 'grantedBy', title: () => t('kg.dw.by'), width: 120 },
     { colKey: 'grantedAt', title: () => t('kg.dw.at'), width: 170, cell: (_h: unknown, { row }: any) => fmtTime(row.grantedAt) },
     { colKey: 'op', title: () => t('kg.common.actions'), width: 90, cell: 'op' },
@@ -800,7 +951,7 @@ async function reload() {
         api.listDomains(), api.domainStats(props.domainId), api.listObjects(props.domainId),
         api.listRelations(props.domainId), api.listActions(props.domainId), api.listVocabularies(props.domainId),
         api.listShapes(props.domainId), api.listCQs(props.domainId), api.listVersions(),
-        api.listGrants(props.domainId), api.listChanges({ status: 'pending' }),
+        api.listGrants(props.domainId), api.listChanges(),
     ])
     domain.value = (d || []).find((x) => x.id === props.domainId) || null
     stats.value = st
@@ -812,7 +963,8 @@ async function reload() {
     cqs.value = cqs_ || []
     versions.value = vers || []
     grants.value = gr || []
-    pendingChanges.value = (chg || []).filter((c) => !c.domainId || c.domainId === props.domainId)
+    changesAll.value = chg || []
+    pendingChanges.value = (chg || []).filter((c) => c.status === 'pending' && (!c.domainId || c.domainId === props.domainId))
     currentVersion.value = versions.value[0]?.version || ''
     Object.assign(editForm, {
         name: domain.value?.name || '', description: domain.value?.description || '',
@@ -1325,6 +1477,68 @@ async function rollback(v: Version) {
 
     &.is-warn {
         background: var(--td-warning-color);
+    }
+}
+
+/* 发布四步向导步条 */
+.dw-psteps {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.dw-pstep {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--td-text-color-secondary);
+    padding: 4px 10px;
+    border: 1px solid var(--td-component-stroke);
+    border-radius: 14px;
+
+    &.cur {
+        border-color: var(--td-brand-color);
+        color: var(--td-brand-color);
+        font-weight: 600;
+    }
+
+    &.done {
+        color: var(--td-success-color);
+        border-color: color-mix(in srgb, var(--td-success-color) 40%, transparent);
+    }
+
+    &__n {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: var(--td-bg-color-secondarycontainer, #f0f0f0);
+        font-size: 11px;
+    }
+}
+
+.dw-pubbody {
+    max-height: 52vh;
+    overflow: auto;
+}
+
+.dw-verhead {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+
+    &__meta {
+        font-size: 11px;
+        color: var(--td-text-color-secondary);
+
+        code {
+            font-size: 11px;
+        }
     }
 }
 

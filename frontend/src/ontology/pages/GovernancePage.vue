@@ -153,9 +153,23 @@
                     <div class="gv-panel">
                         <div class="gv-panel__hd">
                             <h4>{{ t('kg.gov.alignSug') }}</h4>
+                            <t-tag v-if="alignSugs.length" size="small" variant="light" theme="primary">
+                                {{ alignSugs[0].source === 'engine' ? 'engine' : 'builtin' }}
+                            </t-tag>
                         </div>
                         <div class="gv-panel__sub"><span class="cn-muted">{{ t('kg.gov.alignSugNote') }}</span></div>
-                        <p class="gv-empty">{{ t('kg.gov.alignSugEmpty') }}</p>
+                        <div v-for="(sg, i) in shownAlignSugs" :key="sg.objectId + sg.targetIRI" class="gv-rowitem">
+                            <t-tag size="small" variant="light" :theme="sg.similarity >= 0.85 ? 'primary' : 'default'">
+                                {{ t('kg.gov.sim') }} {{ sg.similarity.toFixed(2) }}
+                            </t-tag>
+                            <div class="gv-rowitem__main">
+                                <div class="gv-rowitem__title">{{ sg.objectName }} ←→ {{ sg.targetLabel }}</div>
+                                <div class="gv-rowitem__sub">{{ sg.note }} · {{ sg.domainName }}</div>
+                            </div>
+                            <t-button size="small" variant="outline" :loading="adopting === sg.objectId" @click="adoptSug(sg)">{{ t('kg.gov.adopt') }}</t-button>
+                            <t-button size="small" variant="text" @click="laterSug(i)">{{ t('kg.gov.laterShort') }}</t-button>
+                        </div>
+                        <p v-if="!shownAlignSugs.length" class="gv-empty">{{ t('kg.gov.alignSugEmpty') }}</p>
                     </div>
                 </div>
             </t-tab-panel>
@@ -308,6 +322,25 @@ const auditVisible = ref(false)
 const auditDetailText = ref('')
 const alignments = ref<AlignmentCandidate[]>([])
 const alignLoading = ref(false)
+const alignSugs = ref<api.AlignmentSuggestion[]>([])
+const laterSugIdx = ref<number[]>([])
+const adopting = ref('')
+const shownAlignSugs = computed(() => alignSugs.value.filter((_, i) => !laterSugIdx.value.includes(i)))
+
+async function adoptSug(sg: api.AlignmentSuggestion) {
+    adopting.value = sg.objectId
+    try {
+        await api.adoptAlignment(sg.objectId, sg.targetIRI)
+        MessagePlugin.success(t('kg.gov.adoptOK', { a: sg.objectName, b: sg.targetLabel }))
+        laterSugIdx.value = [...laterSugIdx.value, alignSugs.value.indexOf(sg)]
+    } finally {
+        adopting.value = ''
+    }
+}
+
+function laterSug(i: number) {
+    laterSugIdx.value = [...laterSugIdx.value, i]
+}
 const gaps = ref<Gap[]>([])
 const gapLoading = ref(false)
 const maskCandidates = ref<MaskCandidate[]>([])
@@ -428,6 +461,8 @@ async function loadAlignments() {
     alignLoading.value = true
     try {
         alignments.value = (await api.listAlignments()).candidates || []
+        const r = await api.alignmentSuggest()
+        alignSugs.value = r.suggestions || []
     } finally {
         alignLoading.value = false
     }

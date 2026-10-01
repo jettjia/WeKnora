@@ -1128,13 +1128,13 @@ type RecentRow struct {
 
 // DomainBar 业务域交付条:每域 交付对象/概念数/草稿数/我的角色,点击直达该域。
 type DomainBar struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Status    string `json:"status"`
-	Audience  string `json:"audience"`
-	Objects   int    `json:"objects"`
-	Drafts    int    `json:"drafts"`
-	MyRole    string `json:"myRole"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Status   string `json:"status"`
+	Audience string `json:"audience"`
+	Objects  int    `json:"objects"`
+	Drafts   int    `json:"drafts"`
+	MyRole   string `json:"myRole"`
 }
 
 func (e *Engine) Overview(ctx context.Context, tenantID uint64) (*Overview, error) {
