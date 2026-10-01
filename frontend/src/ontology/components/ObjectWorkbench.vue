@@ -3,7 +3,7 @@
          对象头 panel + 四内页签 chip(模型/关系/行动/约束·问题)) -->
     <div v-if="detail" class="ow">
         <div class="dw-panel">
-            <div class="dw-panel__hd">
+            <div class="dw-panel__hd ow-hd">
                 <div class="dw-panel__title ow-title">
                     <span class="ow-name">{{ detail.name }}</span>
                     <t-tag size="small" :theme="detail.status === 'published' ? 'success' : 'warning'" variant="light">
@@ -11,15 +11,15 @@
                     </t-tag>
                     <t-tag size="small" variant="outline">{{ t('kg.object.parent') }}:{{ parentName || '—' }}</t-tag>
                     <t-tag size="small" variant="outline">{{ t('kg.dw.domain') }}:{{ domainName || '—' }}</t-tag>
-                    <span v-if="detail.alias" class="ow-alias">{{ detail.alias }}</span>
                 </div>
-                <span v-if="canEdit" class="dw-actions">
+                <span v-if="detail.alias" class="ow-alias">{{ detail.alias }}</span>
+                <span v-if="canEdit" class="ow-ops">
                     <t-button size="small" variant="outline" @click="$emit('edit')">{{ t('kg.object.editBtn') }}</t-button>
                     <t-popconfirm :content="t('kg.common.delete') + '?'" @confirm="removeSelf">
                         <t-button size="small" variant="outline" theme="danger">{{ t('kg.common.delete') }}</t-button>
                     </t-popconfirm>
                 </span>
-                <span v-else class="dw-panel__hint">{{ t('kg.common.readonlyTip') }}</span>
+                <span v-else class="ow-alias">{{ t('kg.common.readonlyTip') }}</span>
             </div>
             <div class="dw-panel__bd">
                 <div class="dw-kvrow"><span class="k">{{ t('kg.object.bizDesc') }}</span><span class="v">{{ detail.description || '—' }}</span></div>
@@ -394,10 +394,24 @@ defineExpose({ reload: load })
     font-weight: 600;
 }
 
+.ow-hd {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.ow-ops {
+    margin-left: auto;
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
 .ow-alias {
     font-size: 12px;
     color: var(--td-text-color-secondary);
     font-weight: 400;
+    flex-shrink: 0;
 }
 
 .ow-iri {

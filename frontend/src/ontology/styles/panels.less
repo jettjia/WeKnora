@@ -1,0 +1,108 @@
+// 建模中心共享面板样式(模块级全局,经 OntologyStudio 非 scoped 引入):
+// dw-/gv- 前缀避免外泄;子组件(ObjectWorkbench 等)与父组件共用同一套面板框架,
+// 解决 Vue scoped 样式不穿透导致的"子组件内面板裸排"问题。
+.dw-panel {
+  background: var(--td-bg-color-container);
+  border: 1px solid var(--td-component-stroke);
+  border-radius: 10px;
+  margin-bottom: 12px;
+
+  &__hd {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--td-component-stroke);
+  }
+
+  &__title {
+    font-size: 14px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  &__hint {
+    font-size: 11px;
+    color: var(--td-text-color-secondary);
+    flex: 1;
+  }
+
+  &__bd {
+    padding: 12px 14px;
+  }
+}
+
+.dw-pill {
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--td-brand-color-light, color-mix(in srgb, var(--td-brand-color) 12%, transparent));
+  color: var(--td-brand-color);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dw-kvrow {
+  display: flex;
+  gap: 12px;
+  padding: 5px 0;
+  font-size: 13px;
+
+  .k {
+    width: 90px;
+    flex-shrink: 0;
+    color: var(--td-text-color-secondary);
+  }
+
+  .v {
+    color: var(--td-text-color-primary);
+  }
+}
+
+.dw-rowitem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+
+  &__t {
+    font-size: 13px;
+    flex: 1;
+  }
+}
+
+.dw-sectitle {
+  margin: 14px 0 6px;
+  font-size: 13px;
+}
+
+.dw-hint {
+  color: var(--td-text-color-secondary);
+  font-size: 12px;
+  margin: 0 0 8px;
+}
+
+.dw-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.dw-empty {
+  color: var(--td-text-color-secondary);
+  font-size: 13px;
+  padding: 8px 0;
+}
+
+.gv-empty {
+  color: var(--td-text-color-secondary);
+  font-size: 13px;
+  padding: 8px 0;
+}

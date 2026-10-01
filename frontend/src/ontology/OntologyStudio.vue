@@ -106,6 +106,11 @@ onMounted(async () => {
 })
 </script>
 
+<style lang="less">
+/* 模块级共享面板样式(dw-panel/dw-kvrow/dw-rowitem/...):非 scoped,供子组件共用 */
+@import './styles/panels.less';
+</style>
+
 <style lang="less" scoped>
 .kg-studio {
     display: flex;
