@@ -484,6 +484,8 @@ function openExplore(domainId: string) {
     display: flex;
     gap: 8px;
     align-items: center;
+    flex-shrink: 0;
+    flex-wrap: nowrap;
 }
 
 .dp-radiopills {
@@ -522,6 +524,8 @@ function openExplore(domainId: string) {
     gap: 5px;
     height: 30px;
     padding: 0 10px;
+    white-space: nowrap;
+    flex-shrink: 0;
     border-radius: 16px;
     border: 1px solid var(--td-component-border);
     background: var(--td-bg-color-container);
@@ -594,6 +598,8 @@ function openExplore(domainId: string) {
     display: flex;
     align-items: flex-end;
     justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
     margin-bottom: 14px;
 
     h2 {
