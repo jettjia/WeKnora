@@ -502,6 +502,142 @@ func (e *Engine) DeleteRelation(ctx context.Context, tenantID uint64, userID, id
 
 // ---- 行动 ----
 
+// validateBindingConfig 校验执行绑定配置(批次A2)。authData 的校验在密封前进行。
+func (e *Engine) validateBindingConfig(ctx context.Context, tenantID uint64, a *Action) error {
+	if len(a.BindingConfig) == 0 || string(a.BindingConfig) == "null" {
+		return nil
+	}
+	var cfg ActionBindingConfig
+	if err := json.Unmarshal(a.BindingConfig, &cfg); err != nil {
+		return fmt.Errorf("绑定配置格式错误:%w", err)
+	}
+	switch a.Binding {
+	case ActionBindingAPI:
+		switch cfg.Source {
+		case "", "inline":
+			cfg.Source = "inline"
+			if strings.TrimSpace(cfg.URL) == "" {
+				return fmt.Errorf("API 绑定需要配置接口 URL(或引用一个数据连接)")
+			}
+			if !strings.HasPrefix(cfg.URL, "http://") && !strings.HasPrefix(cfg.URL, "https://") {
+				return fmt.Errorf("接口 URL 必须以 http(s):// 开头")
+			}
+			switch cfg.Method {
+			case "", "POST", "PATCH", "PUT", "GET":
+				if cfg.Method == "" {
+					cfg.Method = "POST"
+				}
+			default:
+				return fmt.Errorf("不支持的请求方法 %s（可选 POST/PATCH/PUT/GET）", cfg.Method)
+			}
+			if !ActionAuthTypes[cfg.AuthType] {
+				return fmt.Errorf("不支持的认证方式 %s", cfg.AuthType)
+			}
+		case "connection":
+			if strings.TrimSpace(cfg.ConnectionID) == "" {
+				return fmt.Errorf("引用模式需要选择一个数据连接")
+			}
+			if _, err := e.repo.GetConnection(ctx, tenantID, cfg.ConnectionID); err != nil {
+				return fmt.Errorf("引用的数据连接不存在")
+			}
+		default:
+			return fmt.Errorf("不支持的 API 绑定来源 %s", cfg.Source)
+		}
+	case ActionBindingMCP:
+		if strings.TrimSpace(cfg.ServiceID) == "" {
+			return fmt.Errorf("MCP 绑定需要选择一个 MCP 服务")
+		}
+		var n int64
+		if err := e.repo.DB().WithContext(context.Background()).
+			Table("mcp_services").Where("tenant_id = ? AND id = ? AND deleted_at IS NULL", tenantID, cfg.ServiceID).
+			Count(&n).Error; err != nil || n == 0 {
+			return fmt.Errorf("所选 MCP 服务不存在")
+		}
+	case ActionBindingRules:
+		// 规则式暂无绑定配置
+	default:
+		return fmt.Errorf("不支持的执行绑定类型 %s", a.Binding)
+	}
+	// 回写规范化后的配置(默认值落定)
+	if raw, err := json.Marshal(cfg); err == nil {
+		a.BindingConfig = types.JSON(raw)
+	}
+	return nil
+}
+
+const authDataEncKey = "authDataEnc"
+
+// sealBindingConfig 将 authData 明文整体密封为 authDataEnc(AES-GCM),明文永不落库。
+func (e *Engine) sealBindingConfig(a *Action) error {
+	if len(a.BindingConfig) == 0 || string(a.BindingConfig) == "null" {
+		return nil
+	}
+	var cfg ActionBindingConfig
+	if err := json.Unmarshal(a.BindingConfig, &cfg); err != nil {
+		return err
+	}
+	if len(cfg.AuthData) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(cfg.AuthData)
+	if err != nil {
+		return err
+	}
+	enc, err := encryptSecret(e.cfg.SecretKey, string(raw))
+	if err != nil {
+		return err
+	}
+	cfg.AuthData = nil
+	merged := map[string]any{}
+	if err := json.Unmarshal(a.BindingConfig, &merged); err != nil {
+		return err
+	}
+	delete(merged, "authData")
+	merged[authDataEncKey] = enc
+	out, err := json.Marshal(merged)
+	if err != nil {
+		return err
+	}
+	a.BindingConfig = types.JSON(out)
+	return nil
+}
+
+// MergeBindingAuth 更新未携带认证字段时,解密旧密文延续(密钥不回显语义:不改则沿用)。
+func (e *Engine) MergeBindingAuth(newCfg, oldSealed types.JSON) types.JSON {
+	if len(newCfg) == 0 || string(newCfg) == "null" {
+		return oldSealed
+	}
+	var cfg ActionBindingConfig
+	if err := json.Unmarshal(newCfg, &cfg); err != nil {
+		return oldSealed
+	}
+	if len(cfg.AuthData) > 0 || !strings.Contains(string(oldSealed), authDataEncKey) {
+		return newCfg
+	}
+	var old map[string]any
+	if err := json.Unmarshal(oldSealed, &old); err != nil {
+		return newCfg
+	}
+	enc, _ := old[authDataEncKey].(string)
+	if enc == "" {
+		return newCfg
+	}
+	plain, err := decryptSecret(e.cfg.SecretKey, enc)
+	if err != nil {
+		return newCfg
+	}
+	var authData map[string]string
+	if err := json.Unmarshal([]byte(plain), &authData); err != nil {
+		return newCfg
+	}
+	cfg.AuthData = authData
+	out, err := json.Marshal(cfg)
+	if err != nil {
+		return newCfg
+	}
+	return types.JSON(out)
+}
+
 // validateActionContract 校验行动契约(批次A):执行绑定、参数数组、前置条件。
 // paramsSchema 兼容历史自由对象形态(仅数组形态做逐项校验)。
 func validateActionContract(a *Action) error {
@@ -572,6 +708,12 @@ func (e *Engine) CreateAction(ctx context.Context, tenantID uint64, userID strin
 	if err := validateActionContract(a); err != nil {
 		return nil, err
 	}
+	if err := e.validateBindingConfig(ctx, tenantID, a); err != nil {
+		return nil, err
+	}
+	if err := e.sealBindingConfig(a); err != nil {
+		return nil, err
+	}
 	a.ID = newID()
 	a.TenantID = tenantID
 	if a.Status == "" {
@@ -583,6 +725,7 @@ func (e *Engine) CreateAction(ctx context.Context, tenantID uint64, userID strin
 	if err := e.repo.CreateAction(ctx, a); err != nil {
 		return nil, err
 	}
+	a.BindingConfig = stripSealedAuth(a.BindingConfig) // 响应不出密文
 	e.logChange(ctx, tenantID, a.DomainID, userID, "行动", "新建", fmt.Sprintf("新建行动「%s」（风险 %s）", a.Name, a.Risk), "")
 	e.audit(ctx, tenantID, userID, AuditActionCreate, "action:"+a.Name, map[string]any{"id": a.ID, "risk": a.Risk})
 	return a, nil
@@ -592,12 +735,19 @@ func (e *Engine) UpdateAction(ctx context.Context, tenantID uint64, userID strin
 	if err := validateActionContract(a); err != nil {
 		return nil, err
 	}
+	if err := e.validateBindingConfig(ctx, tenantID, a); err != nil {
+		return nil, err
+	}
+	if err := e.sealBindingConfig(a); err != nil {
+		return nil, err
+	}
 	if a.Risk == RiskHigh {
 		a.ApprovalRequired = true
 	}
 	if err := e.repo.SaveAction(ctx, a); err != nil {
 		return nil, err
 	}
+	a.BindingConfig = stripSealedAuth(a.BindingConfig) // 响应不出密文
 	e.logChange(ctx, tenantID, a.DomainID, userID, "行动", "编辑", fmt.Sprintf("编辑行动「%s」", a.Name), "")
 	e.audit(ctx, tenantID, userID, AuditActionUpdate, "action:"+a.Name, map[string]any{"id": a.ID})
 	return a, nil

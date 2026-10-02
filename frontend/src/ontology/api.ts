@@ -153,6 +153,32 @@ export interface ActionCondition {
   value?: string
 }
 
+export interface ActionBindingConfig {
+  source?: 'connection' | 'inline'
+  connectionId?: string
+  url?: string
+  method?: string
+  authType?: string
+  authData?: Record<string, string>
+  serviceId?: string
+  toolName?: string
+}
+
+export interface MCPServiceLite {
+  id: string
+  name: string
+  description: string
+  enabled: boolean
+  transport_type: string
+  url?: string
+}
+
+export interface MCPToolLite {
+  name: string
+  description: string
+  inputSchema: Record<string, any>
+}
+
 export interface Action {
   id: string
   domainId: string
@@ -160,6 +186,7 @@ export interface Action {
   targetObjectId: string
   targetType: string
   binding: string
+  bindingConfig: ActionBindingConfig | null
   paramsSchema: unknown
   conditions: ActionCondition[] | null
   risk: string
@@ -208,6 +235,16 @@ export const listActions = (domainId: string) => get<Action[]>(`${BASE}/domains/
 export const createAction = (b: Partial<Action>) => post<Action>(`${BASE}/actions`, b)
 export const updateAction = (id: string, b: Partial<Action>) => put<Action>(`${BASE}/actions/${id}`, b)
 export const deleteAction = (id: string) => del(`${BASE}/actions/${id}`)
+
+// MCP 服务/工具发现(复用宿主 /api/v1/mcp-services 端点,envelope 为 {success,data})
+export const listMCPServicesLite = async () => {
+  const r: any = await get('/api/v1/mcp-services')
+  return (r?.data || r || []) as MCPServiceLite[]
+}
+export const mcpServiceTools = async (id: string) => {
+  const r: any = await get(`/api/v1/mcp-services/${id}/tools`)
+  return (r?.data || []) as MCPToolLite[]
+}
 
 // ---- 词表 ----
 

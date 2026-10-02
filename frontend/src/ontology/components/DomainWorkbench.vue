@@ -509,8 +509,98 @@
                         <t-option value="mcp" :label="t('kg.action.bindingMCP')" />
                     </t-select>
                 </t-form-item>
+                <template v-if="actForm.binding === 'api'">
+                    <t-form-item :label="t('kg.action.bindSource')">
+                        <t-radio-group v-model="bindCfg.source">
+                            <t-radio value="inline">{{ t('kg.action.bindInline') }}</t-radio>
+                            <t-radio value="connection">{{ t('kg.action.bindRef') }}</t-radio>
+                        </t-radio-group>
+                    </t-form-item>
+                    <template v-if="bindCfg.source === 'connection'">
+                        <t-form-item :label="t('kg.action.bindApiConn')">
+                            <t-select v-model="bindCfg.connectionId" clearable>
+                                <t-option v-for="cn in apiConns" :key="cn.id" :value="cn.id" :label="cn.name" />
+                            </t-select>
+                        </t-form-item>
+                        <p v-if="!apiConns.length" class="dw-hint">{{ t('kg.action.bindApiConnNone') }}</p>
+                        <p class="dw-hint">{{ t('kg.action.bindRefHint') }}</p>
+                    </template>
+                    <template v-else>
+                        <t-form-item label="URL"><t-input v-model="bindCfg.url" placeholder="https://api.example.com/v1/orders/{id}/cancel" /></t-form-item>
+                        <t-form-item :label="t('kg.action.bindMethod')">
+                            <t-select v-model="bindCfg.method">
+                                <t-option value="POST" label="POST" /><t-option value="PATCH" label="PATCH" />
+                                <t-option value="PUT" label="PUT" /><t-option value="GET" label="GET" />
+                            </t-select>
+                        </t-form-item>
+                        <t-form-item :label="t('kg.conn.authType')">
+                            <t-select v-model="bindCfg.authType">
+                                <t-option value="none" :label="t('kg.conn.authNone')" />
+                                <t-option value="apikey" :label="t('kg.conn.authApikey')" />
+                                <t-option value="bearer" :label="t('kg.conn.authBearer')" />
+                                <t-option value="basic" :label="t('kg.conn.authBasic')" />
+                                <t-option value="oauth2" :label="t('kg.conn.authOauth2')" />
+                                <t-option value="sig" :label="t('kg.conn.authSig')" />
+                            </t-select>
+                        </t-form-item>
+                        <template v-if="bindCfg.authType === 'apikey'">
+                            <t-form-item :label="t('kg.conn.authIn')">
+                                <t-select v-model="bindCfg.authData!.in"><t-option value="header" :label="t('kg.conn.authHeader')" /><t-option value="query" :label="t('kg.conn.authQuery')" /></t-select>
+                            </t-form-item>
+                            <t-form-item :label="t('kg.conn.authParam')"><t-input v-model="bindCfg.authData!.param" /></t-form-item>
+                            <t-form-item :label="t('kg.conn.authKey')"><t-input v-model="bindCfg.authData!.key" type="password" /></t-form-item>
+                        </template>
+                        <template v-else-if="bindCfg.authType === 'bearer'">
+                            <t-form-item :label="t('kg.conn.authToken')"><t-input v-model="bindCfg.authData!.token" type="password" /></t-form-item>
+                            <t-form-item :label="t('kg.conn.authPrefix')"><t-input v-model="bindCfg.authData!.prefix" placeholder="Bearer" /></t-form-item>
+                        </template>
+                        <template v-else-if="bindCfg.authType === 'basic'">
+                            <t-form-item :label="t('kg.conn.authUser')"><t-input v-model="bindCfg.authData!.username" /></t-form-item>
+                            <t-form-item :label="t('kg.conn.authPass')"><t-input v-model="bindCfg.authData!.password" type="password" /></t-form-item>
+                        </template>
+                        <template v-else-if="bindCfg.authType === 'oauth2'">
+                            <t-form-item :label="t('kg.conn.authURL')"><t-input v-model="bindCfg.authData!.tokenUrl" /></t-form-item>
+                            <t-form-item :label="t('kg.conn.authClient')"><t-input v-model="bindCfg.authData!.clientId" /></t-form-item>
+                            <t-form-item :label="t('kg.conn.authSecret')"><t-input v-model="bindCfg.authData!.secret" type="password" /></t-form-item>
+                            <t-form-item :label="t('kg.conn.authScope')"><t-input v-model="bindCfg.authData!.scope" /></t-form-item>
+                        </template>
+                        <template v-else-if="bindCfg.authType === 'sig'">
+                            <t-form-item :label="t('kg.conn.authAk')"><t-input v-model="bindCfg.authData!.accessKey" /></t-form-item>
+                            <t-form-item :label="t('kg.conn.authSk')"><t-input v-model="bindCfg.authData!.secretKey" type="password" /></t-form-item>
+                            <t-form-item :label="t('kg.conn.authSign')"><t-input v-model="bindCfg.authData!.signHeader" /></t-form-item>
+                        </template>
+                        <p v-if="bindCfg.authType && bindCfg.authType !== 'none'" class="dw-hint">{{ t('kg.action.bindNoEcho') }}</p>
+                    </template>
+                </template>
+                <template v-else-if="actForm.binding === 'mcp'">
+                    <t-form-item :label="t('kg.action.bindMcpService')">
+                        <t-select v-model="bindCfg.serviceId" clearable>
+                            <t-option v-for="sv in mcpSvcs" :key="sv.id" :value="sv.id" :label="`${sv.name}（${sv.transport_type}）`" />
+                        </t-select>
+                    </t-form-item>
+                    <t-form-item :label="t('kg.action.bindMcpTool')">
+                        <div class="act-toolrow">
+                            <t-input v-model="bindCfg.toolName" class="act-flex" placeholder="send_member_care" />
+                            <t-button size="small" variant="outline" :disabled="!bindCfg.serviceId || mcpLoading" @click="discoverMcpTools">{{ t('kg.action.bindMcpDiscover') }}</t-button>
+                        </div>
+                    </t-form-item>
+                    <template v-if="mcpTools.length">
+                        <t-form-item :label="t('kg.action.bindMcpTool')">
+                            <t-select :value="bindCfg.toolName" @change="(v: string) => bindCfg.toolName = v" clearable>
+                                <t-option v-for="tl in mcpTools" :key="tl.name" :value="tl.name" :label="tl.name" />
+                            </t-select>
+                        </t-form-item>
+                        <t-form-item :label="''">
+                            <t-button size="small" variant="outline" :disabled="!bindCfg.toolName" @click="prefillFromTool(mcpTools.find((x) => x.name === bindCfg.toolName)!)">
+                                {{ t('kg.action.bindMcpPrefill') }}
+                            </t-button>
+                        </t-form-item>
+                    </template>
+                    <p v-if="mcpMsg" class="dw-hint">{{ mcpMsg }}</p>
+                    <p class="dw-hint">{{ t('kg.action.bindMcpToolHint') }}</p>
+                </template>
             </t-form>
-            <p class="dw-hint">{{ t('kg.action.bindingHint') }}</p>
+            <p v-if="actForm.binding === 'rules'" class="dw-hint">{{ t('kg.action.bindingHint') }}</p>
             <div class="dw-sectitle">
                 {{ t('kg.action.sectParams') }} <span class="dw-pill">{{ actParams.length }}</span>
                 <t-button variant="text" size="small" theme="primary" @click="addActParam">{{ t('kg.action.paramAdd') }}</t-button>
@@ -538,6 +628,9 @@
                     <t-input-number v-model="p.min" class="act-w140" theme="column" :placeholder="t('kg.action.paramMin')" />
                     <t-input-number v-model="p.max" class="act-w140" theme="column" :placeholder="t('kg.action.paramMax')" />
                     <t-input v-model="p.defaultValue" class="act-flex" :placeholder="t('kg.action.paramDefault')" />
+                </div>
+                <div class="act-row act-row--sub">
+                    <t-input v-model="p.desc" class="act-flex" :placeholder="t('kg.action.paramDesc')" />
                 </div>
             </div>
             <div class="dw-sectitle">
@@ -916,6 +1009,13 @@ const actForm = reactive<Partial<Action>>({})
 const actParams = ref<(ActionParam & { enumRaw?: string })[]>([])
 const actConds = ref<ActionCondition[]>([])
 const targetAttrs = ref<Attribute[]>([])
+// 绑定配置(批次A2):api=引用连接或内联六认证;mcp=MCP 服务+工具发现
+const bindCfg = reactive<api.ActionBindingConfig>({})
+const apiConns = ref<api.Connection[]>([])
+const mcpSvcs = ref<api.MCPServiceLite[]>([])
+const mcpTools = ref<api.MCPToolLite[]>([])
+const mcpLoading = ref(false)
+const mcpMsg = ref('')
 const actLocked = ref(false)
 const vocabVisible = ref(false)
 const vocabForm = reactive({ name: '', purpose: '', initialRaw: '' })
@@ -1229,8 +1329,57 @@ function openAct(a?: Action, lockedTarget?: string) {
         }))
         : []
     actConds.value = a?.conditions ? a.conditions.map((c) => ({ ...c })) : []
+    Object.assign(bindCfg, { source: 'inline', connectionId: '', url: '', method: 'POST', authType: 'none', authData: {}, serviceId: '', toolName: '' }, a?.bindingConfig || {})
+    bindCfg.authData = { ...(a?.bindingConfig?.authData || {}) } // 密钥不回显:读路径本就不带,留空即沿用
+    mcpTools.value = []
+    mcpMsg.value = ''
     actVisible.value = true
     void loadTargetAttrs(actForm.targetObjectId || '')
+    void loadBindingRefs()
+}
+
+// api/mcp 绑定所需的引用数据(连接清单、MCP 服务清单),失败静默(选择器为空即可见)
+async function loadBindingRefs() {
+    try {
+        const conns = await api.listConnections()
+        apiConns.value = (conns || []).filter((x) => x.kind === 'api')
+    } catch { apiConns.value = [] }
+    try {
+        mcpSvcs.value = await api.listMCPServicesLite()
+    } catch { mcpSvcs.value = [] }
+}
+
+async function discoverMcpTools() {
+    if (!bindCfg.serviceId) return
+    mcpLoading.value = true
+    mcpMsg.value = ''
+    mcpTools.value = []
+    try {
+        mcpTools.value = await api.mcpServiceTools(bindCfg.serviceId)
+        if (!mcpTools.value.length) mcpMsg.value = t('kg.action.bindMcpNoTools')
+    } catch {
+        mcpMsg.value = t('kg.action.bindMcpNoTools')
+    } finally {
+        mcpLoading.value = false
+    }
+}
+
+// 按工具 inputSchema 一键预填行动参数(名称/类型/必填/说明)
+function prefillFromTool(tl: api.MCPToolLite) {
+    const props = tl.inputSchema?.properties || {}
+    const required: string[] = tl.inputSchema?.required || []
+    const mapType = (ty: string): ActionParam['type'] => (ty === 'number' || ty === 'integer' ? 'number' : ty === 'boolean' ? 'boolean' : 'string')
+    const imported = Object.entries(props).map(([name, sch]: [string, any]) => ({
+        name,
+        label: sch.title || name,
+        type: mapType(String(sch.type || 'string')),
+        required: required.includes(name),
+        desc: sch.description || '',
+    }))
+    if (imported.length) {
+        actParams.value = imported
+        mcpMsg.value = t('kg.action.bindMcpImported', { n: imported.length })
+    }
 }
 
 async function loadTargetAttrs(objectId: string) {
@@ -1288,6 +1437,7 @@ async function saveAct() {
     })
     actForm.paramsSchema = params
     actForm.conditions = actConds.value
+    actForm.bindingConfig = { ...bindCfg, authData: Object.values(bindCfg.authData || {}).some((v) => v) ? { ...bindCfg.authData } : undefined }
     try {
         if (actForm.id) await api.updateAction(actForm.id, actForm)
         else await api.createAction(actForm)
@@ -2082,4 +2232,11 @@ async function rollback(v: Version) {
 .act-w150 { width: 150px; }
 .act-w180 { width: 180px; }
 .act-flex { flex: 1; }
+
+.act-toolrow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+}
 </style>

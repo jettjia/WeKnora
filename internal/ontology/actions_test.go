@@ -3,10 +3,13 @@ package ontology
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 )
 
 // TestActionContractValidation 批次A:行动契约(执行绑定/参数数组/前置条件)的服务端校验。
@@ -98,4 +101,99 @@ func TestActionContractValidation(t *testing.T) {
 	created2.Binding = "ftp"
 	_, err = eng.UpdateAction(ctx, tenant, user, created2)
 	require.ErrorContains(t, err, "不支持的执行绑定类型")
+}
+
+// newTestEngineSecret 带密钥的测试引擎(绑定配置密文链路用)。
+func newTestEngineSecret(t *testing.T, secret string) (*Engine, *Repository) {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "ont.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(moduleModels()...))
+	cfg := Config{Enabled: true, EngineURL: "http://127.0.0.1:1", Timeout: 0, AuditLimit: 50, SecretKey: secret}
+	eng, err := NewEngine(cfg, db)
+	require.NoError(t, err)
+	return eng, eng.repo
+}
+
+// TestActionBindingConfig 批次A2:api/mcp 绑定配置校验、密文密封、读路径剥离、密钥延续。
+func TestActionBindingConfig(t *testing.T) {
+	ctx := context.Background()
+	eng, repo := newTestEngineSecret(t, "unit-test-secret")
+	const tenant = uint64(41)
+	const user = "tester"
+
+	dom, err := eng.CreateDomain(ctx, tenant, user, &Domain{Name: "物流域", Status: StatusActive})
+	require.NoError(t, err)
+
+	// api 内联:URL 必填、方法与认证类型有白名单
+	noURL := &Action{DomainID: dom.ID, Name: "x", Binding: ActionBindingAPI,
+		BindingConfig: types.JSON(`{"source":"inline","url":""}`)}
+	_, err = eng.CreateAction(ctx, tenant, user, noURL)
+	require.ErrorContains(t, err, "接口 URL")
+	badURL := &Action{DomainID: dom.ID, Name: "x", Binding: ActionBindingAPI,
+		BindingConfig: types.JSON(`{"source":"inline","url":"ftp://x"}`)}
+	_, err = eng.CreateAction(ctx, tenant, user, badURL)
+	require.ErrorContains(t, err, "http(s)://")
+	badMethod := &Action{DomainID: dom.ID, Name: "x", Binding: ActionBindingAPI,
+		BindingConfig: types.JSON(`{"source":"inline","url":"http://x","method":"DELETE"}`)}
+	_, err = eng.CreateAction(ctx, tenant, user, badMethod)
+	require.ErrorContains(t, err, "请求方法")
+	badAuth := &Action{DomainID: dom.ID, Name: "x", Binding: ActionBindingAPI,
+		BindingConfig: types.JSON(`{"source":"inline","url":"http://x","authType":"kerberos"}`)}
+	_, err = eng.CreateAction(ctx, tenant, user, badAuth)
+	require.ErrorContains(t, err, "认证方式")
+
+	// api 引用:连接必须存在
+	noConn := &Action{DomainID: dom.ID, Name: "x", Binding: ActionBindingAPI,
+		BindingConfig: types.JSON(`{"source":"connection","connectionId":"missing"}`)}
+	_, err = eng.CreateAction(ctx, tenant, user, noConn)
+	require.ErrorContains(t, err, "数据连接不存在")
+
+	// mcp:服务必须存在(真实租户 MCP 服务表)
+	noSvc := &Action{DomainID: dom.ID, Name: "x", Binding: ActionBindingMCP,
+		BindingConfig: types.JSON(`{"serviceId":"missing"}`)}
+	_, err = eng.CreateAction(ctx, tenant, user, noSvc)
+	require.ErrorContains(t, err, "MCP 服务不存在")
+
+	// 密文链路:authData 明文 → authDataEnc;读路径剥离;merged 密钥延续
+	conn := &Connection{ID: newID(), TenantID: tenant, Name: "物流开放平台", Kind: "api", URL: "http://127.0.0.1:18777/api/shipments"}
+	require.NoError(t, repo.CreateConnection(ctx, conn))
+	ok := &Action{DomainID: dom.ID, Name: "改派承运商", Binding: ActionBindingAPI,
+		BindingConfig: types.JSON(`{"source":"inline","url":"http://127.0.0.1:18777/api/shipments/{no}/reassign","method":"POST","authType":"apikey","authData":{"key":"SK-PLAINTEXT-SECRET"}}`)}
+	created, err := eng.CreateAction(ctx, tenant, user, ok)
+	require.NoError(t, err)
+	require.NotContains(t, string(created.BindingConfig), "SK-PLAINTEXT-SECRET", "创建响应不得含明文")
+	require.NotContains(t, string(created.BindingConfig), "authDataEnc", "响应已被读路径剥离")
+
+	// 库里是密文形态
+	var raw struct {
+		BindingConfig types.JSON `gorm:"column:binding_config"`
+	}
+	require.NoError(t, repo.DB().WithContext(ctx).Table("ontology_actions").
+		Select("binding_config").Where("id = ?", created.ID).Scan(&raw).Error)
+	require.Contains(t, string(raw.BindingConfig), "authDataEnc")
+	require.NotContains(t, string(raw.BindingConfig), "SK-PLAINTEXT-SECRET")
+
+	// 更新未携带 authData → 旧密文延续
+	update := &Action{DomainID: dom.ID, Name: "改派承运商", Binding: ActionBindingAPI,
+		BindingConfig: types.JSON(`{"source":"inline","url":"http://127.0.0.1:18777/api/shipments/{no}/reassign","method":"POST","authType":"apikey"}`)}
+	merged := eng.MergeBindingAuth(update.BindingConfig, raw.BindingConfig)
+	require.Contains(t, string(merged), "SK-PLAINTEXT-SECRET")
+	update.BindingConfig = merged
+	updated, err := eng.UpdateAction(ctx, tenant, user, update)
+	require.NoError(t, err)
+	require.NotContains(t, string(updated.BindingConfig), "SK-PLAINTEXT-SECRET")
+	// 延续的密钥解密后仍是原值
+	var sealedAgain struct {
+		BindingConfig types.JSON `gorm:"column:binding_config"`
+	}
+	require.NoError(t, repo.DB().WithContext(ctx).Table("ontology_actions").
+		Select("binding_config").Where("id = ?", created.ID).Scan(&sealedAgain).Error)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(sealedAgain.BindingConfig, &m))
+	enc, _ := m[authDataEncKey].(string)
+	require.NotEmpty(t, enc)
+	plain, err := decryptSecret("unit-test-secret", enc)
+	require.NoError(t, err)
+	require.Contains(t, plain, "SK-PLAINTEXT-SECRET")
 }

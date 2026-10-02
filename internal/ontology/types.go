@@ -227,6 +227,24 @@ type ActionCondition struct {
 	Value        string `json:"value,omitempty"`
 }
 
+// ActionBindingConfig 行动执行绑定配置(批次A2,对齐既有交互资产):
+//   - api:引用数据连接(source=connection,复用其 URL+认证)或内联配置(source=inline,
+//     URL+方法+六种认证,与连接向导同款);密钥 AES-GCM 加密,不回显不进快照不进日志
+//   - mcp:绑定租户 MCP 服务(internal/types.MCPService)+ 工具名(批次B 工具发现导入回填)
+type ActionBindingConfig struct {
+	Source       string            `json:"source,omitempty"`       // api: connection | inline
+	ConnectionID string            `json:"connectionId,omitempty"` // api: 引用数据连接
+	URL          string            `json:"url,omitempty"`          // api: 内联 URL
+	Method       string            `json:"method,omitempty"`       // api: POST | PATCH | PUT | GET
+	AuthType     string            `json:"authType,omitempty"`     // api: none|apikey|bearer|basic|oauth2|sig(与连接一致)
+	AuthData     map[string]string `json:"authData,omitempty"`     // api: 认证字段;落库前整体密封为 authDataEnc
+	ServiceID    string            `json:"serviceId,omitempty"`    // mcp: MCP 服务 id
+	ToolName     string            `json:"toolName,omitempty"`     // mcp: 工具名(工具发现导入后回填)
+}
+
+// 行动 api 绑定的认证类型(与数据连接 §5.2 六种认证一致)。
+var ActionAuthTypes = map[string]bool{"": true, "none": true, "apikey": true, "bearer": true, "basic": true, "oauth2": true, "sig": true}
+
 // Action 行动(继承 fork action 语义;执行在 WeKnora,决策记录落引擎)。
 type Action struct {
 	ID               string         `gorm:"type:varchar(36);primaryKey" json:"id"`
@@ -236,6 +254,7 @@ type Action struct {
 	TargetObjectID   string         `gorm:"type:varchar(36);index" json:"targetObjectId"`
 	TargetType       string         `gorm:"type:varchar(16)" json:"targetType"` // connection | api | task(展示语义,历史字段)
 	Binding          string         `gorm:"type:varchar(16);default:rules" json:"binding"`
+	BindingConfig    types.JSON     `gorm:"type:jsonb" json:"bindingConfig"`
 	ParamsSchema     types.JSON     `gorm:"type:jsonb" json:"paramsSchema"`
 	Conditions       types.JSON     `gorm:"type:jsonb" json:"conditions"`
 	Risk             string         `gorm:"type:varchar(8);default:low" json:"risk"`

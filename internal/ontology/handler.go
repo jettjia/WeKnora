@@ -655,23 +655,29 @@ func (h *Handler) DeleteRelation(c *gin.Context) {
 }
 
 type ActionRequest struct {
-	DomainID         string            `json:"domainId"`
-	Name             string            `json:"name"`
-	TargetObjectID   string            `json:"targetObjectId"`
-	TargetType       string            `json:"targetType"`
-	Binding          string            `json:"binding"`
-	ParamsSchema     json.RawMessage   `json:"paramsSchema"`
-	Conditions       []ActionCondition `json:"conditions"`
-	Risk             string            `json:"risk"`
-	ApprovalRequired bool              `json:"approvalRequired"`
-	Identity         string            `json:"identity"`
-	Description      string            `json:"description"`
+	DomainID         string               `json:"domainId"`
+	Name             string               `json:"name"`
+	TargetObjectID   string               `json:"targetObjectId"`
+	TargetType       string               `json:"targetType"`
+	Binding          string               `json:"binding"`
+	BindingConfig    *ActionBindingConfig `json:"bindingConfig"`
+	ParamsSchema     json.RawMessage      `json:"paramsSchema"`
+	Conditions       []ActionCondition    `json:"conditions"`
+	Risk             string               `json:"risk"`
+	ApprovalRequired bool                 `json:"approvalRequired"`
+	Identity         string               `json:"identity"`
+	Description      string               `json:"description"`
 }
 
 func (req ActionRequest) toAction() (*Action, error) {
 	a := &Action{DomainID: req.DomainID, Name: req.Name, TargetObjectID: req.TargetObjectID,
 		TargetType: req.TargetType, Binding: req.Binding, Risk: req.Risk, ApprovalRequired: req.ApprovalRequired,
 		Identity: req.Identity, Description: req.Description}
+	if req.BindingConfig != nil {
+		if raw, err := json.Marshal(req.BindingConfig); err == nil {
+			a.BindingConfig = types.JSON(raw)
+		}
+	}
 	if len(req.ParamsSchema) > 0 && string(req.ParamsSchema) != "null" {
 		a.ParamsSchema = types.JSON(req.ParamsSchema)
 	}
@@ -742,6 +748,12 @@ func (h *Handler) UpdateAction(c *gin.Context) {
 	if err := h.engine.repo.DB().WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, pathID(c)).First(a).Error; err != nil {
 		h.fail(c, ErrNotFound)
 		return
+	}
+	// 密文延续:旧密钥从 sealed 读取(a 上的已被读路径剥离)
+	if sealed, err := h.engine.repo.GetActionSealed(ctx, tenantID, pathID(c)); err == nil {
+		a.BindingConfig = h.engine.MergeBindingAuth(patch.BindingConfig, sealed.BindingConfig)
+	} else {
+		a.BindingConfig = h.engine.MergeBindingAuth(patch.BindingConfig, nil)
 	}
 	a.Name = patch.Name
 	a.TargetObjectID = patch.TargetObjectID

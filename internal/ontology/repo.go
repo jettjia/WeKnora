@@ -1,10 +1,13 @@
 package ontology
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
 	"gorm.io/gorm"
 )
 
@@ -197,13 +200,46 @@ func (r *Repository) DeleteRelation(ctx context.Context, tenantID uint64, id str
 	return r.db.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).Delete(&Relation{}).Error
 }
 
+// stripSealedAuth 从绑定配置 JSON 中移除 authDataEnc 密文:密钥只在执行时由服务端解密,
+// 任何读路径(列表/详情/版本快照/前端)都拿不到密文本体(§5.2 密钥安全链路)。
+func stripSealedAuth(cfg types.JSON) types.JSON {
+	if len(cfg) == 0 || !bytes.Contains(cfg, []byte(authDataEncKey)) {
+		return cfg
+	}
+	var m map[string]any
+	if err := json.Unmarshal(cfg, &m); err != nil {
+		return nil
+	}
+	delete(m, authDataEncKey)
+	out, err := json.Marshal(m)
+	if err != nil {
+		return nil
+	}
+	return types.JSON(out)
+}
+
 func (r *Repository) ListActions(ctx context.Context, tenantID uint64, domainID string) ([]Action, error) {
-	return listT[Action](r, ctx, tenantID, "created_at ASC", func(q *gorm.DB) *gorm.DB {
+	acts, err := listT[Action](r, ctx, tenantID, "created_at ASC", func(q *gorm.DB) *gorm.DB {
 		return q.Where("domain_id = ?", domainID)
 	})
+	for i := range acts {
+		acts[i].BindingConfig = stripSealedAuth(acts[i].BindingConfig)
+	}
+	return acts, err
 }
 
 func (r *Repository) GetAction(ctx context.Context, tenantID uint64, id string) (*Action, error) {
+	var a Action
+	if err := firstT(r, ctx, tenantID, id, &a); err != nil {
+		return nil, err
+	}
+	a.BindingConfig = stripSealedAuth(a.BindingConfig)
+	return &a, nil
+}
+
+// GetActionSealed 保留绑定配置密文的原始读取:仅用于更新时延续密钥与批次B 执行引擎解密,
+// 结果永不直接返回给前端。
+func (r *Repository) GetActionSealed(ctx context.Context, tenantID uint64, id string) (*Action, error) {
 	var a Action
 	if err := firstT(r, ctx, tenantID, id, &a); err != nil {
 		return nil, err
