@@ -1038,7 +1038,7 @@ async function loadMembers() {
     if (membersLoaded.value) return
     membersLoaded.value = true
     try {
-        const tid = authStore.selectedTenantId || authStore.tenant?.id
+        const tid = authStore.selectedTenantId ?? Number(authStore.tenant?.id ?? 0)
         if (!tid) return
         const ms = await fetchAllTenantMembers(tid)
         memberOptions.value = (ms || [])

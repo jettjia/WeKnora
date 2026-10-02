@@ -2504,6 +2504,10 @@ const allTools = computed(() => [
   { value: 'kg_trace_path', label: t('agentEditor.tools.kgTrace'), description: t('agentEditor.tools.kgTraceDesc'), group: 'kg' },
   { value: 'kg_list_actions', label: t('agentEditor.tools.kgListActions'), description: t('agentEditor.tools.kgListActionsDesc'), group: 'kg' },
   { value: 'kg_run_action', label: t('agentEditor.tools.kgRunAction'), description: t('agentEditor.tools.kgRunActionDesc'), group: 'kg' },
+  { value: 'kg_create_object', label: t('agentEditor.tools.kgModelObject'), description: t('agentEditor.tools.kgModelObjectDesc'), group: 'kg' },
+  { value: 'kg_add_attribute', label: t('agentEditor.tools.kgModelAttr'), description: t('agentEditor.tools.kgModelAttrDesc'), group: 'kg' },
+  { value: 'kg_create_relation', label: t('agentEditor.tools.kgModelRel'), description: t('agentEditor.tools.kgModelRelDesc'), group: 'kg' },
+  { value: 'kg_submit_proposal', label: t('agentEditor.tools.kgModelProposal'), description: t('agentEditor.tools.kgModelProposalDesc'), group: 'kg' },
 ]);
 
 // 工具分组元信息

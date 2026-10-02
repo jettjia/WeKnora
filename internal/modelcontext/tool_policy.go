@@ -126,6 +126,11 @@ var toolHandlePolicies = map[string]toolHandlePolicy{
 	// 行动执行工具(批次B1):kg_run_action 输出为执行结果摘要(响应截断,无凭据)。
 	"kg_list_actions": {},
 	"kg_run_action": {},
+	// 智能体建模工具(批次B2):输出为草稿对象/属性/关系 JSON,无持久句柄。
+	"kg_create_object": {},
+	"kg_add_attribute": {},
+	"kg_create_relation": {},
+	"kg_submit_proposal": {},
 	// data_analysis exposes the selected document as a fixed table name, so
 	// its SQL never carries a document handle; only knowledge_id is decoded.
 	toolDataAnalysis: {

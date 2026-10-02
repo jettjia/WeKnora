@@ -1270,6 +1270,14 @@ func (s *agentService) registerTools(
 			toolToRegister = tools.NewKgListActionsTool().WithDomainScope(config.KgDomains)
 		case tools.ToolKgRunAction:
 			toolToRegister = tools.NewKgRunActionTool().WithDomainScope(config.KgDomains)
+		case tools.ToolKgCreateObject:
+			toolToRegister = tools.NewKgCreateObjectTool().WithDomainScope(config.KgDomains)
+		case tools.ToolKgAddAttribute:
+			toolToRegister = tools.NewKgAddAttributeTool().WithDomainScope(config.KgDomains)
+		case tools.ToolKgCreateRelation:
+			toolToRegister = tools.NewKgCreateRelationTool().WithDomainScope(config.KgDomains)
+		case tools.ToolKgSubmitProposal:
+			toolToRegister = tools.NewKgSubmitProposalTool().WithDomainScope(config.KgDomains)
 		case tools.ToolWebSearch:
 			toolToRegister = tools.NewWebSearchTool(
 				s.webSearchService,

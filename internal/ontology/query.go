@@ -15,15 +15,26 @@ import (
 // 安全契约:SQL 全部由平台按已发布的物理绑定合成,LLM 永远不给自由 SQL;
 // 只允许 SELECT、只允许绑定里出现过的 连接.表.列,行数上限硬编码。
 
+// HitAttr is one published attribute attached to an object hit, so the model
+// can answer "这个对象有哪些属性/绑定" from kg_search alone (批次B2 补强).
+type HitAttr struct {
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Required bool   `json:"required"`
+	Bind     string `json:"bind,omitempty"`
+	Mask     string `json:"mask,omitempty"`
+}
+
 // SearchHit is one kg_search result.
 type SearchHit struct {
-	Kind       string   `json:"kind"` // 对象|属性|关系
-	DomainID   string   `json:"domainId"`
-	DomainName string   `json:"domainName"`
-	Object     string   `json:"object"`
-	Name       string   `json:"name"`
-	Detail     string   `json:"detail"`
-	Keywords   []string `json:"keywords,omitempty"`
+	Kind       string    `json:"kind"` // 对象|属性|关系
+	DomainID   string    `json:"domainId"`
+	DomainName string    `json:"domainName"`
+	Object     string    `json:"object"`
+	Name       string    `json:"name"`
+	Detail     string    `json:"detail"`
+	Attributes []HitAttr `json:"attributes,omitempty"`
+	Keywords   []string  `json:"keywords,omitempty"`
 }
 
 // SearchPublished searches published ontology elements by keyword (全域).
@@ -69,7 +80,12 @@ func (e *Engine) SearchPublishedScoped(ctx context.Context, tenantID uint64, key
 				continue
 			}
 			if strings.Contains(strings.ToLower(o.Name), kw) || strings.Contains(strings.ToLower(o.Alias), kw) {
-				out = append(out, SearchHit{Kind: "对象", DomainID: d.ID, DomainName: d.Name, Object: o.Name, Name: o.Name, Detail: o.Description})
+				hitAttrs := make([]HitAttr, 0, len(attrsByObject[o.ID]))
+				for _, a := range attrsByObject[o.ID] {
+					hitAttrs = append(hitAttrs, HitAttr{Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask})
+				}
+				out = append(out, SearchHit{Kind: "对象", DomainID: d.ID, DomainName: d.Name, Object: o.Name, Name: o.Name,
+					Detail: o.Description, Attributes: hitAttrs})
 			}
 		}
 		for _, o := range objs {
