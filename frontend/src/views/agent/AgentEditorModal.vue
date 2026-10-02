@@ -2498,6 +2498,12 @@ const allTools = computed(() => [
   // 数据分析
   { value: 'data_analysis', label: t('agentEditor.tools.dataAnalysis'), description: t('agentEditor.tools.dataAnalysisDesc'), group: 'data' },
   { value: 'data_schema', label: t('agentEditor.tools.dataSchema'), description: t('agentEditor.tools.dataSchemaDesc'), group: 'data' },
+  // 知识图谱·建模中心(批次B1):模块启用才可选;域范围由「知识图谱绑定节」决定
+  { value: 'kg_search', label: t('agentEditor.tools.kgSearch'), description: t('agentEditor.tools.kgSearchDesc'), group: 'kg' },
+  { value: 'kg_query_sql', label: t('agentEditor.tools.kgQuery'), description: t('agentEditor.tools.kgQueryDesc'), group: 'kg' },
+  { value: 'kg_trace_path', label: t('agentEditor.tools.kgTrace'), description: t('agentEditor.tools.kgTraceDesc'), group: 'kg' },
+  { value: 'kg_list_actions', label: t('agentEditor.tools.kgListActions'), description: t('agentEditor.tools.kgListActionsDesc'), group: 'kg' },
+  { value: 'kg_run_action', label: t('agentEditor.tools.kgRunAction'), description: t('agentEditor.tools.kgRunActionDesc'), group: 'kg' },
 ]);
 
 // 工具分组元信息
@@ -2508,6 +2514,7 @@ const toolGroups = computed(() => [
   { key: 'wiki_edit', label: t('agentEditor.tools.groupWikiEdit') },
   { key: 'wiki_issue', label: t('agentEditor.tools.groupWikiIssue') },
   { key: 'data', label: t('agentEditor.tools.groupData') },
+  { key: 'kg', label: t('agentEditor.tools.groupKg') },
 ]);
 
 // 知识库分组：我的 vs 共享的
@@ -2601,6 +2608,14 @@ const availableTools = computed(() => {
   const scope = scopeCapabilities.value;
   const hasAnyKb = hasKnowledgeBase.value;
   return allTools.value.map(tool => {
+    // 建模中心工具组:门控在模块启用态(与知识库能力门控不同源)
+    if (tool.group === 'kg') {
+      return {
+        ...tool,
+        disabled: !kgModuleEnabled.value,
+        disabledReason: kgModuleEnabled.value ? undefined : t('agentEditor.tools.kgDisabled'),
+      };
+    }
     const { ok, missKind } = evaluateToolRequirement(tool.value, scope, hasAnyKb);
     return {
       ...tool,
@@ -3372,11 +3387,13 @@ const filteredMyKbOptions = computed(() => filteredKbOptionsForPreset.value.filt
 // 知识图谱绑定节(§8):可选域 = 本空间已发布版本覆盖的域(来自本体建模模块)
 const kgDomainOptions = ref<{ value: string; label: string }[]>([]);
 const kgDomainsLoaded = ref(false);
+const kgModuleEnabled = ref(false);
 async function loadKgDomains() {
   if (kgDomainsLoaded.value) return;
   try {
     const { getModuleInfo, listDomains } = await import('@/ontology/api');
     const info = await getModuleInfo();
+    kgModuleEnabled.value = !!info?.enabled;
     if (!info?.enabled) { kgDomainsLoaded.value = true; return; }
     const domains = (await listDomains()) || [];
     kgDomainOptions.value = domains

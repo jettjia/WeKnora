@@ -3,7 +3,10 @@ package ontology
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -196,4 +199,89 @@ func TestActionBindingConfig(t *testing.T) {
 	plain, err := decryptSecret("unit-test-secret", enc)
 	require.NoError(t, err)
 	require.Contains(t, plain, "SK-PLAINTEXT-SECRET")
+}
+
+// TestRunActionAPI 批次B1:kg_run_action 执行链——未发布/需审批拦截、api 真实外呼、
+// URL 占位符参数、认证注入、审计落决策链。
+func TestRunActionAPI(t *testing.T) {
+	ctx := context.Background()
+	eng, repo := newTestEngineSecret(t, "run-test-secret")
+	const tenant = uint64(51)
+	const user = "tester"
+
+	// httptest 假源系统:断言 X-API-Key 注入 + 参数到达
+	var gotKey, gotCarrier string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotKey = r.Header.Get("X-API-Key")
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		gotCarrier, _ = body["new_carrier"].(string)
+		_, _ = w.Write([]byte(`{"code":0,"message":"改派已受理"}`))
+	}))
+	defer srv.Close()
+
+	dom, err := eng.CreateDomain(ctx, tenant, user, &Domain{Name: "物流域", Status: StatusActive})
+	require.NoError(t, err)
+	obj, err := eng.CreateObject(ctx, tenant, user, &Object{DomainID: dom.ID, Name: "发货单"})
+	require.NoError(t, err)
+	attr, _ := eng.CreateAttribute(ctx, tenant, user, &Attribute{ObjectID: obj.ID, Name: "物流状态", Type: AttrString})
+
+	// api 绑定 + apikey 认证;URL 模板含占位符
+	mk := func(status string, approval bool) *Action {
+		return &Action{DomainID: dom.ID, Name: "改派承运商", TargetObjectID: obj.ID,
+			Binding: ActionBindingAPI, Status: status, ApprovalRequired: approval,
+			BindingConfig: types.JSON(`{"source":"inline","url":"` + srv.URL + `/api/shipments/{shipment_no}/reassign","method":"POST","authType":"apikey","authData":{"in":"header","param":"X-API-Key","key":"SK-RUN-77"}}`),
+			ParamsSchema:  types.JSON(`[{"name":"shipment_no","label":"发货单号","type":"string","required":true},{"name":"new_carrier","label":"新承运商","type":"enum","required":true,"enumValues":["顺丰速运","京东物流"]}]`),
+			Conditions:    types.JSON(`[{"propertyId":"` + attr.ID + `","propertyName":"物流状态","op":"eq","value":"运输中"}]`)}
+	}
+
+	// ① 未发布 → 拒绝执行
+	draft, err := eng.CreateAction(ctx, tenant, user, mk(ObjectDraft, false))
+	require.NoError(t, err)
+	res, err := eng.RunAction(ctx, tenant, user, draft.ID, nil, "rest")
+	require.NoError(t, err)
+	require.False(t, res.OK)
+	require.Contains(t, res.Detail, "未发布")
+
+	// ② 发布但需审批 → 拒绝并留审计
+	pub, err := eng.CreateAction(ctx, tenant, user, mk(ObjectPublished, true))
+	require.NoError(t, err)
+	res, err = eng.RunAction(ctx, tenant, user, pub.ID, nil, "agent")
+	require.NoError(t, err)
+	require.False(t, res.OK)
+	require.Contains(t, res.Detail, "审批")
+
+	// ③ 发布且低风险 → 真实外呼,占位符由 params 供给
+	ok := mk(ObjectPublished, false)
+	ok.Name = "改派承运商-低风险"
+	ok.ApprovalRequired = false
+	low, err := eng.CreateAction(ctx, tenant, user, ok)
+	require.NoError(t, err)
+	require.NotContains(t, string(low.BindingConfig), "SK-RUN-77", "创建响应不出密文")
+
+	res, err = eng.RunAction(ctx, tenant, user, low.ID, map[string]any{"shipment_no": "SF2026", "new_carrier": "京东物流"}, "agent")
+	require.NoError(t, err)
+	require.True(t, res.OK, res.Detail)
+	require.Equal(t, 200, res.HTTPStatus)
+	require.Equal(t, "SK-RUN-77", gotKey, "认证字段必须注入请求头")
+	require.Equal(t, "京东物流", gotCarrier)
+	require.Contains(t, res.Response, "改派已受理")
+
+	// ④ 占位符缺参 → 明确报错而不是盲打
+	res, err = eng.RunAction(ctx, tenant, user, low.ID, map[string]any{"new_carrier": "京东物流"}, "rest")
+	require.NoError(t, err)
+	require.False(t, res.OK)
+	require.Contains(t, res.Detail, "shipment_no")
+
+	// ⑤ 执行落决策链账本(kg.action)
+	decs, err := eng.Decisions(ctx, tenant)
+	require.NoError(t, err)
+	found := false
+	for _, d := range decs {
+		if d.Kind == "行动" && strings.Contains(d.Title, "改派承运商-低风险") {
+			found = true
+		}
+	}
+	require.True(t, found, "决策链应包含本次行动执行")
+	_ = repo
 }

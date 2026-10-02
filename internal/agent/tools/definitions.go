@@ -100,6 +100,8 @@ func AvailableToolDefinitions() []AvailableTool {
 		{Name: ToolDatabaseQuery, Label: "查询数据库", Description: "查询数据库中的信息"},
 		// 知识图谱·本体建模(独立模块,ONTOLOGY_ENABLE 门控)
 		{Name: ToolKgSearch, Label: "搜索本体", Description: "搜索知识图谱中已发布的业务对象、属性与关系"},
+		{Name: ToolKgListActions, Label: "列出业务行动", Description: "列出建模中心已发布的业务行动及其参数 Schema 与前置条件"},
+		{Name: ToolKgRunAction, Label: "执行业务行动", Description: "执行已发布且无需审批的业务行动(受治理写路径,执行落决策链)"},
 		{Name: ToolKgQuerySQL, Label: "本体问数", Description: "按已发布本体绑定下推只读 SQL 查询源库(白名单,不搬数据)"},
 		{Name: ToolKgTracePath, Label: "本体关系路径", Description: "查找两个业务对象之间的最短关系路径"},
 		{Name: ToolDataAnalysis, Label: "数据分析", Description: "理解数据文件并进行数据分析"},

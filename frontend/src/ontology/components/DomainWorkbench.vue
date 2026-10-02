@@ -699,11 +699,16 @@
         <t-dialog v-model:visible="grantVisible" :header="t('kg.dw.grantAdd')" width="460px" @confirm="saveGrant">
             <t-form label-width="88px">
                 <t-form-item :label="t('kg.dw.subjectType')">
-                    <t-select v-model="grantForm.subjectType">
+                    <t-select v-model="grantForm.subjectType" @change="onGrantSubjectType">
                         <t-option value="user" :label="t('kg.dw.user')" /><t-option value="group" :label="t('kg.dw.group')" />
                     </t-select>
                 </t-form-item>
-                <t-form-item :label="t('kg.dw.subject')"><t-input v-model="grantForm.subjectId" /></t-form-item>
+                <t-form-item v-if="grantForm.subjectType === 'user'" :label="t('kg.dw.subject')">
+                    <t-select v-model="grantForm.subjectId" filterable clearable :placeholder="t('kg.dw.pickMember')" @change="onMemberPick">
+                        <t-option v-for="m in memberOptions" :key="m.value" :value="m.value" :label="m.label" />
+                    </t-select>
+                </t-form-item>
+                <t-form-item v-else :label="t('kg.dw.subject')"><t-input v-model="grantForm.subjectId" :placeholder="t('kg.dw.groupName')" /></t-form-item>
                 <t-form-item :label="t('kg.dw.role')">
                     <t-select v-model="grantForm.role">
                         <t-option value="owner" :label="t('kg.dw.owner')" /><t-option value="editor" :label="t('kg.dw.editor')" />
@@ -870,6 +875,8 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import ObjectWorkbench from './ObjectWorkbench.vue'
 import * as api from '../api'
 import type { Action, ActionCondition, ActionParam, Attribute, Change, CQ, DomainStats, Grant, OntObject, Relation, Shape, Version, VocabularyWithTerms } from '../api'
+import { fetchAllTenantMembers } from '@/api/tenant/members'
+import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ domainId: string; myRole: string; engineMode: string; initialTab?: string }>()
 const emit = defineEmits<{ (e: 'back'): void; (e: 'explore', domainId: string): void; (e: 'reload'): void; (e: 'ai-draft', domainId: string): void }>()
@@ -1022,7 +1029,31 @@ const vocabForm = reactive({ name: '', purpose: '', initialRaw: '' })
 const cqVisible = ref(false)
 const cqForm = reactive<Partial<CQ>>({})
 const grantVisible = ref(false)
-const grantForm = reactive({ subjectType: 'user', subjectId: '', role: 'viewer' })
+const grantForm = reactive({ subjectType: 'user', subjectId: '', subjectName: '', role: 'viewer' })
+// 授权主体接 WeKnora 空间成员(批次B1):用户=成员下拉(不再手输 id);用户组保留手输
+const authStore = useAuthStore()
+const memberOptions = ref<{ value: string; label: string }[]>([])
+const membersLoaded = ref(false)
+async function loadMembers() {
+    if (membersLoaded.value) return
+    membersLoaded.value = true
+    try {
+        const tid = authStore.selectedTenantId || authStore.tenant?.id
+        if (!tid) return
+        const ms = await fetchAllTenantMembers(tid)
+        memberOptions.value = (ms || [])
+            .filter((m) => m.status === 'active')
+            .map((m) => ({ value: m.user_id, label: m.username ? `${m.username}（${m.email}）` : m.email }))
+    } catch { memberOptions.value = [] }
+}
+function onGrantSubjectType(v: string) {
+    grantForm.subjectId = ''
+    grantForm.subjectName = ''
+    if (v === 'user') void loadMembers()
+}
+function onMemberPick(v: string) {
+    grantForm.subjectName = memberOptions.value.find((m) => m.value === v)?.label || v
+}
 const pubVisible = ref(false)
 const pubStep = ref(1)
 const pubValidating = ref(false)
@@ -1521,11 +1552,12 @@ async function removeCQ(c: CQ) {
 
 // ---- 授权 ----
 function openGrant() {
-    Object.assign(grantForm, { subjectType: 'user', subjectId: '', role: 'viewer' })
+    Object.assign(grantForm, { subjectType: 'user', subjectId: '', subjectName: '', role: 'viewer' })
+    void loadMembers()
     grantVisible.value = true
 }
 async function saveGrant() {
-    await api.createGrant(props.domainId, { ...grantForm, subjectName: grantForm.subjectId } as never)
+    await api.createGrant(props.domainId, { ...grantForm, subjectName: grantForm.subjectName || grantForm.subjectId } as never)
     grantVisible.value = false
     await reload()
 }

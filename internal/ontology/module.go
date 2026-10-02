@@ -115,6 +115,7 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/actions", contributor, h.CreateAction)
 	og.PUT("/actions/:id", contributor, h.UpdateAction)
 	og.DELETE("/actions/:id", contributor, h.DeleteAction)
+	og.POST("/actions/:id/run", contributor, h.RunAction)
 	// 词表
 	og.GET("/domains/:id/vocabularies", h.ListVocabularies)
 	og.GET("/vocabularies/:id/terms", h.ListTerms)

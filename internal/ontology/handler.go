@@ -775,6 +775,27 @@ func (h *Handler) UpdateAction(c *gin.Context) {
 	h.ok(c, updated)
 }
 
+// RunActionRequest is POST /actions/:id/run — 试运行入口(治理页/无头 E2E;智能体走 kg_run_action 工具)。
+type RunActionRequest struct {
+	Params map[string]any `json:"params"`
+}
+
+func (h *Handler) RunAction(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req RunActionRequest
+	_ = c.ShouldBindJSON(&req) // 空 body 允许
+	res, err := h.engine.RunAction(c.Request.Context(), tenantID, userID, pathID(c), req.Params, "rest")
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, res)
+}
+
 func (h *Handler) DeleteAction(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {

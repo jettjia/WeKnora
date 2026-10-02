@@ -1,0 +1,346 @@
+package ontology
+
+// 行动执行(批次B1):kg_list_actions / kg_run_action 的模块侧实现。
+// 安全契约:
+//   - 只执行已发布(status=published)行动;
+//   - 需审批行动拒绝智能体执行(审批队列与冻结入参在批次B 补齐);
+//   - api 绑定按 binding_config 真实外呼,认证字段从密封密文解密后仅注入请求,
+//     不进日志/审计/工具输出;URL 模板占位符只接受参数显式提供;
+//   - rules/mcp 绑定的受治理执行在批次B 接通,此处如实拒绝而不是静默降级。
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/types"
+)
+
+// PublishedActionSummary is kg_list_actions' per-action entry.
+type PublishedActionSummary struct {
+	ID           string            `json:"id"`
+	Name         string            `json:"name"`
+	DomainName   string            `json:"domainName"`
+	TargetObject string            `json:"targetObject"`
+	Binding      string            `json:"binding"`
+	Description  string            `json:"description"`
+	Params       []ActionParamView `json:"params"`
+	Conditions   []ActionCondition `json:"conditions"`
+	ApprovalHint string            `json:"approvalHint"`
+}
+
+// ActionParamView flattens a params-schema entry for tool output.
+type ActionParamView struct {
+	Name        string `json:"name"`
+	Label       string `json:"label"`
+	Type        string `json:"type"`
+	Required    bool   `json:"required"`
+	EnumValues  []any  `json:"enumValues,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// ListPublishedActions lists runnable actions, optionally scoped to domains.
+func (e *Engine) ListPublishedActions(ctx context.Context, tenantID uint64, domains []string) ([]PublishedActionSummary, error) {
+	doms, err := e.repo.ListDomains(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	domName := map[string]string{}
+	allowed := map[string]bool{}
+	for _, d := range doms {
+		domName[d.ID] = d.Name
+		if len(domains) == 0 {
+			allowed[d.ID] = true
+			continue
+		}
+		for _, want := range domains {
+			if d.Name == want || d.ID == want {
+				allowed[d.ID] = true
+			}
+		}
+	}
+	objName := map[string]string{}
+	for _, d := range doms {
+		if !allowed[d.ID] {
+			continue
+		}
+		objs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
+		for _, o := range objs {
+			objName[o.ID] = o.Name
+		}
+	}
+	out := []PublishedActionSummary{}
+	for dID := range allowed {
+		acts, err := e.repo.ListActions(ctx, tenantID, dID)
+		if err != nil {
+			continue
+		}
+		for _, a := range acts {
+			if a.Status != ObjectPublished {
+				continue
+			}
+			sum := PublishedActionSummary{
+				ID: a.ID, Name: a.Name, DomainName: domName[a.DomainID],
+				TargetObject: objName[a.TargetObjectID], Binding: a.Binding,
+				Description: a.Description,
+			}
+			if len(a.ParamsSchema) > 0 {
+				var params []map[string]any
+				if json.Unmarshal(a.ParamsSchema, &params) == nil {
+					for _, p := range params {
+						v := ActionParamView{}
+						v.Name, _ = p["name"].(string)
+						v.Label, _ = p["label"].(string)
+						v.Type, _ = p["type"].(string)
+						v.Required, _ = p["required"].(bool)
+						if ev, ok := p["enumValues"].([]any); ok {
+							v.EnumValues = ev
+						}
+						if d, ok := p["desc"].(string); ok {
+							v.Description = d
+						}
+						sum.Params = append(sum.Params, v)
+					}
+				}
+			}
+			if len(a.Conditions) > 0 {
+				_ = json.Unmarshal(a.Conditions, &sum.Conditions)
+			}
+			if a.ApprovalRequired {
+				sum.ApprovalHint = "需人工审批:智能体不可执行,请在建模中心治理页发起"
+			} else {
+				sum.ApprovalHint = "低风险:智能体可直接执行,执行落决策链"
+			}
+			out = append(out, sum)
+		}
+	}
+	return out, nil
+}
+
+// RunActionResult is kg_run_action's outcome.
+type RunActionResult struct {
+	OK         bool   `json:"ok"`
+	ActionName string `json:"actionName"`
+	Detail     string `json:"detail"`
+	HTTPStatus int    `json:"httpStatus,omitempty"`
+	LatencyMS  int64  `json:"latencyMs,omitempty"`
+	Response   string `json:"response,omitempty"`
+}
+
+// RunAction executes one published action. mode: tool | rest(治理页试运行)。
+func (e *Engine) RunAction(ctx context.Context, tenantID uint64, userID, actionID string, params map[string]any, via string) (*RunActionResult, error) {
+	a, err := e.repo.GetAction(ctx, tenantID, actionID)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	if a.Status != ObjectPublished {
+		return &RunActionResult{OK: false, ActionName: a.Name, Detail: "行动未发布,只有已发布行动可以执行(草稿区变更先走提案评审→发布)"}, nil
+	}
+	if a.ApprovalRequired {
+		e.audit(ctx, tenantID, userID, "kg.action", "action:"+a.Name, map[string]any{
+			"run": "denied", "reason": "approval_required", "via": via, "params": params})
+		return &RunActionResult{OK: false, ActionName: a.Name,
+			Detail: "该行动需人工审批,智能体不可直接执行;请在建模中心治理页发起(批次B 提供审批队列与冻结入参)"}, nil
+	}
+
+	res := &RunActionResult{ActionName: a.Name}
+	switch a.Binding {
+	case ActionBindingAPI:
+		res, err = e.runActionAPI(ctx, tenantID, a, params)
+	case ActionBindingMCP:
+		return &RunActionResult{OK: false, ActionName: a.Name,
+			Detail: "MCP 绑定的受治理执行在批次B 接通;如需直连,可在智能体绑定该 MCP 服务后用 call_mcp_tool(不受行动治理约束)"}, nil
+	case ActionBindingRules:
+		return &RunActionResult{OK: false, ActionName: a.Name,
+			Detail: "规则式直写执行(白名单参数化 SQL)在批次B 接通"}, nil
+	default:
+		return &RunActionResult{OK: false, ActionName: a.Name, Detail: "未知执行绑定 " + a.Binding}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	detail := map[string]any{
+		"run":    map[bool]string{true: "success", false: "failed"}[res.OK],
+		"params": params, "via": via,
+		"httpStatus": res.HTTPStatus, "latencyMs": res.LatencyMS,
+	}
+	if res.Response != "" {
+		detail["response"] = truncateRunes(res.Response, 300)
+	}
+	raw, _ := json.Marshal(detail)
+	_ = e.repo.CreateAudit(ctx, &AuditLog{ID: newID(), TenantID: tenantID, UserID: userID,
+		Action: "kg.action", Target: "action:" + a.Name, Detail: types.JSON(raw), CreatedAt: time.Now()})
+	return res, nil
+}
+
+// runActionAPI resolves the api binding and performs the HTTP call.
+func (e *Engine) runActionAPI(ctx context.Context, tenantID uint64, a *Action, params map[string]any) (*RunActionResult, error) {
+	sealed, err := e.repo.GetActionSealed(ctx, tenantID, a.ID)
+	if err != nil {
+		return nil, err
+	}
+	var cfg ActionBindingConfig
+	if len(sealed.BindingConfig) == 0 || json.Unmarshal(sealed.BindingConfig, &cfg) != nil {
+		return &RunActionResult{OK: false, ActionName: a.Name, Detail: "行动缺少绑定配置"}, nil
+	}
+	// 密封密文 → 明文认证字段(仅注入请求,不出本函数)
+	if !cfg.hasAuthData() {
+		var m map[string]any
+		if json.Unmarshal(sealed.BindingConfig, &m) == nil {
+			if enc, _ := m[authDataEncKey].(string); enc != "" {
+				if plain, err := decryptSecret(e.cfg.SecretKey, enc); err == nil && plain != "" {
+					var ad map[string]string
+					if json.Unmarshal([]byte(plain), &ad) == nil {
+						cfg.AuthData = ad
+					}
+				}
+			}
+		}
+	}
+	switch cfg.Source {
+	case "", "inline":
+	case "connection":
+		conn, err := e.repo.GetConnection(ctx, tenantID, cfg.ConnectionID)
+		if err != nil {
+			return &RunActionResult{OK: false, ActionName: a.Name, Detail: "引用的数据连接不存在"}, nil
+		}
+		cfg.URL = conn.URL
+		cfg.AuthType = conn.AuthType
+		if cfg.AuthType != "none" && cfg.AuthType != "" {
+			plain, err := decryptSecret(e.cfg.SecretKey, conn.AuthEnc)
+			if err == nil && plain != "" {
+				var ad map[string]string
+				if json.Unmarshal([]byte(plain), &ad) == nil {
+					cfg.AuthData = ad
+				}
+			}
+		}
+	default:
+		return &RunActionResult{OK: false, ActionName: a.Name, Detail: "未知绑定来源 " + cfg.Source}, nil
+	}
+
+	url := cfg.URL
+	for name, val := range params {
+		url = strings.ReplaceAll(url, "{"+name+"}", fmt.Sprintf("%v", val))
+	}
+	if leftovers := urlParamNames(url); len(leftovers) > 0 {
+		return &RunActionResult{OK: false, ActionName: a.Name,
+			Detail: fmt.Sprintf("URL 占位符缺少参数:%s(请在 params 提供)", strings.Join(leftovers, ", "))}, nil
+	}
+
+	method := cfg.Method
+	if method == "" {
+		method = "POST"
+	}
+	body := []byte("{}")
+	if method != "GET" && len(params) > 0 {
+		body, _ = json.Marshal(params)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
+	if err != nil {
+		return &RunActionResult{OK: false, ActionName: a.Name, Detail: "构造请求失败:" + err.Error()}, nil
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if err := applyActionAuth(req, cfg); err != nil {
+		return &RunActionResult{OK: false, ActionName: a.Name, Detail: err.Error()}, nil
+	}
+
+	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // 内网自签服务(与连接探测一致)
+	}}
+	start := time.Now()
+	resp, err := client.Do(req)
+	latency := time.Since(start).Milliseconds()
+	if err != nil {
+		return &RunActionResult{OK: false, ActionName: a.Name, Detail: "调用失败:" + err.Error(), LatencyMS: latency}, nil
+	}
+	defer func() { _ = resp.Body.Close() }()
+	buf := new(bytes.Buffer)
+	_, _ = buf.ReadFrom(resp.Body)
+	snippet := buf.String()
+	res := &RunActionResult{ActionName: a.Name, HTTPStatus: resp.StatusCode, LatencyMS: latency,
+		Response: truncateRunes(strings.TrimSpace(snippet), 500)}
+	res.OK = resp.StatusCode >= 200 && resp.StatusCode < 300
+	if res.OK {
+		res.Detail = "调用成功"
+	} else {
+		res.Detail = fmt.Sprintf("调用失败:HTTP %d", resp.StatusCode)
+	}
+	return res, nil
+}
+
+// hasAuthData reports whether plaintext auth fields are present on the config.
+func (c *ActionBindingConfig) hasAuthData() bool {
+	return len(c.AuthData) > 0
+}
+
+// applyActionAuth injects credentials into the request; never logs them.
+func applyActionAuth(req *http.Request, cfg ActionBindingConfig) error {
+	switch cfg.AuthType {
+	case "", "none":
+		return nil
+	case "apikey":
+		in := cfg.AuthData["in"]
+		if in == "" {
+			in = "header"
+		}
+		name := cfg.AuthData["param"]
+		if name == "" {
+			name = "X-API-Key"
+		}
+		if in == "query" {
+			q := req.URL.Query()
+			q.Set(name, cfg.AuthData["key"])
+			req.URL.RawQuery = q.Encode()
+		} else {
+			req.Header.Set(name, cfg.AuthData["key"])
+		}
+		return nil
+	case "bearer":
+		prefix := cfg.AuthData["prefix"]
+		if prefix == "" {
+			prefix = "Bearer"
+		}
+		req.Header.Set("Authorization", strings.TrimSpace(prefix+" "+cfg.AuthData["token"]))
+		return nil
+	case "basic":
+		req.SetBasicAuth(cfg.AuthData["username"], cfg.AuthData["password"])
+		return nil
+	case "oauth2", "sig":
+		return fmt.Errorf("认证方式 %s 的行动执行在批次B 接入", cfg.AuthType)
+	default:
+		return fmt.Errorf("不支持的认证方式 %s", cfg.AuthType)
+	}
+}
+
+// urlParamNames extracts {placeholder} names remaining in a URL template.
+func urlParamNames(url string) []string {
+	var out []string
+	for {
+		start := strings.Index(url, "{")
+		if start < 0 {
+			break
+		}
+		end := strings.Index(url[start:], "}")
+		if end < 0 {
+			break
+		}
+		out = append(out, url[start+1:start+end])
+		url = url[start+end+1:]
+	}
+	return out
+}
+
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}

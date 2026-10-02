@@ -1493,6 +1493,14 @@ func (e *Engine) Decisions(ctx context.Context, tenantID uint64) ([]DecisionRow,
 			}
 			out = append(out, DecisionRow{ID: a.ID, At: a.CreatedAt, Kind: "问数",
 				Title: toolLabel(tool) + " " + strings.TrimPrefix(a.Target, "tool:"), Sub: sub, Detail: a.Detail})
+		case "kg.action":
+			run, _ := det["run"].(string)
+			sub := fmt.Sprintf("%s · 执行 · %s", a.CreatedAt.Format("01-02 15:04"), run)
+			if hs, _ := det["httpStatus"].(float64); hs > 0 {
+				sub += fmt.Sprintf(" · HTTP %d", int(hs))
+			}
+			out = append(out, DecisionRow{ID: a.ID, At: a.CreatedAt, Kind: "行动",
+				Title: strings.TrimPrefix(a.Target, "action:"), Sub: sub, Detail: a.Detail})
 		case AuditVersionPublish:
 			out = append(out, DecisionRow{ID: a.ID, At: a.CreatedAt, Kind: "发布",
 				Title: "本体发布 " + a.Target,

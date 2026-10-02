@@ -164,6 +164,8 @@ func dataKeys(data map[string]interface{}) []string {
 // toolDisplayNames maps internal tool names to user-friendly display labels.
 var toolDisplayNames = map[string]string{
 	agenttools.ToolDiscoverMCPTools:          "查看外部工具",
+	agenttools.ToolKgListActions:             "列出业务行动",
+	agenttools.ToolKgRunAction:               "执行业务行动",
 	agenttools.ToolCallMCPTool:               "调用外部工具",
 	agenttools.ToolThinking:                  "深度思考",
 	agenttools.ToolTodoWrite:                 "制定计划",
