@@ -580,7 +580,7 @@ async function testDraft() {
 }
 
 // 四段进度文案(连接源库→拉取清单→与快照比对→完成)
-async function runStages(id: string, refreshOp: () => Promise<StructureDiff & { connection: Connection }>) {
+async function runStages(id: string, refreshOp: () => Promise<{ connection: Connection; diff: StructureDiff }>) {
     opVisible.value = true
     const stages = [t('kg.conn.stage1'), t('kg.conn.stage2'), t('kg.conn.stage3')]
     for (let i = 0; i < stages.length; i++) {

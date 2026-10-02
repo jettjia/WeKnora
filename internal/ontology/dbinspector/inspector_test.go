@@ -6,10 +6,13 @@ import (
 
 func TestGuidedTypesRegistered(t *testing.T) {
 	types := GuidedTypes()
-	if len(types) != 4 {
-		t.Fatalf("expected 4 guided types, got %d: %v", len(types), types)
+	if len(types) != 8 {
+		t.Fatalf("expected 8 guided types, got %d: %v", len(types), types)
 	}
-	want := map[string]bool{"mysql": true, "postgres": true, "clickhouse": true, "sqlserver": true}
+	want := map[string]bool{
+		"mysql": true, "postgres": true, "clickhouse": true, "sqlserver": true,
+		"mariadb": true, "tidb": true, "oceanbase": true, "doris": true,
+	}
 	for _, tp := range types {
 		if !want[tp] {
 			t.Errorf("unexpected type %q", tp)
@@ -17,8 +20,23 @@ func TestGuidedTypesRegistered(t *testing.T) {
 	}
 }
 
+func TestGuidedTypesStableOrder(t *testing.T) {
+	first, second := GuidedTypes(), GuidedTypes()
+	for i := range first {
+		if first[i] != second[i] {
+			t.Fatalf("GuidedTypes order not stable: %v vs %v", first, second)
+		}
+	}
+	wantOrder := []string{"mysql", "postgres", "clickhouse", "sqlserver", "mariadb", "tidb", "oceanbase", "doris"}
+	for i := range wantOrder {
+		if first[i] != wantOrder[i] {
+			t.Fatalf("GuidedTypes order = %v, want %v", first, wantOrder)
+		}
+	}
+}
+
 func TestGetAdapter(t *testing.T) {
-	for _, tp := range []string{"mysql", "postgres", "clickhouse", "sqlserver"} {
+	for _, tp := range []string{"mysql", "postgres", "clickhouse", "sqlserver", "mariadb", "tidb", "oceanbase", "doris"} {
 		a, ok := Get(tp)
 		if !ok || a == nil {
 			t.Errorf("Get(%q) returned nil or not found", tp)
@@ -39,6 +57,10 @@ func TestDefaultPorts(t *testing.T) {
 		"postgres":   5432,
 		"clickhouse": 8123,
 		"sqlserver":  1433,
+		"mariadb":    3306,
+		"tidb":       4000,
+		"oceanbase":  2881,
+		"doris":      9030,
 	}
 	for tp, port := range cases {
 		a, ok := Get(tp)

@@ -16,11 +16,11 @@
                 <t-input v-model="keyword" class="gx-search" :placeholder="t('kg.common.search')" clearable />
                 <!-- 两点路径追踪(限本域) -->
                 <t-select v-model="pathFrom" class="gx-pathsel" size="small" clearable :placeholder="t('kg.gx.from')">
-                    <t-option v-for="n in visibleNodes" :key="n.id" :value="n.id" :label="n.name" />
+                    <t-option v-for="n in nodes" :key="n.id" :value="n.id" :label="n.name" />
                 </t-select>
                 <span class="gx-arrow">→</span>
                 <t-select v-model="pathTo" class="gx-pathsel" size="small" clearable :placeholder="t('kg.gx.to')">
-                    <t-option v-for="n in visibleNodes" :key="n.id" :value="n.id" :label="n.name" />
+                    <t-option v-for="n in nodes" :key="n.id" :value="n.id" :label="n.name" />
                 </t-select>
                 <t-button size="small" variant="outline" :disabled="!pathFrom || !pathTo || pathFrom === pathTo" @click="tracePath">
                     {{ t('kg.gx.trace') }}
@@ -173,7 +173,7 @@ const edges = computed<GEdge[]>(() => {
     return (graph.value?.edges || [])
         .filter((r) => pos.has(r.fromId) && pos.has(r.toId))
         .map((r) => ({
-            id: r.id, name: r.name,
+            id: r.id, name: r.name, fromId: r.fromId, toId: r.toId,
             x1: pos.get(r.fromId)!.x, y1: pos.get(r.fromId)!.y,
             x2: pos.get(r.toId)!.x, y2: pos.get(r.toId)!.y,
         }))
