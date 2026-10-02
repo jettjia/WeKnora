@@ -502,7 +502,76 @@ func (e *Engine) DeleteRelation(ctx context.Context, tenantID uint64, userID, id
 
 // ---- 行动 ----
 
+// validateActionContract 校验行动契约(批次A):执行绑定、参数数组、前置条件。
+// paramsSchema 兼容历史自由对象形态(仅数组形态做逐项校验)。
+func validateActionContract(a *Action) error {
+	switch a.Binding {
+	case "":
+		a.Binding = ActionBindingRules
+	case ActionBindingRules, ActionBindingAPI, ActionBindingMCP:
+	default:
+		return fmt.Errorf("不支持的执行绑定类型 %s（可选 rules/api/mcp）", a.Binding)
+	}
+	if len(a.ParamsSchema) > 0 && string(a.ParamsSchema) != "null" {
+		var params []map[string]any
+		if err := json.Unmarshal(a.ParamsSchema, &params); err == nil {
+			seen := map[string]bool{}
+			for _, p := range params {
+				name, _ := p["name"].(string)
+				if strings.TrimSpace(name) == "" {
+					return fmt.Errorf("参数缺少 name")
+				}
+				if seen[name] {
+					return fmt.Errorf("参数名重复：%s", name)
+				}
+				seen[name] = true
+				typ, _ := p["type"].(string)
+				switch typ {
+				case "string", "number", "boolean", "date", "enum", "objectRef":
+				default:
+					return fmt.Errorf("参数 %s 的类型不支持：%s", name, typ)
+				}
+				if typ == "enum" {
+					vals, _ := p["enumValues"].([]any)
+					vocab, _ := p["vocabId"].(string)
+					if len(vals) == 0 && strings.TrimSpace(vocab) == "" {
+						return fmt.Errorf("枚举参数 %s 需提供取值列表或绑定词表", name)
+					}
+				}
+			}
+		} else {
+			var legacy map[string]any
+			if err := json.Unmarshal(a.ParamsSchema, &legacy); err != nil {
+				return fmt.Errorf("参数 Schema 必须是参数对象数组")
+			}
+		}
+	}
+	if len(a.Conditions) > 0 && string(a.Conditions) != "null" {
+		var conds []ActionCondition
+		if err := json.Unmarshal(a.Conditions, &conds); err != nil {
+			return fmt.Errorf("前置条件格式错误：%w", err)
+		}
+		for _, cdt := range conds {
+			if strings.TrimSpace(cdt.PropertyID) == "" {
+				return fmt.Errorf("前置条件缺少目标属性")
+			}
+			switch cdt.Op {
+			case "eq", "ne", "gt", "lt", "notEmpty":
+			default:
+				return fmt.Errorf("前置条件操作符不支持：%s", cdt.Op)
+			}
+			if cdt.Op != "notEmpty" && strings.TrimSpace(cdt.Value) == "" {
+				return fmt.Errorf("前置条件「%s %s」缺少比较值", cdt.PropertyName, cdt.Op)
+			}
+		}
+	}
+	return nil
+}
+
 func (e *Engine) CreateAction(ctx context.Context, tenantID uint64, userID string, a *Action) (*Action, error) {
+	if err := validateActionContract(a); err != nil {
+		return nil, err
+	}
 	a.ID = newID()
 	a.TenantID = tenantID
 	if a.Status == "" {
@@ -520,6 +589,9 @@ func (e *Engine) CreateAction(ctx context.Context, tenantID uint64, userID strin
 }
 
 func (e *Engine) UpdateAction(ctx context.Context, tenantID uint64, userID string, a *Action) (*Action, error) {
+	if err := validateActionContract(a); err != nil {
+		return nil, err
+	}
 	if a.Risk == RiskHigh {
 		a.ApprovalRequired = true
 	}

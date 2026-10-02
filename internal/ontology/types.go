@@ -212,15 +212,32 @@ type Relation struct {
 	DeletedAt    gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
-// Action 行动（继承 fork action 语义；执行在 WeKnora，决策记录落引擎）。
+// 行动执行绑定(批次A):一个治理契约面,三种可插拔执行器。
+const (
+	ActionBindingRules = "rules" // 规则式:平台编译白名单参数化 SQL 直写连接库(兜底)
+	ActionBindingAPI   = "api"   // REST webhook:外呼源系统接口(六种认证复用连接凭据链路)
+	ActionBindingMCP   = "mcp"   // MCP 工具:绑定 MCPService+tool,由平台代理调用(批次B 旗舰)
+)
+
+// ActionCondition 行动前置条件:对目标对象属性的业务状态校验(提交前平台复核,UI 据此置灰)。
+type ActionCondition struct {
+	PropertyID   string `json:"propertyId"`
+	PropertyName string `json:"propertyName"`
+	Op           string `json:"op"` // eq | ne | gt | lt | notEmpty
+	Value        string `json:"value,omitempty"`
+}
+
+// Action 行动(继承 fork action 语义;执行在 WeKnora,决策记录落引擎)。
 type Action struct {
 	ID               string         `gorm:"type:varchar(36);primaryKey" json:"id"`
 	TenantID         uint64         `gorm:"index" json:"tenantId"`
 	DomainID         string         `gorm:"type:varchar(36);index" json:"domainId"`
 	Name             string         `gorm:"type:varchar(128)" json:"name"`
 	TargetObjectID   string         `gorm:"type:varchar(36);index" json:"targetObjectId"`
-	TargetType       string         `gorm:"type:varchar(16)" json:"targetType"` // connection | api | task
+	TargetType       string         `gorm:"type:varchar(16)" json:"targetType"` // connection | api | task(展示语义,历史字段)
+	Binding          string         `gorm:"type:varchar(16);default:rules" json:"binding"`
 	ParamsSchema     types.JSON     `gorm:"type:jsonb" json:"paramsSchema"`
+	Conditions       types.JSON     `gorm:"type:jsonb" json:"conditions"`
 	Risk             string         `gorm:"type:varchar(8);default:low" json:"risk"`
 	ApprovalRequired bool           `json:"approvalRequired"`
 	Identity         string         `gorm:"type:varchar(128)" json:"identity"`

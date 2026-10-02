@@ -127,6 +127,12 @@
                         <template #risk="{ row }">
                             <t-tag size="small" variant="light" :theme="row.risk === 'high' ? 'danger' : row.risk === 'mid' ? 'warning' : 'default'">{{ riskLabel(row.risk) }}</t-tag>
                         </template>
+                        <template #binding="{ row }">
+                            <t-tag size="small" variant="light" :theme="row.binding === 'mcp' ? 'primary' : row.binding === 'api' ? 'warning' : 'default'">{{ bindingLabel(row.binding) }}</t-tag>
+                        </template>
+                        <template #contract="{ row }">
+                            <span class="ow-contract">{{ contractText(row) }}</span>
+                        </template>
                         <template #op="{ row }">
                             <t-button variant="text" size="small" :disabled="!canEdit" @click="$emit('editAction', row)">{{ t('kg.common.edit') }}</t-button>
                             <t-popconfirm :content="t('kg.common.delete') + '?'" @confirm="removeAction(row)">
@@ -219,6 +225,7 @@ import {
     type Action, type Attribute, type CQ, type Metric, type ObjectDetail,
     type Relation, type Shape, type VocabularyWithTerms,
 } from '../api'
+import * as api from '../api'
 
 const props = defineProps<{ objectId: string; canEdit: boolean; objectNames: Record<string, string>; domainName: string; refreshKey: number }>()
 const emit = defineEmits<{
@@ -270,6 +277,8 @@ const attrCols = [
 ]
 const actCols = [
     { colKey: 'name', title: () => t('kg.action.create'), cell: 'name' },
+    { colKey: 'binding', title: () => t('kg.action.binding'), width: 120, cell: 'binding' },
+    { colKey: 'contract', title: () => t('kg.action.params') + ' / ' + t('kg.action.conds'), width: 170, cell: 'contract' },
     { colKey: 'targetObjectId', title: () => t('kg.action.target'), width: 110, cell: (_h: unknown, { row }: any) => objName(row.targetObjectId) },
     { colKey: 'risk', title: () => t('kg.action.risk'), width: 80, cell: 'risk' },
     { colKey: 'op', title: () => t('kg.common.actions'), width: 130, cell: 'op' },
@@ -364,6 +373,22 @@ async function removeSelf() {
 
 function riskLabel(r: string) {
     return r === 'high' ? '高' : r === 'mid' ? '中' : '低'
+}
+function bindingLabel(b?: string) {
+    if (b === 'api') return t('kg.action.bindingAPI')
+    if (b === 'mcp') return t('kg.action.bindingMCP')
+    return t('kg.action.bindingRules')
+}
+// 契约摘要:N 参数 · 前置条件逐条「属性 操作符 值」
+function contractText(a: api.Action) {
+    const params = Array.isArray(a.paramsSchema) ? (a.paramsSchema as unknown[]).length : 0
+    const conds = (a.conditions || []).map((c) => {
+        const op = c.op === 'eq' ? '=' : c.op === 'ne' ? '≠' : c.op === 'gt' ? '>' : c.op === 'lt' ? '<' : '非空'
+        return c.op === 'notEmpty' ? `${c.propertyName} ${op}` : `${c.propertyName} ${op} ${c.value}`
+    })
+    const parts = [`${t('kg.action.paramN', { n: params })}`]
+    if (conds.length) parts.push(conds.join('；'))
+    return parts.join(' · ')
 }
 function cqLabel(s: string) {
     return s === 'ok' ? t('kg.cq.ok') : s === 'part' ? t('kg.cq.part') : t('kg.cq.no')
@@ -518,5 +543,10 @@ defineExpose({ reload: load })
     display: flex;
     gap: 8px;
     width: 100%;
+}
+
+.ow-contract {
+    font-size: 12px;
+    color: var(--td-text-color-secondary, #666);
 }
 </style>

@@ -487,15 +487,80 @@
             </t-form>
         </t-dialog>
 
-        <!-- 行动编辑 -->
-        <t-dialog v-model:visible="actVisible" :header="t('kg.action.create')" width="560px" @confirm="saveAct">
+        <!-- 行动编辑(批次A 契约升级:基本信息/执行绑定/输入参数/前置条件/安全边界);内容区限高滚动,确认按钮任何视口都可见 -->
+        <t-dialog v-model:visible="actVisible" :header="actForm.id ? t('kg.common.edit') + ' · ' + actForm.name : t('kg.action.create')" width="680px" @confirm="saveAct">
+          <div class="act-editor">
+            <div class="dw-sectitle">{{ t('kg.action.sectBase') }}</div>
             <t-form label-width="88px">
                 <t-form-item :label="t('kg.common.name')"><t-input v-model="actForm.name" /></t-form-item>
                 <t-form-item :label="t('kg.action.target')">
-                    <t-select v-model="actForm.targetObjectId" :disabled="actLocked" clearable>
+                    <t-select v-model="actForm.targetObjectId" :disabled="actLocked" clearable @change="onActTargetChange">
                         <t-option v-for="o in objects" :key="o.id" :value="o.id" :label="o.name" />
                     </t-select>
                 </t-form-item>
+                <t-form-item :label="t('kg.common.desc')"><t-textarea v-model="actForm.description" :autosize="{ minRows: 2 }" /></t-form-item>
+            </t-form>
+            <div class="dw-sectitle">{{ t('kg.action.sectBinding') }}</div>
+            <t-form label-width="88px">
+                <t-form-item :label="t('kg.action.binding')">
+                    <t-select v-model="actForm.binding">
+                        <t-option value="rules" :label="t('kg.action.bindingRules')" />
+                        <t-option value="api" :label="t('kg.action.bindingAPI')" />
+                        <t-option value="mcp" :label="t('kg.action.bindingMCP')" />
+                    </t-select>
+                </t-form-item>
+            </t-form>
+            <p class="dw-hint">{{ t('kg.action.bindingHint') }}</p>
+            <div class="dw-sectitle">
+                {{ t('kg.action.sectParams') }} <span class="dw-pill">{{ actParams.length }}</span>
+                <t-button variant="text" size="small" theme="primary" @click="addActParam">{{ t('kg.action.paramAdd') }}</t-button>
+            </div>
+            <p v-if="!actParams.length" class="dw-empty">{{ t('kg.action.paramNone') }}</p>
+            <div v-for="(p, i) in actParams" :key="'p' + i" class="act-param">
+                <div class="act-row">
+                    <t-input v-model="p.name" class="act-w110" :placeholder="t('kg.action.paramName')" />
+                    <t-input v-model="p.label" class="act-w110" :placeholder="t('kg.action.paramLabel')" />
+                    <t-select v-model="p.type" class="act-w110">
+                        <t-option value="string" label="文本" /><t-option value="number" label="数字" />
+                        <t-option value="boolean" label="布尔" /><t-option value="date" label="日期" />
+                        <t-option value="enum" label="枚举" /><t-option value="objectRef" label="对象引用" />
+                    </t-select>
+                    <t-checkbox v-model="p.required">{{ t('kg.action.paramRequired') }}</t-checkbox>
+                    <t-button variant="text" theme="danger" size="small" @click="actParams.splice(i, 1)">✕</t-button>
+                </div>
+                <div v-if="p.type === 'enum'" class="act-row act-row--sub">
+                    <t-select v-model="p.vocabId" class="act-w180" clearable :placeholder="t('kg.action.paramVocab')">
+                        <t-option v-for="v in vocabs" :key="v.vocabulary.id" :value="v.vocabulary.id" :label="v.vocabulary.name" />
+                    </t-select>
+                    <t-input v-model="p.enumRaw" class="act-flex" :placeholder="t('kg.action.paramEnumVals')" />
+                </div>
+                <div v-else-if="p.type === 'number'" class="act-row act-row--sub">
+                    <t-input-number v-model="p.min" class="act-w140" theme="column" :placeholder="t('kg.action.paramMin')" />
+                    <t-input-number v-model="p.max" class="act-w140" theme="column" :placeholder="t('kg.action.paramMax')" />
+                    <t-input v-model="p.defaultValue" class="act-flex" :placeholder="t('kg.action.paramDefault')" />
+                </div>
+            </div>
+            <div class="dw-sectitle">
+                {{ t('kg.action.sectConds') }} <span class="dw-pill">{{ actConds.length }}</span>
+                <t-button variant="text" size="small" theme="primary" :disabled="!actForm.targetObjectId" @click="addActCond">{{ t('kg.action.condAdd') }}</t-button>
+            </div>
+            <p v-if="!actForm.targetObjectId" class="dw-hint">{{ t('kg.action.pickTargetFirst') }}</p>
+            <p v-else-if="!actConds.length" class="dw-empty">{{ t('kg.action.condNone') }}</p>
+            <div v-for="(c, i) in actConds" :key="'c' + i" class="act-row">
+                <t-select v-model="c.propertyId" class="act-w150" :placeholder="t('kg.action.condAttr')" @change="onCondAttr(c)">
+                    <t-option v-for="at in targetAttrs" :key="at.id" :value="at.id" :label="at.name" />
+                </t-select>
+                <t-select v-model="c.op" class="act-w110">
+                    <t-option value="eq" :label="t('kg.action.opEq')" /><t-option value="ne" :label="t('kg.action.opNe')" />
+                    <t-option value="gt" :label="t('kg.action.opGt')" /><t-option value="lt" :label="t('kg.action.opLt')" />
+                    <t-option value="notEmpty" :label="t('kg.action.opNotEmpty')" />
+                </t-select>
+                <t-input v-if="c.op !== 'notEmpty'" v-model="c.value" class="act-flex" :placeholder="t('kg.action.condValue')" />
+                <span v-else class="act-flex" />
+                <t-button variant="text" theme="danger" size="small" @click="actConds.splice(i, 1)">✕</t-button>
+            </div>
+            <div class="dw-sectitle">{{ t('kg.action.sectSafety') }}</div>
+            <t-form label-width="88px">
                 <t-form-item :label="t('kg.action.risk')">
                     <t-select v-model="actForm.risk" @change="onRiskChange">
                         <t-option value="low" label="低" /><t-option value="mid" label="中" /><t-option value="high" label="高" />
@@ -503,8 +568,8 @@
                 </t-form-item>
                 <t-form-item :label="t('kg.action.approval')"><t-switch v-model="actForm.approvalRequired" :disabled="actForm.risk === 'high'" /></t-form-item>
                 <t-form-item :label="t('kg.action.identity')"><t-input v-model="actForm.identity" /></t-form-item>
-                <t-form-item :label="t('kg.common.desc')"><t-textarea v-model="actForm.description" :autosize="{ minRows: 2 }" /></t-form-item>
             </t-form>
+          </div>
         </t-dialog>
 
         <!-- 词表新建 -->
@@ -711,7 +776,7 @@ import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import ObjectWorkbench from './ObjectWorkbench.vue'
 import * as api from '../api'
-import type { Action, Attribute, Change, CQ, DomainStats, Grant, OntObject, Relation, Shape, Version, VocabularyWithTerms } from '../api'
+import type { Action, ActionCondition, ActionParam, Attribute, Change, CQ, DomainStats, Grant, OntObject, Relation, Shape, Version, VocabularyWithTerms } from '../api'
 
 const props = defineProps<{ domainId: string; myRole: string; engineMode: string; initialTab?: string }>()
 const emit = defineEmits<{ (e: 'back'): void; (e: 'explore', domainId: string): void; (e: 'reload'): void; (e: 'ai-draft', domainId: string): void }>()
@@ -848,6 +913,9 @@ const relForm = reactive<Partial<Relation>>({})
 const relLocked = ref(false)
 const actVisible = ref(false)
 const actForm = reactive<Partial<Action>>({})
+const actParams = ref<(ActionParam & { enumRaw?: string })[]>([])
+const actConds = ref<ActionCondition[]>([])
+const targetAttrs = ref<Attribute[]>([])
 const actLocked = ref(false)
 const vocabVisible = ref(false)
 const vocabForm = reactive({ name: '', purpose: '', initialRaw: '' })
@@ -974,7 +1042,9 @@ const relCols = [
     { colKey: 'op', title: () => t('kg.common.actions'), width: 140, cell: 'op' },
 ]
 const actCols = [
-    { colKey: 'name', title: () => t('kg.common.name'), width: 140 },
+    { colKey: 'name', title: () => t('kg.common.name'), width: 130 },
+    { colKey: 'binding', title: () => t('kg.action.binding'), width: 130, cell: (_h: unknown, { row }: any) => bindingLabel(row.binding) },
+    { colKey: 'contract', title: () => t('kg.action.params') + ' / ' + t('kg.action.conds'), width: 170, cell: actContractCell },
     { colKey: 'risk', title: () => t('kg.action.risk'), width: 70 },
     { colKey: 'approvalRequired', title: () => t('kg.action.approval'), width: 90, cell: (_h: unknown, { row }: any) => (row.approvalRequired ? '✓' : '') },
     { colKey: 'status', title: () => t('kg.common.status'), width: 90 },
@@ -1142,18 +1212,89 @@ async function removeRel(r: Relation) {
     objRefreshBump()
 }
 
-// ---- 行动 ----
+// ---- 行动(批次A 契约:基本信息/执行绑定/输入参数/前置条件/安全边界) ----
 function openAct(a?: Action, lockedTarget?: string) {
     actLocked.value = !a && !!lockedTarget
-    Object.assign(actForm, a || { domainId: props.domainId, name: '', targetObjectId: lockedTarget || '', targetType: 'connection', risk: 'low', approvalRequired: false, identity: '', description: '' })
+    // 显式重置全字段:编辑后新建不得残留上一次的 id/表单值
+    Object.assign(actForm, {
+        id: '', domainId: props.domainId, name: '', targetObjectId: lockedTarget || '',
+        targetType: 'connection', binding: 'rules', risk: 'low', approvalRequired: false,
+        identity: '', description: '', paramsSchema: [], conditions: [],
+    }, a || {})
+    actParams.value = a && Array.isArray(a.paramsSchema)
+        ? (a.paramsSchema as api.ActionParam[]).map((p) => ({
+            ...p,
+            // 未绑词表的枚举:已有取值回填到原始输入,避免保存时被空输入覆盖
+            enumRaw: p.type === 'enum' && !p.vocabId ? (p.enumValues || []).join('、') : '',
+        }))
+        : []
+    actConds.value = a?.conditions ? a.conditions.map((c) => ({ ...c })) : []
     actVisible.value = true
+    void loadTargetAttrs(actForm.targetObjectId || '')
 }
+
+async function loadTargetAttrs(objectId: string) {
+    targetAttrs.value = []
+    if (!objectId) return
+    try {
+        const d = await api.getObject(objectId)
+        targetAttrs.value = d.attributes || []
+    } catch { /* 属性加载失败时条件编辑器仅无选项 */ }
+}
+
+function onActTargetChange(v: string) {
+    void loadTargetAttrs(v)
+    actConds.value = [] // 换目标后旧条件指向其他对象的属性,清空待重配
+}
+
+function addActParam() {
+    actParams.value.push({ name: '', label: '', type: 'string' })
+}
+
+function addActCond() {
+    actConds.value.push({ propertyId: '', propertyName: '', op: 'eq', value: '' })
+}
+
+function onCondAttr(c: ActionCondition) {
+    const attr = targetAttrs.value.find((x) => x.id === c.propertyId)
+    c.propertyName = attr?.name || ''
+}
+
+function bindingLabel(b?: string) {
+    if (b === 'api') return t('kg.action.bindingAPI')
+    if (b === 'mcp') return t('kg.action.bindingMCP')
+    return t('kg.action.bindingRules')
+}
+
+function actContractCell(_h: unknown, { row }: { row: Action }) {
+    const params = Array.isArray(row.paramsSchema) ? (row.paramsSchema as unknown[]).length : 0
+    const conds = Array.isArray(row.conditions) ? row.conditions.length : 0
+    return `${t('kg.action.paramN', { n: params })} · ${conds} ${t('kg.action.conds')}`
+}
+
 function onRiskChange(v: string) {
     if (v === 'high') actForm.approvalRequired = true // 高风险强制审批
 }
 async function saveAct() {
-    if (actForm.id) await api.updateAction(actForm.id, actForm)
-    else await api.createAction(actForm)
+    // 枚举参数:逗号/顿号/空白分隔的原始输入拆为取值数组;原始输入为空时保留已存取值
+    const params = actParams.value.map((p) => {
+        if (p.type === 'enum' && !p.vocabId) {
+            const raw = (p.enumRaw || '').split(/[,，、\s]+/).map((s) => s.trim()).filter(Boolean)
+            const vals = raw.length ? raw : (p.enumValues || [])
+            return { ...p, enumValues: vals }
+        }
+        const { enumRaw: _drop, ...rest } = p
+        return rest
+    })
+    actForm.paramsSchema = params
+    actForm.conditions = actConds.value
+    try {
+        if (actForm.id) await api.updateAction(actForm.id, actForm)
+        else await api.createAction(actForm)
+    } catch (e) {
+        MessagePlugin.error(String((e as Error)?.message || e)) // 契约校验错误留在编辑器内修正
+        return
+    }
     actVisible.value = false
     await reload()
     objRefreshBump()
@@ -1912,4 +2053,33 @@ async function rollback(v: Version) {
     border-radius: 6px;
     white-space: pre-wrap;
 }
+
+/* 行动契约编辑器(批次A):内容区限高滚动——五节表单在 900px 视口下仍保证确认按钮可见 */
+.act-editor {
+    max-height: 62vh;
+    overflow-y: auto;
+    padding-right: 6px;
+}
+
+.act-param {
+    margin-bottom: 10px;
+}
+
+.act-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+
+    &--sub {
+        padding-left: 14px;
+        margin-top: -4px;
+    }
+}
+
+.act-w110 { width: 110px; }
+.act-w140 { width: 140px; }
+.act-w150 { width: 150px; }
+.act-w180 { width: 180px; }
+.act-flex { flex: 1; }
 </style>

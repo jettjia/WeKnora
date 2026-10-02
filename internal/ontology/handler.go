@@ -655,15 +655,32 @@ func (h *Handler) DeleteRelation(c *gin.Context) {
 }
 
 type ActionRequest struct {
-	DomainID         string         `json:"domainId"`
-	Name             string         `json:"name"`
-	TargetObjectID   string         `json:"targetObjectId"`
-	TargetType       string         `json:"targetType"`
-	ParamsSchema     map[string]any `json:"paramsSchema"`
-	Risk             string         `json:"risk"`
-	ApprovalRequired bool           `json:"approvalRequired"`
-	Identity         string         `json:"identity"`
-	Description      string         `json:"description"`
+	DomainID         string            `json:"domainId"`
+	Name             string            `json:"name"`
+	TargetObjectID   string            `json:"targetObjectId"`
+	TargetType       string            `json:"targetType"`
+	Binding          string            `json:"binding"`
+	ParamsSchema     json.RawMessage   `json:"paramsSchema"`
+	Conditions       []ActionCondition `json:"conditions"`
+	Risk             string            `json:"risk"`
+	ApprovalRequired bool              `json:"approvalRequired"`
+	Identity         string            `json:"identity"`
+	Description      string            `json:"description"`
+}
+
+func (req ActionRequest) toAction() (*Action, error) {
+	a := &Action{DomainID: req.DomainID, Name: req.Name, TargetObjectID: req.TargetObjectID,
+		TargetType: req.TargetType, Binding: req.Binding, Risk: req.Risk, ApprovalRequired: req.ApprovalRequired,
+		Identity: req.Identity, Description: req.Description}
+	if len(req.ParamsSchema) > 0 && string(req.ParamsSchema) != "null" {
+		a.ParamsSchema = types.JSON(req.ParamsSchema)
+	}
+	if len(req.Conditions) > 0 {
+		if raw, err := json.Marshal(req.Conditions); err == nil {
+			a.Conditions = types.JSON(raw)
+		}
+	}
+	return a, nil
 }
 
 func (h *Handler) ListActions(c *gin.Context) {
@@ -691,11 +708,10 @@ func (h *Handler) CreateAction(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	a := &Action{DomainID: req.DomainID, Name: req.Name, TargetObjectID: req.TargetObjectID,
-		TargetType: req.TargetType, Risk: req.Risk, ApprovalRequired: req.ApprovalRequired,
-		Identity: req.Identity, Description: req.Description}
-	if raw, err := json.Marshal(req.ParamsSchema); err == nil && req.ParamsSchema != nil {
-		a.ParamsSchema = types.JSON(raw)
+	a, err := req.toAction()
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
 	}
 	created, err := h.engine.CreateAction(c.Request.Context(), tenantID, userID, a)
 	if err != nil {
@@ -716,22 +732,29 @@ func (h *Handler) UpdateAction(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	patch, err := req.toAction()
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	ctx := c.Request.Context()
 	a := &Action{}
 	if err := h.engine.repo.DB().WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, pathID(c)).First(a).Error; err != nil {
 		h.fail(c, ErrNotFound)
 		return
 	}
-	a.Name = req.Name
-	a.TargetObjectID = req.TargetObjectID
-	a.TargetType = req.TargetType
-	a.Risk = req.Risk
-	a.ApprovalRequired = req.ApprovalRequired
-	a.Identity = req.Identity
-	a.Description = req.Description
-	if raw, err := json.Marshal(req.ParamsSchema); err == nil && req.ParamsSchema != nil {
-		a.ParamsSchema = types.JSON(raw)
+	a.Name = patch.Name
+	a.TargetObjectID = patch.TargetObjectID
+	a.TargetType = patch.TargetType
+	a.Binding = patch.Binding
+	a.Risk = patch.Risk
+	a.ApprovalRequired = patch.ApprovalRequired
+	a.Identity = patch.Identity
+	a.Description = patch.Description
+	if len(patch.ParamsSchema) > 0 {
+		a.ParamsSchema = patch.ParamsSchema
 	}
+	a.Conditions = patch.Conditions
 	updated, err := h.engine.UpdateAction(ctx, tenantID, userID, a)
 	if err != nil {
 		h.fail(c, err)

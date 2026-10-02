@@ -132,13 +132,36 @@ export interface Relation {
   status: string
 }
 
+export interface ActionParam {
+  name: string
+  label: string
+  type: 'string' | 'number' | 'boolean' | 'date' | 'enum' | 'objectRef'
+  required?: boolean
+  enumValues?: string[]
+  vocabId?: string
+  min?: number
+  max?: number
+  defaultValue?: string
+  bindPropertyId?: string
+  desc?: string
+}
+
+export interface ActionCondition {
+  propertyId: string
+  propertyName: string
+  op: 'eq' | 'ne' | 'gt' | 'lt' | 'notEmpty'
+  value?: string
+}
+
 export interface Action {
   id: string
   domainId: string
   name: string
   targetObjectId: string
   targetType: string
-  paramsSchema: Record<string, unknown>
+  binding: string
+  paramsSchema: unknown
+  conditions: ActionCondition[] | null
   risk: string
   approvalRequired: boolean
   identity: string
