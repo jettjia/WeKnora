@@ -1271,12 +1271,12 @@
           <p class="section-description">{{ $t('agentEditor.modeling.sectionDesc') }}</p>
         </div>
         <div class="settings-group">
-          <div class="setting-row setting-row-vertical" data-agent-field="kg_domains">
+          <div class="setting-row" data-agent-field="kg_domains">
             <div class="setting-info">
               <label>{{ $t('agentEditor.modeling.bindLabel') }}</label>
               <p class="desc">{{ $t('agentEditor.modeling.bindDesc') }}</p>
             </div>
-            <div class="setting-control setting-control-full">
+            <div class="setting-control">
               <div v-if="!kgModuleEnabled" class="modeling-note">
                 <t-icon name="info-circle" />
                 <span>{{ $t('agentEditor.modeling.moduleDisabled') }}</span>
@@ -1286,23 +1286,38 @@
                 <span>{{ $t('agentEditor.modeling.noDomains') }}</span>
               </div>
               <template v-else>
-                <div class="modeling-grid">
-                  <button v-for="d in kgDomainOptions" :key="d.value" type="button" class="modeling-card"
-                    :class="{ 'modeling-card--on': (formData.config.kg_domains || []).includes(d.value) }"
-                    @click="toggleKgDomain(d.value)">
-                    <span class="modeling-card__head">
-                      <t-icon name="vector-triangle" class="modeling-card__icon" />
-                      <span class="modeling-card__name">{{ d.label }}</span>
-                      <t-tag size="small" theme="success" variant="light">{{ $t('agentEditor.modeling.publishedTag') }}</t-tag>
-                      <t-icon v-if="(formData.config.kg_domains || []).includes(d.value)" name="check-circle-filled"
-                        class="modeling-card__check" />
-                    </span>
-                    <span v-if="d.desc" class="modeling-card__desc">{{ d.desc }}</span>
-                    <span class="modeling-card__meta">{{ $t('agentEditor.modeling.publishedObjects', { n: d.count ?? 0 }) }}</span>
-                  </button>
-                </div>
-                <p class="desc modeling-foot">{{ $t('agentEditor.modeling.foot', { n: (formData.config.kg_domains || []).length }) }}</p>
+                <t-radio-group v-model="kgMode" @change="onKgModeChange">
+                  <t-radio-button value="all">{{ $t('agentEditor.modeling.modeAll') }}</t-radio-button>
+                  <t-radio-button value="selected">{{ $t('agentEditor.modeling.modeSelected') }}</t-radio-button>
+                  <t-radio-button value="none">{{ $t('agentEditor.modeling.modeNone') }}</t-radio-button>
+                </t-radio-group>
               </template>
+            </div>
+          </div>
+
+          <!-- 指定业务域(仅"指定业务域"时显示):与知识库选择同款富选项交互 -->
+          <div v-if="kgModuleEnabled && kgMode === 'selected'" class="setting-row">
+            <div class="setting-info">
+              <label>{{ $t('agentEditor.modeling.selectDomains') }}</label>
+              <p class="desc">{{ $t('agentEditor.modeling.selectDomainsDesc') }}</p>
+            </div>
+            <div class="setting-control">
+              <t-select v-model="formData.config.kg_domains" multiple filterable clearable
+                :placeholder="$t('agentEditor.modeling.selectDomains')" :min-collapsed-num="3"
+                @clear="onKgSelectionCleared">
+                <t-option-group :label="$t('agentEditor.modeling.myDomains')">
+                  <t-option v-for="d in kgDomainOptions" :key="d.value" :value="d.value" :label="d.label">
+                    <div class="kb-option-item">
+                      <span class="kb-option-icon doc-icon">
+                        <t-icon name="vector-triangle" />
+                      </span>
+                      <span class="kb-option-label">{{ d.label }}</span>
+                      <span class="kb-option-tag tag-rag">{{ $t('agentEditor.modeling.publishedTag') }}</span>
+                      <span class="kb-option-count">{{ d.count ?? 0 }}</span>
+                    </div>
+                  </t-option>
+                </t-option-group>
+              </t-select>
             </div>
           </div>
         </div>
@@ -3405,11 +3420,36 @@ const filteredMyKbOptions = computed(() => filteredKbOptionsForPreset.value.filt
 // 知识图谱绑定节(§8):可选域 = 本空间已发布版本覆盖的域(来自本体建模模块)
 const kgDomainOptions = ref<{ value: string; label: string; count?: number; desc?: string }[]>([]);
 const kgDomainsLoaded = ref(false);
-// 业务建模:卡片式域绑定(点选即绑定/解绑)
-function toggleKgDomain(id: string) {
+// 业务建模:与知识库选择同款的三态(全部业务域/指定业务域/不绑定)。
+// kg_domains 始终存显式域 ID 列表:none=[];all=全部已发布域;selected=用户勾选。
+const kgMode = ref<'all' | 'selected' | 'none'>('none');
+
+function syncKgModeFromConfig() {
   const cur: string[] = formData.value.config.kg_domains || [];
-  formData.value.config.kg_domains = cur.includes(id) ? cur.filter((x: string) => x !== id) : [...cur, id];
+  if (!cur.length) { kgMode.value = 'none'; return; }
+  const allIds = kgDomainOptions.value.map((d) => d.value);
+  const isAll = allIds.length > 0 && allIds.every((id) => cur.includes(id)) && cur.length === allIds.length;
+  kgMode.value = isAll ? 'all' : 'selected';
 }
+
+function onKgModeChange(v: string | number | boolean) {
+  const mode = String(v) as 'all' | 'selected' | 'none';
+  if (mode === 'none') formData.value.config.kg_domains = [];
+  else if (mode === 'all') formData.value.config.kg_domains = kgDomainOptions.value.map((d) => d.value);
+  // selected:保留当前勾选,交给下拉编辑
+}
+
+function onKgSelectionCleared() {
+  formData.value.config.kg_domains = [];
+  kgMode.value = 'none';
+}
+
+watch(currentSection, (sec) => {
+  if (sec === 'modeling') syncKgModeFromConfig();
+});
+watch(kgDomainOptions, () => {
+  if (kgMode.value === 'all') formData.value.config.kg_domains = kgDomainOptions.value.map((d) => d.value);
+});
 const kgModuleEnabled = ref(false);
 async function loadKgDomains() {
   if (kgDomainsLoaded.value) return;
@@ -6753,72 +6793,7 @@ const handleSave = async () => {
   overflow-wrap: break-word;
 }
 
-/* 业务建模(能力扩展):卡片式业务域绑定 */
-.modeling-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-    gap: 10px;
-}
-
-.modeling-card {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    text-align: left;
-    padding: 12px 14px;
-    border: 1px solid var(--td-component-border, #dcdcdc);
-    border-radius: 8px;
-    background: var(--td-bg-color-container, #fff);
-    cursor: pointer;
-    transition: border-color 0.15s, box-shadow 0.15s;
-}
-
-.modeling-card:hover {
-    border-color: var(--td-brand-color, #0052d9);
-}
-
-.modeling-card--on {
-    border-color: var(--td-brand-color, #0052d9);
-    box-shadow: 0 0 0 1px var(--td-brand-color, #0052d9) inset;
-}
-
-.modeling-card__head {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-}
-
-.modeling-card__icon {
-    color: var(--td-brand-color, #0052d9);
-}
-
-.modeling-card__name {
-    font-weight: 600;
-    color: var(--td-text-color-primary, #333);
-}
-
-.modeling-card__check {
-    margin-left: auto;
-    color: var(--td-brand-color, #0052d9);
-}
-
-.modeling-card__desc {
-    font-size: 12px;
-    color: var(--td-text-color-secondary, #666);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.modeling-card__meta {
-    font-size: 12px;
-    color: var(--td-text-color-placeholder, #999);
-}
-
-.modeling-foot {
-    margin-top: 8px;
-}
-
+/* 业务建模(能力扩展):空态提示 */
 .modeling-note {
     display: flex;
     align-items: center;
