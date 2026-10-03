@@ -1262,6 +1262,52 @@
       </div>
 
       <!-- 技能：脚本跑在所选沙箱里，可用列表也来自这份配置 -->
+      <!-- 业务建模(能力扩展,自包含 section):绑定业务域 = 智能体的能力边界。
+           选择域后,本体检索/问数/关系路径/行动执行/建模(落草稿,人工评审发布)整组自动生效;
+           不绑定则完全不具备。发布永远只属于人。 -->
+      <div v-show="currentSection === 'modeling'" class="section" data-guide="agent-create-knowledge-graph">
+        <div class="section-header">
+          <h2>{{ $t('agentEditor.modeling.navLabel') }}</h2>
+          <p class="section-description">{{ $t('agentEditor.modeling.sectionDesc') }}</p>
+        </div>
+        <div class="settings-group">
+          <div class="setting-row setting-row-vertical" data-agent-field="kg_domains">
+            <div class="setting-info">
+              <label>{{ $t('agentEditor.modeling.bindLabel') }}</label>
+              <p class="desc">{{ $t('agentEditor.modeling.bindDesc') }}</p>
+            </div>
+            <div class="setting-control setting-control-full">
+              <div v-if="!kgModuleEnabled" class="modeling-note">
+                <t-icon name="info-circle" />
+                <span>{{ $t('agentEditor.modeling.moduleDisabled') }}</span>
+              </div>
+              <div v-else-if="!kgDomainOptions.length" class="modeling-note">
+                <t-icon name="info-circle" />
+                <span>{{ $t('agentEditor.modeling.noDomains') }}</span>
+              </div>
+              <template v-else>
+                <div class="modeling-grid">
+                  <button v-for="d in kgDomainOptions" :key="d.value" type="button" class="modeling-card"
+                    :class="{ 'modeling-card--on': (formData.config.kg_domains || []).includes(d.value) }"
+                    @click="toggleKgDomain(d.value)">
+                    <span class="modeling-card__head">
+                      <t-icon name="vector-triangle" class="modeling-card__icon" />
+                      <span class="modeling-card__name">{{ d.label }}</span>
+                      <t-tag size="small" theme="success" variant="light">{{ $t('agentEditor.modeling.publishedTag') }}</t-tag>
+                      <t-icon v-if="(formData.config.kg_domains || []).includes(d.value)" name="check-circle-filled"
+                        class="modeling-card__check" />
+                    </span>
+                    <span v-if="d.desc" class="modeling-card__desc">{{ d.desc }}</span>
+                    <span class="modeling-card__meta">{{ $t('agentEditor.modeling.publishedObjects', { n: d.count ?? 0 }) }}</span>
+                  </button>
+                </div>
+                <p class="desc modeling-foot">{{ $t('agentEditor.modeling.foot', { n: (formData.config.kg_domains || []).length }) }}</p>
+              </template>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div v-show="currentSection === 'skills' && isAgentMode" class="section">
         <div class="section-header">
           <h2>{{ $t('agent.editor.skillsConfig') }}</h2>
@@ -1524,23 +1570,6 @@
                     </div>
                   </t-option>
                 </t-option-group>
-              </t-select>
-            </div>
-          </div>
-
-          <!-- 知识图谱绑定节(§8):限定 kg_* 语义问数工具可见的已发布域 -->
-          <div class="setting-row" data-guide="agent-create-knowledge-graph">
-            <div class="setting-info">
-              <label>{{ $t('agent.editor.kgBinding') }}</label>
-              <p class="desc">{{ $t('agent.editor.kgBindingDesc') }}</p>
-            </div>
-            <div class="setting-control">
-              <t-select v-model="formData.config.kg_domains" multiple filterable clearable
-                :placeholder="$t('agent.editor.kgBindingAll')" :min-collapsed-num="3">
-                <t-option v-for="d in kgDomainOptions" :key="d.value" :value="d.value" :label="d.label">
-                  <span>{{ d.label }}</span>
-                  <t-tag size="small" variant="light" theme="success" style="margin-left: 8px">已发布</t-tag>
-                </t-option>
               </t-select>
             </div>
           </div>
@@ -2498,16 +2527,7 @@ const allTools = computed(() => [
   // 数据分析
   { value: 'data_analysis', label: t('agentEditor.tools.dataAnalysis'), description: t('agentEditor.tools.dataAnalysisDesc'), group: 'data' },
   { value: 'data_schema', label: t('agentEditor.tools.dataSchema'), description: t('agentEditor.tools.dataSchemaDesc'), group: 'data' },
-  // 知识图谱·建模中心(批次B1):模块启用才可选;域范围由「知识图谱绑定节」决定
-  { value: 'kg_search', label: t('agentEditor.tools.kgSearch'), description: t('agentEditor.tools.kgSearchDesc'), group: 'kg' },
-  { value: 'kg_query_sql', label: t('agentEditor.tools.kgQuery'), description: t('agentEditor.tools.kgQueryDesc'), group: 'kg' },
-  { value: 'kg_trace_path', label: t('agentEditor.tools.kgTrace'), description: t('agentEditor.tools.kgTraceDesc'), group: 'kg' },
-  { value: 'kg_list_actions', label: t('agentEditor.tools.kgListActions'), description: t('agentEditor.tools.kgListActionsDesc'), group: 'kg' },
-  { value: 'kg_run_action', label: t('agentEditor.tools.kgRunAction'), description: t('agentEditor.tools.kgRunActionDesc'), group: 'kg' },
-  { value: 'kg_create_object', label: t('agentEditor.tools.kgModelObject'), description: t('agentEditor.tools.kgModelObjectDesc'), group: 'kg' },
-  { value: 'kg_add_attribute', label: t('agentEditor.tools.kgModelAttr'), description: t('agentEditor.tools.kgModelAttrDesc'), group: 'kg' },
-  { value: 'kg_create_relation', label: t('agentEditor.tools.kgModelRel'), description: t('agentEditor.tools.kgModelRelDesc'), group: 'kg' },
-  { value: 'kg_submit_proposal', label: t('agentEditor.tools.kgModelProposal'), description: t('agentEditor.tools.kgModelProposalDesc'), group: 'kg' },
+
 ]);
 
 // 工具分组元信息
@@ -2518,7 +2538,6 @@ const toolGroups = computed(() => [
   { key: 'wiki_edit', label: t('agentEditor.tools.groupWikiEdit') },
   { key: 'wiki_issue', label: t('agentEditor.tools.groupWikiIssue') },
   { key: 'data', label: t('agentEditor.tools.groupData') },
-  { key: 'kg', label: t('agentEditor.tools.groupKg') },
 ]);
 
 // 知识库分组：我的 vs 共享的
@@ -2612,14 +2631,6 @@ const availableTools = computed(() => {
   const scope = scopeCapabilities.value;
   const hasAnyKb = hasKnowledgeBase.value;
   return allTools.value.map(tool => {
-    // 建模中心工具组:门控在模块启用态(与知识库能力门控不同源)
-    if (tool.group === 'kg') {
-      return {
-        ...tool,
-        disabled: !kgModuleEnabled.value,
-        disabledReason: kgModuleEnabled.value ? undefined : t('agentEditor.tools.kgDisabled'),
-      };
-    }
     const { ok, missKind } = evaluateToolRequirement(tool.value, scope, hasAnyKb);
     return {
       ...tool,
@@ -2791,6 +2802,9 @@ const navItems = computed(() => {
     items.push({ key: 'tools', icon: 'tools', label: t('agent.editor.toolsConfig') });
     items.push({ key: 'mcp', icon: 'server', label: t('agentEditor.mcp.label') });
     items.push({ key: 'skills', icon: SKILL_ICON, label: t('agent.editor.skillsConfig') });
+    if (kgModuleEnabled.value) {
+      items.push({ key: 'modeling', icon: 'vector-triangle', label: t('agentEditor.modeling.navLabel') });
+    }
   }
   // 发布（仅编辑模式）
   if (editorMode.value === 'edit' && editorAgent.value?.id && !editorAgent.value?.is_builtin && !authStore.isLiteMode) {
@@ -2818,7 +2832,7 @@ const navGroups = computed(() => {
     {
       key: 'capability',
       label: t('agentEditor.navGroups.capability'),
-      items: pickItems(['multimodal', 'tools', 'mcp', 'skills']),
+      items: pickItems(['multimodal', 'tools', 'mcp', 'skills', 'modeling']),
     },
     {
       key: 'integration',
@@ -3389,8 +3403,13 @@ const filteredKbOptionsForPreset = computed(() => {
 const filteredMyKbOptions = computed(() => filteredKbOptionsForPreset.value.filter(kb => !kb.shared));
 
 // 知识图谱绑定节(§8):可选域 = 本空间已发布版本覆盖的域(来自本体建模模块)
-const kgDomainOptions = ref<{ value: string; label: string }[]>([]);
+const kgDomainOptions = ref<{ value: string; label: string; count?: number; desc?: string }[]>([]);
 const kgDomainsLoaded = ref(false);
+// 业务建模:卡片式域绑定(点选即绑定/解绑)
+function toggleKgDomain(id: string) {
+  const cur: string[] = formData.value.config.kg_domains || [];
+  formData.value.config.kg_domains = cur.includes(id) ? cur.filter((x: string) => x !== id) : [...cur, id];
+}
 const kgModuleEnabled = ref(false);
 async function loadKgDomains() {
   if (kgDomainsLoaded.value) return;
@@ -3402,7 +3421,7 @@ async function loadKgDomains() {
     const domains = (await listDomains()) || [];
     kgDomainOptions.value = domains
       .filter((d: any) => (d.stats?.published ?? 0) > 0)
-      .map((d: any) => ({ value: d.id, label: d.name }));
+      .map((d: any) => ({ value: d.id, label: d.name, count: d.stats?.published ?? 0, desc: d.description || '' }));
   } catch { /* 模块未启用时保持空选项 */ }
   kgDomainsLoaded.value = true;
 }
@@ -6733,4 +6752,78 @@ const handleSave = async () => {
   white-space: normal;
   overflow-wrap: break-word;
 }
+
+/* 业务建模(能力扩展):卡片式业务域绑定 */
+.modeling-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 10px;
+}
+
+.modeling-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    text-align: left;
+    padding: 12px 14px;
+    border: 1px solid var(--td-component-border, #dcdcdc);
+    border-radius: 8px;
+    background: var(--td-bg-color-container, #fff);
+    cursor: pointer;
+    transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.modeling-card:hover {
+    border-color: var(--td-brand-color, #0052d9);
+}
+
+.modeling-card--on {
+    border-color: var(--td-brand-color, #0052d9);
+    box-shadow: 0 0 0 1px var(--td-brand-color, #0052d9) inset;
+}
+
+.modeling-card__head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.modeling-card__icon {
+    color: var(--td-brand-color, #0052d9);
+}
+
+.modeling-card__name {
+    font-weight: 600;
+    color: var(--td-text-color-primary, #333);
+}
+
+.modeling-card__check {
+    margin-left: auto;
+    color: var(--td-brand-color, #0052d9);
+}
+
+.modeling-card__desc {
+    font-size: 12px;
+    color: var(--td-text-color-secondary, #666);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.modeling-card__meta {
+    font-size: 12px;
+    color: var(--td-text-color-placeholder, #999);
+}
+
+.modeling-foot {
+    margin-top: 8px;
+}
+
+.modeling-note {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--td-text-color-secondary, #666);
+}
+
 </style>

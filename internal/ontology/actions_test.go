@@ -111,7 +111,7 @@ func newTestEngineSecret(t *testing.T, secret string) (*Engine, *Repository) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "ont.db")), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(moduleModels()...))
+	require.NoError(t, db.AutoMigrate(ModuleModels()...))
 	cfg := Config{Enabled: true, EngineURL: "http://127.0.0.1:1", Timeout: 0, AuditLimit: 50, SecretKey: secret}
 	eng, err := NewEngine(cfg, db)
 	require.NoError(t, err)

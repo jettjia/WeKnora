@@ -1138,6 +1138,22 @@ func (s *agentService) registerTools(
 		logger.Infof(ctx, "search_memory not registered: long-term memory is off for this request")
 	}
 
+	// 知识图谱·建模中心(§8,用户拍板交互):kg_* 能力跟随「知识图谱绑定节」的域选择,
+	// 不是工具勾选项——与 web_search/search_memory 同款"能力跟随选择"语义:
+	// 先无条件剥离(遗留 allowlist 里勾过也无效),绑定了业务域才整组注入。
+	kgToolSet := []string{
+		tools.ToolKgSearch, tools.ToolKgQuerySQL, tools.ToolKgTracePath,
+		tools.ToolKgListActions, tools.ToolKgRunAction,
+		tools.ToolKgCreateObject, tools.ToolKgAddAttribute, tools.ToolKgCreateRelation, tools.ToolKgSubmitProposal,
+	}
+	for _, n := range kgToolSet {
+		allowedTools = withoutString(allowedTools, n)
+	}
+	if len(config.KgDomains) > 0 {
+		allowedTools = append(allowedTools, kgToolSet...)
+		logger.Infof(ctx, "KG capabilities enabled via bound domains %v (9 tools)", config.KgDomains)
+	}
+
 	// Tool capability sets — used by the hard safety nets below to drop tools
 	// whose runtime prerequisite (a matching KB surface) is missing.
 	//

@@ -22,6 +22,25 @@ var (
 )
 
 // Default returns the module engine, or nil when the module is disabled.
+// ModuleModels lists every gorm model of this module for scratch-schema
+// creation (downstream tests, e.g. agent tool guards). The real DDL path is
+// exercised by internal/database's dual-sequence migration tests.
+func ModuleModels() []any {
+	return []any{
+		&Domain{}, &Object{}, &Attribute{}, &Metric{}, &Relation{}, &Action{},
+		&Vocabulary{}, &VocabularyTerm{}, &Shape{}, &CompetencyQuestion{},
+		&Grant{}, &Change{}, &Version{}, &AuditLog{},
+		&Connection{}, &Proposal{}, &ProposalComment{},
+	}
+}
+
+// SetDefault 仅供测试注入引擎单例(生产路径由 Register 装配)。
+func SetDefault(e *Engine) {
+	mu.Lock()
+	engine = e
+	mu.Unlock()
+}
+
 func Default() *Engine {
 	mu.RLock()
 	defer mu.RUnlock()

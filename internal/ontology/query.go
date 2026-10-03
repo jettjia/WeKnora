@@ -54,17 +54,7 @@ func (e *Engine) SearchPublishedScoped(ctx context.Context, tenantID uint64, key
 		return nil, err
 	}
 	if len(domainIDs) > 0 {
-		allow := map[string]bool{}
-		for _, id := range domainIDs {
-			allow[id] = true
-		}
-		filtered := domains[:0]
-		for _, d := range domains {
-			if allow[d.ID] {
-				filtered = append(filtered, d)
-			}
-		}
-		domains = filtered
+		domains = filterDomainsByNameOrID(domains, domainIDs)
 	}
 	domName := map[string]string{}
 	for _, d := range domains {
@@ -113,6 +103,21 @@ func (e *Engine) SearchPublishedScoped(ctx context.Context, tenantID uint64, key
 	return out, nil
 }
 
+// filterDomainsByNameOrID 域范围过滤:绑定值允许域 ID 或域名称(智能体配置两种都可能出现)。
+func filterDomainsByNameOrID(domains []Domain, want []string) []Domain {
+	allow := map[string]bool{}
+	for _, w := range want {
+		allow[w] = true
+	}
+	out := domains[:0]
+	for _, d := range domains {
+		if allow[d.ID] || allow[d.Name] {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
 func objNameOf(objs []Object, id string) string {
 	for _, o := range objs {
 		if o.ID == id {
@@ -134,17 +139,7 @@ func (e *Engine) TracePathScoped(ctx context.Context, tenantID uint64, fromName,
 		return nil, err
 	}
 	if len(domainIDs) > 0 {
-		allow := map[string]bool{}
-		for _, id := range domainIDs {
-			allow[id] = true
-		}
-		filtered := domains[:0]
-		for _, d := range domains {
-			if allow[d.ID] {
-				filtered = append(filtered, d)
-			}
-		}
-		domains = filtered
+		domains = filterDomainsByNameOrID(domains, domainIDs)
 	}
 	type node struct {
 		name  string
@@ -232,17 +227,7 @@ func (e *Engine) ExecuteObjectQuery(ctx context.Context, tenantID uint64, object
 func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, objectName string, filters map[string]string, limit int, domainIDs []string) (*QueryResult, error) {
 	domains, _ := e.repo.ListDomains(ctx, tenantID)
 	if len(domainIDs) > 0 {
-		allow := map[string]bool{}
-		for _, id := range domainIDs {
-			allow[id] = true
-		}
-		filtered := domains[:0]
-		for _, d := range domains {
-			if allow[d.ID] {
-				filtered = append(filtered, d)
-			}
-		}
-		domains = filtered
+		domains = filterDomainsByNameOrID(domains, domainIDs)
 	}
 	var target *Object
 	var attrs []Attribute

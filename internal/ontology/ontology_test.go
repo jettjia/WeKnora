@@ -10,23 +10,12 @@ import (
 	"gorm.io/gorm"
 )
 
-// moduleModels lists every gorm model for scratch-schema creation. The real
-// DDL path is exercised by internal/database's dual-sequence migration tests.
-func moduleModels() []any {
-	return []any{
-		&Domain{}, &Object{}, &Attribute{}, &Metric{}, &Relation{}, &Action{},
-		&Vocabulary{}, &VocabularyTerm{}, &Shape{}, &CompetencyQuestion{},
-		&Grant{}, &Change{}, &Version{}, &AuditLog{},
-		&Connection{}, &Proposal{}, &ProposalComment{},
-	}
-}
-
 // newTestEngine builds the module over a scratch sqlite database.
 func newTestEngine(t *testing.T) (*Engine, *Repository) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "ont.db")), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(moduleModels()...))
+	require.NoError(t, db.AutoMigrate(ModuleModels()...))
 	cfg := Config{Enabled: true, EngineURL: "http://127.0.0.1:1", Timeout: 0, AuditLimit: 50}
 	eng, err := NewEngine(cfg, db)
 	require.NoError(t, err)

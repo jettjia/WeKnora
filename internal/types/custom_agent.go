@@ -170,6 +170,9 @@ type CustomAgentConfig struct {
 	LLMCallTimeout int `yaml:"llm_call_timeout" json:"llm_call_timeout,omitempty"`
 	// Allowed tools (only for agent type)
 	AllowedTools []string `yaml:"allowed_tools" json:"allowed_tools"`
+	// KgDomains 知识图谱绑定节(§8):绑定的已发布业务域;kg_* 能力跟随该选择自动
+	// 注入/剥离(非工具勾选项)。空 = 无知识图谱能力。ontology 模块新增字段(纯增量)。
+	KgDomains []string `yaml:"kg_domains,omitempty" json:"kg_domains,omitempty"`
 	// MCP service selection mode: "all" = all enabled MCP services, "selected" = specific services, "none" = no MCP
 	MCPSelectionMode string `yaml:"mcp_selection_mode" json:"mcp_selection_mode"`
 	// Selected MCP service IDs (only used when MCPSelectionMode is "selected")

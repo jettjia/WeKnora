@@ -334,6 +334,7 @@ func (s *sessionService) buildAgentConfig(
 		MemoryEnabled:               customAgent.Config.MemoryEnabled,
 		MCPSelectionMode:            customAgent.Config.MCPSelectionMode,
 		MCPServices:                 customAgent.Config.MCPServices,
+		KgDomains:                   customAgent.Config.KgDomains,
 		MCPAuthWaitTimeout:          customAgent.Config.MCPAuthWaitTimeout,
 		Thinking:                    customAgent.Config.Thinking,
 		ReasoningEffort:             customAgent.Config.ReasoningEffort,
