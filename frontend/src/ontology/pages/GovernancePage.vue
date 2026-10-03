@@ -244,7 +244,44 @@
                     <p v-if="!gaps.length && !gapLoading" class="gv-empty">{{ t('kg.gov.noGaps') }}</p>
                 </div>
             </t-tab-panel>
-        </t-tabs>
+        <t-tab-panel value="approvals">
+            <template #label>
+                {{ t('kg.gov.approvals') }}
+                <t-badge v-if="pendingRuns.length" :count="pendingRuns.length" size="small" />
+            </template>
+            <div class="gv-panel">
+                <div class="gv-panel__hd">
+                    <h4>{{ t('kg.gov.runQueue') }} ({{ pendingRuns.length }})</h4>
+                    <span class="cn-muted">{{ t('kg.gov.approvalsDesc') }}</span>
+                    <t-button size="small" variant="text" @click="loadRuns">{{ t('kg.gov.rescan') }}</t-button>
+                </div>
+                <t-table v-if="pendingRuns.length" row-key="id" size="small" :data="pendingRuns" :columns="runCols">
+                    <template #status="{ row }"><t-tag size="small" theme="warning" variant="light">{{ t('kg.gov.runPending') }}</t-tag></template>
+                    <template #params="{ row }">
+                        <code class="run-params">{{ paramsSummary(row) }}</code>
+                    </template>
+                    <template #op="{ row }">
+                        <t-button size="small" theme="primary" variant="outline" @click="actRun(row, 'approve')">{{ t('kg.gov.runApprove') }}</t-button>
+                        <t-button size="small" theme="danger" variant="outline" style="margin-left: 6px" @click="actRun(row, 'reject')">{{ t('kg.gov.runReject') }}</t-button>
+                    </template>
+                </t-table>
+                <p v-else class="gv-empty">{{ t('kg.gov.runEmpty') }}</p>
+
+                <div class="gv-panel__hd" style="margin-top: 18px">
+                    <h4>{{ t('kg.gov.runHistory') }}</h4>
+                </div>
+                <t-table row-key="id" size="small" :data="historyRuns" :columns="runHistoryCols">
+                    <template #status="{ row }">
+                        <t-tag size="small" variant="light" :theme="runTheme(row.status)">{{ t('kg.gov.run' + cap(row.status)) }}</t-tag>
+                    </template>
+                    <template #params="{ row }">
+                        <code class="run-params">{{ paramsSummary(row) }}</code>
+                    </template>
+                    <template #result="{ row }">{{ resultSummary(row) }}</template>
+                </t-table>
+            </div>
+        </t-tab-panel>
+    </t-tabs>
 
         <!-- 审计详情弹层 -->
         <t-dialog v-model:visible="auditVisible" :header="t('kg.gov.auditDetail')" width="560px" :footer="false">
@@ -326,6 +363,80 @@ const alignSugs = ref<api.AlignmentSuggestion[]>([])
 const laterSugIdx = ref<number[]>([])
 const adopting = ref('')
 const shownAlignSugs = computed(() => alignSugs.value.filter((_, i) => !laterSugIdx.value.includes(i)))
+
+// ---- 行动审批(批次B 审批闭环) ----
+const runs = ref<api.ActionRun[]>([])
+const runsLoading = ref(false)
+const pendingRuns = computed(() => runs.value.filter((r) => r.status === 'pending'))
+const historyRuns = computed(() => runs.value.filter((r) => r.status !== 'pending'))
+const actingRun = ref('')
+
+async function loadRuns() {
+    runsLoading.value = true
+    try {
+        runs.value = await api.listActionRuns()
+    } finally {
+        runsLoading.value = false
+    }
+}
+
+function paramsSummary(run: api.ActionRun) {
+    const p = run.params || {}
+    return Object.entries(p).map(([k, v]) => `${k}=${String(v)}`).join(', ') || '—'
+}
+
+function resultSummary(run: api.ActionRun) {
+    const r = run.result || {}
+    const bits: string[] = []
+    if (r.detail) bits.push(String(r.detail))
+    if (r.httpStatus) bits.push(`HTTP ${r.httpStatus}`)
+    if (r.latencyMs) bits.push(`${r.latencyMs}ms`)
+    return bits.join(' · ') || '—'
+}
+
+function runTheme(status: string) {
+    return status === 'success' ? 'success' : status === 'failed' ? 'danger' : status === 'rejected' ? 'default' : 'warning'
+}
+
+function cap(s: string) {
+    return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
+async function actRun(run: api.ActionRun, kind: 'approve' | 'reject') {
+    const input = window.prompt(t('kg.gov.runComment'), '')
+    if (input === null) return
+    actingRun.value = run.id
+    try {
+        if (kind === 'approve') await api.approveActionRun(run.id, input)
+        else await api.rejectActionRun(run.id, input)
+        MessagePlugin.success(t(kind === 'approve' ? 'kg.gov.runApproveOK' : 'kg.gov.runRejectOK'))
+    } catch (e) {
+        const msg = String((e as Error)?.message || e)
+        MessagePlugin.error(msg.includes('审批权限') ? t('kg.gov.runNoPerm') : msg)
+    } finally {
+        actingRun.value = ''
+        await loadRuns()
+    }
+}
+
+const runCols = [
+    { colKey: 'actionName', title: () => t('kg.gov.runAction'), width: 150 },
+    { colKey: 'requestedBy', title: () => t('kg.gov.runBy'), width: 130 },
+    { colKey: 'requestVia', title: () => t('kg.gov.runVia'), width: 80, cell: (_h: unknown, { row }: any) => (row.requestVia === 'agent' ? '智能体' : '手动') },
+    { colKey: 'params', title: () => t('kg.gov.runParams'), cell: 'params' },
+    { colKey: 'status', title: () => t('kg.gov.runStatus'), width: 90, cell: 'status' },
+    { colKey: 'createdAt', title: () => t('kg.gov.runTime'), width: 160, cell: (_h: unknown, { row }: any) => fmtTime(row.createdAt) },
+    { colKey: 'op', title: () => t('kg.common.actions'), width: 170, cell: 'op' },
+]
+const runHistoryCols = [
+    { colKey: 'actionName', title: () => t('kg.gov.runAction'), width: 150 },
+    { colKey: 'requestedBy', title: () => t('kg.gov.runBy'), width: 120 },
+    { colKey: 'params', title: () => t('kg.gov.runParams'), cell: 'params' },
+    { colKey: 'status', title: () => t('kg.gov.runStatus'), width: 100, cell: 'status' },
+    { colKey: 'result', title: () => t('kg.gov.runResult'), cell: 'result' },
+    { colKey: 'approverName', title: () => t('kg.gov.runApprover'), width: 120 },
+    { colKey: 'createdAt', title: () => t('kg.gov.runTime'), width: 160, cell: (_h: unknown, { row }: any) => fmtTime(row.createdAt) },
+]
 
 async function adoptSug(sg: api.AlignmentSuggestion) {
     adopting.value = sg.objectId
@@ -443,6 +554,7 @@ async function load() {
     loadDecisions()
 }
 onMounted(load)
+onMounted(loadRuns)
 
 async function loadReport() {
     validating.value = true
@@ -830,5 +942,9 @@ function fmtTime(v: string) {
 .cn-sectitle {
     margin: 14px 0 8px;
     font-size: 13px;
+}
+.run-params {
+    font-size: 12px;
+    color: var(--td-text-color-secondary, #666);
 }
 </style>

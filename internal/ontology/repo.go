@@ -248,6 +248,37 @@ func (r *Repository) GetActionSealed(ctx context.Context, tenantID uint64, id st
 }
 
 func (r *Repository) CreateAction(ctx context.Context, a *Action) error { return r.create(ctx, a) }
+
+// ---- 行动审批运行(批次B 审批闭环) ----
+
+func (r *Repository) CreateRun(ctx context.Context, run *ActionRun) error { return r.create(ctx, run) }
+
+func (r *Repository) SaveRun(ctx context.Context, run *ActionRun) error {
+	return r.db.WithContext(ctx).Save(run).Error
+}
+
+func (r *Repository) GetRun(ctx context.Context, tenantID uint64, id string) (*ActionRun, error) {
+	var run ActionRun
+	if err := firstT(r, ctx, tenantID, id, &run); err != nil {
+		return nil, err
+	}
+	return &run, nil
+}
+
+func (r *Repository) ListRuns(ctx context.Context, tenantID uint64, status string, limit int) ([]ActionRun, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	var out []ActionRun
+	q := r.db.WithContext(ctx).Where("tenant_id = ?", tenantID)
+	if status != "" {
+		q = q.Where("status = ?", status)
+	}
+	if err := q.Order("created_at DESC").Limit(limit).Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
 func (r *Repository) SaveAction(ctx context.Context, a *Action) error {
 	return r.db.WithContext(ctx).Save(a).Error
 }

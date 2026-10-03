@@ -796,6 +796,81 @@ func (h *Handler) RunAction(c *gin.Context) {
 	h.ok(c, res)
 }
 
+// RunApprovalCommentRequest is the body of approve/reject.
+type RunApprovalCommentRequest struct {
+	Comment string `json:"comment"`
+}
+
+// callerNameOf 取审批人展示名(优先 JWT 附加名,退回 userID)。
+func callerNameOf(c *gin.Context, userID string) string {
+	if name := c.GetHeader("X-Act-As-Name"); name != "" {
+		return name
+	}
+	return userID
+}
+
+func (h *Handler) ListActionRuns(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	runs, err := h.engine.ListRuns(c.Request.Context(), tenantID, c.Query("status"))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, runs)
+}
+
+func (h *Handler) GetActionRun(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	run, err := h.engine.repo.GetRun(c.Request.Context(), tenantID, pathID(c))
+	if err != nil {
+		h.fail(c, ErrNotFound)
+		return
+	}
+	h.ok(c, run)
+}
+
+func (h *Handler) ApproveActionRun(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req RunApprovalCommentRequest
+	_ = c.ShouldBindJSON(&req)
+	roleStr := string(types.CallerFromContext(c.Request.Context()).Role)
+	run, err := h.engine.ApproveRun(c.Request.Context(), tenantID, userID, callerNameOf(c, userID), roleStr, pathID(c), req.Comment)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, run)
+}
+
+func (h *Handler) RejectActionRun(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req RunApprovalCommentRequest
+	_ = c.ShouldBindJSON(&req)
+	roleStr := string(types.CallerFromContext(c.Request.Context()).Role)
+	run, err := h.engine.RejectRun(c.Request.Context(), tenantID, userID, callerNameOf(c, userID), roleStr, pathID(c), req.Comment)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, run)
+}
+
 func (h *Handler) DeleteAction(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {

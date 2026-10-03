@@ -243,12 +243,18 @@ func TestRunActionAPI(t *testing.T) {
 	require.False(t, res.OK)
 	require.Contains(t, res.Detail, "未发布")
 
-	// ② 发布但需审批 → 拒绝并留审计
+	// ② 发布但需审批:URL 占位符缺参 → 提交时立即报错(不再等批准后执行才失败)
 	pub, err := eng.CreateAction(ctx, tenant, user, mk(ObjectPublished, true))
 	require.NoError(t, err)
 	res, err = eng.RunAction(ctx, tenant, user, pub.ID, nil, "agent")
 	require.NoError(t, err)
 	require.False(t, res.OK)
+	require.False(t, res.Pending, "缺参时不应生成审批单")
+	require.Contains(t, res.Detail, "缺少参数")
+	// 补齐占位符参数 → 进入审批队列
+	res, err = eng.RunAction(ctx, tenant, user, pub.ID, map[string]any{"shipment_no": "SF1"}, "agent")
+	require.NoError(t, err)
+	require.True(t, res.Pending)
 	require.Contains(t, res.Detail, "审批")
 
 	// ③ 发布且低风险 → 真实外呼,占位符由 params 供给
@@ -347,4 +353,90 @@ func TestAgentModeling(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, ver)
 	_ = dom
+}
+
+// TestActionApprovalFlow 批次B 审批闭环:提交冻结入参→无权拒绝→域 owner 批准即按冻结参数执行→驳回。
+func TestActionApprovalFlow(t *testing.T) {
+	ctx := context.Background()
+	eng, repo := newTestEngineSecret(t, "approve-secret")
+	const tenant = uint64(81)
+	const requester = "agent-user"
+	const owner = "domain-owner"
+
+	dom, err := eng.CreateDomain(ctx, tenant, owner, &Domain{Name: "物流域", Status: StatusActive})
+	require.NoError(t, err)
+	// 域管理员授权(owner)——审批人来源之一
+	require.NoError(t, repo.CreateGrant(ctx, &Grant{ID: newID(), TenantID: tenant, DomainID: dom.ID,
+		SubjectType: "user", SubjectID: owner, SubjectName: owner, Role: "owner"}))
+
+	var gotBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		gotBody, _ = body["new_carrier"].(string)
+		_, _ = w.Write([]byte(`{"code":0,"message":"改派已受理"}`))
+	}))
+	defer srv.Close()
+
+	obj, err := eng.CreateObject(ctx, tenant, owner, &Object{DomainID: dom.ID, Name: "发货单"})
+	require.NoError(t, err)
+	act, err := eng.CreateAction(ctx, tenant, owner, &Action{
+		DomainID: dom.ID, Name: "改派承运商", TargetObjectID: obj.ID,
+		Binding: ActionBindingAPI, Status: ObjectPublished, ApprovalRequired: true,
+		BindingConfig: types.JSON(`{"source":"inline","url":"` + srv.URL + `/reassign","method":"POST","authType":"none"}`),
+		ParamsSchema:  types.JSON(`[{"name":"new_carrier","label":"新承运商","type":"enum","required":true,"enumValues":["京东物流"]}]`),
+	})
+	require.NoError(t, err)
+
+	// ① 提交 → pending 审批单 + 冻结入参(未执行)
+	res, err := eng.RunAction(ctx, tenant, requester, act.ID,
+		map[string]any{"new_carrier": "京东物流", "shipment_no": "SF001"}, "agent")
+	require.NoError(t, err)
+	require.True(t, res.Pending, "需审批行动应返回审批单")
+	require.NotEmpty(t, res.RunID)
+	pending, err := repo.GetRun(ctx, tenant, res.RunID)
+	require.NoError(t, err)
+	require.Equal(t, RunPending, pending.Status)
+	require.Contains(t, string(pending.Params), "京东物流", "入参必须冻结在审批单里")
+	require.Equal(t, "", gotBody, "审批前不得执行")
+
+	// ② 无审批权(非域 owner、租户角色 contributor)→ 拒绝
+	_, err = eng.ApproveRun(ctx, tenant, requester, requester, "contributor", res.RunID, "")
+	require.ErrorContains(t, err, "无审批权限")
+	pending2, _ := repo.GetRun(ctx, tenant, res.RunID)
+	require.Equal(t, RunPending, pending2.Status, "被拒后仍为待审批")
+	require.Equal(t, "", gotBody)
+
+	// ③ 域 owner 批准 → 按冻结入参立即执行
+	run, err := eng.ApproveRun(ctx, tenant, owner, owner, "contributor", res.RunID, "同意,运力不足改派")
+	require.NoError(t, err)
+	require.Equal(t, RunSuccess, run.Status)
+	require.NotNil(t, run.ExecutedAt)
+	require.Contains(t, string(run.Result), "改派已受理")
+	require.Equal(t, "京东物流", gotBody, "批准后应按冻结入参执行")
+
+	// ④ 驳回路径
+	res2, err := eng.RunAction(ctx, tenant, requester, act.ID, map[string]any{"new_carrier": "京东物流"}, "rest")
+	require.NoError(t, err)
+	require.True(t, res2.Pending)
+	rejected, err := eng.RejectRun(ctx, tenant, owner, owner, "contributor", res2.RunID, "信息不全,退回")
+	require.NoError(t, err)
+	require.Equal(t, RunRejected, rejected.Status)
+	require.Equal(t, "信息不全,退回", rejected.ApproveComment)
+
+	// ⑤ 决策链账本包含 pending/approved/rejected/success 全轨迹
+	decs, err := eng.Decisions(ctx, tenant)
+	require.NoError(t, err)
+	kinds := map[string]bool{}
+	for _, d := range decs {
+		if d.Kind == "行动" {
+			var det map[string]any
+			_ = json.Unmarshal(d.Detail, &det)
+			if r, ok := det["run"].(string); ok {
+				kinds[r] = true
+			}
+		}
+	}
+	require.True(t, kinds["pending"] && kinds["approved"] && kinds["success"] && kinds["rejected"],
+		"决策链应覆盖 pending/approved/success/rejected: %v", kinds)
 }

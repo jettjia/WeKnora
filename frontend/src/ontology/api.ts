@@ -237,6 +237,31 @@ export const updateAction = (id: string, b: Partial<Action>) => put<Action>(`${B
 export const deleteAction = (id: string) => del(`${BASE}/actions/${id}`)
 
 // MCP 服务/工具发现(复用宿主 /api/v1/mcp-services 端点,envelope 为 {success,data})
+// ---- 行动审批(批次B 审批闭环) ----
+export interface ActionRun {
+  id: string
+  actionId: string
+  actionName: string
+  domainId: string
+  binding: string
+  params: Record<string, unknown> | null
+  status: 'pending' | 'approved' | 'rejected' | 'success' | 'failed'
+  requestVia: string
+  requestedBy: string
+  approverName: string
+  approveComment: string
+  executedAt: string | null
+  result: Record<string, unknown> | null
+  createdAt: string
+}
+
+export const listActionRuns = (status?: string) =>
+  get<ActionRun[]>(`${BASE}/action-runs${status ? `?status=${status}` : ''}`)
+export const approveActionRun = (id: string, comment: string) =>
+  post<ActionRun>(`${BASE}/action-runs/${id}/approve`, { comment })
+export const rejectActionRun = (id: string, comment: string) =>
+  post<ActionRun>(`${BASE}/action-runs/${id}/reject`, { comment })
+
 export const listMCPServicesLite = async () => {
   const r: any = await get('/api/v1/mcp-services')
   return (r?.data || r || []) as MCPServiceLite[]

@@ -112,7 +112,7 @@ func (e *Engine) ListPublishedActions(ctx context.Context, tenantID uint64, doma
 				_ = json.Unmarshal(a.Conditions, &sum.Conditions)
 			}
 			if a.ApprovalRequired {
-				sum.ApprovalHint = "需人工审批:智能体不可执行,请在建模中心治理页发起"
+				sum.ApprovalHint = "需人工审批:用 kg_run_action 提交(入参将被冻结),审批通过后平台自动执行;提交后如实告知用户审批单号,不要声称已执行"
 			} else {
 				sum.ApprovalHint = "低风险:智能体可直接执行,执行落决策链"
 			}
@@ -124,12 +124,15 @@ func (e *Engine) ListPublishedActions(ctx context.Context, tenantID uint64, doma
 
 // RunActionResult is kg_run_action's outcome.
 type RunActionResult struct {
-	OK         bool   `json:"ok"`
-	ActionName string `json:"actionName"`
-	Detail     string `json:"detail"`
-	HTTPStatus int    `json:"httpStatus,omitempty"`
-	LatencyMS  int64  `json:"latencyMs,omitempty"`
-	Response   string `json:"response,omitempty"`
+	OK          bool   `json:"ok"`
+	ActionName  string `json:"actionName"`
+	Detail      string `json:"detail"`
+	HTTPStatus  int    `json:"httpStatus,omitempty"`
+	LatencyMS   int64  `json:"latencyMs,omitempty"`
+	Response    string `json:"response,omitempty"`
+	Pending     bool   `json:"pending,omitempty"`     // true = 已提交审批,未执行
+	RunID       string `json:"runId,omitempty"`       // 审批单号(pending 时返回)
+	ApproveHint string `json:"approveHint,omitempty"` // 审批说明(谁批/在哪批/冻结入参)
 }
 
 // RunAction executes one published action. mode: tool | rest(治理页试运行)。
@@ -141,11 +144,31 @@ func (e *Engine) RunAction(ctx context.Context, tenantID uint64, userID, actionI
 	if a.Status != ObjectPublished {
 		return &RunActionResult{OK: false, ActionName: a.Name, Detail: "行动未发布,只有已发布行动可以执行(草稿区变更先走提案评审→发布)"}, nil
 	}
+	// 占位符校验前移到提交时:URL 模板缺参立即报错,模型当场补参重试,
+	// 而不是等批准后执行才失败(尤其审批单冻结了错误入参)。
+	if a.Binding == ActionBindingAPI {
+		if missing := e.missingURLParams(ctx, tenantID, a, params); len(missing) > 0 {
+			return &RunActionResult{OK: false, ActionName: a.Name,
+				Detail: fmt.Sprintf("URL 占位符缺少参数:%s(请在 params 提供)", strings.Join(missing, ", "))}, nil
+		}
+	}
+
 	if a.ApprovalRequired {
+		// 审批闭环(批次B):冻结入参落审批单;批准后由平台按冻结参数自动执行。
+		raw, _ := json.Marshal(params)
+		run := &ActionRun{ID: newID(), TenantID: tenantID, ActionID: a.ID, ActionName: a.Name,
+			DomainID: a.DomainID, Binding: a.Binding, Params: types.JSON(raw),
+			TargetObjectID: a.TargetObjectID, Status: RunPending, RequestVia: via,
+			RequestedBy: userID, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+		if err := e.repo.CreateRun(ctx, run); err != nil {
+			return nil, err
+		}
 		e.audit(ctx, tenantID, userID, "kg.action", "action:"+a.Name, map[string]any{
-			"run": "denied", "reason": "approval_required", "via": via, "params": params})
-		return &RunActionResult{OK: false, ActionName: a.Name,
-			Detail: "该行动需人工审批,智能体不可直接执行;请在建模中心治理页发起(批次B 提供审批队列与冻结入参)"}, nil
+			"run": "pending", "runId": run.ID, "via": via, "params": params,
+			"approveHint": "审批人=域管理员或空间管理员;治理审计→行动审批"})
+		return &RunActionResult{OK: false, ActionName: a.Name, Pending: true, RunID: run.ID,
+			Detail:      "该行动需人工审批,已冻结入参并生成审批单;审批通过后平台自动按冻结参数执行",
+			ApproveHint: "审批入口:建模中心→治理审计→行动审批(审批人=域管理员或空间管理员)"}, nil
 	}
 
 	res := &RunActionResult{ActionName: a.Name}
@@ -343,4 +366,148 @@ func truncateRunes(s string, n int) string {
 		return s
 	}
 	return string(r[:n]) + "…"
+}
+
+// ---- 审批闭环(批次B):审批人校验 / 批准即按冻结参数执行 / 驳回 ----
+
+// CanApproveRun 审批人 = 空间管理员及以上(tenant 角色)或该域的授权矩阵 owner。
+func (e *Engine) CanApproveRun(ctx context.Context, tenantID uint64, userID string, callerRole types.TenantRole, domainID string) (bool, string) {
+	if callerRole.HasPermission(types.TenantRoleAdmin) {
+		return true, "空间管理员"
+	}
+	grants, err := e.repo.ListGrants(ctx, tenantID, domainID)
+	if err != nil {
+		return false, ""
+	}
+	for _, g := range grants {
+		if g.SubjectType == "user" && g.SubjectID == userID && g.Role == "owner" {
+			return true, "域管理员"
+		}
+	}
+	return false, ""
+}
+
+// missingURLParams 解析行动的 api 绑定 URL(内联或引用连接),返回 params 未覆盖的占位符。
+func (e *Engine) missingURLParams(ctx context.Context, tenantID uint64, a *Action, params map[string]any) []string {
+	sealed, err := e.repo.GetActionSealed(ctx, tenantID, a.ID)
+	if err != nil {
+		return nil
+	}
+	var cfg ActionBindingConfig
+	if json.Unmarshal(sealed.BindingConfig, &cfg) != nil {
+		return nil
+	}
+	url := cfg.URL
+	if cfg.Source == "connection" {
+		if conn, err := e.repo.GetConnection(ctx, tenantID, cfg.ConnectionID); err == nil {
+			url = conn.URL
+		}
+	}
+	missing := []string{}
+	for _, name := range urlParamNames(url) {
+		if _, ok := params[name]; !ok {
+			missing = append(missing, name)
+		}
+	}
+	return missing
+}
+
+// ApproveRun 批准审批单:校验身份与状态,然后按冻结入参立即执行。
+func (e *Engine) ApproveRun(ctx context.Context, tenantID uint64, userID, callerName, callerRole, runID, comment string) (*ActionRun, error) {
+	run, err := e.repo.GetRun(ctx, tenantID, runID)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	if run.Status != RunPending {
+		return nil, fmt.Errorf("审批单不是待审批状态(当前 %s)", run.Status)
+	}
+	role := types.TenantRole(callerRole)
+	ok, roleLabel := e.CanApproveRun(ctx, tenantID, userID, role, run.DomainID)
+	if !ok {
+		return nil, fmt.Errorf("无审批权限:审批人须为域管理员或空间管理员")
+	}
+	now := time.Now()
+	run.Status = RunApproved
+	run.ApproverID = userID
+	run.ApproverName = callerName
+	if run.ApproverName == "" {
+		run.ApproverName = userID
+	}
+	run.ApproveComment = comment
+	run.ApprovedAt = &now
+	run.UpdatedAt = now
+	_ = e.repo.SaveRun(ctx, run)
+	e.audit(ctx, tenantID, userID, "kg.action", "action:"+run.ActionName, map[string]any{
+		"run": "approved", "runId": run.ID, "via": run.RequestVia,
+		"approver": run.ApproverName, "role": roleLabel, "comment": comment})
+
+	// 批准即执行:行动仍须处于发布态;按冻结入参执行(所见即所执行)
+	a, err := e.repo.GetAction(ctx, tenantID, run.ActionID)
+	if err != nil || a.Status != ObjectPublished {
+		fail := time.Now()
+		run.Status = RunFailed
+		run.ExecutedAt = &fail
+		run.Result = types.JSON(`{"error":"行动已下架或不存在,无法执行"}`)
+		run.UpdatedAt = fail
+		_ = e.repo.SaveRun(ctx, run)
+		e.audit(ctx, tenantID, userID, "kg.action", "action:"+run.ActionName, map[string]any{"run": "failed", "runId": run.ID, "error": "unpublished"})
+		return run, nil
+	}
+	var params map[string]any
+	if len(run.Params) > 0 {
+		_ = json.Unmarshal(run.Params, &params)
+	}
+	res, err := e.runActionAPI(ctx, tenantID, a, params)
+	now2 := time.Now()
+	run.ExecutedAt = &now2
+	run.UpdatedAt = now2
+	result := map[string]any{"ok": res.OK, "detail": res.Detail, "httpStatus": res.HTTPStatus,
+		"latencyMs": res.LatencyMS, "response": truncateRunes(res.Response, 500)}
+	if raw, jerr := json.Marshal(result); jerr == nil {
+		run.Result = types.JSON(raw)
+	}
+	run.Status = map[bool]string{true: RunSuccess, false: RunFailed}[res.OK]
+	if err != nil {
+		run.Status = RunFailed
+	}
+	_ = e.repo.SaveRun(ctx, run)
+	e.audit(ctx, tenantID, userID, "kg.action", "action:"+run.ActionName, map[string]any{
+		"run": run.Status, "runId": run.ID, "params": params,
+		"httpStatus": res.HTTPStatus, "latencyMs": res.LatencyMS, "approver": run.ApproverName})
+	return run, nil
+}
+
+// RejectRun 驳回审批单(审批人须可审批)。
+func (e *Engine) RejectRun(ctx context.Context, tenantID uint64, userID, callerName, callerRole, runID, comment string) (*ActionRun, error) {
+	run, err := e.repo.GetRun(ctx, tenantID, runID)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	if run.Status != RunPending {
+		return nil, fmt.Errorf("审批单不是待审批状态(当前 %s)", run.Status)
+	}
+	role := types.TenantRole(callerRole)
+	ok, _ := e.CanApproveRun(ctx, tenantID, userID, role, run.DomainID)
+	if !ok {
+		return nil, fmt.Errorf("无审批权限:审批人须为域管理员或空间管理员")
+	}
+	now := time.Now()
+	run.Status = RunRejected
+	run.ApproverID = userID
+	run.ApproverName = callerName
+	if run.ApproverName == "" {
+		run.ApproverName = userID
+	}
+	run.ApproveComment = comment
+	run.ApprovedAt = &now
+	run.UpdatedAt = now
+	_ = e.repo.SaveRun(ctx, run)
+	e.audit(ctx, tenantID, userID, "kg.action", "action:"+run.ActionName, map[string]any{
+		"run": "rejected", "runId": run.ID, "approver": run.ApproverName, "comment": comment})
+	return run, nil
+}
+
+// ListRuns 审批队列与历史(治理审计→行动审批)。
+func (e *Engine) ListRuns(ctx context.Context, tenantID uint64, status string) ([]ActionRun, error) {
+	return e.repo.ListRuns(ctx, tenantID, status, 200)
 }

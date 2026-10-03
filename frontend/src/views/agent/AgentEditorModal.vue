@@ -1309,7 +1309,7 @@
                   <t-option v-for="d in kgDomainOptions" :key="d.value" :value="d.value" :label="d.label">
                     <div class="kb-option-item">
                       <span class="kb-option-icon doc-icon">
-                        <t-icon name="vector-triangle" />
+                        <t-icon name="chart-bubble" />
                       </span>
                       <span class="kb-option-label">{{ d.label }}</span>
                       <span class="kb-option-tag tag-rag">{{ $t('agentEditor.modeling.publishedTag') }}</span>
@@ -2818,7 +2818,7 @@ const navItems = computed(() => {
     items.push({ key: 'mcp', icon: 'server', label: t('agentEditor.mcp.label') });
     items.push({ key: 'skills', icon: SKILL_ICON, label: t('agent.editor.skillsConfig') });
     if (kgModuleEnabled.value) {
-      items.push({ key: 'modeling', icon: 'vector-triangle', label: t('agentEditor.modeling.navLabel') });
+      items.push({ key: 'modeling', icon: 'chart-bubble', label: t('agentEditor.modeling.navLabel') });
     }
   }
   // 发布（仅编辑模式）

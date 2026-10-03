@@ -1046,6 +1046,23 @@ async function loadMembers() {
             .map((m) => ({ value: m.user_id, label: m.username ? `${m.username}（${m.email}）` : m.email }))
     } catch { memberOptions.value = [] }
 }
+// 权限矩阵展示:用户行解析为 WeKnora 成员用户名(旧数据 subjectName 存的是 ID 也能显示名字)
+const memberNameMap = ref<Record<string, string>>({})
+watch(() => tab.value === 'grants', async (on) => {
+    if (!on || Object.keys(memberNameMap.value).length) return
+    try {
+        const tid = authStore.selectedTenantId ?? Number(authStore.tenant?.id ?? 0)
+        if (!tid) return
+        const ms = await fetchAllTenantMembers(tid)
+        const map: Record<string, string> = {}
+        for (const m of ms) map[m.user_id] = m.username ? `${m.username}（${m.email}）` : m.email
+        memberNameMap.value = map
+    } catch { /* 成员不可得时回退 subjectName */ }
+})
+function memberNameOf(g: Grant) {
+    if (g.subjectType !== 'user') return g.subjectName || g.subjectId
+    return memberNameMap.value[g.subjectId] || g.subjectName || g.subjectId
+}
 function onGrantSubjectType(v: string) {
     grantForm.subjectId = ''
     grantForm.subjectName = ''
@@ -1186,7 +1203,7 @@ const shapeCols = [
     { colKey: 'constraints', title: () => t('kg.shape.n'), cell: 'cons' },
 ]
 const grantCols = [
-    { colKey: 'subjectName', title: () => t('kg.dw.subject'), width: 140 },
+    { colKey: 'subjectName', title: () => t('kg.dw.subject'), width: 170, cell: (_h: unknown, { row }: any) => memberNameOf(row) },
     { colKey: 'subjectType', title: () => t('kg.dw.subjectType'), width: 90 },
     { colKey: 'role', title: () => t('kg.dw.role'), width: 130, cell: 'role' },
     { colKey: 'via', title: () => t('kg.dw.via'), width: 90, cell: (_h: unknown, { row }: any) => (row.subjectType === 'group' ? t('kg.dw.group') : t('kg.dw.directGrant')) },

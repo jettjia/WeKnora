@@ -30,7 +30,7 @@ func ModuleModels() []any {
 		&Domain{}, &Object{}, &Attribute{}, &Metric{}, &Relation{}, &Action{},
 		&Vocabulary{}, &VocabularyTerm{}, &Shape{}, &CompetencyQuestion{},
 		&Grant{}, &Change{}, &Version{}, &AuditLog{},
-		&Connection{}, &Proposal{}, &ProposalComment{},
+		&Connection{}, &Proposal{}, &ProposalComment{}, &ActionRun{},
 	}
 }
 
@@ -135,6 +135,11 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.PUT("/actions/:id", contributor, h.UpdateAction)
 	og.DELETE("/actions/:id", contributor, h.DeleteAction)
 	og.POST("/actions/:id/run", contributor, h.RunAction)
+	// 行动审批(批次B 审批闭环):队列/详情读=viewer;批准/驳回=contributor(服务端再校验域owner或空间admin)
+	og.GET("/action-runs", h.ListActionRuns)
+	og.GET("/action-runs/:id", h.GetActionRun)
+	og.POST("/action-runs/:id/approve", contributor, h.ApproveActionRun)
+	og.POST("/action-runs/:id/reject", contributor, h.RejectActionRun)
 	// 词表
 	og.GET("/domains/:id/vocabularies", h.ListVocabularies)
 	og.GET("/vocabularies/:id/terms", h.ListTerms)

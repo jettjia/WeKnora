@@ -227,6 +227,40 @@ type ActionCondition struct {
 	Value        string `json:"value,omitempty"`
 }
 
+// 行动审批运行状态机(批次B 审批闭环)。
+const (
+	RunPending  = "pending"  // 待审批(冻结入参)
+	RunApproved = "approved" // 已批准(进入执行)
+	RunRejected = "rejected" // 已驳回
+	RunSuccess  = "success"  // 执行成功
+	RunFailed   = "failed"   // 执行失败
+)
+
+// ActionRun 一次行动执行的完整记录:审批单 + 冻结入参 + 执行结果。
+// 审批语义:需审批行动在提交时冻结参数,批准后按冻结参数自动执行(所见即所执行);
+// 审批人 = 域管理员(授权矩阵 owner)或空间管理员及以上。
+type ActionRun struct {
+	ID             string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID       uint64     `gorm:"index" json:"tenantId"`
+	ActionID       string     `gorm:"type:varchar(36);index" json:"actionId"`
+	ActionName     string     `gorm:"type:varchar(128)" json:"actionName"`
+	DomainID       string     `gorm:"type:varchar(36);index" json:"domainId"`
+	Binding        string     `gorm:"type:varchar(16)" json:"binding"`
+	Params         types.JSON `gorm:"type:jsonb" json:"params"`
+	TargetObjectID string     `gorm:"type:varchar(36)" json:"targetObjectId"`
+	Status         string     `gorm:"type:varchar(16);index;default:pending" json:"status"`
+	RequestVia     string     `gorm:"type:varchar(16)" json:"requestVia"` // agent | rest
+	RequestedBy    string     `gorm:"type:varchar(64)" json:"requestedBy"`
+	ApproverID     string     `gorm:"type:varchar(64)" json:"approverId"`
+	ApproverName   string     `gorm:"type:varchar(128)" json:"approverName"`
+	ApproveComment string     `gorm:"type:text" json:"approveComment"`
+	ApprovedAt     *time.Time `json:"approvedAt"`
+	ExecutedAt     *time.Time `json:"executedAt"`
+	Result         types.JSON `gorm:"type:jsonb" json:"result"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	UpdatedAt      time.Time  `json:"updatedAt"`
+}
+
 // ActionBindingConfig 行动执行绑定配置(批次A2,对齐既有交互资产):
 //   - api:引用数据连接(source=connection,复用其 URL+认证)或内联配置(source=inline,
 //     URL+方法+六种认证,与连接向导同款);密钥 AES-GCM 加密,不回显不进快照不进日志
@@ -387,6 +421,7 @@ func (Attribute) TableName() string          { return "ontology_attributes" }
 func (Metric) TableName() string             { return "ontology_object_metrics" }
 func (Relation) TableName() string           { return "ontology_relations" }
 func (Action) TableName() string             { return "ontology_actions" }
+func (ActionRun) TableName() string          { return "ontology_action_runs" }
 func (Vocabulary) TableName() string         { return "ontology_vocabularies" }
 func (VocabularyTerm) TableName() string     { return "ontology_vocabulary_terms" }
 func (Shape) TableName() string              { return "ontology_shapes" }
