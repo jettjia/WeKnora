@@ -1144,14 +1144,13 @@ func (s *agentService) registerTools(
 	kgToolSet := []string{
 		tools.ToolKgSearch, tools.ToolKgQuerySQL, tools.ToolKgTracePath,
 		tools.ToolKgListActions, tools.ToolKgRunAction,
-		tools.ToolKgCreateObject, tools.ToolKgAddAttribute, tools.ToolKgCreateRelation, tools.ToolKgSubmitProposal,
 	}
 	for _, n := range kgToolSet {
 		allowedTools = withoutString(allowedTools, n)
 	}
 	if len(config.KgDomains) > 0 {
 		allowedTools = append(allowedTools, kgToolSet...)
-		logger.Infof(ctx, "KG capabilities enabled via bound domains %v (9 tools)", config.KgDomains)
+		logger.Infof(ctx, "KG capabilities enabled via bound domains %v (5 tools)", config.KgDomains)
 	}
 
 	// Tool capability sets — used by the hard safety nets below to drop tools
@@ -1286,14 +1285,6 @@ func (s *agentService) registerTools(
 			toolToRegister = tools.NewKgListActionsTool().WithDomainScope(config.KgDomains)
 		case tools.ToolKgRunAction:
 			toolToRegister = tools.NewKgRunActionTool().WithDomainScope(config.KgDomains)
-		case tools.ToolKgCreateObject:
-			toolToRegister = tools.NewKgCreateObjectTool().WithDomainScope(config.KgDomains)
-		case tools.ToolKgAddAttribute:
-			toolToRegister = tools.NewKgAddAttributeTool().WithDomainScope(config.KgDomains)
-		case tools.ToolKgCreateRelation:
-			toolToRegister = tools.NewKgCreateRelationTool().WithDomainScope(config.KgDomains)
-		case tools.ToolKgSubmitProposal:
-			toolToRegister = tools.NewKgSubmitProposalTool().WithDomainScope(config.KgDomains)
 		case tools.ToolWebSearch:
 			toolToRegister = tools.NewWebSearchTool(
 				s.webSearchService,

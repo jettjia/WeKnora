@@ -8,7 +8,6 @@
                     <p class="dp-sub">{{ t('kg.domain.subtitle') }}</p>
                 </div>
                 <div class="dp-headbtns">
-                    <t-button size="small" variant="outline" @click="openAi()">✨ {{ t('kg.ai.draft') }}</t-button>
                     <button class="dp-chip" @click="openProposalsDrawer">
                         {{ t('kg.gov.proposals') }}
                         <span v-if="openProposals" class="dp-chip__num">{{ openProposals }}</span>
@@ -54,8 +53,7 @@
         <!-- 域工作台视图 -->
         <template v-else>
             <DomainWorkbench :key="activeDomainId + entryTab" :domain-id="activeDomainId" :my-role="activeRole" :engine-mode="engineMode"
-                :initial-tab="entryTab" @back="activeDomainId = ''" @explore="openExplore" @reload="loadDomains"
-                @ai-draft="openAi" />
+                :initial-tab="entryTab" @back="activeDomainId = ''" @explore="openExplore" @reload="loadDomains" />
         </template>
 
         <!-- 卡片 ⋯ 浮动菜单(参考知识库卡片交互,光标处弹出) -->
@@ -118,30 +116,6 @@
             <ul class="dp-cascade">
                 <li v-for="s in cascade" :key="s.k"><b>{{ s.v }}</b> {{ s.k }}</li>
             </ul>
-        </t-dialog>
-
-        <!-- AI 起草:从连接结构归纳候选(origin=extract,永不直接生效);
-             知识库挂载连接 → 词频抽取词表候选 -->
-        <t-dialog v-model:visible="aiVisible" :header="t('kg.ai.draft')" width="480px"
-            :confirm-btn="aiConfirmBtn" @confirm="aiRun">
-            <div class="dp-radiopills">
-                <button type="button" :class="{ on: aiMode === 'data' }" @click="aiMode = 'data'">{{ t('kg.ai.modeData') }}</button>
-                <button type="button" :class="{ on: aiMode === 'text' }" @click="aiMode = 'text'">{{ t('kg.ai.modeText') }}</button>
-                <button type="button" :class="{ on: aiMode === 'scratch' }" @click="aiMode = 'scratch'">{{ t('kg.ai.modeScratch') }}</button>
-            </div>
-            <p class="dp-hint">{{ aiModeHint }}</p>
-            <t-form label-width="88px">
-                <t-form-item :label="t('kg.dw.domain')">
-                    <t-select v-model="aiDomainId">
-                        <t-option v-for="d in domains.filter((x) => x.myRole !== '')" :key="d.id" :value="d.id" :label="d.name" />
-                    </t-select>
-                </t-form-item>
-                <t-form-item v-if="aiMode !== 'scratch'" :label="t('kg.ai.pickConn')">
-                    <t-select v-model="aiConnId" :placeholder="t('kg.ai.pickConn')">
-                        <t-option v-for="c in aiOptions" :key="c.id" :value="c.id" :label="`${c.name}（${c.kind}）`" />
-                    </t-select>
-                </t-form-item>
-            </t-form>
         </t-dialog>
 
         <!-- 提案评审弹层(原型 modal-lg 680px,内容单行不被挤压) -->
@@ -211,10 +185,6 @@ const exploreVisible = ref(false)
 const exploreDomainId = ref('')
 const delTarget = ref<DomainView | null>(null)
 const form = reactive({ name: '', description: '', status: 'draft', audience: '', ownerName: '' })
-const aiVisible = ref(false)
-const aiDomainId = ref('')
-const aiConnId = ref('')
-const pickerConns = ref<{ id: string; name: string; kind: string }[]>([])
 const propVisible = ref(false)
 const proposals = ref<Proposal[]>([])
 const commentsFor = ref('')
@@ -270,53 +240,7 @@ function propTheme(s: string) {
 }
 
 // 三模式(原型 md-draft):data=连接结构 / text=知识库文档 / scratch=引擎 LLM 通道(当前版本不可用,给明示)
-const aiMode = ref<'data' | 'text' | 'scratch'>('data')
-const aiOptions = computed(() => pickerConns.value.filter((c) => (aiMode.value === 'text' ? c.kind === 'kb' : c.kind !== 'kb')))
-const aiModeHint = computed(() => {
-    if (aiMode.value === 'scratch') return t('kg.ai.scratchTip')
-    if (aiMode.value === 'text') return t('kg.gov.kbExtractHint')
-    return t('kg.ai.draftFrom')
-})
-const aiConfirmBtn = computed(() => ({
-    content: aiMode.value === 'text' ? t('kg.gov.kbExtract') : t('kg.common.confirm'),
-    disabled: aiMode.value === 'scratch',
-}))
-function aiRun() {
-    if (aiMode.value === 'text') return runKbExtract()
-    if (aiMode.value === 'data') return runAiDraft()
-}
-const aiConnKind = computed(() => pickerConns.value.find((c) => c.id === aiConnId.value)?.kind || 'db')
-watch(aiMode, () => {
-    if (!aiOptions.value.some((c) => c.id === aiConnId.value)) aiConnId.value = aiOptions.value[0]?.id || ''
-})
 
-async function openAi(domainId?: string) {
-    aiDomainId.value = domainId || editableDomains.value[0]?.id || ''
-    if (!pickerConns.value.length) {
-        try {
-            pickerConns.value = await api.connectionsForPicker()
-        } catch {
-            pickerConns.value = []
-        }
-    }
-    aiVisible.value = true
-}
-
-async function runKbExtract() {
-    if (!aiConnId.value || !aiDomainId.value) return
-    const r = await api.extractKBTerms(aiDomainId.value, aiConnId.value)
-    MessagePlugin.success(t('kg.gov.kbExtractOK', { v: r.vocabulary, n: r.terms.length, d: r.docs }))
-    aiVisible.value = false
-    await loadDomains()
-}
-
-async function runAiDraft() {
-    if (!aiConnId.value || !aiDomainId.value) return
-    const r = await api.aiDraft(aiDomainId.value, aiConnId.value)
-    MessagePlugin.success(t('kg.ai.generated', { n: r.count }))
-    aiVisible.value = false
-    await loadDomains()
-}
 
 async function review(p: Proposal, action: 'approve' | 'reject' | 'publish') {
     if (action === 'approve') await api.approveProposal(p.id)

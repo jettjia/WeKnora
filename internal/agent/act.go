@@ -166,10 +166,7 @@ var toolDisplayNames = map[string]string{
 	agenttools.ToolDiscoverMCPTools:          "查看外部工具",
 	agenttools.ToolKgListActions:             "列出业务行动",
 	agenttools.ToolKgRunAction:               "执行业务行动",
-	agenttools.ToolKgCreateObject:            "智能体建模·建对象",
-	agenttools.ToolKgAddAttribute:            "智能体建模·加属性",
-	agenttools.ToolKgCreateRelation:          "智能体建模·建关系",
-	agenttools.ToolKgSubmitProposal:          "智能体建模·提交提案",
+
 	agenttools.ToolCallMCPTool:               "调用外部工具",
 	agenttools.ToolThinking:                  "深度思考",
 	agenttools.ToolTodoWrite:                 "制定计划",

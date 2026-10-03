@@ -292,69 +292,6 @@ func TestRunActionAPI(t *testing.T) {
 	_ = repo
 }
 
-// TestAgentModeling 批次B2:智能体建模治理——域范围、同名拒绝、幻觉绑定拒绝、
-// 合法建模落草稿、提案打包、发布仍属人。
-func TestAgentModeling(t *testing.T) {
-	ctx := context.Background()
-	eng, _ := newTestEngine(t)
-	const tenant = uint64(61)
-	const user = "agent-user"
-
-	dom, err := eng.CreateDomain(ctx, tenant, user, &Domain{Name: "销售域", Status: StatusActive})
-	require.NoError(t, err)
-	conn := &Connection{ID: newID(), TenantID: tenant, Name: "销售主库", Kind: "db",
-		StructureSnapshot: types.JSON(`[{"name":"sale_order","columns":[{"name":"order_no"},{"name":"amount"}]},{"name":"goods","columns":[{"name":"sku"}]}]`)}
-	require.NoError(t, eng.repo.CreateConnection(ctx, conn))
-
-	scope := []string{"销售域"}
-
-	// ① 建对象(草稿)+ 父类校验
-	obj, err := eng.ModelCreateObject(ctx, tenant, user, scope, "促销活动", "", "", "", "营销活动对象,由智能体建模")
-	require.NoError(t, err)
-	require.Equal(t, ObjectDraft, obj.Status)
-	_, err = eng.ModelCreateObject(ctx, tenant, user, scope, "秒杀", "不存在的父类", "", "", "")
-	require.ErrorContains(t, err, "父类")
-	_, err = eng.ModelCreateObject(ctx, tenant, user, scope, "促销活动", "", "", "", "")
-	require.ErrorContains(t, err, "同名")
-	_, err = eng.ModelCreateObject(ctx, tenant, user, []string{"不存在的域"}, "x", "", "", "", "")
-	require.ErrorContains(t, err, "业务域")
-
-	// ② 加属性:合法绑定通过,幻觉绑定拒绝
-	attr, err := eng.ModelAddAttribute(ctx, tenant, user, scope, obj.ID, "", "活动名称", "string", true, "销售主库.sale_order.order_no", "")
-	require.NoError(t, err)
-	require.Equal(t, "销售主库.sale_order.order_no", attr.Bind)
-	_, err = eng.ModelAddAttribute(ctx, tenant, user, scope, obj.ID, "", "折扣率", "number", false, "销售主库.sale_order.不存在列", "")
-	require.ErrorContains(t, err, "没有列")
-	_, err = eng.ModelAddAttribute(ctx, tenant, user, scope, obj.ID, "", "渠道", "string", false, "不存在的连接.a.b", "")
-	require.ErrorContains(t, err, "可用连接")
-	_, err = eng.ModelAddAttribute(ctx, tenant, user, scope, obj.ID, "", "备注", "clob", false, "", "")
-	require.ErrorContains(t, err, "属性类型")
-
-	// ③ 建关系:两端解析 + 自环拒绝
-	obj2, err := eng.ModelCreateObject(ctx, tenant, user, scope, "商品", "", "", "", "")
-	require.NoError(t, err)
-	rel, err := eng.ModelCreateRelation(ctx, tenant, user, scope, "推荐商品", "促销活动", "商品", "N:N", "", "")
-	require.NoError(t, err)
-	require.Equal(t, obj.ID, rel.FromObjectID)
-	require.Equal(t, obj2.ID, rel.ToObjectID)
-	_, err = eng.ModelCreateRelation(ctx, tenant, user, scope, "自环", "促销活动", "促销活动", "", "", "")
-	require.ErrorContains(t, err, "同一个对象")
-	_, err = eng.ModelCreateRelation(ctx, tenant, user, scope, "基数错", "促销活动", "商品", "2:2", "", "")
-	require.ErrorContains(t, err, "基数")
-
-	// ④ 提案打包:草稿变更进入提案评审
-	proposal, err := eng.ModelSubmitProposal(ctx, tenant, user, "智能体建模:促销活动对象")
-	require.NoError(t, err)
-	require.NotEmpty(t, proposal.ID)
-	require.Equal(t, "proposed", proposal.Status)
-
-	// ⑤ 发布仍属人:智能体不能把草稿直接置为发布(引擎发布走治理页门禁流)
-	ver, err := eng.Publish(ctx, tenant, user, "智能体建模后的人工发布")
-	require.NoError(t, err)
-	require.NotNil(t, ver)
-	_ = dom
-}
-
 // TestActionApprovalFlow 批次B 审批闭环:提交冻结入参→无权拒绝→域 owner 批准即按冻结参数执行→驳回。
 func TestActionApprovalFlow(t *testing.T) {
 	ctx := context.Background()

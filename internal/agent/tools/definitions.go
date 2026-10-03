@@ -102,10 +102,7 @@ func AvailableToolDefinitions() []AvailableTool {
 		{Name: ToolKgSearch, Label: "搜索本体", Description: "搜索知识图谱中已发布的业务对象、属性与关系"},
 		{Name: ToolKgListActions, Label: "列出业务行动", Description: "列出建模中心已发布的业务行动及其参数 Schema 与前置条件"},
 		{Name: ToolKgRunAction, Label: "执行业务行动", Description: "执行已发布且无需审批的业务行动(受治理写路径,执行落决策链)"},
-		{Name: ToolKgCreateObject, Label: "智能体建模·建对象", Description: "在绑定业务域新建业务对象(落草稿区,需人工提案评审与发布)"},
-		{Name: ToolKgAddAttribute, Label: "智能体建模·加属性", Description: "为对象添加属性,物理绑定按结构快照校验(拒绝幻觉绑定)"},
-		{Name: ToolKgCreateRelation, Label: "智能体建模·建关系", Description: "在两个业务对象间建立关系(落草稿区)"},
-		{Name: ToolKgSubmitProposal, Label: "智能体建模·提交提案", Description: "把草稿建模变更打包成提案送人工评审(发布永远属于人)"},
+
 		{Name: ToolKgQuerySQL, Label: "本体问数", Description: "按已发布本体绑定下推只读 SQL 查询源库(白名单,不搬数据)"},
 		{Name: ToolKgTracePath, Label: "本体关系路径", Description: "查找两个业务对象之间的最短关系路径"},
 		{Name: ToolDataAnalysis, Label: "数据分析", Description: "理解数据文件并进行数据分析"},

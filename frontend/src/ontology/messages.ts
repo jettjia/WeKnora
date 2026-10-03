@@ -257,7 +257,7 @@ const zhCN = {
       attrs: '属性', bound: '已绑定', knowledge: '知识属性', preview: '下推预览',
       previewHint: '点击「下推预览」按物理绑定读取源库样例(只读,限 10 行)',
     },
-    ai: { draft: 'AI 起草', draftFrom: '当前模式：读取连接的结构快照（表 / 字段 / 主外键），归纳候选概念与关系——只读结构元数据，不取任何业务数据；产出均为草稿。', pickConn: '选择连接', generated: '已生成 {n} 个候选对象，请到对象页签审核', adopt: '采纳', modeData: '从连接结构归纳（data）', modeText: '从文档归纳（text）', modeScratch: '白手起家（scratch）', scratchTip: '白手起家需要引擎 LLM 通道归纳；当前版本请从连接结构或知识库文档归纳。' },
+    ai: { draftFrom: '当前模式：读取连接结构快照（表 / 字段 / 主键），归纳候选概念与关系——仅结构元数据，不含业务数据；全部落草稿区。' },
   },
 }
 
@@ -517,7 +517,7 @@ const enUS: typeof zhCN = {
       attrs: 'Attributes', bound: 'bound', knowledge: 'Knowledge properties', preview: 'Pushdown preview',
       previewHint: 'Click "Pushdown preview" to read a sample from the source (read-only, max 10 rows)',
     },
-    ai: { draft: 'AI draft', draftFrom: 'Current mode: reads the connection structure snapshot (tables / fields / keys) and induces candidate concepts and relations — structure metadata only, no business data; everything lands as drafts.', pickConn: 'Pick connection', generated: 'Generated {n} candidate objects — review them in the Objects tab', adopt: 'Adopt', modeData: 'From connection structure (data)', modeText: 'From documents (text)', modeScratch: 'From scratch', scratchTip: 'From-scratch induction needs the engine LLM channel; in this version use a connection structure or knowledge-base documents.' },
+    ai: { draftFrom: 'Current mode: reads the connection structure snapshot (tables / fields / keys) and induces candidate concepts and relations — structure metadata only, no business data; everything lands as drafts.' },
   },
 }
 

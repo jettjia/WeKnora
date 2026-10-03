@@ -389,8 +389,7 @@ func TestAiDraftTableSelection(t *testing.T) {
 	require.True(t, names["Customer"])
 	require.False(t, names["Goods"], "未勾选的表不应建对象")
 
-	// 全量模式(空 tables)= 原有 AI 起草
-	created2, err := eng.AiDraft(ctx, tenant, user, dom.ID, conn.ID, nil)
-	require.NoError(t, err)
-	require.Len(t, created2, 1, "只剩 Goods 一个待生成")
+	// 自动归纳(空 tables)已按用户拍板移除 → 明确拒绝
+	_, err = eng.AiDraft(ctx, tenant, user, dom.ID, conn.ID, nil)
+	require.ErrorContains(t, err, "自动归纳已移除")
 }

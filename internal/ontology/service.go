@@ -1672,6 +1672,11 @@ func (e *Engine) PublishProposal(ctx context.Context, tenantID uint64, userID, i
 // AiDraft induces draft-object candidates from a connection's structure
 // snapshot (表→概念、列→属性,origin=extract,永不直接生效——落草稿区等待人工采纳).
 func (e *Engine) AiDraft(ctx context.Context, tenantID uint64, userID, domainID, connectionID string, tables []string) ([]Object, error) {
+	// 用户拍板(2026-10):移除 AI 自动建模——本端点仅保留「从连接选对象」的人工选表路径,
+	// 必须显式给 tables;空表(全自动归纳)一律拒绝。
+	if len(tables) == 0 {
+		return nil, fmt.Errorf("请显式选择要建对象的表(自动归纳已移除)")
+	}
 	conn, err := e.repo.GetConnection(ctx, tenantID, connectionID)
 	if err != nil {
 		return nil, err

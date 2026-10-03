@@ -17,7 +17,6 @@
             </div>
             <div class="dw-actions">
                 <t-button v-if="isDomainAdmin" size="small" variant="outline" @click="editVisible = true">{{ t('kg.domain.editInfo') }}</t-button>
-                <t-button v-if="canEdit" size="small" variant="outline" @click="$emit('ai-draft', domainId)">✨ {{ t('kg.ai.draft') }}</t-button>
                 <t-button size="small" variant="outline" @click="openHealth">{{ t('kg.dw.health') }}</t-button>
                 <t-button v-if="canPublish" size="small" theme="primary" @click="openPub">{{ t('kg.dw.publish') }}</t-button>
             </div>
@@ -879,7 +878,7 @@ import { fetchAllTenantMembers } from '@/api/tenant/members'
 import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ domainId: string; myRole: string; engineMode: string; initialTab?: string }>()
-const emit = defineEmits<{ (e: 'back'): void; (e: 'explore', domainId: string): void; (e: 'reload'): void; (e: 'ai-draft', domainId: string): void }>()
+const emit = defineEmits<{ (e: 'back'): void; (e: 'explore', domainId: string): void; (e: 'reload'): void }>()
 const { t } = useI18n()
 
 const tab = ref(props.initialTab || 'overview')
