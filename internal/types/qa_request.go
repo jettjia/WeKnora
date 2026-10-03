@@ -64,6 +64,9 @@ type QARequest struct {
 	TagScopes           []TagScope         // Tag-constrained KB scopes from @mentions
 	MCPServiceIDs       []string           // Per-request MCP service IDs from @mentions
 	SkillNames          []string           // Per-request skill names from @mentions
+	// KgDomains 会话级业务建模域(§8 对话即选择):非空时覆盖智能体默认绑定,
+	// 决定本次对话 kg_* 工具是否注入与作用范围。
+	KgDomains           []string           // Per-request business-modeling domains from @mentions
 	ImageURLs           []string           // Image URLs for multimodal input
 	ImageDescription    string             // VLM-generated image description (fallback for non-vision models)
 	UserMessageID       string             // Created user message ID

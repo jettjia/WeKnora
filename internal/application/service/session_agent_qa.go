@@ -414,6 +414,11 @@ func (s *sessionService) buildAgentConfig(
 	// <must_use> hint, keeping all scope logic in one place per resource type.
 	isSharedAgent := req.SharedAgentReadOnly
 	applyPerRequestSkillScope(ctx, agentConfig, customAgent.Config.SkillsSelectionMode, req.SkillNames)
+	// 业务建模(§8 对话即选择):本条消息 @ 了业务域 → 会话级覆盖智能体的默认域绑定
+	if len(req.KgDomains) > 0 {
+		agentConfig.KgDomains = req.KgDomains
+		logger.Infof(ctx, "KgDomains overridden per-request: %v", req.KgDomains)
+	}
 	applyPerRequestMCPScope(ctx, agentConfig, customAgent.Config.MCPServices, isSharedAgent, req.MCPServiceIDs)
 
 	// Use custom agent's system prompt if specified

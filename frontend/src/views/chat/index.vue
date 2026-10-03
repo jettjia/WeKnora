@@ -1523,6 +1523,8 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
     const tagIds = [...new Set((mentionedItems || []).filter(item => item.type === 'tag' && item.id).map(item => item.id))];
     const mcpServiceIds = [...new Set((mentionedItems || []).filter(item => item.type === 'mcp' && item.id).map(item => item.id))];
     const skillNames = [...new Set((mentionedItems || []).filter(item => item.type === 'skill' && item.id).map(item => item.skill_name || item.id))];
+    // 业务建模:对话级选择的业务域(@提及),随本条消息传给后端
+    const kgDomains = [...new Set((mentionedItems || []).filter(item => item.type === 'kg_domain' && item.id).map(item => item.id))];
 
     const endpoint = agentEnabled ? '/api/v1/agent-chat' : '/api/v1/knowledge-chat';
 
@@ -1544,6 +1546,7 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
         summary_model_id: modelId,
         reasoning_effort: reasoningEffort,
         mcp_service_ids: requestMcpServiceIds,
+        kg_domains: agentEnabled ? kgDomains : [],
         skill_names: requestSkillNames,
         tag_ids: tagIds,
         mentioned_items: mentionedItems,

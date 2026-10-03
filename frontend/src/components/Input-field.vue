@@ -18,6 +18,8 @@ import { chatSubmitShortcut } from '@/utils/chatSubmitShortcut';
 import { useOrganizationStore } from '@/stores/organization';
 import KnowledgeBaseSelector from './KnowledgeBaseSelector.vue';
 import MentionSelector from './MentionSelector.vue';
+import { getModuleInfo as ontGetModuleInfo, listDomains as ontListDomains } from '@/ontology/api';
+import { KG_DOMAIN_ICON } from '@/types/mention';
 import AgentSelector from './AgentSelector.vue';
 import { getCaretCoordinates } from '@/utils/caret';
 import { getRootZoom, rectToCssPx, cssViewportSize } from '@/utils/zoom';
@@ -484,6 +486,20 @@ const mentionItems = ref<MentionItem[]>([]);
 /** 文件 ID -> 知识库 ID（用于批量查询时传 kb_id，支持共享知识库下的文档） */
 const fileIdToKbId = ref<Record<string, string>>({});
 const mcpServices = ref<MCPService[]>([]);
+// 业务建模(§8 对话即选择):@提及可选业务域;能力随会话选择的域自动生效
+const kgDomainsCache = ref<{ id: string; name: string; desc: string; count: number }[]>([]);
+const kgModuleEnabled = ref(false);
+void (async () => {
+  try {
+    const info = await ontGetModuleInfo();
+    kgModuleEnabled.value = !!info?.enabled;
+    if (!kgModuleEnabled.value) return;
+    const domains = (await ontListDomains()) || [];
+    kgDomainsCache.value = domains
+      .filter((d: any) => (d.stats?.published ?? 0) > 0)
+      .map((d: any) => ({ id: d.id, name: d.name, desc: d.description || '', count: d.stats?.published ?? 0 }));
+  } catch { /* 建模中心未启用时不可选 */ }
+})();
 const mentionActiveIndex = ref(0);
 const mentionStyle = ref<Record<string, string>>({});
 const textareaRef = ref<any>(null); // Ref to t-textarea component
@@ -619,6 +635,14 @@ const skillMentionItems = computed<MentionItem[]>(() => {
   });
 });
 
+const kgDomainMentionItems = computed<MentionItem[]>(() => {
+  const sel: string[] = (settingsStore.settings as any).selectedKgDomains || [];
+  return sel
+    .map(id => kgDomainsCache.value.find(d => d.id === id))
+    .filter((d): d is { id: string; name: string; desc: string; count: number } => !!d)
+    .map(d => ({ id: d.id, name: d.name, type: 'kg_domain' as const, description: d.desc, count: d.count }));
+});
+
 const toMCPMentionItem = (svc: MCPService): MentionItem => ({
   id: svc.id,
   name: svc.name,
@@ -686,7 +710,7 @@ const allSelectedItems = computed(() => {
     isAgentConfigured: false,
   }));
 
-  return [...agentConfiguredKbs, ...userSelectedKbs, ...files, ...tags, ...selectedMCPItems.value, ...skillMentionItems.value];
+  return [...agentConfiguredKbs, ...userSelectedKbs, ...files, ...tags, ...kgDomainMentionItems.value, ...selectedMCPItems.value, ...skillMentionItems.value];
 });
 
 // 移除选中项（智能体配置的项也可以移除）
@@ -697,6 +721,8 @@ const removeSelectedItem = (item: MentionItem) => {
     settingsStore.removeFile(item.id);
   } else if (item.type === 'tag') {
     settingsStore.removeTag(item.id, item.kbId);
+  } else if (item.type === 'kg_domain') {
+    settingsStore.removeKgDomain(item.id);
   } else if (item.type === 'mcp') {
     settingsStore.removeMCPService(item.id);
   } else if (item.type === 'skill') {
@@ -709,6 +735,7 @@ const getMentionIcon = (item: MentionItem) => {
     case 'file': return 'file';
     case 'tag': return 'tag';
     case 'mcp': return 'tools';
+    case 'kg_domain': return KG_DOMAIN_ICON;
     case 'skill': return SKILL_ICON;
     default: return 'folder';
   }
@@ -1283,6 +1310,7 @@ const loadMentionItems = async (q: string, resetIndex = true, append = false) =>
   let kbItems: any[] = [];
   let tagItems: MentionItem[] = [];
   let mcpItems: MentionItem[] = [];
+    let kgItems: MentionItem[] = [];
   let skillItems: MentionItem[] = [];
   if (!append) {
     let availableKbs: any[];
@@ -1414,6 +1442,19 @@ const loadMentionItems = async (q: string, resetIndex = true, append = false) =>
     } catch (e) {
       console.error('[Mention] listKnowledgeTags error:', e);
       tagItems = [];
+    }
+
+    if (kgModuleEnabled.value) {
+      kgItems = kgDomainsCache.value
+        .filter(d => !q || d.name.toLowerCase().includes(q.toLowerCase()) || d.desc.toLowerCase().includes(q.toLowerCase()))
+        .map(d => ({
+          id: d.id,
+          name: d.name,
+          type: 'kg_domain' as const,
+          description: d.desc,
+          count: d.count,
+        }));
+      mentionGroupCounts.value.kg_domain = kgItems.length;
     }
 
     const mcpMode = agentMCPSelectionMode.value;
@@ -1550,7 +1591,7 @@ const loadMentionItems = async (q: string, resetIndex = true, append = false) =>
     // Append file items to existing list
     mentionItems.value = [...mentionItems.value, ...fileItems];
   } else {
-    mentionItems.value = [...kbItems, ...tagItems, ...mcpItems, ...skillItems, ...fileItems];
+    mentionItems.value = [...kbItems, ...tagItems, ...kgItems, ...mcpItems, ...skillItems, ...fileItems];
   }
   console.log('[Mention] Total items:', mentionItems.value.length, { kbItems: kbItems.length, fileItems: fileItems.length, tagItems: tagItems.length, mcpItems: mcpItems.length, skillItems: skillItems.length });
 
@@ -1777,6 +1818,8 @@ const onMentionSelect = (item: any) => {
     if (item.kbId) {
       settingsStore.addTag({ id: item.id, name: item.name, kbId: item.kbId, kbName: item.kbName });
     }
+  } else if (item.type === 'kg_domain') {
+    settingsStore.addKgDomain(item.id);
   } else if (item.type === 'mcp') {
     settingsStore.addMCPService(item.id);
   } else if (item.type === 'skill') {
@@ -3277,6 +3320,11 @@ const getImgSrc = (url: string) => {
 
 .mention-chip--tag .mention-chip__icon-wrap {
   color: #9f7aea;
+}
+
+.mention-chip--kg_domain .mention-chip__icon-wrap {
+  background: rgba(0, 82, 217, 0.12);
+  color: #0052d9;
 }
 
 .mention-chip--mcp .mention-chip__icon-wrap {

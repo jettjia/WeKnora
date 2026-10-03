@@ -53,6 +53,7 @@ type qaRequestContext struct {
 	tagIDs                []string
 	mcpServiceIDs         []string
 	skillNames            []string
+	kgDomains             []string
 	summaryModelID        string
 	reasoningEffort       string
 	localBrowserEnabled   bool
@@ -117,6 +118,7 @@ func (rc *qaRequestContext) buildQARequest() *types.QARequest {
 		TagScopes:           rc.tagScopes,
 		MCPServiceIDs:       rc.mcpServiceIDs,
 		SkillNames:          rc.skillNames,
+		KgDomains:           rc.kgDomains,
 		ImageURLs:           imageURLs,
 		ImageDescription:    imageDescription,
 		UserMessageID:       rc.userMessageID,
@@ -398,6 +400,7 @@ func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestCo
 	tagIDs := dedupRequestStrings(append(request.TagIDs, mentionedIDsByType(request.MentionedItems, "tag")...))
 	mcpServiceIDs := dedupRequestStrings(append(request.MCPServiceIDs, mentionedIDsByType(request.MentionedItems, "mcp")...))
 	skillNames := dedupRequestStrings(append(request.SkillNames, mentionedIDsByType(request.MentionedItems, "skill")...))
+	kgDomains := dedupRequestStrings(append(request.KgDomains, mentionedIDsByType(request.MentionedItems, "kg_domain")...))
 	executionContext, agentID, agentTenantID, modelID := buildMessageExecutionContext(
 		ctx,
 		customAgent,
@@ -441,6 +444,7 @@ func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestCo
 		tagIDs:                secutils.SanitizeForLogArray(tagIDs),
 		mcpServiceIDs:         secutils.SanitizeForLogArray(mcpServiceIDs),
 		skillNames:            secutils.SanitizeForLogArray(skillNames),
+		kgDomains:             kgDomains,
 		summaryModelID:        secutils.SanitizeForLog(request.SummaryModelID),
 		reasoningEffort:       request.ReasoningEffort,
 		webSearchEnabled:      request.WebSearchEnabled,
@@ -1821,6 +1825,7 @@ func (h *Handler) persistLastRequestState(parentCtx context.Context, reqCtx *qaR
 		TagIDs:              reqCtx.tagIDs,
 		MCPServiceIDs:       reqCtx.mcpServiceIDs,
 		SkillNames:          reqCtx.skillNames,
+		KgDomains:           reqCtx.kgDomains,
 		MentionedItems:      reqCtx.mentionedItems,
 		WebSearchEnabled:    reqCtx.webSearchEnabled,
 		LocalBrowserEnabled: reqCtx.localBrowserEnabled,

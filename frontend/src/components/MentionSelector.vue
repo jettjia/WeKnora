@@ -333,6 +333,7 @@ const fileItems = computed(() => props.items.filter(item => item.type === 'file'
 const mentionGroupDefs = computed<Array<{ type: MentionItemType; label: string; icon: string }>>(() => [
   { type: 'kb', label: t('common.knowledgeBase'), icon: 'folder' },
   { type: 'tag', label: '标签', icon: 'tag' },
+  { type: 'kg_domain', label: '业务域', icon: 'chart-bubble' },
   { type: 'mcp', label: 'MCP', icon: 'tools' },
   { type: 'skill', label: t('common.skill'), icon: SKILL_ICON },
   { type: 'file', label: t('common.file'), icon: 'file' },

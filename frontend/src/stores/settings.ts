@@ -18,6 +18,8 @@ interface Settings {
   selectedFileKbMap: Record<string, string>; // 文件ID -> 知识库ID，用于刷新后带 kb_id 拉取共享知识库文件
   selectedTags: Array<{ id: string; name: string; kbId: string; kbName?: string }>;
   selectedMCPServices: string[];
+  // 业务建模:对话级绑定的业务域(§8 对话即选择)
+  selectedKgDomains: string[];
   selectedSkills: string[];
   selectedTools?: string[];
   modelConfig: ModelConfig;  // 模型配置
@@ -88,6 +90,7 @@ const defaultSettings: Settings = {
   selectedFileKbMap: {},  // 文件ID -> 知识库ID
   selectedTags: [],
   selectedMCPServices: [],
+  selectedKgDomains: [],
   selectedSkills: [],
   modelConfig: {
     chatModels: [],
@@ -392,6 +395,20 @@ export const useSettingsStore = defineStore("settings", {
         this.settings.selectedMCPServices.push(serviceId);
         localStorage.setItem("WeKnora_settings", JSON.stringify(this.settings));
       }
+    },
+
+    addKgDomain(domainId: string) {
+      if (!this.settings.selectedKgDomains) this.settings.selectedKgDomains = [];
+      if (!this.settings.selectedKgDomains.includes(domainId)) {
+        this.settings.selectedKgDomains.push(domainId);
+        localStorage.setItem("WeKnora_settings", JSON.stringify(this.settings));
+      }
+    },
+
+    removeKgDomain(domainId: string) {
+      if (!this.settings.selectedKgDomains) return;
+      this.settings.selectedKgDomains = this.settings.selectedKgDomains.filter(id => id !== domainId);
+      localStorage.setItem("WeKnora_settings", JSON.stringify(this.settings));
     },
 
     removeMCPService(serviceId: string) {

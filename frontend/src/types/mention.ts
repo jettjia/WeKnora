@@ -1,4 +1,7 @@
-export type MentionItemType = 'kb' | 'file' | 'tag' | 'mcp' | 'skill';
+export type MentionItemType = 'kb' | 'file' | 'tag' | 'mcp' | 'skill' | 'kg_domain';
+
+/** TDesign icon for 业务建模 domain mentions in the @-mention menu and chat chips. */
+export const KG_DOMAIN_ICON = 'chart-bubble';
 
 /** TDesign icon for Skills in the agent editor, @-mention menu, and chat chips. */
 export const SKILL_ICON = 'system-code';

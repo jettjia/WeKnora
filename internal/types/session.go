@@ -341,6 +341,9 @@ type SessionLastRequestState struct {
 	TagIDs              []string       `json:"tag_ids,omitempty"`
 	MCPServiceIDs       []string       `json:"mcp_service_ids,omitempty"`
 	SkillNames          []string       `json:"skill_names,omitempty"`
+	// KgDomains 会话级业务建模域(§8 对话即选择):非空时覆盖智能体配置的 KgDomains,
+	// 决定本次对话 kg_* 工具是否注入与作用范围。
+	KgDomains           []string       `json:"kg_domains,omitempty"`
 	MentionedItems      MentionedItems `json:"mentioned_items,omitempty"`
 	LocalBrowserEnabled bool           `json:"local_browser_enabled"`
 	WebSearchEnabled    bool           `json:"web_search_enabled"`
