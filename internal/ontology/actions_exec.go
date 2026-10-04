@@ -146,6 +146,7 @@ func (e *Engine) RunAction(ctx context.Context, tenantID uint64, userID, actionI
 	}
 	// 占位符校验前移到提交时:URL 模板缺参立即报错,模型当场补参重试,
 	// 而不是等批准后执行才失败(尤其审批单冻结了错误入参)。
+	// rules 绑定在 validateBindingConfig 已要求 where/effect 引用已声明参数。
 	if a.Binding == ActionBindingAPI {
 		if missing := e.missingURLParams(ctx, tenantID, a, params); len(missing) > 0 {
 			return &RunActionResult{OK: false, ActionName: a.Name,
@@ -179,8 +180,7 @@ func (e *Engine) RunAction(ctx context.Context, tenantID uint64, userID, actionI
 		return &RunActionResult{OK: false, ActionName: a.Name,
 			Detail: "MCP 绑定的受治理执行在批次B 接通;如需直连,可在智能体绑定该 MCP 服务后用 call_mcp_tool(不受行动治理约束)"}, nil
 	case ActionBindingRules:
-		return &RunActionResult{OK: false, ActionName: a.Name,
-			Detail: "规则式直写执行(白名单参数化 SQL)在批次B 接通"}, nil
+		return e.runActionRules(ctx, tenantID, a, params)
 	default:
 		return &RunActionResult{OK: false, ActionName: a.Name, Detail: "未知执行绑定 " + a.Binding}, nil
 	}
@@ -511,7 +511,6 @@ func (e *Engine) RejectRun(ctx context.Context, tenantID uint64, userID, callerN
 func (e *Engine) ListRuns(ctx context.Context, tenantID uint64, status, actionID string) ([]ActionRun, error) {
 	return e.repo.ListRuns(ctx, tenantID, status, actionID, 200)
 }
-
 
 // RetryRun 失败重跑:曾获批准的执行失败审批单,复用冻结入参再次执行(审批人同权限)。
 func (e *Engine) RetryRun(ctx context.Context, tenantID uint64, userID, callerName, callerRole, runID string) (*ActionRun, error) {

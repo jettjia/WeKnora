@@ -135,6 +135,7 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.PUT("/actions/:id", contributor, h.UpdateAction)
 	og.DELETE("/actions/:id", contributor, h.DeleteAction)
 	og.POST("/actions/:id/run", contributor, h.RunAction)
+	og.POST("/actions/:id/preview", contributor, h.PreviewAction)
 	// 行动审批(批次B 审批闭环):队列/详情读=viewer;批准/驳回=contributor(服务端再校验域owner或空间admin)
 	og.GET("/action-runs", h.ListActionRuns)
 	og.GET("/action-runs/:id", h.GetActionRun)

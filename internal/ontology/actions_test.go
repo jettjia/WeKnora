@@ -3,6 +3,7 @@ package ontology
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/require"
+	gormmysql "gorm.io/driver/mysql"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -376,4 +378,105 @@ func TestActionApprovalFlow(t *testing.T) {
 	}
 	require.True(t, kinds["pending"] && kinds["approved"] && kinds["success"] && kinds["rejected"],
 		"决策链应覆盖 pending/approved/success/rejected: %v", kinds)
+}
+
+// TestRulesExecution 批次P1:规则式绑定——契约校验(白名单/必填定位/参数引用)、
+// 提交时前置条件实例评估、白名单 UPDATE 执行、before→after 预览。
+// 集成测试依赖本机 MySQL(cube-erp-test-mysql:13306);不可达时跳过。
+func TestRulesExecution(t *testing.T) {
+	const host = "127.0.0.1"
+	const port = 13306
+	probe, err := gorm.Open(gormmysql.Open("root:cube123@tcp(127.0.0.1:13306)/mysql?timeout=2s"), &gorm.Config{})
+	if err != nil {
+		t.Skip("本机 MySQL 不可达,跳过规则式集成测试")
+	}
+	_ = probe
+
+	ctx := context.Background()
+	eng, repo := newTestEngineSecret(t, "rules-secret")
+	const tenant = uint64(91)
+	const user = "tester"
+
+	// 建独立测试库与表
+	sqlDB, _ := probe.DB()
+	_, _ = sqlDB.Exec("DROP DATABASE IF EXISTS ontology_rules_test")
+	_, _ = sqlDB.Exec("CREATE DATABASE ontology_rules_test")
+	defer func() { _, _ = sqlDB.Exec("DROP DATABASE IF EXISTS ontology_rules_test") }()
+	_, _ = sqlDB.Exec("CREATE TABLE ontology_rules_test.promo_rule (id VARCHAR(36) PRIMARY KEY, status VARCHAR(32), budget DECIMAL(10,2))")
+	_, _ = sqlDB.Exec("INSERT INTO ontology_rules_test.promo_rule VALUES ('ROW-1','草稿',100.00)")
+
+	dom, err := eng.CreateDomain(ctx, tenant, user, &Domain{Name: "营销域", Status: StatusActive})
+	require.NoError(t, err)
+	conn := &Connection{ID: newID(), TenantID: tenant, Name: "营销主库", Kind: "db", DBType: "mysql",
+		Host: host, Port: port, Database: "ontology_rules_test", Username: "root", PasswordEnc: func() string {
+			enc, _ := encryptSecret("rules-secret", "cube123")
+			return enc
+		}(),
+		StructureSnapshot: types.JSON(`[{"name":"promo_rule","columns":[{"name":"id"},{"name":"status"},{"name":"budget"}]}]`)}
+	require.NoError(t, repo.CreateConnection(ctx, conn))
+
+	obj, err := eng.CreateObject(ctx, tenant, user, &Object{DomainID: dom.ID, Name: "促销规则"})
+	require.NoError(t, err)
+	attrStatus, _ := eng.CreateAttribute(ctx, tenant, user, &Attribute{ObjectID: obj.ID, Name: "状态", Type: AttrString, Bind: "营销主库.promo_rule.status"})
+	_, _ = eng.CreateAttribute(ctx, tenant, user, &Attribute{ObjectID: obj.ID, Name: "预算", Type: "number", Bind: "营销主库.promo_rule.budget"})
+
+	mk := func() *Action {
+		return &Action{DomainID: dom.ID, Name: "调整规则预算", TargetObjectID: obj.ID,
+			Binding: ActionBindingRules, Status: ObjectPublished,
+			BindingConfig: types.JSON(`{"connectionId":"` + conn.ID + `","table":"promo_rule","effects":[{"column":"budget","param":"new_budget"}],"where":[{"column":"id","param":"rule_id"}]}`),
+			ParamsSchema:  types.JSON(`[{"name":"rule_id","label":"规则ID","type":"string","required":true},{"name":"new_budget","label":"新预算","type":"number","required":true},{"name":"new_status","label":"新状态","type":"string"}]`),
+			Conditions:    types.JSON(`[{"propertyId":"` + attrStatus.ID + `","propertyName":"状态","op":"eq","value":"草稿"}]`)}
+	}
+
+	// ① 契约校验:未知列 / 未声明参数 / 无行定位
+	badCol := mk()
+	badCol.Name = "bad-col"
+	badCol.BindingConfig = types.JSON(`{"connectionId":"` + conn.ID + `","table":"promo_rule","effects":[{"column":"不存在","param":"new_budget"}],"where":[{"column":"id","param":"rule_id"}]}`)
+	_, err = eng.CreateAction(ctx, tenant, user, badCol)
+	require.ErrorContains(t, err, "白名单校验失败")
+	badParam := mk()
+	badParam.Name = "bad-param"
+	badParam.BindingConfig = types.JSON(`{"connectionId":"` + conn.ID + `","table":"promo_rule","effects":[{"column":"budget","param":"未声明"}],"where":[{"column":"id","param":"rule_id"}]}`)
+	_, err = eng.CreateAction(ctx, tenant, user, badParam)
+	require.ErrorContains(t, err, "未在行动参数中声明")
+	noWhere := mk()
+	noWhere.Name = "no-where"
+	noWhere.BindingConfig = types.JSON(`{"connectionId":"` + conn.ID + `","table":"promo_rule","effects":[{"column":"budget","param":"new_budget"}]}`)
+	_, err = eng.CreateAction(ctx, tenant, user, noWhere)
+	require.ErrorContains(t, err, "行定位")
+
+	// ② 前置条件实例评估:行状态=草稿 → 可提交;提交后批准 → UPDATE 生效
+	act, err := eng.CreateAction(ctx, tenant, user, mk())
+	require.NoError(t, err)
+	res, err := eng.RunAction(ctx, tenant, user, act.ID,
+		map[string]any{"rule_id": "ROW-1", "new_budget": 888.5}, "rest")
+	require.NoError(t, err)
+	require.True(t, res.OK, res.Detail)
+	require.Contains(t, res.Response, `"budget":"100.00"`)
+
+	var got struct {
+		Budget string `gorm:"column:budget"`
+	}
+	require.NoError(t, probe.Table("ontology_rules_test.promo_rule").Where("id = ?", "ROW-1").Take(&got).Error)
+	require.Equal(t, "888.50", got.Budget)
+
+	// ③ 行状态改走 → 条件不满足,提交被拒
+	_, _ = sqlDB.Exec("UPDATE ontology_rules_test.promo_rule SET status='已生效' WHERE id='ROW-1'")
+	res2, err := eng.RunAction(ctx, tenant, user, act.ID,
+		map[string]any{"rule_id": "ROW-1", "new_budget": 1}, "rest")
+	require.NoError(t, err)
+	require.False(t, res2.OK)
+	require.Contains(t, res2.Detail, "前置条件不满足")
+
+	// ④ 预览(SELECT 不更新):before=888.50, after=999
+	prev, err := eng.PreviewAction(ctx, tenant, act.ID, map[string]any{"rule_id": "ROW-1", "new_budget": 999})
+	require.NoError(t, err)
+	require.Equal(t, "rules", prev["binding"])
+	require.Contains(t, fmt.Sprintf("%v", prev["before"]), "888.50")
+	require.Contains(t, fmt.Sprintf("%v", prev["after"]), "999")
+	var still struct {
+		Budget string `gorm:"column:budget"`
+	}
+	require.NoError(t, probe.Table("ontology_rules_test.promo_rule").Where("id = ?", "ROW-1").Take(&still).Error)
+	require.Equal(t, "888.50", still.Budget, "预览不得写库")
 }

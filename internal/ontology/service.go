@@ -554,7 +554,9 @@ func (e *Engine) validateBindingConfig(ctx context.Context, tenantID uint64, a *
 			return fmt.Errorf("所选 MCP 服务不存在")
 		}
 	case ActionBindingRules:
-		// 规则式暂无绑定配置
+		if err := e.validateRulesConfig(ctx, tenantID, a, cfg); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("不支持的执行绑定类型 %s", a.Binding)
 	}

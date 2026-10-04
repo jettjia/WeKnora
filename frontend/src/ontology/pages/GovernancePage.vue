@@ -302,6 +302,24 @@
                     </tr>
                 </tbody>
             </table>
+            <template v-if="actPreview">
+                <div v-if="actPreview.binding === 'rules'" class="act-appr__sect">{{ t('kg.gov.runPreview') }}</div>
+                <table v-if="actPreview.binding === 'rules' && previewRows.length" class="act-appr__params">
+                    <tbody>
+                        <tr>
+                            <td class="act-appr__k">{{ t('kg.gov.runPreviewBefore') }}</td>
+                            <td class="act-appr__k">{{ t('kg.gov.runPreviewAfter') }}</td>
+                        </tr>
+                        <tr v-for="r in previewRows" :key="r.key">
+                            <td class="act-appr__v">{{ r.before }}</td>
+                            <td class="act-appr__v act-appr__after">{{ r.after }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <div v-else-if="actPreview.binding === 'api'" class="act-appr__sect">{{ t('kg.gov.runPreviewReq') }}</div>
+                <code v-if="actPreview.binding === 'api'" class="act-appr__req">{{ actPreview.method }} {{ actPreview.url }}</code>
+                <div v-if="actPreview.error" class="act-appr__hint">{{ actPreview.error }}</div>
+            </template>
             <div class="act-appr__sect">{{ t('kg.gov.runComment') }}</div>
             <t-textarea v-model="actComment" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('kg.gov.runCommentPh')" />
             <div v-if="actKind === 'reject'" class="act-appr__reasons">
@@ -438,11 +456,24 @@ const actTarget = ref<api.ActionRun | null>(null)
 const actComment = ref('')
 const REJECT_REASONS = ['信息不全,退回补充', '不符合业务规则', '重复提交', '审批权限存疑']
 
+const actPreview = ref<api.ActionPreview | null>(null)
+const previewRows = computed(() => {
+    const pv = actPreview.value
+    if (!pv?.before && !pv?.after) return []
+    const keys = new Set([...Object.keys(pv.before || {}), ...Object.keys(pv.after || {})])
+    return [...keys].map((k) => ({ key: k, before: String((pv.before || {})[k] ?? '—'), after: String((pv.after || {})[k] ?? '—') }))
+})
+
 function actRun(run: api.ActionRun, kind: 'approve' | 'reject') {
     actTarget.value = run
     actKind.value = kind
     actComment.value = ''
     actVisible.value = true
+    actPreview.value = null
+    // 变更预览:rules=before→after;api=将发送的请求(审批人批准前所见)
+    void api.previewAction(run.actionId, run.params || {}).then((pv) => {
+        if (actTarget.value?.id === run.id) actPreview.value = pv
+    }).catch(() => { /* 预览失败不阻塞审批 */ })
 }
 
 const actParamRows = computed(() => {
@@ -1045,5 +1076,18 @@ function fmtTime(v: string) {
     margin-top: 10px;
     font-size: 12px;
     color: var(--td-text-color-placeholder, #999);
+}
+.act-appr__after {
+    color: var(--td-brand-color, #0052d9);
+    font-weight: 600;
+}
+
+.act-appr__req {
+    display: block;
+    font-size: 12px;
+    padding: 6px 8px;
+    background: var(--td-bg-color-secondarycontainer, #f3f3f3);
+    border-radius: 4px;
+    word-break: break-all;
 }
 </style>

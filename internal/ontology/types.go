@@ -274,6 +274,24 @@ type ActionBindingConfig struct {
 	AuthData     map[string]string `json:"authData,omitempty"`     // api: 认证字段;落库前整体密封为 authDataEnc
 	ServiceID    string            `json:"serviceId,omitempty"`    // mcp: MCP 服务 id
 	ToolName     string            `json:"toolName,omitempty"`     // mcp: 工具名(工具发现导入后回填)
+
+	// rules:白名单参数化 UPDATE(批次P1)。写通道=行动声明的连接凭据;
+	// 列白名单=连接结构快照;行定位=where 列=参数值。
+	Table   string       `json:"table,omitempty"`   // rules: 目标表
+	Effects []RuleEffect `json:"effects,omitempty"` // rules: SET 列 = 参数值(至少 1 条)
+	Where   []RuleWhere  `json:"where,omitempty"`   // rules: 行定位(列 = 参数值)
+}
+
+// RuleEffect 规则式效果:目标表列 ← 参数值。
+type RuleEffect struct {
+	Column string `json:"column"`
+	Param  string `json:"param"`
+}
+
+// RuleWhere 规则式行定位:列 = 参数值。
+type RuleWhere struct {
+	Column string `json:"column"`
+	Param  string `json:"param"`
 }
 
 // 行动 api 绑定的认证类型(与数据连接 §5.2 六种认证一致)。

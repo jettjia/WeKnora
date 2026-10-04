@@ -651,6 +651,50 @@
                 <span v-else class="act-flex" />
                 <t-button variant="text" theme="danger" size="small" @click="actConds.splice(i, 1)">✕</t-button>
             </div>
+            <template v-if="actForm.binding === 'rules'">
+                <div class="dw-sectitle">{{ t('kg.action.rulesConfig') }}</div>
+                <t-form label-width="88px">
+                    <t-form-item :label="t('kg.action.bindApiConn')">
+                        <t-select v-model="bindCfg.connectionId" clearable @change="onRulesConnChange">
+                            <t-option v-for="cn in dbConns" :key="cn.id" :value="cn.id" :label="cn.name" />
+                        </t-select>
+                    </t-form-item>
+                    <t-form-item :label="t('kg.action.rulesTable')">
+                        <t-select v-model="bindCfg.table" clearable>
+                            <t-option v-for="t2 in rulesTables" :key="t2" :value="t2" :label="t2" />
+                        </t-select>
+                    </t-form-item>
+                </t-form>
+                <div class="dw-sectitle">{{ t('kg.action.rulesEffects') }} <span class="dw-pill">{{ (bindCfg.effects || []).length }}</span>
+                    <t-button variant="text" size="small" theme="primary" @click="addRuleEffect">{{ t('kg.action.ruleAdd') }}</t-button>
+                </div>
+                <p v-if="!(bindCfg.effects || []).length" class="dw-empty">{{ t('kg.action.ruleNone') }}</p>
+                <div v-for="(e2, i) in bindCfg.effects" :key="'e' + i" class="act-row">
+                    <t-select v-model="e2.column" class="act-w150" :placeholder="t('kg.action.ruleColumn')">
+                        <t-option v-for="c in rulesColumns" :key="c" :value="c" :label="c" />
+                    </t-select>
+                    <span class="act-arrow">=</span>
+                    <t-select v-model="e2.param" class="act-w150" :placeholder="t('kg.action.ruleParam')">
+                        <t-option v-for="pp in paramNames" :key="pp" :value="pp" :label="pp" />
+                    </t-select>
+                    <t-button variant="text" theme="danger" size="small" @click="bindCfg.effects!.splice(i, 1)">✕</t-button>
+                </div>
+                <div class="dw-sectitle">{{ t('kg.action.rulesWhere') }} <span class="dw-pill">{{ (bindCfg.where || []).length }}</span>
+                    <t-button variant="text" size="small" theme="primary" @click="addRuleWhere">{{ t('kg.action.ruleAdd') }}</t-button>
+                </div>
+                <p v-if="!(bindCfg.where || []).length" class="dw-empty">{{ t('kg.action.ruleWhereNone') }}</p>
+                <div v-for="(w2, i) in bindCfg.where" :key="'w' + i" class="act-row">
+                    <t-select v-model="w2.column" class="act-w150" :placeholder="t('kg.action.ruleColumn')">
+                        <t-option v-for="c in rulesColumns" :key="c" :value="c" :label="c" />
+                    </t-select>
+                    <span class="act-arrow">=</span>
+                    <t-select v-model="w2.param" class="act-w150" :placeholder="t('kg.action.ruleParam')">
+                        <t-option v-for="pp in paramNames" :key="pp" :value="pp" :label="pp" />
+                    </t-select>
+                    <t-button variant="text" theme="danger" size="small" @click="bindCfg.where!.splice(i, 1)">✕</t-button>
+                </div>
+                <p class="dw-hint">{{ t('kg.action.rulesHint') }}</p>
+            </template>
             <div class="dw-sectitle">{{ t('kg.action.sectSafety') }}</div>
             <t-form label-width="88px">
                 <t-form-item :label="t('kg.action.risk')">
@@ -1017,11 +1061,47 @@ const actConds = ref<ActionCondition[]>([])
 const targetAttrs = ref<Attribute[]>([])
 // 绑定配置(批次A2):api=引用连接或内联六认证;mcp=MCP 服务+工具发现
 const bindCfg = reactive<api.ActionBindingConfig>({})
-const apiConns = ref<api.Connection[]>([])
+const apiConns = ref<{ id: string; name: string }[]>([])
 const mcpSvcs = ref<api.MCPServiceLite[]>([])
 const mcpTools = ref<api.MCPToolLite[]>([])
 const mcpLoading = ref(false)
 const mcpMsg = ref('')
+// 规则式绑定(批次P1):db 连接/表/列白名单来自连接结构快照
+const dbConns = ref<{ id: string; name: string }[]>([])
+const rulesTables = ref<string[]>([])
+const rulesColumns = ref<string[]>([])
+const connPickerCache = ref<{ id: string; name: string; kind: string; structure: { name: string; columns: { name: string }[] }[] }[]>([])
+const paramNames = computed(() => actParams.value.filter((p) => p.name).map((p) => p.name))
+
+async function loadDbConns() {
+    if (dbConns.value.length) return
+    try {
+        if (!connPickerCache.value.length) {
+            const all = await api.connectionsForPicker()
+            connPickerCache.value = (all || []).map((c: any) => ({ id: c.id, name: c.name, kind: c.kind, structure: c.structure || [] }))
+        }
+        dbConns.value = connPickerCache.value.filter((c) => c.kind === 'db')
+    } catch { dbConns.value = [] }
+}
+
+function onRulesConnChange() {
+    bindCfg.table = ''
+    rulesTables.value = []
+    rulesColumns.value = []
+    const conn = dbConns.value.find((c) => c.id === bindCfg.connectionId)
+    const structure = (conn as any)?.structure || []
+    rulesTables.value = structure.map((t: any) => t.name)
+}
+
+function addRuleEffect() { (bindCfg.effects = bindCfg.effects || []).push({ column: '', param: '' }) }
+function addRuleWhere() { (bindCfg.where = bindCfg.where || []).push({ column: '', param: '' }) }
+
+watch(() => bindCfg.table, (t2) => {
+    const conn = dbConns.value.find((c) => c.id === bindCfg.connectionId)
+    const structure = (conn as any)?.structure || []
+    const table = structure.find((t: any) => t.name === t2)
+    rulesColumns.value = table ? (table.columns || []).map((c: any) => c.name) : []
+})
 const actLocked = ref(false)
 const vocabVisible = ref(false)
 const vocabForm = reactive({ name: '', purpose: '', initialRaw: '' })
@@ -1376,7 +1456,7 @@ function openAct(a?: Action, lockedTarget?: string) {
         }))
         : []
     actConds.value = a?.conditions ? a.conditions.map((c) => ({ ...c })) : []
-    Object.assign(bindCfg, { source: 'inline', connectionId: '', url: '', method: 'POST', authType: 'none', authData: {}, serviceId: '', toolName: '' }, a?.bindingConfig || {})
+    Object.assign(bindCfg, { source: 'inline', connectionId: '', url: '', method: 'POST', authType: 'none', authData: {}, serviceId: '', toolName: '', table: '', effects: [], where: [] }, a?.bindingConfig || {})
     bindCfg.authData = { ...(a?.bindingConfig?.authData || {}) } // 密钥不回显:读路径本就不带,留空即沿用
     mcpTools.value = []
     mcpMsg.value = ''
@@ -1388,9 +1468,11 @@ function openAct(a?: Action, lockedTarget?: string) {
 // api/mcp 绑定所需的引用数据(连接清单、MCP 服务清单),失败静默(选择器为空即可见)
 async function loadBindingRefs() {
     try {
-        const conns = await api.listConnections()
-        apiConns.value = (conns || []).filter((x) => x.kind === 'api')
-    } catch { apiConns.value = [] }
+        const conns = await api.connectionsForPicker()
+        connPickerCache.value = (conns || []).map((c: any) => ({ id: c.id, name: c.name, kind: c.kind, structure: c.structure || [] }))
+        apiConns.value = connPickerCache.value.filter((x) => x.kind === 'api')
+        dbConns.value = connPickerCache.value.filter((x) => x.kind === 'db')
+    } catch { apiConns.value = []; dbConns.value = [] }
     try {
         mcpSvcs.value = await api.listMCPServicesLite()
     } catch { mcpSvcs.value = [] }

@@ -162,6 +162,21 @@ export interface ActionBindingConfig {
   authData?: Record<string, string>
   serviceId?: string
   toolName?: string
+  table?: string
+  effects?: { column: string; param: string }[]
+  where?: { column: string; param: string }[]
+}
+
+export interface ActionPreview {
+  binding: string
+  table?: string
+  before?: Record<string, unknown>
+  after?: Record<string, unknown>
+  method?: string
+  url?: string
+  body?: Record<string, unknown>
+  error?: string
+  conditions?: { violations: string[]; skipped: number }
 }
 
 export interface MCPServiceLite {
@@ -268,6 +283,8 @@ export const rejectActionRun = (id: string, comment: string) =>
   post<ActionRun>(`${BASE}/action-runs/${id}/reject`, { comment })
 export const retryActionRun = (id: string) =>
   post<ActionRun>(`${BASE}/action-runs/${id}/retry`, {})
+export const previewAction = (id: string, params: Record<string, unknown>) =>
+  post<ActionPreview>(`${BASE}/actions/${id}/preview`, { params })
 
 export const listMCPServicesLite = async () => {
   const r: any = await get('/api/v1/mcp-services')

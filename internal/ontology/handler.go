@@ -796,6 +796,27 @@ func (h *Handler) RunAction(c *gin.Context) {
 	h.ok(c, res)
 }
 
+// PreviewRequest is POST /actions/:id/preview.
+type PreviewRequest struct {
+	Params map[string]any `json:"params"`
+}
+
+func (h *Handler) PreviewAction(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req PreviewRequest
+	_ = c.ShouldBindJSON(&req)
+	res, err := h.engine.PreviewAction(c.Request.Context(), tenantID, pathID(c), req.Params)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, res)
+}
+
 // RunApprovalCommentRequest is the body of approve/reject.
 type RunApprovalCommentRequest struct {
 	Comment string `json:"comment"`
