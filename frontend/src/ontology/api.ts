@@ -255,12 +255,19 @@ export interface ActionRun {
   createdAt: string
 }
 
-export const listActionRuns = (status?: string) =>
-  get<ActionRun[]>(`${BASE}/action-runs${status ? `?status=${status}` : ''}`)
+export const listActionRuns = (status?: string, actionId?: string) => {
+  const qs = new URLSearchParams()
+  if (status) qs.set('status', status)
+  if (actionId) qs.set('actionId', actionId)
+  const q = qs.toString()
+  return get<ActionRun[]>(`${BASE}/action-runs${q ? `?${q}` : ''}`)
+}
 export const approveActionRun = (id: string, comment: string) =>
   post<ActionRun>(`${BASE}/action-runs/${id}/approve`, { comment })
 export const rejectActionRun = (id: string, comment: string) =>
   post<ActionRun>(`${BASE}/action-runs/${id}/reject`, { comment })
+export const retryActionRun = (id: string) =>
+  post<ActionRun>(`${BASE}/action-runs/${id}/retry`, {})
 
 export const listMCPServicesLite = async () => {
   const r: any = await get('/api/v1/mcp-services')

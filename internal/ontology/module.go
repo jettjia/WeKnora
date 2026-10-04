@@ -140,6 +140,7 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.GET("/action-runs/:id", h.GetActionRun)
 	og.POST("/action-runs/:id/approve", contributor, h.ApproveActionRun)
 	og.POST("/action-runs/:id/reject", contributor, h.RejectActionRun)
+	og.POST("/action-runs/:id/retry", contributor, h.RetryActionRun)
 	// 词表
 	og.GET("/domains/:id/vocabularies", h.ListVocabularies)
 	og.GET("/vocabularies/:id/terms", h.ListTerms)

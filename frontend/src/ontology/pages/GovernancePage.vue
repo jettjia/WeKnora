@@ -278,10 +278,39 @@
                         <code class="run-params">{{ paramsSummary(row) }}</code>
                     </template>
                     <template #result="{ row }">{{ resultSummary(row) }}</template>
+                    <template #op="{ row }">
+                        <t-button v-if="row.status === 'failed' && row.approverName" size="small" variant="text"
+                            theme="primary" :loading="retryingId === row.id" @click="retryRun(row)">{{ t('kg.gov.runRetry') }}</t-button>
+                    </template>
                 </t-table>
             </div>
         </t-tab-panel>
     </t-tabs>
+
+    <!-- 审批弹窗:冻结入参明细 + 意见(正式弹窗,替代 prompt) -->
+    <t-dialog v-model:visible="actVisible" :header="(actKind === 'approve' ? t('kg.gov.runApprove') : t('kg.gov.runReject')) + ' · ' + (actTarget?.actionName || '')" width="560px" @confirm="actConfirm">
+        <div class="act-appr">
+            <div class="act-appr__sect">{{ t('kg.gov.runParams') }}</div>
+            <table class="act-appr__params">
+                <tbody>
+                    <tr v-for="r in actParamRows" :key="r.key">
+                        <td class="act-appr__k">{{ r.key }}</td>
+                        <td class="act-appr__v">{{ r.value }}</td>
+                    </tr>
+                    <tr v-if="!actParamRows.length">
+                        <td class="act-appr__v">{{ t('kg.action.paramNone') }}</td>
+                    </tr>
+                </tbody>
+            </table>
+            <div class="act-appr__sect">{{ t('kg.gov.runComment') }}</div>
+            <t-textarea v-model="actComment" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('kg.gov.runCommentPh')" />
+            <div v-if="actKind === 'reject'" class="act-appr__reasons">
+                <t-tag v-for="r in ['信息不全,退回补充', '不符合业务规则', '重复提交', '审批权限存疑']" :key="r" size="small"
+                    variant="outline" style="cursor: pointer" @click="actComment = r">{{ r }}</t-tag>
+            </div>
+            <p class="act-appr__hint">{{ actKind === 'approve' ? t('kg.gov.runApproveHint') : t('kg.gov.runRejectHint') }}</p>
+        </div>
+    </t-dialog>
 
         <!-- 审计详情弹层 -->
         <t-dialog v-model:visible="auditVisible" :header="t('kg.gov.auditDetail')" width="560px" :footer="false">
@@ -402,19 +431,54 @@ function cap(s: string) {
     return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
-async function actRun(run: api.ActionRun, kind: 'approve' | 'reject') {
-    const input = window.prompt(t('kg.gov.runComment'), '')
-    if (input === null) return
-    actingRun.value = run.id
+// 审批弹窗(正式):展示冻结入参明细 + 审批意见;驳回时给常用理由快捷项
+const actVisible = ref(false)
+const actKind = ref<'approve' | 'reject'>('approve')
+const actTarget = ref<api.ActionRun | null>(null)
+const actComment = ref('')
+const REJECT_REASONS = ['信息不全,退回补充', '不符合业务规则', '重复提交', '审批权限存疑']
+
+function actRun(run: api.ActionRun, kind: 'approve' | 'reject') {
+    actTarget.value = run
+    actKind.value = kind
+    actComment.value = ''
+    actVisible.value = true
+}
+
+const actParamRows = computed(() => {
+    const p = actTarget.value?.params || {}
+    return Object.entries(p).map(([k, v]) => ({ key: k, value: String(v) }))
+})
+
+async function actConfirm() {
+    if (!actTarget.value) return
+    actingRun.value = actTarget.value.id
     try {
-        if (kind === 'approve') await api.approveActionRun(run.id, input)
-        else await api.rejectActionRun(run.id, input)
-        MessagePlugin.success(t(kind === 'approve' ? 'kg.gov.runApproveOK' : 'kg.gov.runRejectOK'))
+        if (actKind.value === 'approve') await api.approveActionRun(actTarget.value.id, actComment.value)
+        else await api.rejectActionRun(actTarget.value.id, actComment.value)
+        MessagePlugin.success(t(actKind.value === 'approve' ? 'kg.gov.runApproveOK' : 'kg.gov.runRejectOK'))
+        actVisible.value = false
     } catch (e) {
         const msg = String((e as Error)?.message || e)
         MessagePlugin.error(msg.includes('审批权限') ? t('kg.gov.runNoPerm') : msg)
     } finally {
         actingRun.value = ''
+        await loadRuns()
+    }
+}
+
+// 重跑:失败且曾获批准的审批单,复用冻结入参再次执行
+const retryingId = ref('')
+async function retryRun(run: api.ActionRun) {
+    retryingId.value = run.id
+    try {
+        await api.retryActionRun(run.id)
+        MessagePlugin.success(t('kg.gov.runRetryOK'))
+    } catch (e) {
+        const msg = String((e as Error)?.message || e)
+        MessagePlugin.error(msg.includes('审批权限') ? t('kg.gov.runNoPerm') : msg)
+    } finally {
+        retryingId.value = ''
         await loadRuns()
     }
 }
@@ -436,6 +500,7 @@ const runHistoryCols = [
     { colKey: 'result', title: () => t('kg.gov.runResult'), cell: 'result' },
     { colKey: 'approverName', title: () => t('kg.gov.runApprover'), width: 120 },
     { colKey: 'createdAt', title: () => t('kg.gov.runTime'), width: 160, cell: (_h: unknown, { row }: any) => fmtTime(row.createdAt) },
+    { colKey: 'op', title: () => t('kg.common.actions'), width: 90, cell: 'op' },
 ]
 
 async function adoptSug(sg: api.AlignmentSuggestion) {
@@ -946,5 +1011,39 @@ function fmtTime(v: string) {
 .run-params {
     font-size: 12px;
     color: var(--td-text-color-secondary, #666);
+}
+.act-appr__sect {
+    font-weight: 600;
+    margin: 10px 0 6px;
+}
+
+.act-appr__params {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+}
+
+.act-appr__params td {
+    border: 1px solid var(--td-component-border, #e0e0e0);
+    padding: 6px 10px;
+}
+
+.act-appr__k {
+    width: 40%;
+    color: var(--td-text-color-secondary, #666);
+    font-family: monospace;
+}
+
+.act-appr__reasons {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+}
+
+.act-appr__hint {
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--td-text-color-placeholder, #999);
 }
 </style>

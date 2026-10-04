@@ -134,6 +134,7 @@
                             <span class="ow-contract">{{ contractText(row) }}</span>
                         </template>
                         <template #op="{ row }">
+                            <t-button variant="text" size="small" @click="openRunHistory(row)">{{ t('kg.gov.runHistory') }}</t-button>
                             <t-button variant="text" size="small" :disabled="!canEdit" @click="$emit('editAction', row)">{{ t('kg.common.edit') }}</t-button>
                             <t-popconfirm :content="t('kg.common.delete') + '?'" @confirm="removeAction(row)">
                                 <t-button variant="text" theme="danger" size="small" :disabled="!canEdit">{{ t('kg.common.delete') }}</t-button>
@@ -141,6 +142,18 @@
                         </template>
                     </t-table>
                     <p v-if="!actions.length" class="dw-hint">{{ t('kg.object.noActs', { n: detail.name }) }}</p>
+                    <!-- 行动执行历史抽屉 -->
+                    <t-drawer v-model:visible="runDrawer" :header="t('kg.gov.runHistory') + ' · ' + (runTarget?.name || '')" size="480px" :footer="false">
+                        <t-table row-key="id" size="small" :data="runRows" :columns="runCols" :loading="runLoading">
+                            <template #status="{ row }">
+                                <t-tag size="small" variant="light" :theme="row.status === 'success' ? 'success' : row.status === 'failed' ? 'danger' : row.status === 'pending' ? 'warning' : 'default'">{{ runStatusLabel(row.status) }}</t-tag>
+                            </template>
+                            <template #result="{ row }">
+                                <span class="ow-run-result">{{ runResultText(row) }}</span>
+                            </template>
+                        </t-table>
+                        <p v-if="!runRows.length && !runLoading" class="dw-hint">{{ t('kg.gov.runEmpty') }}</p>
+                    </t-drawer>
                 </template>
 
                 <!-- 约束·问题 -->
@@ -371,6 +384,39 @@ async function removeSelf() {
     emit('reload')
 }
 
+// 行动执行历史(批次B:行动详情内嵌)
+const runDrawer = ref(false)
+const runTarget = ref<Action | null>(null)
+const runRows = ref<api.ActionRun[]>([])
+const runLoading = ref(false)
+const runCols = [
+    { colKey: 'status', title: () => t('kg.gov.runStatus'), width: 90, cell: 'status' },
+    { colKey: 'requestedBy', title: () => t('kg.gov.runBy'), width: 110 },
+    { colKey: 'createdAt', title: () => t('kg.gov.runTime'), width: 150, cell: (_h: unknown, { row }: any) => (row.createdAt || '').replace('T', ' ').slice(0, 16) },
+    { colKey: 'result', title: () => t('kg.gov.runResult'), cell: 'result' },
+]
+async function openRunHistory(a: Action) {
+    runTarget.value = a
+    runDrawer.value = true
+    runLoading.value = true
+    try {
+        runRows.value = await api.listActionRuns('', a.id)
+    } finally {
+        runLoading.value = false
+    }
+}
+function runStatusLabel(s: string) {
+    const map: Record<string, string> = { pending: t('kg.gov.runPending'), approved: t('kg.gov.runApproved'), rejected: t('kg.gov.runRejected'), success: t('kg.gov.runSuccess'), failed: t('kg.gov.runFailed') }
+    return map[s] || s
+}
+function runResultText(run: api.ActionRun) {
+    const r = run.result || {}
+    const bits: string[] = []
+    if (r.detail) bits.push(String(r.detail))
+    if (r.httpStatus) bits.push(`HTTP ${r.httpStatus}`)
+    return bits.join(' · ') || '—'
+}
+
 function riskLabel(r: string) {
     return r === 'high' ? '高' : r === 'mid' ? '中' : '低'
 }
@@ -546,6 +592,10 @@ defineExpose({ reload: load })
 }
 
 .ow-contract {
+    font-size: 12px;
+    color: var(--td-text-color-secondary, #666);
+}
+.ow-run-result {
     font-size: 12px;
     color: var(--td-text-color-secondary, #666);
 }

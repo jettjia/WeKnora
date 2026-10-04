@@ -815,7 +815,7 @@ func (h *Handler) ListActionRuns(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	runs, err := h.engine.ListRuns(c.Request.Context(), tenantID, c.Query("status"))
+	runs, err := h.engine.ListRuns(c.Request.Context(), tenantID, c.Query("status"), c.Query("actionId"))
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -864,6 +864,21 @@ func (h *Handler) RejectActionRun(c *gin.Context) {
 	_ = c.ShouldBindJSON(&req)
 	roleStr := string(types.CallerFromContext(c.Request.Context()).Role)
 	run, err := h.engine.RejectRun(c.Request.Context(), tenantID, userID, callerNameOf(c, userID), roleStr, pathID(c), req.Comment)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, run)
+}
+
+func (h *Handler) RetryActionRun(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	roleStr := string(types.CallerFromContext(c.Request.Context()).Role)
+	run, err := h.engine.RetryRun(c.Request.Context(), tenantID, userID, callerNameOf(c, userID), roleStr, pathID(c))
 	if err != nil {
 		h.fail(c, err)
 		return

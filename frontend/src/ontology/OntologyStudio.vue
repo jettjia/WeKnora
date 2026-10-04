@@ -9,10 +9,12 @@
                     <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
                 </svg>
             </div>
-            <button v-for="item in navItems" :key="item.key" class="kg-nav__item"
+            <button v-for="item in navItems" :key="item.key" class="kg-nav__item" :data-badge="item.key === 'governance' ? pendingApprovals : undefined"
                 :class="{ 'is-active': activeView === item.key }" @click="activeView = item.key">
                 <span class="kg-nav__icon" v-html="item.icon"></span>
-                <span class="kg-nav__label" v-if="!navCollapsed">{{ t(item.label) }}</span>
+                <span class="kg-nav__label" v-if="!navCollapsed">{{ t(item.label) }}
+                    <t-badge v-if="item.key === 'governance' && pendingApprovals > 0" :count="pendingApprovals" size="small" style="margin-left: 4px" />
+                </span>
                 <t-tooltip v-if="navCollapsed" :content="t(item.label)" placement="right">
                     <span class="kg-nav__rail-dot"></span>
                 </t-tooltip>
@@ -37,15 +39,31 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getModuleInfo, type ModuleInfo } from './api'
+import { getModuleInfo, listActionRuns, type ModuleInfo } from './api'
 import OverviewPage from './pages/OverviewPage.vue'
 import DomainsPage from './pages/DomainsPage.vue'
 import ConnectionsPage from './pages/ConnectionsPage.vue'
 import GovernancePage from './pages/GovernancePage.vue'
+import * as api from './api'
 
 const { t } = useI18n()
+
+// 待审批角标通知(批次B 审批闭环):60s 轮询待审批数,治理页签与导航同步可见
+const pendingApprovals = ref(0)
+let approvalsTimer: number | undefined
+async function pollPendingApprovals() {
+    try {
+        const runs = await api.listActionRuns('pending')
+        pendingApprovals.value = (runs || []).length
+    } catch { /* 未登录/模块关闭时静默 */ }
+}
+onMounted(() => {
+    void pollPendingApprovals()
+    approvalsTimer = window.setInterval(pollPendingApprovals, 60_000)
+})
+onUnmounted(() => { if (approvalsTimer) window.clearInterval(approvalsTimer) })
 const activeView = ref<'overview' | 'domains' | 'connections' | 'governance'>('domains')
 const navCollapsed = ref(localStorage.getItem('kg_nav_collapsed') === '1')
 const engineInfo = ref<ModuleInfo | null>(null)
@@ -109,6 +127,20 @@ onMounted(async () => {
 <style lang="less">
 /* 模块级共享面板样式(dw-panel/dw-kvrow/dw-rowitem/...):非 scoped,供子组件共用 */
 @import './styles/panels.less';
+.kg-nav__item {
+    position: relative;
+}
+
+.kg-nav__item[data-badge]::after {
+    content: '';
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--td-error-color, #d54941);
+}
 </style>
 
 <style lang="less" scoped>
@@ -220,5 +252,19 @@ onMounted(async () => {
     min-width: 0;
     overflow: auto;
     padding: 20px 24px;
+}
+.kg-nav__item {
+    position: relative;
+}
+
+.kg-nav__item[data-badge]::after {
+    content: '';
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--td-error-color, #d54941);
 }
 </style>

@@ -265,7 +265,7 @@ func (r *Repository) GetRun(ctx context.Context, tenantID uint64, id string) (*A
 	return &run, nil
 }
 
-func (r *Repository) ListRuns(ctx context.Context, tenantID uint64, status string, limit int) ([]ActionRun, error) {
+func (r *Repository) ListRuns(ctx context.Context, tenantID uint64, status string, actionID string, limit int) ([]ActionRun, error) {
 	if limit <= 0 {
 		limit = 100
 	}
@@ -273,6 +273,9 @@ func (r *Repository) ListRuns(ctx context.Context, tenantID uint64, status strin
 	q := r.db.WithContext(ctx).Where("tenant_id = ?", tenantID)
 	if status != "" {
 		q = q.Where("status = ?", status)
+	}
+	if actionID != "" {
+		q = q.Where("action_id = ?", actionID)
 	}
 	if err := q.Order("created_at DESC").Limit(limit).Find(&out).Error; err != nil {
 		return nil, err

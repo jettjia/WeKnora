@@ -507,7 +507,50 @@ func (e *Engine) RejectRun(ctx context.Context, tenantID uint64, userID, callerN
 	return run, nil
 }
 
-// ListRuns 审批队列与历史(治理审计→行动审批)。
-func (e *Engine) ListRuns(ctx context.Context, tenantID uint64, status string) ([]ActionRun, error) {
-	return e.repo.ListRuns(ctx, tenantID, status, 200)
+// ListRuns 审批队列与历史(治理审计→行动审批;actionID 非空时为单行动的执行历史)。
+func (e *Engine) ListRuns(ctx context.Context, tenantID uint64, status, actionID string) ([]ActionRun, error) {
+	return e.repo.ListRuns(ctx, tenantID, status, actionID, 200)
+}
+
+
+// RetryRun 失败重跑:曾获批准的执行失败审批单,复用冻结入参再次执行(审批人同权限)。
+func (e *Engine) RetryRun(ctx context.Context, tenantID uint64, userID, callerName, callerRole, runID string) (*ActionRun, error) {
+	run, err := e.repo.GetRun(ctx, tenantID, runID)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	if run.Status != RunFailed {
+		return nil, fmt.Errorf("只有执行失败的审批单可以重跑(当前 %s)", run.Status)
+	}
+	role := types.TenantRole(callerRole)
+	ok, _ := e.CanApproveRun(ctx, tenantID, userID, role, run.DomainID)
+	if !ok {
+		return nil, fmt.Errorf("无审批权限:审批人须为域管理员或空间管理员")
+	}
+	a, err := e.repo.GetAction(ctx, tenantID, run.ActionID)
+	if err != nil || a.Status != ObjectPublished {
+		return nil, fmt.Errorf("行动已下架或不存在,无法重跑")
+	}
+	var params map[string]any
+	if len(run.Params) > 0 {
+		_ = json.Unmarshal(run.Params, &params)
+	}
+	res, err := e.runActionAPI(ctx, tenantID, a, params)
+	now := time.Now()
+	run.ExecutedAt = &now
+	run.UpdatedAt = now
+	result := map[string]any{"ok": res.OK, "detail": res.Detail, "httpStatus": res.HTTPStatus,
+		"latencyMs": res.LatencyMS, "response": truncateRunes(res.Response, 500), "retried": true, "retryBy": callerName}
+	if raw, jerr := json.Marshal(result); jerr == nil {
+		run.Result = types.JSON(raw)
+	}
+	run.Status = map[bool]string{true: RunSuccess, false: RunFailed}[res.OK]
+	if err != nil {
+		run.Status = RunFailed
+	}
+	_ = e.repo.SaveRun(ctx, run)
+	e.audit(ctx, tenantID, userID, "kg.action", "action:"+run.ActionName, map[string]any{
+		"run": run.Status, "runId": run.ID, "retry": true, "retryBy": callerName,
+		"httpStatus": res.HTTPStatus, "latencyMs": res.LatencyMS})
+	return run, nil
 }

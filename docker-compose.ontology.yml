@@ -25,6 +25,20 @@ services:
     networks:
       - WeKnora-network
 
+  # 演示用 mock 物流开放平台(行动 api 绑定的外呼目标);生产不部署本服务。
+  # 宿主机 18777 与开发脚本约定一致;容器名固定,便于数据连接指向 http://host.docker.internal:18777 或内网名。
+  mock-logistics-api:
+    build:
+      context: ./deploy/ontology/mock-logistics-api
+      dockerfile: Dockerfile
+    image: weknora-ontology/mock-logistics-api:latest
+    container_name: WeKnora-mock-logistics
+    ports:
+      - "18777:8000"
+    restart: unless-stopped
+    networks:
+      - WeKnora-network
+
 networks:
   WeKnora-network:
     # 与 base 文件同名网络合并；驱动等配置以 base 声明为准
