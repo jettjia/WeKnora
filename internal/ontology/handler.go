@@ -1796,29 +1796,6 @@ func (h *Handler) AddProposalComment(c *gin.Context) {
 	h.ok(c, cm)
 }
 
-// ExtractKB drafts vocabulary-term candidates from a mounted knowledge base.
-func (h *Handler) ExtractKB(c *gin.Context) {
-	tenantID, userID, ok := h.tenantOf(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	var req struct {
-		ConnectionID   string `json:"connectionId"`
-		VocabularyName string `json:"vocabularyName"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-	res, err := h.engine.ExtractKBTerms(c.Request.Context(), tenantID, userID, pathID(c), req.ConnectionID, req.VocabularyName)
-	if err != nil {
-		h.fail(c, err)
-		return
-	}
-	h.ok(c, res)
-}
-
 // DomainGraphPath handles the drawer's two-point trace (限本域).
 func (h *Handler) DomainGraphPath(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)

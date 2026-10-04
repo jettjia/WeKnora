@@ -58,16 +58,19 @@ type Config struct {
 	Timeout    time.Duration
 	AuditLimit int
 	SecretKey  string
+	// RunRetentionDays 行动审批运行记录保留天数(0/负 = 永久保留)。
+	RunRetentionDays int
 }
 
 // LoadConfig reads the module settings from the environment.
 func LoadConfig() Config {
 	return Config{
-		Enabled:    envBool("ONTOLOGY_ENABLE", false),
-		EngineURL:  strings.TrimRight(os.Getenv("ONTOLOGY_ENGINE_URL"), "/"),
-		Timeout:    time.Duration(envInt("ONTOLOGY_ENGINE_TIMEOUT", 60)) * time.Second,
-		AuditLimit: envInt("ONTOLOGY_AUDIT_LIMIT", 100),
-		SecretKey:  os.Getenv("ONTOLOGY_SECRET_KEY"),
+		Enabled:          envBool("ONTOLOGY_ENABLE", false),
+		EngineURL:        strings.TrimRight(os.Getenv("ONTOLOGY_ENGINE_URL"), "/"),
+		Timeout:          time.Duration(envInt("ONTOLOGY_ENGINE_TIMEOUT", 60)) * time.Second,
+		AuditLimit:       envInt("ONTOLOGY_AUDIT_LIMIT", 100),
+		SecretKey:        os.Getenv("ONTOLOGY_SECRET_KEY"),
+		RunRetentionDays: runRetentionDays(os.Getenv("ONTOLOGY_RUN_RETENTION_DAYS")),
 	}
 }
 
@@ -187,7 +190,6 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/proposals/:id/publish", admin, h.PublishProposal)
 	// AI 起草（从连接结构归纳候选,落草稿区）
 	og.POST("/domains/:id/ai-draft", contributor, h.AiDraft)
-	og.POST("/domains/:id/extract-kb", contributor, h.ExtractKB)
 	// 治理审计（§5.6:对齐合并/知识缺口/脱敏候选）
 	og.GET("/governance/alignments", h.AlignmentCandidates)
 	og.GET("/governance/alignment-suggest", h.AlignmentSuggestions)
@@ -246,4 +248,18 @@ func newID() string {
 	b[8] = (b[8] & 0x3f) | 0x80
 	h := hex.EncodeToString(b[:])
 	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+}
+
+func runRetentionDays(v string) int {
+	if v == "" {
+		return 90
+	}
+	n := 0
+	for _, c := range v {
+		if c < '0' || c > '9' {
+			return 90
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
 }

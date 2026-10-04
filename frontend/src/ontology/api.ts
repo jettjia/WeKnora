@@ -740,11 +740,6 @@ export const listProposalComments = (proposalId: string) =>
 export const addProposalComment = (proposalId: string, content: string) =>
   post<ProposalComment>(`${BASE}/proposals/${proposalId}/comments`, { content })
 
-export const extractKBTerms = (domainId: string, connectionId: string, vocabularyName = '') =>
-  post<{ vocabulary: string; terms: string[]; docs: number }>(
-    `${BASE}/domains/${domainId}/extract-kb`,
-    { connectionId, vocabularyName },
-  )
 
 // 图谱两点路径追踪(限本域)
 export const traceDomainPath = (domainId: string, fromId: string, toId: string) =>

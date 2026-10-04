@@ -149,7 +149,7 @@ function shortName(name: string) {
     return name.slice(0, 4)
 }
 
-// 纯本域子图:节点=本域对象,边=本域关系;布局为环形(数据来自 /graph 端点)
+// 纯本域子图:节点=本域对象,边=本域关系;力导向布局(数据来自 /graph 端点)
 const nodes = computed<Positioned[]>(() => {
     const ns = graph.value?.nodes || []
     const filtered = ns.filter((n) => {
@@ -162,11 +162,57 @@ const nodes = computed<Positioned[]>(() => {
         ? [...filtered].sort((a, b) => (a.status === 'published' ? 0 : 1) - (b.status === 'published' ? 0 : 1)).slice(0, MAX_NODES)
         : filtered
     truncated.value = filtered.length - ranked.length
-    const radius = ranked.length > 8 ? 210 : 170
-    return ranked.map((n, i) => {
+    // 力导向布局(确定性):斥力 + 边引力 + 向心力,大域比环形更可读
+    const W = 800, H = 480
+    const idx = new Map(ranked.map((n, i) => [n.id, i]))
+    const pos = ranked.map((n, i) => {
         const angle = (2 * Math.PI * i) / Math.max(ranked.length, 1)
-        return { ...n, x: 400 + radius * Math.cos(angle), y: 240 + 150 * Math.sin(angle) }
+        return { x: W / 2 + 200 * Math.cos(angle), y: H / 2 + 140 * Math.sin(angle) }
     })
+    const pairs: [number, number][] = []
+    const ids = new Set(ranked.map((n) => n.id))
+    for (const e of graph.value?.edges || []) {
+        if (!ids.has(e.fromId) || !ids.has(e.toId)) continue
+        const a = idx.get(e.fromId), b = idx.get(e.toId)
+        if (a !== undefined && b !== undefined && a !== b) pairs.push([a, b])
+    }
+    const k = Math.sqrt((W * H) / Math.max(ranked.length, 1))
+    for (let iter = 0; iter < 220; iter++) {
+        const cool = 1 - iter / 240
+        const fx = new Array(ranked.length).fill(0)
+        const fy = new Array(ranked.length).fill(0)
+        for (let i = 0; i < ranked.length; i++) {
+            for (let j = i + 1; j < ranked.length; j++) {
+                let dx = pos[i].x - pos[j].x, dy = pos[i].y - pos[j].y
+                let d2 = dx * dx + dy * dy
+                if (d2 < 1) { dx = (i % 7) - 3 || 1; dy = (j % 5) - 2 || 1; d2 = dx * dx + dy * dy }
+                const d = Math.sqrt(d2)
+                const f = (k * k) / d2
+                fx[i] += (dx / d) * f; fy[i] += (dy / d) * f
+                fx[j] -= (dx / d) * f; fy[j] -= (dy / d) * f
+            }
+        }
+        for (const [a, b] of pairs) {
+            const dx = pos[b].x - pos[a].x, dy = pos[b].y - pos[a].y
+            const d = Math.sqrt(dx * dx + dy * dy) || 1
+            const f = ((d * d) / k) * 0.02
+            fx[a] += (dx / d) * f; fy[a] += (dy / d) * f
+            fx[b] -= (dx / d) * f; fy[b] -= (dy / d) * f
+        }
+        for (let i = 0; i < ranked.length; i++) {
+            fx[i] += (W / 2 - pos[i].x) * 0.012
+            fy[i] += (H / 2 - pos[i].y) * 0.012
+            const mag = Math.sqrt(fx[i] * fx[i] + fy[i] * fy[i])
+            const disp = Math.min(mag, 26 * cool)
+            if (mag > 0) {
+                pos[i].x += (fx[i] / mag) * disp
+                pos[i].y += (fy[i] / mag) * disp
+            }
+            pos[i].x = Math.min(W - 40, Math.max(40, pos[i].x))
+            pos[i].y = Math.min(H - 40, Math.max(40, pos[i].y))
+        }
+    }
+    return ranked.map((n, i) => ({ ...n, x: pos[i].x, y: pos[i].y }))
 })
 const edges = computed<GEdge[]>(() => {
     const pos = new Map(nodes.value.map((n) => [n.id, n]))
