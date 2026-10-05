@@ -57,19 +57,30 @@ func (e *Engine) openRulesDB(ctx context.Context, conn *Connection) (*gorm.DB, f
 }
 
 // rulesTableColumns 从连接结构快照取目标表的列白名单。
-func rulesTableColumns(snap types.JSON, table string) ([]string, error) {
+// 快照枚举整个实例(跨 schema),优先取连接自身 database 的同名表,避免跨库同名冲突。
+func rulesTableColumns(snap types.JSON, table, defaultSchema string) ([]string, error) {
 	var tables []SnapshotTable
 	if err := json.Unmarshal(snap, &tables); err != nil {
 		return nil, fmt.Errorf("连接结构快照不可读")
 	}
+	var fallback []string
 	for _, t := range tables {
-		if t.Name == table {
-			cols := make([]string, 0, len(t.Columns))
-			for _, c := range t.Columns {
-				cols = append(cols, c.Name)
-			}
+		if t.Name != table {
+			continue
+		}
+		cols := make([]string, 0, len(t.Columns))
+		for _, c := range t.Columns {
+			cols = append(cols, c.Name)
+		}
+		if t.Schema == defaultSchema {
 			return cols, nil
 		}
+		if fallback == nil {
+			fallback = cols
+		}
+	}
+	if fallback != nil {
+		return fallback, nil
 	}
 	return nil, fmt.Errorf("连接快照中没有表「%s」", table)
 }
@@ -92,7 +103,7 @@ func (e *Engine) validateRulesConfig(ctx context.Context, tenantID uint64, a *Ac
 	if strings.TrimSpace(cfg.Table) == "" {
 		return fmt.Errorf("规则式绑定需要目标表")
 	}
-	cols, err := rulesTableColumns(conn.StructureSnapshot, cfg.Table)
+	cols, err := rulesTableColumns(conn.StructureSnapshot, cfg.Table, conn.Database)
 	if err != nil {
 		return err
 	}

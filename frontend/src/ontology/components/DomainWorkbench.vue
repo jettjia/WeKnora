@@ -1067,10 +1067,10 @@ const mcpTools = ref<api.MCPToolLite[]>([])
 const mcpLoading = ref(false)
 const mcpMsg = ref('')
 // 规则式绑定(批次P1):db 连接/表/列白名单来自连接结构快照
-const dbConns = ref<{ id: string; name: string }[]>([])
+const dbConns = ref<{ id: string; name: string; database?: string }[]>([])
 const rulesTables = ref<string[]>([])
 const rulesColumns = ref<string[]>([])
-const connPickerCache = ref<{ id: string; name: string; kind: string; structure: { name: string; columns: { name: string }[] }[] }[]>([])
+const connPickerCache = ref<{ id: string; name: string; kind: string; database?: string; structure: { name: string; schema?: string; columns: { name: string }[] }[] }[]>([])
 const paramNames = computed(() => actParams.value.filter((p) => p.name).map((p) => p.name))
 
 async function loadDbConns() {
@@ -1090,7 +1090,11 @@ function onRulesConnChange() {
     rulesColumns.value = []
     const conn = dbConns.value.find((c) => c.id === bindCfg.connectionId)
     const structure = (conn as any)?.structure || []
-    rulesTables.value = structure.map((t: any) => t.name)
+    const ownDb = (conn as any)?.database || ''
+    // 快照枚举整实例(跨 schema):表下拉限定连接自身 database 的同名表
+    rulesTables.value = structure
+        .filter((t: any) => !t.schema || t.schema === ownDb)
+        .map((t: any) => t.name)
 }
 
 function addRuleEffect() { (bindCfg.effects = bindCfg.effects || []).push({ column: '', param: '' }) }
@@ -1099,7 +1103,8 @@ function addRuleWhere() { (bindCfg.where = bindCfg.where || []).push({ column: '
 watch(() => bindCfg.table, (t2) => {
     const conn = dbConns.value.find((c) => c.id === bindCfg.connectionId)
     const structure = (conn as any)?.structure || []
-    const table = structure.find((t: any) => t.name === t2)
+    const ownDb = (conn as any)?.database || ''
+    const table = structure.find((t: any) => t.name === t2 && (!t.schema || t.schema === ownDb))
     rulesColumns.value = table ? (table.columns || []).map((c: any) => c.name) : []
 })
 const actLocked = ref(false)

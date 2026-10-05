@@ -553,6 +553,7 @@ type ConnectionPickerPayload struct {
 	Kind      string          `json:"kind"`
 	Status    string          `json:"status"`
 	Structure []SnapshotTable `json:"structure"`
+	Database  string          `json:"database"`
 }
 
 // ConnectionsForPicker lists connections carrying their structure snapshots.
@@ -567,7 +568,7 @@ func (e *Engine) ConnectionsForPicker(ctx context.Context, tenantID uint64) ([]C
 		if len(c.StructureSnapshot) > 0 {
 			_ = json.Unmarshal(c.StructureSnapshot, &st)
 		}
-		out = append(out, ConnectionPickerPayload{ID: c.ID, Name: c.Name, Kind: c.Kind, Status: c.Status, Structure: st})
+		out = append(out, ConnectionPickerPayload{ID: c.ID, Name: c.Name, Kind: c.Kind, Status: c.Status, Structure: st, Database: c.Database})
 	}
 	return out, nil
 }
