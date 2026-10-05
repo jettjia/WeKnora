@@ -341,9 +341,15 @@ func (r *Repository) DeleteTerm(ctx context.Context, tenantID uint64, id string)
 		}
 		return err
 	}
-	return r.db.WithContext(ctx).Model(&VocabularyTerm{}).
+	if err := r.db.WithContext(ctx).Model(&VocabularyTerm{}).
 		Where("tenant_id = ? AND parent_id = ?", tenantID, id).
-		Update("parent_id", parent.ParentID).Error
+		Update("parent_id", parent.ParentID).Error; err != nil {
+		return err
+	}
+	// 实际删除目标概念(原实现只重挂了子概念,漏了本体删除)
+	return r.db.WithContext(ctx).
+		Where("tenant_id = ? AND id = ?", tenantID, id).
+		Delete(&VocabularyTerm{}).Error
 }
 
 // ---- 约束 / 能力问题 ----

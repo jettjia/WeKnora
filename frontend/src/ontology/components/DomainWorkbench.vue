@@ -218,30 +218,45 @@
                         <t-button v-if="canEdit" size="small" theme="primary" @click="openVocab()">＋ {{ t('kg.vocab.create') }}</t-button>
                     </div>
                     <div class="dw-panel__bd">
-                        <div v-for="v in vocabs" :key="v.vocabulary.id" class="dw-vocab">
-                            <div class="dw-vocab__head">
-                                <b>{{ v.vocabulary.name }}</b>
-                                <code>{{ v.vocabulary.iri }}</code>
-                                <span class="dw-vocab__meta">{{ t('kg.vocab.usedBy') }}: {{ (v.vocabulary.usedBy || []).join(', ') || '—' }}</span>
-                                <t-button variant="text" size="small" :disabled="!canEdit" @click="addTermVisible = v.vocabulary.id">＋ {{ t('kg.vocab.addTerm') }}</t-button>
-                                <t-popconfirm :content="t('kg.vocab.deleteWarn')" @confirm="removeVocab(v.vocabulary)">
-                                    <t-button variant="text" theme="danger" size="small" :disabled="!canEdit">{{ t('kg.common.delete') }}</t-button>
-                                </t-popconfirm>
-                            </div>
-                            <div class="dw-vocab__terms">
-                                <t-tag v-for="term in v.terms" :key="term.id" class="dw-term"
-                                    @click="canEdit && renameTerm(v.vocabulary.id, term)">
-                                    {{ term.label }}
-                                </t-tag>
-                                <span v-if="!v.terms.length" class="dw-empty">{{ t('kg.common.empty') }}</span>
+                        <div class="dw-vocab-grid">
+                            <div v-for="v in vocabs" :key="v.vocabulary.id" class="dw-panel dw-vocab">
+                                <div class="dw-panel__hd">
+                                    <div class="dw-panel__title">
+                                        {{ v.vocabulary.name }}
+                                        <span class="dw-pill">{{ v.terms.length }}</span>
+                                    </div>
+                                    <div class="dw-actions">
+                                        <t-button variant="text" size="small" :disabled="!canEdit" @click="openVocabImport(v)">导入</t-button>
+                                        <t-button variant="text" size="small" :disabled="!canEdit" @click="openTermAdd(v)">{{ t('kg.vocab.addTerm') }}</t-button>
+                                        <t-button variant="text" size="small" theme="danger" :disabled="!canEdit" @click="removeVocab({ id: v.vocabulary.id })">{{ t('kg.common.delete') }}</t-button>
+                                    </div>
+                                </div>
+                                <div class="dw-panel__bd">
+                                    <div class="dw-kvrow"><span class="dw-kvrow__k">Scheme IRI</span><code class="dw-vocab__iri">{{ v.vocabulary.iri }}</code></div>
+                                    <div class="dw-kvrow"><span class="dw-kvrow__k">{{ t('kg.vocab.usedBy') }}</span><span class="dw-kvrow__v">{{ (v.vocabulary.usedBy || []).join(' · ') || '—' }}</span></div>
+                                    <div class="dw-sectitle">{{ t('kg.vocab.tree') }}（{{ v.terms.length }}）</div>
+                                    <div class="vocab-tree">
+                                        <div class="vocab-root">
+                                            <t-icon name="book" style="color: var(--td-brand-color, #0052d9)" />
+                                            {{ v.vocabulary.name }}
+                                        </div>
+                                        <div v-for="(term, ti) in v.terms" :key="term.id" class="vocab-node"
+                                            :title="canEdit ? t('kg.vocab.nodeTip') : ''"
+                                            @click="canEdit && openTermEdit(v, term)">
+                                            <span class="vn-pref">{{ (v.vocabulary.iri.split(':').pop() || '') }}:{{ ti + 1 }}</span>
+                                            {{ term.label }}
+                                        </div>
+                                        <p v-if="!v.terms.length" class="dw-hint" style="margin: 4px 0 0">{{ t('kg.vocab.treeEmpty') }}</p>
+                                    </div>
+                                </div>
                             </div>
                         </div>
-                        <p v-if="!vocabs.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
+                        <p v-if="!vocabs.length" class="dw-empty">{{ t('kg.vocab.none') }}</p>
                     </div>
                 </div>
             </template>
 
-            <!-- ⑥ 约束 -->
+            <!-- ⑥ 约束 -->        <!-- ⑥ 约束 -->
             <template v-else-if="tab === 'shapes'">
                 <div class="dw-panel">
                     <div class="dw-panel__hd">
@@ -846,6 +861,7 @@
                             <template #op="{ row }">
                                 <t-tag size="small" variant="light" :theme="row.op === '新建' || row.op === '新增' ? 'success' : row.op === '删除' ? 'danger' : 'warning'">{{ row.op }}</t-tag>
                             </template>
+
                         </t-table>
                         <p v-if="!pendingChanges.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
                     </div>
@@ -908,8 +924,41 @@
             <pre class="dw-ttl">{{ ttlText }}</pre>
         </t-dialog>
 
+        <!-- 添加受控概念(原型:概念标签输入) -->
+        <t-dialog v-model:visible="termAddVisible" :header="t('kg.vocab.termAdd') + ' · ' + (termAddTarget?.vocabulary.name || '')" width="440px" @confirm="saveTermAdd">
+            <t-form label-width="88px">
+                <t-form-item :label="t('kg.vocab.conceptLabel')"><t-input v-model="termAddLabel" placeholder="如：VIP" /></t-form-item>
+            </t-form>
+        </t-dialog>
+
+        <!-- 受控概念详情:所属 Scheme + 重命名 + 删除(原型三按钮布局) -->
+        <t-dialog v-model:visible="termEditVisible" :header="t('kg.vocab.termTitle') + ' · ' + (termEditTerm?.label || '')" width="460px"
+            :confirm-btn="{ content: t('kg.common.save'), theme: 'primary' }" @confirm="saveTermRename">
+            <div class="dw-kvrow"><span class="dw-kvrow__k">{{ t('kg.vocab.scheme') }}</span>
+                <span class="dw-kvrow__v">{{ termEditTarget?.vocabulary.name }}（<code>{{ termEditTarget?.vocabulary.iri }}</code>）</span></div>
+            <t-form label-width="88px" style="margin-top: 10px">
+                <t-form-item :label="t('kg.vocab.rename')"><t-input v-model="termEditLabel" /></t-form-item>
+            </t-form>
+            <template #footer>
+                <t-button variant="text" theme="danger" style="margin-right: auto" @click="deleteTermConfirm">{{ t('kg.common.delete') }}</t-button>
+                <t-button variant="default" @click="termEditVisible = false">{{ t('kg.common.cancel') }}</t-button>
+                <t-button theme="primary" @click="saveTermRename">{{ t('kg.common.save') }}</t-button>
+            </template>
+        </t-dialog>
+
+        <!-- 批量导入(原型:多行粘贴) -->
+        <t-dialog v-model:visible="vocabImportVisible" :header="t('kg.vocab.importTitle') + ' · ' + (vocabImportTarget?.vocabulary.name || '')" width="480px" @confirm="saveVocabImport">
+            <t-form label-width="88px">
+                <t-form-item :label="t('kg.vocab.importLabel')">
+                    <t-textarea v-model="vocabImportRaw" :autosize="{ minRows: 4, maxRows: 8 }" placeholder="VIP&#10;普通&#10;黑卡" />
+                </t-form-item>
+            </t-form>
+            <p class="dw-hint">{{ t('kg.vocab.importTip') }}</p>
+        </t-dialog>
+
     </div>
 </template>
+
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
@@ -1261,7 +1310,79 @@ async function doImport() {
 const changelog = ref('')
 const ttlVisible = ref(false)
 const ttlText = ref('')
-const addTermVisible = ref('')
+// 词表交互(批次:对齐原型)——添加/编辑/删除概念与批量导入全部走正式弹窗
+const termAddVisible = ref(false)
+const termAddTarget = ref<VocabularyWithTerms | null>(null)
+const termAddLabel = ref('')
+const termEditVisible = ref(false)
+const termEditTarget = ref<VocabularyWithTerms | null>(null)
+const termEditTerm = ref<{ id: string; label: string } | null>(null)
+const termEditLabel = ref('')
+const vocabImportVisible = ref(false)
+const vocabImportTarget = ref<VocabularyWithTerms | null>(null)
+const vocabImportRaw = ref('')
+
+function openTermAdd(v: VocabularyWithTerms) {
+    termAddTarget.value = v
+    termAddLabel.value = ''
+    termAddVisible.value = true
+}
+
+async function saveTermAdd() {
+    const label = termAddLabel.value.trim()
+    if (!label || !termAddTarget.value) return
+    await api.addTerm(termAddTarget.value.vocabulary.id, label)
+    termAddVisible.value = false
+    await reload()
+    MessagePlugin.success(t('kg.vocab.termAdded'))
+}
+
+function openTermEdit(v: VocabularyWithTerms, term: { id: string; label: string }) {
+    termEditTarget.value = v
+    termEditTerm.value = term
+    termEditLabel.value = term.label
+    termEditVisible.value = true
+}
+
+async function saveTermRename() {
+    const nn = termEditLabel.value.trim()
+    if (!nn || !termEditTerm.value || nn === termEditTerm.value.label) {
+        termEditVisible.value = false
+        return
+    }
+    await api.updateTerm(termEditTerm.value.id, nn)
+    termEditVisible.value = false
+    await reload()
+    MessagePlugin.success(t('kg.common.save'))
+}
+
+async function deleteTermConfirm() {
+    if (!termEditTerm.value) return
+    await api.deleteTerm(termEditTerm.value.id)
+    termEditVisible.value = false
+    await reload()
+    MessagePlugin.success(t('kg.vocab.termDeleted'))
+}
+
+function openVocabImport(v: VocabularyWithTerms) {
+    vocabImportTarget.value = v
+    vocabImportRaw.value = ''
+    vocabImportVisible.value = true
+}
+
+async function saveVocabImport() {
+    const lines = vocabImportRaw.value.split('\n').map(x => x.trim()).filter(Boolean)
+    if (!lines.length || !vocabImportTarget.value) {
+        MessagePlugin.warning(t('kg.vocab.importEmpty'))
+        return
+    }
+    for (const label of lines) {
+        await api.addTerm(vocabImportTarget.value.vocabulary.id, label)
+    }
+    vocabImportVisible.value = false
+    await reload()
+    MessagePlugin.success(t('kg.vocab.imported', { n: lines.length }))
+}
 
 const parsedInitial = computed(() => api.parseTermList(vocabForm.initialRaw))
 
@@ -1604,21 +1725,8 @@ async function removeVocab(v: { id: string }) {
     await api.deleteVocabulary(v.id)
     await reload()
 }
-async function renameTerm(vocabId: string, term: { id: string; label: string }) {
-    const name = window.prompt(t('kg.common.edit'), term.label)
-    if (!name || name === term.label) return
-    await api.updateTerm(term.id, name)
-    await reload()
-}
-watch(addTermVisible, async (v) => {
-    if (!v) return
-    const label = window.prompt(t('kg.vocab.addTerm'))
-    if (label) {
-        await api.addTerm(v, label)
-        await reload()
-    }
-    addTermVisible.value = ''
-})
+
+
 
 // ---- 约束 ----
 async function regen() {
@@ -2171,207 +2279,67 @@ async function rollback(v: Version) {
     font-size: 12px;
 }
 
-.dw-vocab {
-    border: 1px solid var(--td-component-stroke);
-    border-radius: 8px;
-    padding: 10px 12px;
-    margin-bottom: 10px;
-
-    &__head {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        flex-wrap: wrap;
-
-        code {
-            font-size: 11px;
-            color: var(--td-text-color-secondary);
-        }
-    }
-
-    &__meta {
-        font-size: 11px;
-        color: var(--td-text-color-secondary);
-        flex: 1;
-    }
-
-    &__terms {
-        display: flex;
-        gap: 6px;
-        flex-wrap: wrap;
-        margin-top: 8px;
-    }
+/* 词表(原型:卡片栅格 + 概念层级树线 + 编号前缀) */
+.dw-vocab-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+    gap: 14px;
+    align-items: start;
 }
 
-.dw-term {
+.dw-vocab__iri {
+    font-size: 12px;
+    color: var(--td-text-color-secondary, #666);
+}
+
+.vocab-tree {
+    padding-left: 2px;
+}
+
+.vocab-root {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    padding: 6px 0;
+}
+
+.vocab-node {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 0 5px 22px;
+    position: relative;
     cursor: pointer;
 }
 
-.dw-cq {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 0;
-    flex-wrap: wrap;
-
-    &__q {
-        font-size: 13px;
-        flex: 1;
-        min-width: 200px;
-    }
+.vocab-node:hover {
+    color: var(--td-brand-color, #0052d9);
 }
 
-.dw-trace {
-    background: var(--td-brand-color-light, color-mix(in srgb, var(--td-brand-color) 12%, transparent));
+.vocab-node::before {
+    content: '';
+    position: absolute;
+    left: 8px;
+    top: 0;
+    bottom: 50%;
+    width: 1px;
+    background: var(--td-component-stroke, #dcdcdc);
 }
 
-.dw-cons-chip {
-    margin-right: 4px;
+.vocab-node::after {
+    content: '';
+    position: absolute;
+    left: 8px;
+    top: 50%;
+    width: 10px;
+    height: 1px;
+    background: var(--td-component-stroke, #dcdcdc);
 }
 
-.dw-change,
-.dw-ver {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 0;
-    font-size: 13px;
-    flex-wrap: wrap;
-
-    code {
-        font-size: 11px;
-        color: var(--td-text-color-secondary);
-    }
-}
-
-.dw-ver__note {
-    flex: 1;
-    min-width: 160px;
-}
-
-.dw-ver__meta {
-    font-size: 11px;
-    color: var(--td-text-color-secondary);
-}
-
-.dw-empty {
-    color: var(--td-text-color-secondary);
-    font-size: 13px;
-    padding: 8px 0;
-}
-
-.dw-hint {
-    color: var(--td-text-color-secondary);
+.vn-pref {
     font-size: 12px;
-    margin: 0 0 8px;
-}
-
-.dw-cmpsel {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    margin-bottom: 10px;
-}
-
-.dw-cmpsec {
-    margin-bottom: 8px;
-
-    b {
-        font-size: 13px;
-    }
-}
-
-.dw-cmprow {
-    font-size: 12px;
-    padding: 2px 0;
-
-    &.is-add {
-        color: var(--td-success-color);
-    }
-
-    &.is-del {
-        color: var(--td-error-color);
-    }
-
-    &.is-chg {
-        color: var(--td-warning-color);
-    }
-}
-
-.dw-cmprun {
-    margin-top: 8px;
-}
-
-.dw-impstep {
-    p {
-        margin: 4px 0;
-    }
-}
-
-.dw-impfile {
-    margin-top: 8px;
-    font-size: 12px;
-}
-
-.dw-impnote {
-    color: var(--td-text-color-secondary);
-    font-size: 12px;
-}
-
-.dw-imperr {
-    color: var(--td-error-color);
-    font-size: 12px;
-}
-
-.dw-impnav {
-    display: flex;
-    gap: 8px;
-    margin-top: 12px;
-}
-
-.dw-ttl {
-    max-height: 420px;
-    overflow: auto;
-    font-size: 12px;
-    background: var(--td-bg-color-secondarycontainer, #f6f6f6);
-    padding: 10px;
-    border-radius: 6px;
-    white-space: pre-wrap;
-}
-
-/* 行动契约编辑器(批次A):内容区限高滚动——五节表单在 900px 视口下仍保证确认按钮可见 */
-.act-editor {
-    max-height: 62vh;
-    overflow-y: auto;
-    padding-right: 6px;
-}
-
-.act-param {
-    margin-bottom: 10px;
-}
-
-.act-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 8px;
-
-    &--sub {
-        padding-left: 14px;
-        margin-top: -4px;
-    }
-}
-
-.act-w110 { width: 110px; }
-.act-w140 { width: 140px; }
-.act-w150 { width: 150px; }
-.act-w180 { width: 180px; }
-.act-flex { flex: 1; }
-
-.act-toolrow {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
+    color: var(--td-text-color-placeholder, #999);
+    font-family: var(--td-font-family-mono, monospace);
 }
 </style>
