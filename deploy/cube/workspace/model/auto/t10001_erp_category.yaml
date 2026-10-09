@@ -1,0 +1,22 @@
+cubes:
+    - name: erp_category
+      title: 商品分类
+      sql: SELECT * FROM erp_clt.category
+      data_source: erp_test
+      measures:
+        - name: count
+          type: count
+          title: 分类数
+      dimensions:
+        - name: id
+          type: number
+          sql: id
+          title: ID
+          primary_key: true
+      access_policy:
+        - group: '*'
+          member_level:
+            includes: []
+        - group: admin
+          member_level:
+            includes: '*'

@@ -177,8 +177,7 @@ func (e *Engine) RunAction(ctx context.Context, tenantID uint64, userID, actionI
 	case ActionBindingAPI:
 		res, err = e.runActionAPI(ctx, tenantID, a, params)
 	case ActionBindingMCP:
-		return &RunActionResult{OK: false, ActionName: a.Name,
-			Detail: "MCP 绑定的受治理执行在批次B 接通;如需直连,可在智能体绑定该 MCP 服务后用 call_mcp_tool(不受行动治理约束)"}, nil
+		return e.runActionMCP(ctx, tenantID, a, params)
 	case ActionBindingRules:
 		return e.runActionRules(ctx, tenantID, a, params)
 	default:
@@ -275,7 +274,7 @@ func (e *Engine) runActionAPI(ctx context.Context, tenantID uint64, a *Action, p
 	}
 
 	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // 内网自签服务(与连接探测一致)
+		TLSClientConfig: insecureTLS(), // 内网自签服务(与连接探测一致)
 	}}
 	start := time.Now()
 	resp, err := client.Do(req)
@@ -552,4 +551,9 @@ func (e *Engine) RetryRun(ctx context.Context, tenantID uint64, userID, callerNa
 		"run": run.Status, "runId": run.ID, "retry": true, "retryBy": callerName,
 		"httpStatus": res.HTTPStatus, "latencyMs": res.LatencyMS})
 	return run, nil
+}
+
+// insecureTLS 内网自签容忍(行动 api/mcp 绑定与连接探测一致)。
+func insecureTLS() *tls.Config {
+	return &tls.Config{InsecureSkipVerify: true}
 }
