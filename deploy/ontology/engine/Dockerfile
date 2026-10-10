@@ -12,7 +12,7 @@ RUN apt-get update \
 # semantica 轻量核心不含 server 依赖：fastapi/uvicorn 供 `python -m semantica.server`，
 # python-multipart 是 explorer 路由（ontology/vocabulary 等）挂载的硬依赖，缺了整个
 # /api/ontology/* 路由组都会挂载失败（容器启动日志报 "Failed to mount explorer routes"）。
-RUN pip install --no-cache-dir "semantica==0.7.0" "fastapi" "uvicorn" "python-multipart"
+RUN pip install --no-cache-dir "semantica[shacl]==0.7.0" "fastapi" "uvicorn" "python-multipart"
 
 ENV SEMANTICA_HOST=0.0.0.0 \
     SEMANTICA_PORT=8000

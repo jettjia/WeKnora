@@ -906,18 +906,20 @@ func (e *Engine) RegenerateShapes(ctx context.Context, tenantID uint64, userID, 
 	}
 	_ = rels
 	_ = shapes
-	// 引擎侧推导（best-effort）：把当前本体投影成 TTL 后交引擎生成，失败仅记录降级。
+	// 引擎侧推导（best-effort）：先确保租户级投影(带 owl:Ontology 声明)已装载,
+	// 再对规范 IRI 生成引擎级 SHACL;失败仅记录降级,不影响 Go 侧 Shape 生成。
+	engineNote := ""
 	if !e.ec.Degraded() {
-		ttl := e.projectDomainTTL(ctx, tenantID, domainID)
-		if ttl != "" {
-			_, err := e.ec.GenerateSHACL(ctx, "kg:domain-"+pascal(domainName(e, ctx, tenantID, domainID)), qualityTier)
-			if err != nil {
-				logger.Warnf(ctx, "[ontology] engine SHACL generate degraded: %v", err)
+		if err := e.ec.ProjectTTL(ctx, "weknora-ontology", "WeKnora 本体投影", e.projectTenantTTL(ctx, tenantID)); err == nil {
+			if shacl, err := e.ec.GenerateSHACL(ctx, EngineOntologyIRI, qualityTier); err == nil && shacl != nil {
+				engineNote = fmt.Sprintf("；引擎级 SHACL %d shapes", shacl.ShapeCount)
 			}
-			_ = ttl
 		}
 	}
-	e.logChange(ctx, tenantID, domainID, userID, "约束", "编辑", fmt.Sprintf("从本体重新生成 %d 个 NodeShape（%s）", len(out), qualityTier), "")
+	if engineNote == "" {
+		logger.Warnf(ctx, "[ontology] engine SHACL generate degraded (regenerate shapes)")
+	}
+	e.logChange(ctx, tenantID, domainID, userID, "约束", "编辑", fmt.Sprintf("从本体重新生成 %d 个 NodeShape（%s）%s", len(out), qualityTier, engineNote), "")
 	e.audit(ctx, tenantID, userID, AuditShapeRegenerate, "domain:"+domainID, map[string]any{"shapes": len(out)})
 	return out, nil
 }
@@ -998,14 +1000,23 @@ func (e *Engine) ValidateDomain(ctx context.Context, tenantID uint64, userID, do
 	}
 	rels, _ := e.repo.ListRelations(ctx, tenantID, domainID)
 	blockers := ComputeBlockers(objs, attrs, rels)
-	resp := &ShaclValidationResponse{URI: "kg:domain-" + pascal(domainName(e, ctx, tenantID, domainID)), Conforms: len(blockers) == 0}
-	if !e.ec.Degraded() {
-		if shacl, err := e.ec.GenerateSHACL(ctx, resp.URI, "strict"); err == nil {
-			vr, err := e.ec.ValidateSHACL(ctx, resp.URI, shacl.ShaclTurtle, "")
-			if err == nil {
-				resp = vr
-			}
-		}
+	resp := &ShaclValidationResponse{URI: EngineOntologyIRI, Conforms: len(blockers) == 0, Source: "builtin"}
+	// 链路:装载租户投影(幂等) → 引擎生成 SHACL → 引擎校验;任一步失败即 builtin 降级(原因落日志,不再静默)
+	if e.ec.Degraded() {
+		resp.Detail = "引擎离线(降级模式)"
+	} else if err := e.ec.ProjectTTL(ctx, "weknora-ontology", "WeKnora 本体投影", e.projectTenantTTL(ctx, tenantID)); err != nil {
+		logger.Warnf(ctx, "[ontology] validate: engine load degraded: %v", err)
+		resp.Detail = truncStr(err.Error(), 300)
+	} else if shacl, err := e.ec.GenerateSHACL(ctx, EngineOntologyIRI, "strict"); err != nil {
+		logger.Warnf(ctx, "[ontology] validate: engine SHACL generate degraded: %v", err)
+		resp.Detail = truncStr(err.Error(), 300)
+	} else if vr, err := e.ec.ValidateSHACL(ctx, EngineOntologyIRI, shacl.ShaclTurtle, ""); err != nil {
+		logger.Warnf(ctx, "[ontology] validate: engine SHACL validate degraded: %v", err)
+		resp.Detail = truncStr(err.Error(), 300)
+	} else {
+		vr.Source = "engine"
+		vr.Conforms = vr.Conforms && len(blockers) == 0
+		resp = vr
 	}
 	if len(blockers) > 0 {
 		resp.Conforms = false
@@ -1222,6 +1233,14 @@ func (e *Engine) publishDrafts(ctx context.Context, snap *elementState) {
 func (e *Engine) projectTenantTTL(ctx context.Context, tenantID uint64) string {
 	domains, _ := e.repo.ListDomains(ctx, tenantID)
 	var b strings.Builder
+	ver := ""
+	if v, err := e.latestVersion(ctx, tenantID); err == nil && v != nil {
+		ver = v.Version
+	}
+	if ver == "" {
+		ver = time.Now().UTC().Format("20060102150405")
+	}
+	b.WriteString(OntologyHeader(ver))
 	for _, d := range domains {
 		if ttl := e.projectDomainTTL(ctx, tenantID, d.ID); ttl != "" {
 			b.WriteString(ttl)
@@ -1229,6 +1248,38 @@ func (e *Engine) projectTenantTTL(ctx context.Context, tenantID uint64) string {
 		}
 	}
 	return b.String()
+}
+
+// truncStr 引擎错误截断(响应 Detail 用)。
+func truncStr(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
+// StartupReproject 把各租户当前投影重推到引擎。引擎是无状态计算节点:
+// 重启会清空内嵌图而 PG 始终权威;引擎可达时幂等补推一次(Register 启动协程调用)。
+func (e *Engine) StartupReproject(ctx context.Context) int {
+	if _, err := e.ec.Health(ctx); err != nil {
+		return 0
+	}
+	var ids []uint64
+	if err := e.repo.DB().WithContext(ctx).Model(&Version{}).Distinct().Pluck("tenant_id", &ids).Error; err != nil || len(ids) == 0 {
+		return 0
+	}
+	pushed := 0
+	for _, tid := range ids {
+		ttl := e.projectTenantTTL(ctx, tid)
+		if ttl == "" {
+			continue
+		}
+		if err := e.ec.ProjectTTL(ctx, "weknora-ontology", "WeKnora 本体投影", ttl); err == nil {
+			pushed++
+		}
+	}
+	return pushed
 }
 
 func (e *Engine) latestVersion(ctx context.Context, tenantID uint64) (*Version, error) {

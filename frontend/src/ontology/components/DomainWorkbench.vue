@@ -1248,7 +1248,7 @@ async function pubNext() {
             try {
                 const r = await api.validateDomain(props.domainId)
                 pubConforms.value = !!r.conforms
-                pubValidateMsg.value = (r.conforms ? '✓ ' + t('kg.shape.conforms') : '✗ ' + t('kg.shape.notConforms')) + '\n\n' + (r.message || '')
+                pubValidateMsg.value = (r.conforms ? '✓ ' + t('kg.shape.conforms') : '✗ ' + t('kg.shape.notConforms')) + '\n\n' + (r.message || '') + '\n[' + (r.source === 'engine' ? t('kg.shape.srcEngine') : t('kg.shape.srcBuiltin')) + ']'
             } catch (e: any) {
                 pubValidateMsg.value = e?.message || String(e)
             } finally {
@@ -1736,7 +1736,7 @@ async function regen() {
 }
 async function validate() {
     const r = await api.validateDomain(props.domainId)
-    ttlText.value = `${r.conforms ? '✓ ' + t('kg.shape.conforms') : '✗ ' + t('kg.shape.notConforms')}\n\n${r.message || ''}`
+    ttlText.value = `${r.conforms ? '✓ ' + t('kg.shape.conforms') : '✗ ' + t('kg.shape.notConforms')}\n\n${r.message || ''}\n[${r.source === 'engine' ? t('kg.shape.srcEngine') : t('kg.shape.srcBuiltin')}]`
     ttlVisible.value = true
 }
 async function openTTL() {

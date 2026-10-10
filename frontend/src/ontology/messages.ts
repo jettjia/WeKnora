@@ -154,7 +154,7 @@ const zhCN = {
       tree: '概念层级', nodeTip: '点击重命名 / 删除', treeEmpty: '暂无受控概念 · 用「导入」批量粘贴或「＋ 概念」逐个添加', none: '暂无词表 · 枚举类属性建议统一挂到受控词表(SHACL in 约束与问数口径自动跟随)',
       importTitle: '导入词表', importLabel: '每行一个受控概念(支持从 CSV / Turtle 粘贴)', importTip: '导入后进入草稿;引用该词表的 SHACL in 约束自动跟随', importEmpty: '请粘贴至少一行概念', termAdded: '受控概念已添加(草稿)', termDeleted: '受控概念已删除', imported: '已导入 {n} 个受控概念(草稿)',
     },
-    shape: { regen: '从本体重新生成', ttl: '查看 SHACL 原文', validate: '全量校验', target: '目标概念', n: '约束数', vio: '违规数', qualityTier: '校验档位', conforms: '通过', notConforms: '未通过' },
+    shape: { regen: '从本体重新生成', ttl: '查看 SHACL 原文', validate: '全量校验', target: '目标概念', n: '约束数', vio: '违规数', qualityTier: '校验档位', conforms: '通过', notConforms: '未通过', srcEngine: '引擎级校验', srcBuiltin: '内置降级校验' },
     cq: { create: '登记能力问题', pri: '优先级', cat: '分类', ok: '可答', part: '部分可答', no: '不可答', trace: '追溯元素' },
     chips: { all: '全部', db: '数据库', api: 'API', file: '文件', kb: '知识库' },
     conn: {
@@ -443,7 +443,7 @@ const enUS: typeof zhCN = {
       tree: 'Concept hierarchy', nodeTip: 'Click to rename / delete', treeEmpty: 'No controlled concepts yet — bulk paste via Import or add one by one', none: 'No vocabularies · enum-like attributes should reference controlled vocabularies (SHACL in and query caliber follow automatically)',
       importTitle: 'Import vocabulary', importLabel: 'One concept per line (paste from CSV / Turtle)', importTip: 'Imports land in the draft area; SHACL in constraints referencing this vocabulary follow automatically', importEmpty: 'Paste at least one concept', termAdded: 'Controlled concept added (draft)', termDeleted: 'Controlled concept deleted', imported: 'Imported {n} controlled concepts (draft)',
     },
-    shape: { regen: 'Regenerate from ontology', ttl: 'View SHACL source', validate: 'Validate all', target: 'Target class', n: 'Constraints', vio: 'Violations', qualityTier: 'Quality tier', conforms: 'Conforms', notConforms: 'Not conforming' },
+    shape: { regen: 'Regenerate from ontology', ttl: 'View SHACL source', validate: 'Validate all', target: 'Target class', n: 'Constraints', vio: 'Violations', qualityTier: 'Quality tier', conforms: 'Conforms', notConforms: 'Not conforming', srcEngine: 'Engine-grade validation', srcBuiltin: 'Built-in fallback validation' },
     cq: { create: 'Add competency question', pri: 'Priority', cat: 'Category', ok: 'Answerable', part: 'Partially', no: 'Unanswerable', trace: 'Traced elements' },
     chips: { all: 'All', db: 'Database', api: 'API', file: 'File', kb: 'Knowledge base' },
     conn: {

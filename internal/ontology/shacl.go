@@ -63,6 +63,24 @@ func ttlEsc(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(s)
 }
 
+// EngineOntologyIRI 是租户级投影的规范 IRI:引擎以加载 Turtle 里的 owl:Ontology
+// 主语注册本体的 URI,缺少该声明时注册 URI 为空,后续 SHACL generate/validate
+// 永远匹配不到(实测根因,2026-10-10 校准)。
+const EngineOntologyIRI = "http://weknora.local/ontology/weknora"
+
+// OntologyHeader renders the owl:Ontology declaration block that makes the
+// engine register the projection under EngineOntologyIRI.
+func OntologyHeader(version string) string {
+	var b strings.Builder
+	// Turtle 前缀必须先声明后使用:头部自带声明(域 TTL 里的重复声明合法)
+	b.WriteString("@prefix owl: <http://www.w3.org/2002/07/owl#> .\n")
+	b.WriteString("@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n")
+	b.WriteString(fmt.Sprintf("<%s> a owl:Ontology ;\n", EngineOntologyIRI))
+	b.WriteString("  rdfs:label \"WeKnora 建模中心\" ;\n")
+	b.WriteString(fmt.Sprintf("  owl:versionInfo %q .\n\n", version))
+	return b.String()
+}
+
 // ProjectTTL renders the ontology (classes / data & object properties / NodeShapes)
 // for one domain as Turtle. 词表引用生成 sh:in，随词表版本自动跟随（§5.3.1a ①）。
 func ProjectTTL(domain *Domain, objects []Object, attrs map[string][]Attribute, terms map[string][]VocabularyTerm, relations []Relation, shapes []Shape) string {

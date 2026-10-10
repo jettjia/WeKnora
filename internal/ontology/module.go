@@ -1,6 +1,7 @@
 package ontology
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -92,6 +94,16 @@ func Register(v1 *gin.RouterGroup, db *gorm.DB, viewer, contributor, admin gin.H
 	mu.Lock()
 	engine = eng
 	mu.Unlock()
+
+	// 启动重投影:引擎重启会清空内嵌图;路由起来后自动补推一次(best-effort)。
+	go func() {
+		time.Sleep(3 * time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		if n := eng.StartupReproject(ctx); n > 0 {
+			logger.Infof(ctx, "[ontology] startup re-projection pushed %d tenant snapshot(s)", n)
+		}
+	}()
 	return nil
 }
 

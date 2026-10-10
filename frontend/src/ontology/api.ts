@@ -347,7 +347,7 @@ export const listShapes = (domainId: string) => get<Shape[]>(`${BASE}/domains/${
 export const regenerateShapes = (domainId: string, qualityTier = 'strict') =>
   post<Shape[]>(`${BASE}/domains/${domainId}/shapes/regenerate?quality_tier=${qualityTier}`, {})
 export const validateDomain = (domainId: string) =>
-  post<{ uri: string; conforms: boolean; message?: string }>(`${BASE}/domains/${domainId}/validate`, {})
+  post<{ uri: string; conforms: boolean; message?: string; source?: string }>(`${BASE}/domains/${domainId}/validate`, {})
 
 // ---- 能力问题 ----
 

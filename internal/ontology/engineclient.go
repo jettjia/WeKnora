@@ -185,6 +185,8 @@ type ShaclValidationResponse struct {
 	Conforms bool   `json:"conforms"`
 	Status   string `json:"status"`
 	Message  string `json:"message"`
+	Source   string `json:"source,omitempty"` // engine(引擎级) | builtin(引擎离线,Go 降级)
+	Detail   string `json:"detail,omitempty"` // 降级原因(仅 source=builtin 且引擎在线时)
 	Results  []struct {
 		Severity  string `json:"severity"`
 		FocusNode string `json:"focus_node"`
