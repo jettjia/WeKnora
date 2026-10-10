@@ -154,6 +154,25 @@ func (c *EngineClient) ProjectTTL(ctx context.Context, name, description, ttl st
 	}, nil)
 }
 
+// RecordAlignment registers an alignment in the engine registry (治理审计·采纳对齐;
+// 契约字段为 relation——2026-10-10 实测校准,引擎落注册表供 SPARQL/决策链消费)。
+func (c *EngineClient) RecordAlignment(ctx context.Context, sourceIRI, targetIRI, relation string) error {
+	return c.do(ctx, http.MethodPost, "/api/ontology/alignments", &struct {
+		SourceURI string `json:"source_uri"`
+		TargetURI string `json:"target_uri"`
+		Relation  string `json:"relation"`
+	}{sourceIRI, targetIRI, relation}, nil)
+}
+
+// EngineMerge merges duplicate class entities in the engine graph (治理审计·合并对象;
+// PG 合并后重投影以 PG 为准覆盖引擎图,两侧最终一致)。
+func (c *EngineClient) EngineMerge(ctx context.Context, primaryID string, duplicateIDs []string) error {
+	return c.do(ctx, http.MethodPost, "/api/enrich/merge", &struct {
+		PrimaryID    string   `json:"primary_id"`
+		DuplicateIDs []string `json:"duplicate_ids"`
+	}{primaryID, duplicateIDs}, nil)
+}
+
 // ShaclGenerateResponse is POST /api/ontology/shacl/generate.
 type ShaclGenerateResponse struct {
 	URI         string `json:"uri"`

@@ -280,6 +280,10 @@ func (e *Engine) MergeObjects(ctx context.Context, tenantID uint64, userID, keep
 		fmt.Sprintf("对象「%s」并入「%s」(属性/口径/关系端点迁移)", merge.Name, keep.Name), OriginManual)
 	e.audit(ctx, tenantID, userID, AuditObjectUpdate, "object:"+keep.Name,
 		map[string]any{"merge": merge.Name, "domain": keep.DomainID})
+	// 引擎侧同步合并(best-effort):重投影以 PG 为准,此处保持引擎图即时一致
+	if err := e.ec.EngineMerge(ctx, classIRI(keep.Name), []string{classIRI(merge.Name)}); err != nil {
+		logger.Warnf(ctx, "[ontology] engine merge degraded: %v", err)
+	}
 	return keep, nil
 }
 
@@ -1670,8 +1674,10 @@ func (e *Engine) AlignmentSuggestions(ctx context.Context, tenantID uint64) ([]A
 			}
 		}
 		var engineOut []AlignmentSuggestion
+		// 契约(2026-10-10 校准):引擎按 source_ontology_uri 自己匹配标准词表,
+		// 传 {"classes":[...]} 是无效调用(引擎返回空,一直误落 builtin)。
 		if err := e.ec.do(ctx, http.MethodPost, "/api/ontology/suggest-alignments",
-			map[string]any{"classes": names}, &engineOut); err == nil {
+			map[string]any{"source_ontology_uri": EngineOntologyIRI, "threshold": 0.55, "limit": 20}, &engineOut); err == nil {
 			valid := make([]AlignmentSuggestion, 0, len(engineOut))
 			for _, sg := range engineOut {
 				if strings.TrimSpace(sg.ObjectName) != "" && strings.TrimSpace(sg.TargetIRI) != "" {
@@ -1719,6 +1725,11 @@ func (e *Engine) AdoptAlignment(ctx context.Context, tenantID uint64, userID, ob
 		return nil, err
 	}
 	note := "对齐 owl:equivalentClass " + targetIRI
+	// 引擎侧登记先行(幂等,引擎按 source+relation+target 去重):
+	// PG 已有对齐记录时早退会跳过这里,导致引擎注册表缺失
+	if err := e.ec.RecordAlignment(ctx, classIRI(o.Name), targetIRI, "owl:equivalentClass"); err != nil {
+		logger.Warnf(ctx, "[ontology] engine record alignment degraded: %v", err)
+	}
 	if strings.Contains(o.Description, targetIRI) {
 		return o, nil
 	}

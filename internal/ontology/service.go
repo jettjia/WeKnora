@@ -910,7 +910,7 @@ func (e *Engine) RegenerateShapes(ctx context.Context, tenantID uint64, userID, 
 	// 再对规范 IRI 生成引擎级 SHACL;失败仅记录降级,不影响 Go 侧 Shape 生成。
 	engineNote := ""
 	if !e.ec.Degraded() {
-		if err := e.ec.ProjectTTL(ctx, "weknora-ontology", "WeKnora 本体投影", e.projectTenantTTL(ctx, tenantID)); err == nil {
+		if err := e.pushToEngine(ctx, tenantID); err == nil {
 			if shacl, err := e.ec.GenerateSHACL(ctx, EngineOntologyIRI, qualityTier); err == nil && shacl != nil {
 				engineNote = fmt.Sprintf("；引擎级 SHACL %d shapes", shacl.ShapeCount)
 			}
@@ -1004,7 +1004,7 @@ func (e *Engine) ValidateDomain(ctx context.Context, tenantID uint64, userID, do
 	// 链路:装载租户投影(幂等) → 引擎生成 SHACL → 引擎校验;任一步失败即 builtin 降级(原因落日志,不再静默)
 	if e.ec.Degraded() {
 		resp.Detail = "引擎离线(降级模式)"
-	} else if err := e.ec.ProjectTTL(ctx, "weknora-ontology", "WeKnora 本体投影", e.projectTenantTTL(ctx, tenantID)); err != nil {
+	} else if err := e.pushToEngine(ctx, tenantID); err != nil {
 		logger.Warnf(ctx, "[ontology] validate: engine load degraded: %v", err)
 		resp.Detail = truncStr(err.Error(), 300)
 	} else if shacl, err := e.ec.GenerateSHACL(ctx, EngineOntologyIRI, "strict"); err != nil {
@@ -1193,14 +1193,11 @@ func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog
 	result.Version = version.Version
 	result.Hash = version.ContentHash
 	result.Published = true
-	// 引擎投影（best-effort；引擎离线仅降级）
-	ttl := e.projectTenantTTL(ctx, tenantID)
-	if ttl != "" {
-		if err := e.ec.ProjectTTL(ctx, "weknora-ontology", "WeKnora 本体投影", ttl); err != nil {
-			logger.Warnf(ctx, "[ontology] engine projection degraded: %v", err)
-		} else {
-			result.ProjectOK = true
-		}
+	// 引擎投影（best-effort；引擎离线仅降级）:本体 schema + 词表 SKOS 双文档
+	if err := e.pushToEngine(ctx, tenantID); err != nil {
+		logger.Warnf(ctx, "[ontology] engine projection degraded: %v", err)
+	} else {
+		result.ProjectOK = true
 	}
 	e.audit(ctx, tenantID, userID, AuditVersionPublish, "version:"+version.Version,
 		map[string]any{"hash": version.ContentHash, "changes": len(changes)})
@@ -1233,14 +1230,7 @@ func (e *Engine) publishDrafts(ctx context.Context, snap *elementState) {
 func (e *Engine) projectTenantTTL(ctx context.Context, tenantID uint64) string {
 	domains, _ := e.repo.ListDomains(ctx, tenantID)
 	var b strings.Builder
-	ver := ""
-	if v, err := e.latestVersion(ctx, tenantID); err == nil && v != nil {
-		ver = v.Version
-	}
-	if ver == "" {
-		ver = time.Now().UTC().Format("20060102150405")
-	}
-	b.WriteString(OntologyHeader(ver))
+	b.WriteString(OntologyHeader(e.ontologyVersion(ctx, tenantID)))
 	for _, d := range domains {
 		if ttl := e.projectDomainTTL(ctx, tenantID, d.ID); ttl != "" {
 			b.WriteString(ttl)
@@ -1248,6 +1238,44 @@ func (e *Engine) projectTenantTTL(ctx context.Context, tenantID uint64) string {
 		}
 	}
 	return b.String()
+}
+
+// projectVocabTTL 渲染词表 SKOS 文档(概念方案+概念,层级 broader)。
+// 注意:必须与本体 schema 分开投影——引擎 load 对混合文档只转换 classes/properties、
+// 丢弃 skos 三元组,仅纯 SKOS 文档走概念导入路径(实测 2026-10-10 校准)。
+func (e *Engine) projectVocabTTL(ctx context.Context, tenantID uint64) string {
+	domains, _ := e.repo.ListDomains(ctx, tenantID)
+	var b strings.Builder
+	b.WriteString(OntologyHeaderIRI("http://weknora.local/ontology/weknora-vocabularies", e.ontologyVersion(ctx, tenantID)))
+	for _, d := range domains {
+		vocabs, _ := e.repo.ListVocabularies(ctx, tenantID, d.ID)
+		for i := range vocabs {
+			terms, _ := e.repo.ListTerms(ctx, tenantID, vocabs[i].ID)
+			b.WriteString(VocabSKOS(&vocabs[i], terms))
+		}
+	}
+	return b.String()
+}
+
+// pushToEngine 把租户投影推给引擎:①本体 schema ②词表 SKOS(独立文档)。
+func (e *Engine) pushToEngine(ctx context.Context, tenantID uint64) error {
+	if err := e.ec.ProjectTTL(ctx, "weknora-ontology", "WeKnora 本体投影", e.projectTenantTTL(ctx, tenantID)); err != nil {
+		return err
+	}
+	if vttl := e.projectVocabTTL(ctx, tenantID); vttl != "" {
+		if err := e.ec.ProjectTTL(ctx, "weknora-vocabularies", "WeKnora 词表 SKOS", vttl); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ontologyVersion 取最新已发布版本号(投影 versionInfo 用,无则时间戳)。
+func (e *Engine) ontologyVersion(ctx context.Context, tenantID uint64) string {
+	if v, err := e.latestVersion(ctx, tenantID); err == nil && v != nil && v.Version != "" {
+		return v.Version
+	}
+	return time.Now().UTC().Format("20060102150405")
 }
 
 // truncStr 引擎错误截断(响应 Detail 用)。
@@ -1271,13 +1299,14 @@ func (e *Engine) StartupReproject(ctx context.Context) int {
 	}
 	pushed := 0
 	for _, tid := range ids {
-		ttl := e.projectTenantTTL(ctx, tid)
-		if ttl == "" {
+		if e.projectTenantTTL(ctx, tid) == "" {
 			continue
 		}
-		if err := e.ec.ProjectTTL(ctx, "weknora-ontology", "WeKnora 本体投影", ttl); err == nil {
-			pushed++
+		if err := e.pushToEngine(ctx, tid); err != nil {
+			logger.Warnf(ctx, "[ontology] startup re-projection failed: %v", err)
+			continue
 		}
+		pushed++
 	}
 	return pushed
 }

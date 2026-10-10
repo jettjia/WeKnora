@@ -68,14 +68,53 @@ func ttlEsc(s string) string {
 // 永远匹配不到(实测根因,2026-10-10 校准)。
 const EngineOntologyIRI = "http://weknora.local/ontology/weknora"
 
+// classIRI 对象在投影里的类 IRI(ProjectTTL 以 kg:<业务名> 命名,与引擎图节点一致)。
+func classIRI(name string) string { return "http://weknora.dev/kg#" + name }
+
+// VocabSKOS renders one vocabulary as skos:ConceptScheme + skos:Concept
+// (词表随投影进引擎图,SPARQL/graph API 可查;层级用 skos:broader)。
+func VocabSKOS(v *Vocabulary, terms []VocabularyTerm) string {
+	var b strings.Builder
+	scheme := "kg:vocab-" + v.ID
+	b.WriteString(fmt.Sprintf("%s a skos:ConceptScheme ; skos:prefLabel %q", scheme, ttlEsc(v.Name)))
+	if strings.TrimSpace(v.Purpose) != "" {
+		b.WriteString(fmt.Sprintf(" ; skos:note %q", ttlEsc(v.Purpose)))
+	}
+	b.WriteString(" .\n")
+	termIRI := map[string]string{}
+	for _, t := range terms {
+		termIRI[t.ID] = "kg:term-" + t.ID
+	}
+	for _, t := range terms {
+		b.WriteString(fmt.Sprintf("%s a skos:Concept ; skos:prefLabel %q ; skos:inScheme %s",
+			termIRI[t.ID], ttlEsc(t.Label), scheme))
+		if t.ParentID != "" {
+			if parent, ok := termIRI[t.ParentID]; ok {
+				b.WriteString(" ; skos:broader " + parent)
+			}
+		}
+		b.WriteString(" .\n")
+	}
+	return b.String()
+}
+
 // OntologyHeader renders the owl:Ontology declaration block that makes the
 // engine register the projection under EngineOntologyIRI.
 func OntologyHeader(version string) string {
+	return OntologyHeaderIRI(EngineOntologyIRI, version)
+}
+
+// OntologyHeaderIRI 以指定 IRI 渲染 owl:Ontology 头(词表等子投影用独立 IRI,
+// 避免与主本体在引擎注册表里互相覆盖)。
+func OntologyHeaderIRI(iri, version string) string {
 	var b strings.Builder
-	// Turtle 前缀必须先声明后使用:头部自带声明(域 TTL 里的重复声明合法)
+	// Turtle 前缀必须先声明后使用:头部自带声明(域 TTL 里的重复声明合法;
+	// kg: 一并声明——词表等独立子文档没有域 TTL 的前缀块)
 	b.WriteString("@prefix owl: <http://www.w3.org/2002/07/owl#> .\n")
 	b.WriteString("@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n")
-	b.WriteString(fmt.Sprintf("<%s> a owl:Ontology ;\n", EngineOntologyIRI))
+	b.WriteString("@prefix kg: <http://weknora.dev/kg#> .\n")
+	b.WriteString("@prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n")
+	b.WriteString(fmt.Sprintf("<%s> a owl:Ontology ;\n", iri))
 	b.WriteString("  rdfs:label \"WeKnora 建模中心\" ;\n")
 	b.WriteString(fmt.Sprintf("  owl:versionInfo %q .\n\n", version))
 	return b.String()
