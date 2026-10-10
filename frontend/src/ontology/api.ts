@@ -724,6 +724,81 @@ export const objectLiveSample = (objectId: string, limit = 10) =>
     `${BASE}/objects/${objectId}/live-sample?limit=${limit}`,
   )
 
+
+// ---- 实例层(对象实例浏览器 + 实例级关系图,§5.4 实例级延伸) ----
+
+export interface InstanceColumn {
+  name: string
+  column: string
+  type: string
+  mask: string
+}
+
+export interface InstancePage {
+  source: string
+  table: string
+  sql: string
+  columns: InstanceColumn[]
+  rows: Record<string, unknown>[]
+  total: number
+  offset: number
+  limit: number
+  limited: boolean
+  keyCol?: string
+  nodeKeys?: string[]
+}
+
+export interface InstanceQueryParams {
+  limit?: number
+  offset?: number
+  filterCol?: string
+  filterOp?: string
+  filterVal?: string
+  orderBy?: string
+  order?: string
+}
+
+export const objectInstances = (objectId: string, q: InstanceQueryParams = {}) => {
+  const p = new URLSearchParams()
+  if (q.limit != null) p.set('limit', String(q.limit))
+  if (q.offset != null) p.set('offset', String(q.offset))
+  if (q.filterCol) p.set('filterCol', q.filterCol)
+  if (q.filterOp) p.set('filterOp', q.filterOp)
+  if (q.filterVal) p.set('filterVal', q.filterVal)
+  if (q.orderBy) p.set('orderBy', q.orderBy)
+  if (q.order) p.set('order', q.order)
+  const qs = p.toString()
+  return get<InstancePage>(`${BASE}/objects/${objectId}/instances${qs ? '?' + qs : ''}`)
+}
+
+export interface InstanceNode {
+  id: string
+  objectId: string
+  objectName: string
+  label: string
+  title: string
+  center: boolean
+}
+
+export interface InstanceEdge {
+  id: string
+  relationId: string
+  name: string
+  fromNode: string
+  toNode: string
+  via: string
+}
+
+export interface InstanceGraph {
+  objectId: string
+  source: string
+  nodes: InstanceNode[]
+  edges: InstanceEdge[]
+  skipped: string[]
+}
+
+export const objectInstanceGraph = (objectId: string, limit = 12) =>
+  get<InstanceGraph>(`${BASE}/objects/${objectId}/instance-graph?limit=${limit}`)
 // ---- 提案评论 + KB 抽取 ----
 
 export interface ProposalComment {

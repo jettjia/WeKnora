@@ -208,10 +208,12 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.GET("/domains/:id/export", h.ExportDomain)
 	og.POST("/domains/:id/import/preview", contributor, h.PreviewImport)
 	og.POST("/domains/:id/import", contributor, h.ApplyImport)
-	// 图谱探索（§5.4 纯本域子图 + 实体下推）
+	// 图谱探索（§5.4 纯本域子图 + 实体下推 + 实例级延伸）
 	og.GET("/domains/:id/graph", h.DomainGraph)
 	og.GET("/domains/:id/graph/path", h.DomainGraphPath)
 	og.GET("/objects/:id/live-sample", h.ObjectLiveSample)
+	og.GET("/objects/:id/instances", h.ObjectInstances)
+	og.GET("/objects/:id/instance-graph", h.ObjectInstanceGraph)
 	// 审计（admin）
 	og.GET("/audit", admin, h.ListAudits)
 }

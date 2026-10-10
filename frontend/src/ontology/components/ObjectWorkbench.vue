@@ -156,6 +156,52 @@
                     </t-drawer>
                 </template>
 
+                <!-- 实例浏览(只读下推:分页+筛选+脱敏,实例详情含关联实例) -->
+                <template v-else-if="tab === 'inst'">
+                    <div class="ow-tiprow">
+                        <span class="dw-hint">{{ t('kg.inst.tip') }}</span>
+                        <t-button size="small" variant="outline" :loading="instLoading" @click="loadInstances(true)">⟳ {{ t('kg.common.refresh') }}</t-button>
+                    </div>
+                    <p v-if="instError === 'no-bind'" class="dw-hint">{{ t('kg.inst.noBind') }}</p>
+                    <template v-else-if="instPage">
+                        <div class="ow-instfilter">
+                            <t-select v-model="instFilter.col" class="ow-ifc" clearable :placeholder="t('kg.inst.filterCol')">
+                                <t-option v-for="c in instPage.columns" :key="c.column" :value="c.name" :label="c.name" />
+                            </t-select>
+                            <t-select v-model="instFilter.op" class="ow-ifo" :disabled="!instFilter.col">
+                                <t-option v-for="(label, op) in instOps" :key="op" :value="op" :label="label" />
+                            </t-select>
+                            <t-input v-model="instFilter.val" class="ow-ifv" clearable :disabled="!instFilter.col || instFilter.op === 'notEmpty'"
+                                :placeholder="t('kg.inst.filterVal')" @enter="loadInstances(true)" />
+                            <t-button size="small" theme="primary" :disabled="!instFilter.col" @click="loadInstances(true)">{{ t('kg.inst.query') }}</t-button>
+                            <t-button size="small" variant="outline" @click="resetInstFilter">{{ t('kg.inst.reset') }}</t-button>
+                        </div>
+                        <p class="ow-muted ow-instsrc">{{ instPage.source }} · {{ t('kg.inst.totalN', { n: instPage.total }) }}</p>
+                        <t-table row-key="_idx" size="small" :data="instRows" :columns="instCols" :loading="instLoading"
+                            :pagination="{ current: instPageNum, pageSize: instPageSize, total: instPage.total, showJumper: true, showPageSize: true }"
+                            @page-change="onInstPage" @row-click="onInstRow">
+                        </t-table>
+                        <details class="ow-instsql">
+                            <summary>SQL</summary>
+                            <pre>{{ instPage.sql }}</pre>
+                        </details>
+                    </template>
+                    <t-dialog v-model:visible="instDetailVisible" :header="t('kg.inst.detail')" width="560px" :footer="false">
+                        <template v-if="instDetailRow && instPage">
+                            <div v-for="c in instPage.columns" :key="c.column" class="dw-kvrow">
+                                <span class="k">{{ c.name }}<t-tag v-if="c.mask" size="small" theme="warning" variant="light" style="margin-left: 4px">{{ c.mask === 'hash' ? t('kg.object.maskHash') : t('kg.object.maskMask') }}</t-tag></span>
+                                <span class="v ow-flow">{{ instDetailRow[c.name] ?? '—' }}</span>
+                            </div>
+                            <h4 class="dw-sectitle">{{ t('kg.inst.related') }} <span class="dw-pill">{{ instRelated.length }}</span></h4>
+                            <div v-for="r in instRelated" :key="r.edge.id" class="dw-rowitem">
+                                <t-tag size="small" theme="primary" variant="light">{{ r.edge.name }}</t-tag>
+                                <span class="dw-rowitem__t ow-flow">{{ r.node.objectName }}:{{ r.node.label }}</span>
+                                <span class="ow-muted">{{ r.edge.via }}</span>
+                            </div>
+                            <p v-if="!instRelated.length" class="dw-hint">{{ t('kg.inst.noRelated') }}</p>
+                        </template>
+                    </t-dialog>
+                </template>
                 <!-- 约束·问题 -->
                 <template v-else>
                     <h4 class="dw-sectitle">{{ t('kg.object.shapesHit') }} <span class="dw-pill">{{ shapes.length }}</span></h4>
@@ -277,6 +323,7 @@ const innerTabs = computed(() => [
     { key: 'model', label: `${t('kg.object.model')}（${t('kg.gx.attrs')} ${detail.value?.attributes.length ?? 0}）` },
     { key: 'rel', label: `${t('kg.dw.relations')} ${outRels.value.length + inRels.value.length}（${t('kg.object.outShort')}${outRels.value.length} · ${t('kg.object.inShort')}${inRels.value.length}）` },
     { key: 'act', label: `${t('kg.dw.actions')} ${actions.value.length}` },
+    { key: 'inst', label: t('kg.inst.tab') },
     { key: 'gov', label: `${t('kg.object.govTab')} ${shapes.value.length + relatedCQs.value.length}` },
 ])
 const attrCols = [
@@ -447,6 +494,113 @@ function shortVal(v: unknown) {
     return s.length > 40 ? s.slice(0, 40) + '…' : s
 }
 
+// ---- 实例浏览(只读下推:分页+筛选+脱敏+关联实例) ----
+const instPage = ref<api.InstancePage | null>(null)
+const instLoading = ref(false)
+const instError = ref('')
+const instSort = ref('')
+const instPageNum = ref(1)
+const instPageSize = ref(10)
+const instFilter = reactive({ col: '', op: 'eq', val: '' })
+const instDetailVisible = ref(false)
+const instDetailRow = ref<Record<string, unknown> | null>(null)
+const instRelated = ref<{ edge: api.InstanceEdge; node: api.InstanceNode }[]>([])
+
+const instOps = computed(() => ({
+    eq: t('kg.inst.opEq'), ne: t('kg.inst.opNe'), like: t('kg.inst.opLike'),
+    gt: t('kg.inst.opGt'), ge: t('kg.inst.opGe'), lt: t('kg.inst.opLt'), le: t('kg.inst.opLe'),
+    notEmpty: t('kg.inst.opNotEmpty'),
+}))
+const instCols = computed(() =>
+    (instPage.value?.columns || []).map((c) => ({ colKey: c.name, title: c.mask ? '🙈 ' + c.name : c.name })),
+)
+const instRows = computed(() => (instPage.value?.rows || []).map((r, i) => ({ ...r, _idx: i })))
+
+async function loadInstances(resetPage = false) {
+    if (!props.objectId) return
+    if (resetPage) instPageNum.value = 1
+    instLoading.value = true
+    instError.value = ''
+    try {
+        instPage.value = await api.objectInstances(props.objectId, {
+            limit: instPageSize.value,
+            offset: (instPageNum.value - 1) * instPageSize.value,
+            filterCol: instFilter.col || undefined,
+            filterOp: instFilter.col ? instFilter.op : undefined,
+            filterVal: instFilter.col && instFilter.op !== 'notEmpty' ? instFilter.val : undefined,
+            orderBy: instSort.value || undefined,
+            order: instSort.value ? 'asc' : undefined,
+        })
+        // 首次加载后固定按首列升序,保证翻页稳定
+        if (!instSort.value && instPage.value.columns.length) {
+            instSort.value = instPage.value.columns[0].name
+            await loadInstances()
+            return
+        }
+    } catch (e: any) {
+        if (String(e?.message || e).includes('还没有物理绑定')) instError.value = 'no-bind'
+        else MessagePlugin.error(String(e?.message || e))
+        instPage.value = null
+    } finally {
+        instLoading.value = false
+    }
+}
+
+function onInstPage(info: { current: number; pageSize?: number }) {
+    if (info.pageSize && info.pageSize !== instPageSize.value) {
+        instPageSize.value = info.pageSize
+        instPageNum.value = 1
+    } else {
+        instPageNum.value = info.current
+    }
+    loadInstances()
+}
+
+function resetInstFilter() {
+    instFilter.col = ''
+    instFilter.op = 'eq'
+    instFilter.val = ''
+    loadInstances(true)
+}
+
+// 行点击 → 实例详情 + 关联实例(节点键与后端一致:n:<对象ID>:<键列>:<键值渲染>)
+async function onInstRow(ctx: { row: Record<string, unknown> }) {
+    const page = instPage.value
+    if (!page || !page.columns.length) return
+    instDetailRow.value = ctx.row
+    instDetailVisible.value = true
+    instRelated.value = []
+    try {
+        const idx = (ctx.row as { _idx?: number })._idx
+        const nodeKey = idx != null ? page.nodeKeys?.[idx] : undefined
+        if (!page.keyCol || !nodeKey) return
+        const nodeId = `n:${props.objectId}:${page.keyCol}:${nodeKey}`
+        const g = await api.objectInstanceGraph(props.objectId, 12)
+        const nodeById = new Map(g.nodes.map((n) => [n.id, n]))
+        instRelated.value = g.edges
+            .filter((e) => e.fromNode === nodeId || e.toNode === nodeId)
+            .map((e) => {
+                const otherId = e.fromNode === nodeId ? e.toNode : e.fromNode
+                const node = nodeById.get(otherId)
+                return node ? { edge: e, node } : null
+            })
+            .filter((x): x is { edge: api.InstanceEdge; node: api.InstanceNode } => x !== null)
+    } catch {
+        /* 关联下推失败不阻塞详情展示 */
+    }
+}
+
+// 实例页签首次进入加载;对象切换时重置实例态
+watch(tab, (v) => {
+    if (v === 'inst' && !instPage.value && !instError.value) loadInstances(true)
+})
+watch(() => props.objectId, () => {
+    instPage.value = null
+    instError.value = ''
+    instSort.value = ''
+    instPageNum.value = 1
+})
+
 defineExpose({ reload: load })
 </script>
 
@@ -598,5 +752,36 @@ defineExpose({ reload: load })
 .ow-run-result {
     font-size: 12px;
     color: var(--td-text-color-secondary, #666);
+}
+.ow-instfilter {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 8px 0;
+}
+
+.ow-ifc { width: 150px; }
+.ow-ifo { width: 104px; }
+.ow-ifv { width: 180px; }
+
+.ow-instsrc { margin: 2px 0 8px; }
+
+.ow-instsql {
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--td-text-color-secondary);
+
+    summary {
+        cursor: pointer;
+    }
+
+    pre {
+        background: var(--td-bg-color-secondarycontainer);
+        border-radius: 6px;
+        padding: 6px 8px;
+        white-space: pre-wrap;
+        margin: 6px 0 0;
+    }
 }
 </style>
