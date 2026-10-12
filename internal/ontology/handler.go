@@ -461,7 +461,17 @@ func (h *Handler) CreateAttribute(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	a := &Attribute{ObjectID: req.ObjectID, Name: req.Name, Type: req.Type, Required: req.Required,
+	// REST 契约:POST /objects/:id/attributes 的路径对象优先于 body;
+	// body 漏带 objectId 时不得静默造出孤儿属性(端到端实测踩过)。
+	objectID := pathID(c)
+	if objectID == "" {
+		objectID = req.ObjectID
+	}
+	if objectID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "objectId is required (path :id or body objectId)"})
+		return
+	}
+	a := &Attribute{ObjectID: objectID, Name: req.Name, Type: req.Type, Required: req.Required,
 		Bind: req.Bind, Mask: req.Mask, VocabID: req.VocabID, Note: req.Note}
 	created, err := h.engine.CreateAttribute(c.Request.Context(), tenantID, userID, a)
 	if err != nil {
@@ -535,7 +545,16 @@ func (h *Handler) CreateMetric(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	m := &Metric{ObjectID: req.ObjectID, Name: req.Name, Expr: req.Expr, Window: req.Window, OwnerName: req.OwnerName}
+	// 与 CreateAttribute 同款:路径 :id 优先,body 漏带时拒绝而非造孤儿行。
+	objectID := pathID(c)
+	if objectID == "" {
+		objectID = req.ObjectID
+	}
+	if objectID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "objectId is required (path :id or body objectId)"})
+		return
+	}
+	m := &Metric{ObjectID: objectID, Name: req.Name, Expr: req.Expr, Window: req.Window, OwnerName: req.OwnerName}
 	created, err := h.engine.CreateMetric(c.Request.Context(), tenantID, userID, m)
 	if err != nil {
 		h.fail(c, err)

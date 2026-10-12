@@ -1275,6 +1275,10 @@ func (e *Engine) projectVocabTTL(ctx context.Context, tenantID uint64) string {
 }
 
 // pushToEngine 把租户投影推给引擎:①本体 schema ②词表 SKOS(独立文档)。
+// 引擎 load 是按名合并进图、不回收已消失三元组(实测 0.7.0:删除文档也只摘注册表,
+// 图三元组保留)。内容只增时幂等;内容缩小(回滚/删除域)后需重建引擎容器
+// (make dev-engine / docker recreate)由 StartupReproject 按 PG 权威回填。
+// kg_* 问数工具全部读 PG,不读引擎图,智能体正确性不受该限制影响。
 func (e *Engine) pushToEngine(ctx context.Context, tenantID uint64) error {
 	if err := e.ec.ProjectTTL(ctx, "weknora-ontology", "WeKnora 本体投影", e.projectTenantTTL(ctx, tenantID)); err != nil {
 		return err
@@ -1393,6 +1397,11 @@ func (e *Engine) Rollback(ctx context.Context, tenantID uint64, userID, versionI
 		_ = e.repo.restoreTenant(ctx, tenantID, &snap)
 	}
 	e.audit(ctx, tenantID, userID, AuditVersionRollback, "version:"+rollback.Version, map[string]any{"from": src.Version})
+	// 回滚同样改变已发布内容:引擎必须随之重投影,否则引擎图停留在回滚前
+	// 的本体上(端到端实测踩过:回滚后 kg_search 仍能搜到已回滚的对象)。
+	if err := e.pushToEngine(ctx, tenantID); err != nil {
+		logger.Warnf(ctx, "[ontology] rollback: engine re-projection degraded: %v", err)
+	}
 	return rollback, nil
 }
 
