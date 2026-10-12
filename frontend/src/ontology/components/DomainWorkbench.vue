@@ -298,7 +298,8 @@
                             <t-tag size="small" variant="outline">{{ c.priority }}</t-tag>
                             <span class="dw-cq__q">{{ c.question }}</span>
                             <t-tag v-for="(h, i) in c.trace" :key="i" size="small" class="dw-trace">{{ h.kind }}:{{ h.name }}</t-tag>
-                            <t-button variant="text" size="small" :disabled="!canEdit" @click="openCQ(c)">{{ t('kg.common.edit') }}</t-button>
+                                                        <t-button variant="text" size="small" @click="openSemSuggest(c)">{{ t('kg.inst.semAdopt') }}</t-button>
+<t-button variant="text" size="small" :disabled="!canEdit" @click="openCQ(c)">{{ t('kg.common.edit') }}</t-button>
                             <t-popconfirm :content="t('kg.common.delete') + '?'" @confirm="removeCQ(c)">
                                 <t-button variant="text" theme="danger" size="small" :disabled="!canEdit">{{ t('kg.common.delete') }}</t-button>
                             </t-popconfirm>
@@ -428,6 +429,26 @@
                 <t-form-item :label="t('kg.domain.owner')"><t-input v-model="editForm.ownerName" /></t-form-item>
             </t-form>
         </t-dialog>
+        <!-- 语义追溯建议(§5.5):问句 → 本体要素,采纳并入追溯链 -->
+        <t-dialog v-model:visible="semDlgVisible" :header="t('kg.inst.semAdopt')" width="560px" :footer="false">
+            <p class="dw-hint">{{ semCq?.question }}</p>
+            <div v-for="s in semSuggestions" :key="s.type + s.id" class="dw-rowitem">
+                <t-tag size="small" theme="primary" variant="light">{{ semKindLabel(s.type) }}</t-tag>
+                <span class="dw-rowitem__t">{{ s.name }}</span>
+                <span class="dw-hint">{{ s.text }}</span>
+                <span class="dw-hint">{{ t('kg.inst.semScore') }} {{ s.score.toFixed(2) }}</span>
+                <t-button variant="text" size="small" :disabled="semAdoptedSet.has(semKey(s))" @click="adoptSem(s)">
+                    {{ semAdoptedSet.has(semKey(s)) ? t('kg.inst.semAdopted') : t('kg.inst.semAdopt') }}
+                </t-button>
+            </div>
+            <p v-if="!semSuggestions.length" class="dw-hint">{{ t('kg.inst.semEmpty') }}</p>
+            <div style="display: flex; justify-content: flex-end; margin-top: 10px">
+                <t-button size="small" theme="primary" :disabled="!semPending.length" :loading="semSaving" @click="saveSemTrace">
+                    {{ t('kg.inst.semSave') }}（{{ semPending.length }}）
+                </t-button>
+            </div>
+        </t-dialog>
+
 
         <!-- 对象编辑 -->
         <t-dialog v-model:visible="objVisible" :header="objForm.id ? t('kg.common.edit') : t('kg.object.create')" width="520px" @confirm="saveObject">
@@ -1760,6 +1781,58 @@ async function removeCQ(c: CQ) {
     await api.deleteCQ(c.id)
     await reload()
 }
+
+// ---- 能力问题语义追溯建议(§5.5) ----
+const semDlgVisible = ref(false)
+const semCq = ref<api.CQ | null>(null)
+const semSuggestions = ref<api.SemanticHit[]>([])
+const semPending = ref<api.TraceHit[]>([])
+const semSaving = ref(false)
+const semAdoptedSet = computed(() => new Set([...(semCq.value?.trace || []).map((h) => `${h.kind}|${h.name}`), ...semPending.value.map((h) => `${h.kind}|${h.name}`)]))
+
+async function openSemSuggest(c: api.CQ) {
+    semCq.value = c
+    semSuggestions.value = []
+    semPending.value = []
+    semDlgVisible.value = true
+    try {
+        semSuggestions.value = (await api.cqSuggest(c.question)).suggestions || []
+    } catch {
+        semSuggestions.value = []
+    }
+}
+
+function semKindLabel(ty: string) {
+    // 中文文案与关键词追溯(traceCQ)的 kind 一致,采纳去重键才能对上(硬编码同 riskLabel 先例)
+    const map: Record<string, string> = { object: '概念', attribute: '属性', relation: '关系' }
+    return map[ty] || ty
+}
+
+function semKey(s: api.SemanticHit) {
+    return semKindLabel(s.type) + '|' + s.name
+}
+
+function adoptSem(s: api.SemanticHit) {
+    const kind = semKindLabel(s.type)
+    semPending.value = [...semPending.value, { kind, name: s.name }]
+}
+
+async function saveSemTrace() {
+    if (!semCq.value || !semPending.value.length) return
+    semSaving.value = true
+    try {
+        const c = semCq.value
+        await api.updateCQWithTrace(c.id, { question: c.question, priority: c.priority, category: c.category, note: c.note }, semPending.value)
+        await reload()
+        semDlgVisible.value = false
+        MessagePlugin.success(t('kg.common.save'))
+    } catch (e: any) {
+        MessagePlugin.error(String(e?.message || e))
+    } finally {
+        semSaving.value = false
+    }
+}
+
 
 // ---- 授权 ----
 function openGrant() {

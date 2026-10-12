@@ -20,6 +20,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/mcp"
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/models/rerank"
+	"github.com/Tencent/WeKnora/internal/ontology"
 	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -188,6 +189,25 @@ func NewAgentService(
 		svc.hostSkillsRoot = hostSandbox.SkillTree.Root()
 		svc.hostSkillVersionsRoot = hostSandbox.SkillTree.VersionsRoot()
 	}
+	// 本体语义索引(§5.5 语义召回):注入租户级嵌入模型解析器——复用知识库已配置的
+	// 嵌入模型;租户没有可用模型时解析器报错,建模中心语义检索自动降级关键词(模块内容错)。
+	ontology.SetEmbedderResolver(func(ctx context.Context, tenantID uint64) (ontology.TextEmbedder, error) {
+		kbs, err := knowledgeBaseService.ListKnowledgeBases(types.WithExecutionTenant(ctx, tenantID))
+		if err != nil {
+			return nil, err
+		}
+		for _, kb := range kbs {
+			if kb == nil || kb.EmbeddingModelID == "" {
+				continue
+			}
+			m, err := modelService.GetEmbeddingModel(ctx, kb.EmbeddingModelID)
+			if err == nil {
+				return m, nil
+			}
+			logger.Warnf(ctx, "[ontology] embedding model %s unavailable: %v", kb.EmbeddingModelID, err)
+		}
+		return nil, fmt.Errorf("当前租户没有可用的嵌入模型")
+	})
 	return svc
 }
 

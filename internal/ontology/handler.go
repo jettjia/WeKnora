@@ -1106,6 +1106,11 @@ type CQRequest struct {
 	Priority string `json:"priority"`
 	Category string `json:"category"`
 	Note     string `json:"note"`
+	// ExtraTrace 语义追溯建议采纳(§5.5):追加到关键词命中之后,按 kind+name 去重
+	ExtraTrace []struct {
+		Kind string `json:"kind"`
+		Name string `json:"name"`
+	} `json:"extraTrace,omitempty"`
 }
 
 func (h *Handler) ListCQs(c *gin.Context) {
@@ -1168,6 +1173,30 @@ func (h *Handler) UpdateCQ(c *gin.Context) {
 	if err != nil {
 		h.fail(c, err)
 		return
+	}
+	// 语义追溯采纳:把语义命中的要素并入追溯链(去重;追溯主数据仍由关键词命中计算)
+	if len(req.ExtraTrace) > 0 {
+		var hits []map[string]any
+		_ = json.Unmarshal(updated.Trace, &hits)
+		seen := map[string]bool{}
+		for _, hit := range hits {
+			seen[fmt.Sprintf("%v|%v", hit["kind"], hit["name"])] = true
+		}
+		for _, extra := range req.ExtraTrace {
+			key := extra.Kind + "|" + extra.Name
+			if extra.Kind == "" || extra.Name == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			hits = append(hits, map[string]any{"kind": extra.Kind, "name": extra.Name})
+		}
+		if raw, err := json.Marshal(hits); err == nil {
+			updated.Trace = raw
+			if err := h.engine.repo.SaveCQ(ctx, updated); err == nil {
+				h.engine.audit(ctx, tenantID, userID, AuditCQUpdate, "cq:"+updated.ID,
+					map[string]any{"semantic_trace": len(req.ExtraTrace)})
+			}
+		}
 	}
 	h.ok(c, updated)
 }
@@ -1809,6 +1838,43 @@ func (h *Handler) DomainGraphPath(c *gin.Context) {
 		return
 	}
 	h.ok(c, gin.H{"path": path})
+}
+
+// SemanticSearch 全域语义搜索(§5.5 语义召回;嵌入模型未注入时报错,前端降级提示)。
+func (h *Handler) SemanticSearch(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "8"))
+	hits, err := h.engine.SemanticSearch(c.Request.Context(), tenantID, c.Query("q"), limit)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, gin.H{"hits": hits})
+}
+
+// CQSuggest 能力问题的语义追溯建议:问句 → 本体要素(对象/属性/关系) top-k。
+func (h *Handler) CQSuggest(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	hits, err := h.engine.SemanticSearch(c.Request.Context(), tenantID, c.Query("question"), 8)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	suggestions := []SemanticHit{}
+	for _, hit := range hits {
+		if hit.Type == "object" || hit.Type == "attribute" || hit.Type == "relation" {
+			suggestions = append(suggestions, hit)
+		}
+	}
+	h.ok(c, gin.H{"suggestions": suggestions})
 }
 
 // ValidationReportHandler returns the §5.6 校验报告分级明细.

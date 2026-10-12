@@ -32,7 +32,7 @@ func ModuleModels() []any {
 		&Domain{}, &Object{}, &Attribute{}, &Metric{}, &Relation{}, &Action{},
 		&Vocabulary{}, &VocabularyTerm{}, &Shape{}, &CompetencyQuestion{},
 		&Grant{}, &Change{}, &Version{}, &AuditLog{},
-		&Connection{}, &Proposal{}, &ProposalComment{}, &ActionRun{},
+		&Connection{}, &Proposal{}, &ProposalComment{}, &ActionRun{}, &OntologyEmbedding{},
 	}
 }
 
@@ -226,6 +226,9 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.GET("/objects/:id/live-sample", h.ObjectLiveSample)
 	og.GET("/objects/:id/instances", h.ObjectInstances)
 	og.GET("/objects/:id/instance-graph", h.ObjectInstanceGraph)
+	// 语义问数(§5.5 语义召回):语义搜索 + 能力问题语义追溯建议(读 viewer)
+	og.GET("/search/semantic", h.SemanticSearch)
+	og.GET("/cq-suggest", h.CQSuggest)
 	// 审计（admin）
 	og.GET("/audit", admin, h.ListAudits)
 }

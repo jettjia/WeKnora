@@ -297,6 +297,22 @@ type RuleWhere struct {
 // 行动 api 绑定的认证类型(与数据连接 §5.2 六种认证一致)。
 var ActionAuthTypes = map[string]bool{"": true, "none": true, "apikey": true, "bearer": true, "basic": true, "oauth2": true, "sig": true}
 
+// OntologyEmbedding 本体要素语义索引行(语义召回批次A;惰性重建)。
+type OntologyEmbedding struct {
+	TenantID    uint64     `gorm:"primaryKey;column:tenant_id" json:"tenantId"`
+	ElementType string     `gorm:"primaryKey;column:element_type;type:varchar(16)" json:"elementType"`
+	ElementID   string     `gorm:"primaryKey;column:element_id;type:varchar(64)" json:"elementId"`
+	DomainID    string     `gorm:"column:domain_id;type:varchar(36)" json:"domainId"`
+	Name        string     `gorm:"column:name;type:varchar(255)" json:"name"`
+	Text        string     `gorm:"column:text;type:text" json:"text"`
+	Vector      types.JSON `gorm:"column:vector;type:jsonb" json:"-"`
+	Model       string     `gorm:"column:model;type:varchar(128)" json:"model"`
+	BuiltAt     time.Time  `gorm:"column:built_at" json:"builtAt"`
+}
+
+// TableName 显式表名。
+func (OntologyEmbedding) TableName() string { return "ontology_embeddings" }
+
 // Action 行动(继承 fork action 语义;执行在 WeKnora,决策记录落引擎)。
 type Action struct {
 	ID               string         `gorm:"type:varchar(36);primaryKey" json:"id"`

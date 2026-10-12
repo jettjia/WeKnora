@@ -1046,6 +1046,23 @@ func (e *Engine) CreateCQ(ctx context.Context, tenantID uint64, userID string, c
 
 func (e *Engine) UpdateCQ(ctx context.Context, tenantID uint64, userID string, c *CompetencyQuestion) (*CompetencyQuestion, error) {
 	hits, status := e.traceCQ(ctx, tenantID, c.DomainID, c.Question)
+	// 保留此前的语义采纳项:重算只覆盖关键词命中,旧 trace 里非关键词命中的项(用户采纳的
+	// 语义建议)原样保留,避免每次编辑都清空采纳(实测 bug,2026-10-12)
+	key := func(h TraceHit) string { return h.Kind + "|" + h.Name }
+	kwSet := map[string]bool{}
+	for _, h := range hits {
+		kwSet[key(h)] = true
+	}
+	var old []TraceHit
+	if len(c.Trace) > 0 {
+		_ = json.Unmarshal(c.Trace, &old)
+	}
+	for _, h := range old {
+		if h.Kind != "" && h.Name != "" && !kwSet[key(h)] {
+			hits = append(hits, h)
+			kwSet[key(h)] = true
+		}
+	}
 	raw, _ := json.Marshal(hits)
 	c.Trace = types.JSON(raw)
 	c.Status = status

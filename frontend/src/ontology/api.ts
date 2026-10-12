@@ -868,3 +868,28 @@ export const decisionReplay = (id: string) =>
 
 export const adoptGap = (domainId: string, title: string, attributes: string[]) =>
   post<OntObject>(`${BASE}/governance/gaps/adopt`, { domainId, title, attributes })
+
+// ---- 语义检索(§5.5 语义召回) ----
+
+export interface SemanticHit {
+  type: string // object|attribute|relation|metric|vocab_term|cq
+  id: string
+  name: string
+  domainId: string
+  text: string
+  score: number
+}
+
+export const semanticSearch = (q: string, limit = 8) =>
+  get<{ hits: SemanticHit[] }>(`${BASE}/search/semantic?q=${encodeURIComponent(q)}&limit=${limit}`)
+
+export const cqSuggest = (question: string) =>
+  get<{ suggestions: SemanticHit[] }>(`${BASE}/cq-suggest?question=${encodeURIComponent(question)}`)
+
+export interface TraceHit {
+  kind: string
+  name: string
+}
+
+export const updateCQWithTrace = (id: string, b: Partial<CQ>, extraTrace: TraceHit[]) =>
+  put<CQ>(`${BASE}/cqs/${id}`, { ...b, extraTrace })

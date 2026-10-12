@@ -19,6 +19,20 @@
                     <span class="kg-nav__rail-dot"></span>
                 </t-tooltip>
             </button>
+            <!-- 全局语义搜索(§5.5 语义召回):跨域找要素,点击直达 -->
+            <div v-if="!navCollapsed" class="kg-sem">
+                <t-input v-model="semQuery" size="small" clearable :placeholder="t('kg.inst.semSearch')" @change="onSemInput">
+                    <template #prefixIcon><t-icon name="search" /></template>
+                </t-input>
+                <div v-if="semHits.length" class="kg-sem__list">
+                    <button v-for="h in semHits" :key="h.type + h.id" class="kg-sem__item" @click="goSemHit(h)">
+                        <t-tag size="small" variant="light" theme="primary">{{ semKind(h.type) }}</t-tag>
+                        <span class="kg-sem__name">{{ h.name }}</span>
+                        <span class="kg-sem__score">{{ h.score.toFixed(2) }}</span>
+                    </button>
+                </div>
+                <p v-else-if="semTried" class="kg-sem__empty">{{ t('kg.inst.semEmpty') }}</p>
+            </div>
             <div class="kg-nav__foot">
                 <span class="kg-dot" :class="engineOnline ? 'is-ok' : 'is-bad'"></span>
                 <span class="kg-nav__label" v-if="!navCollapsed">
@@ -100,6 +114,35 @@ function onOverviewGoto(payload: { view: string; domainId?: string; tab?: string
         jumpKey.value = `${payload.domainId}-${jumpTab.value}-${Date.now()}`
     }
     switchView(payload.view)
+}
+
+// ---- 全局语义搜索(§5.5) ----
+const semQuery = ref('')
+const semHits = ref<api.SemanticHit[]>([])
+const semTried = ref(false)
+let semTimer: ReturnType<typeof setTimeout> | null = null
+function onSemInput() {
+    if (semTimer) clearTimeout(semTimer)
+    semTimer = setTimeout(async () => {
+        const q = semQuery.value.trim()
+        if (!q) { semHits.value = []; semTried.value = false; return }
+        try {
+            semHits.value = (await api.semanticSearch(q, 8)).hits || []
+        } catch { semHits.value = [] }
+        semTried.value = true
+    }, 400)
+}
+function semKind(ty: string) {
+    const map: Record<string, string> = { object: t('kg.dw.objects'), attribute: t('kg.gx.attrs'), relation: t('kg.dw.relations'), metric: t('kg.object.metrics'), vocab_term: t('kg.dw.vocab'), cq: t('kg.dw.cqs') }
+    return map[ty] || ty
+}
+function goSemHit(h: api.SemanticHit) {
+    semHits.value = []
+    semQuery.value = ''
+    switchView('domains')
+    jumpDomain.value = h.domainId
+    jumpTab.value = h.type === 'object' ? 'objects' : h.type === 'relation' ? 'relations' : h.type === 'vocab_term' ? 'vocab' : h.type === 'cq' ? 'cqs' : 'objects'
+    jumpKey.value = `${h.domainId}-${jumpTab.value}-${Date.now()}`
 }
 
 // 治理页缺口「直达」:切换到域工作台的目标页签(mask→对象页签,词表页签名是 vocab)
@@ -266,5 +309,55 @@ onMounted(async () => {
     height: 7px;
     border-radius: 50%;
     background: var(--td-error-color, #d54941);
+}
+
+.kg-sem {
+    padding: 8px 10px 4px;
+    border-top: 1px solid var(--td-component-stroke);
+}
+
+.kg-sem__list {
+    margin-top: 6px;
+    max-height: 220px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.kg-sem__item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    border: none;
+    background: transparent;
+    padding: 4px 6px;
+    border-radius: 6px;
+    cursor: pointer;
+    text-align: left;
+    font-size: 12px;
+
+    &:hover {
+        background: var(--td-bg-color-secondarycontainer);
+    }
+}
+
+.kg-sem__name {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--td-text-color-primary);
+}
+
+.kg-sem__score {
+    font-size: 10px;
+    color: var(--td-text-color-disabled);
+}
+
+.kg-sem__empty {
+    font-size: 11px;
+    color: var(--td-text-color-disabled);
+    margin: 6px 0 2px;
 }
 </style>

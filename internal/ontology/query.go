@@ -100,6 +100,8 @@ func (e *Engine) SearchPublishedScoped(ctx context.Context, tenantID uint64, key
 			}
 		}
 	}
+	// 语义召回合并(best-effort):嵌入模型未注入/索引不可用时静默保持纯关键词
+	out = e.mergeSemanticHits(ctx, tenantID, out, keyword, domains, domainIDs)
 	return out, nil
 }
 
