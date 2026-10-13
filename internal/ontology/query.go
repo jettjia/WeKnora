@@ -162,14 +162,19 @@ func (e *Engine) TracePathScoped(ctx context.Context, tenantID uint64, fromName,
 			rel string
 		}{to, rel})
 	}
+	// 全局对象索引:跨域关系(如 销售域订单 → 物流域发货单)的端点对象不在
+	// 关系所属域里,按域建索引会让 published/fromName 查不到而静默丢边
+	// (端到端实测踩过:三域贯通路径 count=0)。
+	nameOf := map[string]string{}
+	published := map[string]bool{}
 	for _, d := range domains {
 		objs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
-		nameOf := map[string]string{}
-		published := map[string]bool{}
 		for _, o := range objs {
 			nameOf[o.ID] = o.Name
 			published[o.ID] = o.Status == ObjectPublished
 		}
+	}
+	for _, d := range domains {
 		rels, _ := e.repo.ListRelations(ctx, tenantID, d.ID)
 		for _, r := range rels {
 			if r.Status != ObjectPublished || !published[r.FromObjectID] || !published[r.ToObjectID] {
@@ -193,7 +198,9 @@ func (e *Engine) TracePathScoped(ctx context.Context, tenantID uint64, fromName,
 			paths = append(paths, cur.path)
 			continue
 		}
-		if visited[cur.name] || len(cur.path) > 6 {
+		// 上限 8 个元素 = 4 跳:支持 销售域→物流域→售后域 的三域贯通路径
+		// (客户→下单→订单→生成发货单→发货单→由承运商配送→承运商 共 7 个元素)。
+		if visited[cur.name] || len(cur.path) > 8 {
 			continue
 		}
 		visited[cur.name] = true
@@ -306,6 +313,10 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 		return e.KBDocumentQuery(ctx, tenantID, conn, filters, limit)
 	}
 	_ = tableName
+	// API/文件连接没有 SQL 下推通道,给出可读指引而不是密码学报错。
+	if conn.Kind != ConnKindDB {
+		return nil, fmt.Errorf("对象「%s」绑定的是 %s 连接(%s),不支持 SQL 下推;请通过受治理行动或关系路径获取该数据", objectName, conn.Kind, conn.Name)
+	}
 	cfg, err := e.connectionConfig(conn)
 	if err != nil {
 		return nil, err

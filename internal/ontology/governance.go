@@ -1439,7 +1439,7 @@ func (e *Engine) Decisions(ctx context.Context, tenantID uint64) ([]DecisionRow,
 				Title: "本体发布 " + a.Target,
 				Sub:   fmt.Sprintf("%s · 发布门禁通过 · 已投影引擎", a.CreatedAt.Format("01-02 15:04")), Detail: a.Detail})
 		}
-		if len(out) >= 10 {
+		if len(out) >= 30 {
 			break
 		}
 	}
