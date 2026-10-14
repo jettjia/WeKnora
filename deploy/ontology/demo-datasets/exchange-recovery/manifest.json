@@ -1,0 +1,1257 @@
+{
+  "id": "exchange-recovery",
+  "title": "Exchange 邮件灾备恢复",
+  "mysql_schema": "demo_drcase",
+  "connection": {
+    "name": "灾备演示库",
+    "dbType": "mysql",
+    "host": "127.0.0.1",
+    "port": 13306,
+    "database": "demo_drcase",
+    "username": "root"
+  },
+  "domain": {
+    "name": "灾备恢复域",
+    "description": "Exchange 邮件灾备恢复:数据域/服务器/备份时间点/恢复任务全链路(源自 bkn-foundry exchange-recovery 案例移植)",
+    "ownerName": "admin"
+  },
+  "tables": {
+    "data_domain": {
+      "csv": "data_domain.csv",
+      "pk": "id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "domain_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "domain_ip",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "domain_type",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "details",
+          "type": "JSON"
+        },
+        {
+          "name": "created_time",
+          "type": "DATETIME"
+        },
+        {
+          "name": "updated_time",
+          "type": "DATETIME"
+        }
+      ]
+    },
+    "exchange_server": {
+      "csv": "exchange_server.csv",
+      "pk": "id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "data_domain_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "server_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "server_address",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "exchange_version",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "mailbox_count",
+          "type": "BIGINT"
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME"
+        }
+      ]
+    },
+    "backup_timepoint": {
+      "csv": "backup_timepoint.csv",
+      "pk": "id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "exchange_server_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "snapshot_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "backup_set_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "snapshot_time",
+          "type": "DATETIME"
+        },
+        {
+          "name": "snapshot_size",
+          "type": "BIGINT"
+        },
+        {
+          "name": "metadata",
+          "type": "JSON"
+        },
+        {
+          "name": "is_verified",
+          "type": "TINYINT(1)"
+        }
+      ]
+    },
+    "email": {
+      "csv": "email.csv",
+      "pk": "id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "backup_timepoint_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "email_subject",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "email_sender",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "email_recipient",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "email_date",
+          "type": "DATETIME"
+        },
+        {
+          "name": "email_size",
+          "type": "BIGINT"
+        },
+        {
+          "name": "email_status",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "mailbox_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "is_important",
+          "type": "TINYINT(1)"
+        }
+      ]
+    },
+    "recovery_task": {
+      "csv": "recovery_task.csv",
+      "pk": "id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "backup_timepoint_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "task_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "timepoint",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "recovery_type",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "recovery_granularity",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "recovery_destination",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "task_status",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME"
+        },
+        {
+          "name": "completed_at",
+          "type": "DATETIME"
+        },
+        {
+          "name": "recovery_result",
+          "type": "VARCHAR(255)"
+        }
+      ]
+    },
+    "recovery_job": {
+      "csv": "recovery_job.csv",
+      "pk": "id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "recovery_task_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "job_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "user_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "execution_time",
+          "type": "DATETIME"
+        },
+        {
+          "name": "end_time",
+          "type": "DATETIME"
+        },
+        {
+          "name": "duration",
+          "type": "BIGINT"
+        },
+        {
+          "name": "recovery_result",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "error_message",
+          "type": "TEXT"
+        }
+      ]
+    },
+    "recovery_job_verification": {
+      "csv": "recovery_job_verification.csv",
+      "pk": "id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "exchange_server_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "recovery_task_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "recovery_job_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "verification_name",
+          "type": "TEXT"
+        },
+        {
+          "name": "verification_method",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "verification_result",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "verification_time",
+          "type": "DATETIME"
+        },
+        {
+          "name": "verification_details",
+          "type": "JSON"
+        }
+      ]
+    },
+    "recovery_server": {
+      "csv": "recovery_server.csv",
+      "pk": "id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "data_domain_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "server_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "server_address",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "exchange_version",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "is_recovery_target",
+          "type": "TINYINT(1)"
+        },
+        {
+          "name": "created_at",
+          "type": "DATETIME"
+        }
+      ]
+    },
+    "recovery_report": {
+      "csv": "recovery_report.csv",
+      "pk": "id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "recovery_job_id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "report_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "report_status",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "report_time",
+          "type": "DATETIME"
+        },
+        {
+          "name": "report_details",
+          "type": "TEXT"
+        }
+      ]
+    }
+  },
+  "objects": [
+    {
+      "name": "数据域",
+      "description": "备份存储域(备份服务器),每个数据域包含多台 Exchange 服务器。",
+      "table": "data_domain",
+      "displayKey": "domain_name",
+      "attributes": [
+        {
+          "name": "ID",
+          "column": "id",
+          "type": "number",
+          "required": true,
+          "note": "主键"
+        },
+        {
+          "name": "数据域名称",
+          "column": "domain_name",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "数据域IP",
+          "column": "domain_ip",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "数据域类型",
+          "column": "domain_type",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "状态",
+          "column": "status",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "详情",
+          "column": "details",
+          "type": "string",
+          "required": 0,
+          "note": "JSON 原文"
+        },
+        {
+          "name": "创建时间",
+          "column": "created_time",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "name": "Exchange服务器",
+      "description": "Exchange 生产服务器,托管用户邮箱与邮件数据。",
+      "table": "exchange_server",
+      "displayKey": "server_name",
+      "attributes": [
+        {
+          "name": "ID",
+          "column": "id",
+          "type": "number",
+          "required": true,
+          "note": "主键"
+        },
+        {
+          "name": "服务器名称",
+          "column": "server_name",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "服务器地址",
+          "column": "server_address",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "Exchange版本",
+          "column": "exchange_version",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "邮箱数量",
+          "column": "mailbox_count",
+          "type": "number",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "状态",
+          "column": "status",
+          "type": "string",
+          "required": 0,
+          "note": "Online=在线 / Offline=无法启动 / DataLost=数据丢失"
+        },
+        {
+          "name": "创建时间",
+          "column": "created_at",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "name": "备份时间点",
+      "description": "Exchange 服务器的备份时间点副本,包含该时间点全部邮件数据。",
+      "table": "backup_timepoint",
+      "displayKey": "snapshot_name",
+      "attributes": [
+        {
+          "name": "ID",
+          "column": "id",
+          "type": "number",
+          "required": true,
+          "note": "主键"
+        },
+        {
+          "name": "时间点名称",
+          "column": "snapshot_name",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "备份集ID",
+          "column": "backup_set_id",
+          "type": "number",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "备份时间",
+          "column": "snapshot_time",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "时间点大小",
+          "column": "snapshot_size",
+          "type": "number",
+          "required": 0,
+          "note": "MB"
+        },
+        {
+          "name": "元数据",
+          "column": "metadata",
+          "type": "string",
+          "required": 0,
+          "note": "JSON 原文,含邮件清单摘要"
+        },
+        {
+          "name": "是否已验证",
+          "column": "is_verified",
+          "type": "boolean",
+          "required": 0,
+          "note": "未验证或验证失败=高恢复风险"
+        }
+      ]
+    },
+    {
+      "name": "邮件",
+      "description": "备份时间点中的单封邮件。",
+      "table": "email",
+      "displayKey": "email_subject",
+      "attributes": [
+        {
+          "name": "ID",
+          "column": "id",
+          "type": "number",
+          "required": true,
+          "note": "主键"
+        },
+        {
+          "name": "邮件主题",
+          "column": "email_subject",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "发件人",
+          "column": "email_sender",
+          "type": "string",
+          "required": 0,
+          "note": "mask:hash"
+        },
+        {
+          "name": "收件人",
+          "column": "email_recipient",
+          "type": "string",
+          "required": 0,
+          "note": "mask:hash"
+        },
+        {
+          "name": "邮件日期",
+          "column": "email_date",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "邮件大小",
+          "column": "email_size",
+          "type": "number",
+          "required": 0,
+          "note": "KB"
+        },
+        {
+          "name": "邮件状态",
+          "column": "email_status",
+          "type": "string",
+          "required": 0,
+          "note": "Exists=在 / Deleted=被删"
+        },
+        {
+          "name": "邮箱名称",
+          "column": "mailbox_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "是否重要",
+          "column": "is_important",
+          "type": "boolean",
+          "required": 0,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "name": "恢复任务",
+      "description": "一次 Exchange 邮件恢复任务,含恢复策略全部信息。",
+      "table": "recovery_task",
+      "displayKey": "task_name",
+      "attributes": [
+        {
+          "name": "ID",
+          "column": "id",
+          "type": "number",
+          "required": true,
+          "note": "主键"
+        },
+        {
+          "name": "任务名称",
+          "column": "task_name",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "备份时间点",
+          "column": "timepoint",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "恢复类型",
+          "column": "recovery_type",
+          "type": "string",
+          "required": 0,
+          "note": "挂载恢复/数据恢复"
+        },
+        {
+          "name": "恢复粒度",
+          "column": "recovery_granularity",
+          "type": "string",
+          "required": 0,
+          "note": "邮件服务器/邮件级别"
+        },
+        {
+          "name": "恢复目的地",
+          "column": "recovery_destination",
+          "type": "string",
+          "required": 0,
+          "note": "production=生产(高风险) / 恢复服务器名"
+        },
+        {
+          "name": "任务状态",
+          "column": "task_status",
+          "type": "string",
+          "required": 0,
+          "note": "Pending/Running/Completed/Failed"
+        },
+        {
+          "name": "创建时间",
+          "column": "created_at",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "完成时间",
+          "column": "completed_at",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "恢复结果",
+          "column": "recovery_result",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "name": "恢复作业",
+      "description": "执行恢复任务产生的作业,记录恢复操作明细。",
+      "table": "recovery_job",
+      "displayKey": "job_name",
+      "attributes": [
+        {
+          "name": "ID",
+          "column": "id",
+          "type": "number",
+          "required": true,
+          "note": "主键"
+        },
+        {
+          "name": "作业名称",
+          "column": "job_name",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "执行用户ID",
+          "column": "user_id",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "执行时间",
+          "column": "execution_time",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "结束时间",
+          "column": "end_time",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "恢复耗时",
+          "column": "duration",
+          "type": "number",
+          "required": 0,
+          "note": "秒"
+        },
+        {
+          "name": "恢复结果",
+          "column": "recovery_result",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "错误信息",
+          "column": "error_message",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "name": "可用性验证",
+      "description": "恢复后对 Exchange 服务与邮件可读性的验证记录。",
+      "table": "recovery_job_verification",
+      "displayKey": "verification_name",
+      "attributes": [
+        {
+          "name": "ID",
+          "column": "id",
+          "type": "number",
+          "required": true,
+          "note": "主键"
+        },
+        {
+          "name": "验证名称",
+          "column": "verification_name",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "Exchange服务器ID",
+          "column": "exchange_server_id",
+          "type": "number",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "恢复任务ID",
+          "column": "recovery_task_id",
+          "type": "number",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "验证方法",
+          "column": "verification_method",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "验证结果",
+          "column": "verification_result",
+          "type": "string",
+          "required": 0,
+          "note": "通过/失败"
+        },
+        {
+          "name": "验证时间",
+          "column": "verification_time",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "验证详情",
+          "column": "verification_details",
+          "type": "string",
+          "required": 0,
+          "note": "JSON 原文"
+        }
+      ]
+    },
+    {
+      "name": "恢复服务器",
+      "description": "恢复目的地 Exchange 服务器,与生产环境隔离。",
+      "table": "recovery_server",
+      "displayKey": "server_name",
+      "attributes": [
+        {
+          "name": "ID",
+          "column": "id",
+          "type": "number",
+          "required": true,
+          "note": "主键"
+        },
+        {
+          "name": "服务器名称",
+          "column": "server_name",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "服务器地址",
+          "column": "server_address",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "Exchange版本",
+          "column": "exchange_version",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "状态",
+          "column": "status",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "是否恢复目标",
+          "column": "is_recovery_target",
+          "type": "boolean",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "创建时间",
+          "column": "created_at",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "name": "恢复报告",
+      "description": "恢复完成后的状态/数据统计/时效评估报告。",
+      "table": "recovery_report",
+      "displayKey": "report_name",
+      "attributes": [
+        {
+          "name": "ID",
+          "column": "id",
+          "type": "number",
+          "required": true,
+          "note": "主键"
+        },
+        {
+          "name": "报告名称",
+          "column": "report_name",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "报告状态",
+          "column": "report_status",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "报告时间",
+          "column": "report_time",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "报告详情",
+          "column": "report_details",
+          "type": "string",
+          "required": 0,
+          "note": "JSON 原文"
+        }
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "name": "包含Exchange服务器",
+      "from": "数据域",
+      "to": "Exchange服务器",
+      "cardinality": "1:N",
+      "viaType": "fk",
+      "viaNote": "灾备演示库.data_domain.id → 灾备演示库.exchange_server.data_domain_id",
+      "description": "数据域下挂生产服务器"
+    },
+    {
+      "name": "包含恢复服务器",
+      "from": "数据域",
+      "to": "恢复服务器",
+      "cardinality": "1:N",
+      "viaType": "fk",
+      "viaNote": "灾备演示库.data_domain.id → 灾备演示库.recovery_server.data_domain_id",
+      "description": "数据域下挂恢复目的地服务器"
+    },
+    {
+      "name": "包含备份时间点",
+      "from": "Exchange服务器",
+      "to": "备份时间点",
+      "cardinality": "1:N",
+      "viaType": "fk",
+      "viaNote": "灾备演示库.exchange_server.id → 灾备演示库.backup_timepoint.exchange_server_id",
+      "description": "服务器的备份时间点副本"
+    },
+    {
+      "name": "包含邮件",
+      "from": "备份时间点",
+      "to": "邮件",
+      "cardinality": "1:N",
+      "viaType": "fk",
+      "viaNote": "灾备演示库.backup_timepoint.id → 灾备演示库.email.backup_timepoint_id",
+      "description": "时间点副本中的邮件清单"
+    },
+    {
+      "name": "生成恢复任务",
+      "from": "备份时间点",
+      "to": "恢复任务",
+      "cardinality": "1:N",
+      "viaType": "fk",
+      "viaNote": "灾备演示库.backup_timepoint.id → 灾备演示库.recovery_task.backup_timepoint_id",
+      "description": "从时间点副本创建恢复任务"
+    },
+    {
+      "name": "产生恢复作业",
+      "from": "恢复任务",
+      "to": "恢复作业",
+      "cardinality": "1:N",
+      "viaType": "fk",
+      "viaNote": "灾备演示库.recovery_task.id → 灾备演示库.recovery_job.recovery_task_id",
+      "description": "执行任务产生作业"
+    },
+    {
+      "name": "触发可用性验证",
+      "from": "恢复作业",
+      "to": "可用性验证",
+      "cardinality": "1:N",
+      "viaType": "fk",
+      "viaNote": "灾备演示库.recovery_job.id → 灾备演示库.recovery_job_verification.recovery_job_id",
+      "description": "作业完成后验证Exchange可用性"
+    },
+    {
+      "name": "关联验证",
+      "from": "恢复任务",
+      "to": "可用性验证",
+      "cardinality": "1:N",
+      "viaType": "fk",
+      "viaNote": "灾备演示库.recovery_task.id → 灾备演示库.recovery_job_verification.recovery_task_id",
+      "description": "任务维度的验证记录"
+    },
+    {
+      "name": "生成恢复报告",
+      "from": "恢复作业",
+      "to": "恢复报告",
+      "cardinality": "1:N",
+      "viaType": "fk",
+      "viaNote": "灾备演示库.recovery_job.id → 灾备演示库.recovery_report.recovery_job_id",
+      "description": "作业完成生成报告"
+    }
+  ],
+  "metrics": [
+    {
+      "name": "已验证备份点数量(按服务器)",
+      "object": "备份时间点",
+      "expr": "count(id) where is_verified = true, group by exchange_server_id",
+      "ownerName": "备份质量盘点"
+    },
+    {
+      "name": "备份时间点总容量(MB)",
+      "object": "备份时间点",
+      "expr": "sum(snapshot_size)",
+      "ownerName": "备份容量"
+    },
+    {
+      "name": "已验证备份时间点数量",
+      "object": "备份时间点",
+      "expr": "count(id) where is_verified = true",
+      "ownerName": "可恢复能力"
+    },
+    {
+      "name": "Exchange邮箱数量合计",
+      "object": "Exchange服务器",
+      "expr": "sum(mailbox_count)",
+      "ownerName": "生产规模"
+    },
+    {
+      "name": "恢复作业平均耗时(秒)",
+      "object": "恢复作业",
+      "expr": "avg(duration)",
+      "ownerName": "恢复时效"
+    },
+    {
+      "name": "成功恢复作业次数(按用户)",
+      "object": "恢复作业",
+      "expr": "count(id) where recovery_result = '成功', group by user_id",
+      "ownerName": "恢复执行量"
+    },
+    {
+      "name": "恢复任务数量",
+      "object": "恢复任务",
+      "expr": "count(id)",
+      "ownerName": "任务量"
+    },
+    {
+      "name": "可用性验证失败次数",
+      "object": "可用性验证",
+      "expr": "count(id) where verification_result = '失败'",
+      "ownerName": "恢复质量风险"
+    }
+  ],
+  "vocabularies": [
+    {
+      "name": "Exchange灾备概念",
+      "purpose": "灾备恢复域核心概念与风险术语",
+      "terms": [
+        {
+          "name": "数据域",
+          "parent": ""
+        },
+        {
+          "name": "Exchange服务器",
+          "parent": ""
+        },
+        {
+          "name": "备份时间点",
+          "parent": ""
+        },
+        {
+          "name": "邮件",
+          "parent": ""
+        },
+        {
+          "name": "恢复任务",
+          "parent": ""
+        },
+        {
+          "name": "恢复作业",
+          "parent": ""
+        },
+        {
+          "name": "可用性验证",
+          "parent": ""
+        },
+        {
+          "name": "恢复服务器",
+          "parent": ""
+        },
+        {
+          "name": "恢复报告",
+          "parent": ""
+        },
+        {
+          "name": "服务器级别恢复",
+          "parent": "恢复任务"
+        },
+        {
+          "name": "邮件级别恢复",
+          "parent": "恢复任务"
+        },
+        {
+          "name": "数据覆盖风险",
+          "parent": ""
+        },
+        {
+          "name": "验证失败风险",
+          "parent": ""
+        },
+        {
+          "name": "挂载恢复",
+          "parent": "恢复任务"
+        },
+        {
+          "name": "数据恢复",
+          "parent": "恢复任务"
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "name": "执行恢复任务",
+      "object": "恢复任务",
+      "binding": "rules",
+      "risk": "mid",
+      "approvalRequired": true,
+      "description": "执行恢复任务:按灾备规范,恢复到生产或使用未验证时间点属高风险;本行动为受治理 UPDATE(task_status),提交后冻结入参,审批通过自动执行。",
+      "bindingConfig": {
+        "table": "recovery_task",
+        "where": [
+          {
+            "param": "task_id",
+            "column": "id"
+          }
+        ],
+        "effects": [
+          {
+            "param": "new_status",
+            "column": "task_status"
+          }
+        ],
+        "connectionId": "@self"
+      },
+      "params": [
+        {
+          "name": "task_id",
+          "type": "string",
+          "label": "任务ID",
+          "required": true
+        },
+        {
+          "name": "new_status",
+          "type": "enum",
+          "label": "新状态",
+          "required": true,
+          "enumValues": [
+            "Running",
+            "Completed",
+            "Failed"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "登记可用性验证",
+      "object": "可用性验证",
+      "binding": "rules",
+      "risk": "low",
+      "approvalRequired": false,
+      "description": "恢复完成后登记 Exchange 可用性验证结果(直接执行,低风险)。",
+      "bindingConfig": {
+        "table": "recovery_job_verification",
+        "where": [
+          {
+            "param": "verification_id",
+            "column": "id"
+          }
+        ],
+        "effects": [
+          {
+            "param": "result",
+            "column": "verification_result"
+          }
+        ],
+        "connectionId": "@self"
+      },
+      "params": [
+        {
+          "name": "verification_id",
+          "type": "string",
+          "label": "验证记录ID",
+          "required": true
+        },
+        {
+          "name": "result",
+          "type": "enum",
+          "label": "验证结果",
+          "required": true,
+          "enumValues": [
+            "通过",
+            "失败"
+          ]
+        }
+      ]
+    }
+  ],
+  "cqs": [
+    {
+      "question": "EXCH-NY-01 的备份时间点哪些已通过验证?",
+      "answerable": "yes",
+      "objects": [
+        "Exchange服务器",
+        "备份时间点"
+      ]
+    },
+    {
+      "question": "客户商务订单合同邮件在哪些备份时间点里存在?",
+      "answerable": "yes",
+      "objects": [
+        "邮件",
+        "备份时间点"
+      ]
+    },
+    {
+      "question": "恢复到生产服务器有什么风险,需要什么流程?",
+      "answerable": "yes",
+      "objects": [
+        "恢复任务"
+      ]
+    }
+  ],
+  "kb": {
+    "name": "灾备恢复操作规范",
+    "description": "Exchange 邮件灾备恢复工作流与风险管控(演示数据集)",
+    "embeddingModelId": "9f9ee7f2-8220-4f2e-b8da-68e0a4773818"
+  },
+  "agent": {
+    "name": "灾备恢复助手",
+    "description": "Exchange 邮件灾备恢复决策演示(exchange-recovery 数据集)",
+    "systemPrompt": "你是企业的 Exchange 邮件灾备恢复决策助手,绑定「灾备恢复域」业务模型与《灾备恢复操作规范》知识库。收到事故恢复请求时严格按工作流执行:\n1. 事故识别:用 kg_query_sql 查 Exchange服务器 状态(Online/Offline/DataLost)或 邮件 状态(Deleted)判断事故类型;邮件服务器故障=服务器级别恢复,邮件被删=邮件级别恢复。\n2. 资产盘点:kg_query_sql 查 数据域、Exchange服务器、备份时间点(注意 是否已验证=false 为高风险)、恢复服务器。\n3. 时间点选择:选最近一个 已验证 且验证结果为\"通过\"的时间点;邮件级别恢复还要确认该时间点包含目标邮件(用 kg_query_sql 查 邮件,按 备份时间点 或 邮件主题 过滤)。\n4. 风险评估后给结论:恢复到恢复服务器=低风险;恢复到生产(production)=高风险,必须让用户确认;未验证时间点=高风险。\n5. 执行:用 kg_run_action 调用「执行恢复任务」(中风险,需审批,如实告知审批单号,绝不虚构执行结果);完成后调用「登记可用性验证」登记结果。\n6. 报告:恢复状态+邮件数量/数据量统计(kg_query_sql)+耗时+任务/作业/验证信息。\n铁律:每次恢复请求都是独立操作,先查当前数据再决策;所有结论逐条对应制度条款与查询结果;数字必须来自查询结果。",
+    "chatModelHint": "qwen",
+    "rerankModelHint": "rerank"
+  }
+}

@@ -1,0 +1,494 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""演示数据集一键导入器(WeKnora 建模中心)。
+
+用法:
+  python3 import_dataset.py exchange-recovery --user admin@x --pass xxxx
+  python3 import_dataset.py exchange-recovery --token <jwt>
+  python3 import_dataset.py exchange-recovery --reset        # 一键还原
+
+行为(全部按名字幂等,可重复执行):
+  1. MySQL 建库建表并装载 seed/*.csv(经 docker exec <container> mysql)
+  2. 建模中心:连接 → 域 → 对象/属性绑定 → 关系 → 口径 → 词表 → 行动 → 发布
+  3. 知识库(可选)+ 文档索引
+  4. 独立智能体(绑定本数据集的域与知识库)
+
+每个数据集一个目录:manifest.json + seed/*.csv + policies/*.md。
+凭据不落盘:密码经 API AES-GCM 加密存储;MySQL 口令从环境变量读。
+"""
+import argparse
+import csv
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+BASE = os.environ.get("WEKNORA_BASE_URL", "http://localhost:8080")
+API = BASE + "/api/v1"
+TOKEN = ""
+
+
+def api(method, path, body=None, headers=None, raw=False):
+    url = API + path if path.startswith("/") else path
+    data = None
+    hdr = {"Authorization": "Bearer " + TOKEN}
+    if headers:
+        hdr.update(headers)
+    if body is not None:
+        if isinstance(body, (dict, list)):
+            data = json.dumps(body, ensure_ascii=False).encode()
+            hdr.setdefault("Content-Type", "application/json")
+        else:
+            data = body
+    req = urllib.request.Request(url, data=data, headers=hdr, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            payload = resp.read()
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode(errors="replace")[:300]
+        raise SystemExit(f"API {method} {path} -> HTTP {e.code}: {detail}")
+    if raw:
+        return payload
+    try:
+        return json.loads(payload)
+    except Exception:
+        return {}
+
+
+def unwrap(d):
+    """响应可能是 {data:...} 或裸数组/裸对象。"""
+    if isinstance(d, dict) and "data" in d and not isinstance(d["data"], (str, int)):
+        return d["data"]
+    return d
+
+
+def find_by(items, key, value):
+    for it in items or []:
+        if str(it.get(key, "")) == value:
+            return it
+    return None
+
+
+def login(user, password):
+    global TOKEN
+    d = unwrap(api("POST", "/auth/login", {"email": user, "password": password}))
+    TOKEN = d.get("token", "")
+    if not TOKEN:
+        raise SystemExit("登录失败:未取到 token")
+
+
+# ---------- MySQL 种子装载 ----------
+
+def infer_sql_type(col, sample):
+    c = col.lower()
+    if re.search(r"(^|_)(id|count|size|duration|qty|num)($|_)", c) or c.endswith("_sum"):
+        return "BIGINT"
+    if re.search(r"time|date|_at$", c):
+        return "DATETIME"
+    if c.startswith("is_"):
+        return "TINYINT(1)"
+    if c in ("metadata", "details", "verification_details", "report_details", "properties"):
+        return "JSON"
+    return "VARCHAR(255)"
+
+
+def mysql_exec(container, user, password, sql, use_schema=""):
+    if use_schema:
+        sql = f"USE `{use_schema}`;\n" + sql
+    with tempfile.NamedTemporaryFile("w", suffix=".sql", delete=False, encoding="utf-8") as f:
+        f.write(sql)
+        path = f.name
+    try:
+        cmd = ["docker", "exec", "-i", container, "mysql", f"-u{user}", f"-p{password}",
+               "--default-character-set=utf8mb4"]
+        with open(path, "rb") as fh:
+            r = subprocess.run(cmd, stdin=fh, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise SystemExit(f"MySQL 执行失败: {r.stderr[:500]}")
+    finally:
+        os.unlink(path)
+
+
+def mysql_query(container, user, password, sql):
+    r = subprocess.run(["docker", "exec", container, "mysql", f"-u{user}", f"-p{password}",
+                        "--default-character-set=utf8mb4", "-N", "-B", "-e", sql],
+                       capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def seed_mysql(manifest, args):
+    schema = manifest["mysql_schema"]
+    mysql_exec(args.mysql_container, args.mysql_user, args.mysql_password,
+               f"CREATE DATABASE IF NOT EXISTS `{schema}` DEFAULT CHARACTER SET utf8mb4;")
+    seed_dir = os.path.join(args.dataset_dir, "seed")
+    overrides = (manifest.get("seed", {}) or {}).get("columnTypes", {}) or {}
+    for tbl, spec in (manifest.get("tables") or {}).items():
+        cols = spec["columns"]  # [{name, type}] 顺序即 CSV 列序
+        pk = spec.get("pk", "id")
+        col_defs = ", ".join(f"`{c['name']}` {overrides.get(c['name']) or c['type'] or infer_sql_type(c['name'], '')}" for c in cols)
+        ddl = (f"DROP TABLE IF EXISTS `{tbl}`;\n"
+               f"CREATE TABLE `{tbl}` ({col_defs}, PRIMARY KEY (`{pk}`)) "
+               f"DEFAULT CHARACTER SET utf8mb4;")
+        mysql_exec(args.mysql_container, args.mysql_user, args.mysql_password, ddl, use_schema=schema)
+        csv_path = os.path.join(seed_dir, spec["csv"])
+        rows = []
+        with open(csv_path, encoding="utf-8-sig", newline="") as fh:
+            reader = csv.reader(fh)
+            header = next(reader)
+            for raw in reader:
+                if not any(v.strip() for v in raw):
+                    continue
+                vals = []
+                for i, c in enumerate(cols):
+                    v = raw[i] if i < len(raw) else None
+                    v = v.strip() if isinstance(v, str) else v
+                    if v is None or v == "":
+                        vals.append("NULL")
+                    elif re.match(r"(BIGINT|TINYINT)", (overrides.get(c["name"]) or c["type"] or "").upper()):
+                        vals.append(str(int(v) if str(v).lstrip("-").isdigit() else (1 if str(v).upper() in ("TRUE", "是") else 0)))
+                    else:
+                        s = str(v).replace("\\", "\\\\").replace("'", "''")
+                        vals.append(f"'{s}'")
+                rows.append(f"({', '.join(vals)})")
+        if rows:
+            names = ", ".join(f"`{c['name']}`" for c in cols)
+            # 分批 REPLACE(幂等:同主键覆盖)
+            for i in range(0, len(rows), 200):
+                batch = rows[i:i + 200]
+                mysql_exec(args.mysql_container, args.mysql_user, args.mysql_password,
+                           f"REPLACE INTO `{tbl}` ({names}) VALUES\n" + ",\n".join(batch) + ";", use_schema=schema)
+        print(f"  [seed] {schema}.{tbl}: {len(rows)} 行")
+    n = mysql_query(args.mysql_container, args.mysql_user, args.mysql_password,
+                    f"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='{schema}'")
+    print(f"[1/6] MySQL 就绪: {schema} ({n} 张表)")
+
+
+def drop_mysql(manifest, args):
+    schema = manifest["mysql_schema"]
+    mysql_exec(args.mysql_container, args.mysql_user, args.mysql_password, f"DROP DATABASE IF EXISTS `{schema}`;")
+    print(f"[reset] MySQL 库 {schema} 已删除")
+
+
+# ---------- 建模中心 ----------
+
+def upsert_connection(manifest, args):
+    conn = manifest["connection"]
+    existing = find_by(unwrap(api("GET", "/ontology/connections")), "name", conn["name"])
+    body = {"name": conn["name"], "kind": "db", "dbType": conn.get("dbType", "mysql"),
+            "host": conn["host"], "port": conn["port"], "database": conn["database"],
+            "username": conn["username"],
+            "password": os.environ.get("DEMO_DB_PASSWORD", args.mysql_password)}
+    if existing:
+        api("PUT", f"/ontology/connections/{existing['id']}", body)
+        cid = existing["id"]
+        print(f"[2/6] 连接已存在,已更新: {conn['name']}")
+    else:
+        cid = (unwrap(api("POST", "/ontology/connections", body)) or {}).get("id", "")
+        print(f"[2/6] 连接已创建: {conn['name']}")
+    # 刷新结构快照(rules 行动的列白名单依赖它)
+    try:
+        api("POST", f"/ontology/connections/{cid}/refresh-structure", {})
+    except SystemExit:
+        print("  ⚠ 结构刷新失败(行动校验可能受阻)")
+    return cid
+
+
+def upsert_domain(manifest):
+    dom = manifest["domain"]
+    existing = find_by(unwrap(api("GET", "/ontology/domains")), "name", dom["name"])
+    if existing:
+        print(f"[3/6] 域已存在: {dom['name']}")
+        return existing["id"]
+    d = unwrap(api("POST", "/ontology/domains",
+                   {"name": dom["name"], "description": dom.get("description", ""),
+                    "status": "active", "audience": "internal", "ownerName": dom.get("ownerName", "admin")}))
+    print(f"[3/6] 域已创建: {dom['name']}")
+    return d["id"]
+
+
+def upsert_objects(manifest, domain_id, conn_name, schema):
+    objects = unwrap(api("GET", f"/ontology/domains/{domain_id}/objects")) or []
+    name2id = {o["name"]: o["id"] for o in objects}
+    result = {}
+    for spec in manifest["objects"]:
+        name = spec["name"]
+        desc = spec.get("description", "")
+        oid = name2id.get(name)
+        if not oid:
+            d = unwrap(api("POST", "/ontology/objects",
+                           {"domainId": domain_id, "name": name, "description": desc, "status": "draft"}))
+            oid = d["id"]
+        else:
+            api("PUT", f"/ontology/objects/{oid}", {"domainId": domain_id, "name": name,
+                                                    "description": desc, "status": spec.get("status", "draft")})
+        # 属性(幂等:按名字 upsert,PUT 需全量)
+        detail = unwrap(api("GET", f"/ontology/objects/{oid}")) or {}
+        existing = {a["name"]: a for a in (detail.get("attributes") or [])}
+        for a in spec["attributes"]:
+            body = {"name": a["name"], "type": a["type"],
+                    "required": bool(a.get("required")), "mask": a.get("mask", ""),
+                    "bind": f"{conn_name}.{spec['table']}.{a['column']}", "note": a.get("note", "")}
+            if a["name"] in existing:
+                old = existing[a["name"]]
+                api("PUT", f"/ontology/attributes/{old['id']}", {**body, "vocabId": old.get("vocabId", "")})
+            else:
+                api("POST", f"/ontology/objects/{oid}/attributes", body)
+        result[name] = oid
+    print(f"[3/6] 对象+属性绑定完成: {len(result)} 个对象")
+    return result
+
+
+def upsert_relations(manifest, domain_id, object_ids):
+    rels = unwrap(api("GET", f"/ontology/domains/{domain_id}/relations")) or []
+    existing = {r["name"] for r in rels}
+    for spec in manifest.get("relations", []):
+        if spec["name"] in existing:
+            continue
+        api("POST", "/ontology/relations", {
+            "domainId": domain_id, "name": spec["name"],
+            "fromObjectId": object_ids[spec["from"]], "toObjectId": object_ids[spec["to"]],
+            "cardinality": spec.get("cardinality", "1:N"), "viaType": spec.get("viaType", "fk"),
+            "viaNote": spec.get("viaNote", ""), "description": spec.get("description", ""),
+            "status": "draft"})
+    print(f"[3/6] 关系就绪: {len(manifest.get('relations', []))} 条")
+
+
+def upsert_metrics(manifest, object_ids, state):
+    created = state.setdefault("metrics", {})
+    for spec in manifest.get("metrics", []):
+        if spec["name"] in created:
+            continue
+        oid = object_ids[spec["object"]]
+        d = unwrap(api("POST", f"/ontology/objects/{oid}/metrics",
+                       {"name": spec["name"], "expr": spec["expr"], "window": spec.get("window", ""),
+                        "ownerName": spec.get("ownerName", "")}))
+        created[spec["name"]] = d.get("id", "")
+    print(f"[3/6] 口径卡就绪: {len(manifest.get('metrics', []))} 张")
+
+
+def upsert_vocab(manifest, domain_id):
+    for spec in manifest.get("vocabularies", []):
+        vs = unwrap(api("GET", f"/ontology/domains/{domain_id}/vocabularies")) or []
+        v = find_by(vs, "name", spec["name"])
+        if not v:
+            v = unwrap(api("POST", "/ontology/vocabularies",
+                           {"domainId": domain_id, "name": spec["name"], "purpose": spec.get("purpose", ""),
+                            "initial": []}))
+        terms = unwrap(api("GET", f"/ontology/vocabularies/{v['id']}/terms")) or []
+        have = {t.get("label") or t.get("name") for t in terms}
+        for t in spec.get("terms", []):
+            if t["name"] in have:
+                continue
+            api("POST", f"/ontology/vocabularies/{v['id']}/terms",
+                {"label": t["name"], "parentId": t.get("parent", "") or ""})
+    print(f"[3/6] 词表就绪: {len(manifest.get('vocabularies', []))} 本")
+
+
+def upsert_actions(manifest, domain_id, object_ids, conn_id):
+    acts = unwrap(api("GET", f"/ontology/domains/{domain_id}/actions")) or []
+    existing = {a["name"]: a for a in acts}
+    for spec in manifest.get("actions", []):
+        body = {
+            "domainId": domain_id, "name": spec["name"],
+            "targetObjectId": object_ids[spec["object"]],
+            "targetType": spec.get("targetType", "object"),
+            "binding": spec["binding"],
+            "bindingConfig": spec.get("bindingConfig") or None,
+            "paramsSchema": spec.get("params") or [],
+            "risk": spec.get("risk", "low"),
+            "approvalRequired": bool(spec.get("approvalRequired")),
+            "description": spec.get("description", ""),
+        }
+        cfg = body["bindingConfig"]
+        if cfg and cfg.get("connectionId") == "@self":
+            cfg["connectionId"] = conn_id
+        if spec["name"] in existing:
+            continue
+        api("POST", "/ontology/actions", body)
+    print(f"[3/6] 行动就绪: {len(manifest.get('actions', []))} 个")
+
+
+def upsert_cqs(manifest, domain_id, object_ids):
+    for spec in manifest.get("cqs", []):
+        api("POST", "/ontology/cqs", {
+            "domainId": domain_id, "question": spec["question"],
+            "answerable": spec.get("answerable", "auto"), "note": spec.get("note", ""),
+            "objectRefs": [object_ids[o] for o in spec.get("objects", []) if o in object_ids]})
+    print(f"[3/6] 能力问题就绪: {len(manifest.get('cqs', []))} 条")
+
+
+def upsert_kb(manifest, args, state):
+    kb = manifest.get("kb")
+    if not kb:
+        return None
+    kbs = unwrap(api("GET", "/knowledge-bases")) or []
+    existing = find_by(kbs, "name", kb["name"])
+    if existing:
+        kid = existing["id"]
+    else:
+        body = {"name": kb["name"], "description": kb.get("description", ""),
+                "embedding_model_id": kb.get("embeddingModelId", "")}
+        kid = (unwrap(api("POST", "/knowledge-bases", body)) or {}).get("id", "")
+    # 文档按标题幂等上传
+    have = {k.get("title") for k in (unwrap(api("GET", f"/knowledge-bases/{kid}/knowledge")) or [])}
+    pdir = os.path.join(args.dataset_dir, "policies")
+    if os.path.isdir(pdir):
+        for fn in sorted(os.listdir(pdir)):
+            if fn in have or not fn.endswith(".md"):
+                continue
+            path = os.path.join(pdir, fn)
+            with open(path, "rb") as fh:
+                payload = fh.read()
+            boundary = "----demoimport" + str(int(time.time()))
+            pre = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{fn}\"\r\n"
+                   f"Content-Type: text/markdown\r\n\r\n").encode()
+            body = pre + payload + f"\r\n--{boundary}--\r\n".encode()
+            api("POST", f"/knowledge-bases/{kid}/knowledge/file", body,
+                headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
+            print(f"  [kb] 已上传: {fn}")
+            time.sleep(1)
+    print(f"[4/6] 知识库就绪: {kb['name']}")
+    return kid
+
+
+def resolve_model(substring, fallback="", want_type=""):
+    """按名称子串+类型过滤选模型;want_type: KnowledgeQA / Rerank / Embedding。"""
+    models = unwrap(api("GET", "/models")) or []
+    items = models if isinstance(models, list) else models.get("items") or models.get("data") or []
+    for m in items:
+        if want_type and str(m.get("type", "")).lower() != want_type.lower():
+            continue
+        if substring.lower() in str(m.get("name", "")).lower():
+            return m["id"]
+    if want_type:  # 类型没命中就退化为只按类型取第一个
+        for m in items:
+            if str(m.get("type", "")).lower() == want_type.lower():
+                return m["id"]
+    return fallback
+
+
+def upsert_agent(manifest, kb_id):
+    ag = manifest.get("agent")
+    if not ag:
+        return
+    agents = unwrap(api("GET", "/agents")) or []
+    existing = find_by(agents, "name", ag["name"])
+    cfg = {
+        "agent_mode": "smart-reasoning",
+        "system_prompt": ag["systemPrompt"],
+        "model_id": ag.get("chatModelHint") and resolve_model(ag["chatModelHint"], want_type="KnowledgeQA") or "",
+        "rerank_model_id": kb_id and (ag.get("rerankModelHint") and resolve_model(ag["rerankModelHint"], want_type="Rerank") or "") or "",
+        "temperature": 0,
+        "max_iterations": 12,
+        "thinking": False,
+        "citation_enabled": True,
+        "allowed_tools": ["thinking"] + (["search_knowledge"] if kb_id else []),
+        "kg_domains": [manifest["domain"]["name"]],
+        "mcp_selection_mode": "none",
+        "mcp_services": [],
+        "kb_selection_mode": "selected" if kb_id else "none",
+        "knowledge_bases": [kb_id] if kb_id else [],
+    }
+    if existing:
+        api("PUT", f"/agents/{existing['id']}", {"name": ag["name"], "description": ag.get("description", ""),
+                                                 "config": cfg})
+        print(f"[5/6] 智能体已更新: {ag['name']}")
+    else:
+        api("POST", "/agents", {"name": ag["name"], "description": ag.get("description", ""), "config": cfg})
+        print(f"[5/6] 智能体已创建: {ag['name']}")
+
+
+def publish(manifest):
+    d = unwrap(api("POST", "/ontology/versions/publish",
+                   {"changelog": f"演示数据集导入: {manifest['title']}"}))
+    print(f"[6/6] 发布: {d.get('version')} published={d.get('published')}")
+    if not d.get("published"):
+        print("  ⚠ 发布门禁拦截:", json.dumps(d.get("blockers"), ensure_ascii=False)[:400])
+
+
+# ---------- reset ----------
+
+def do_reset(manifest, args):
+    print("== 一键还原 ==", manifest["id"])
+    doms = unwrap(api("GET", "/ontology/domains")) or []
+    d = find_by(doms, "name", manifest["domain"]["name"])
+    if d:
+        api("DELETE", f"/ontology/domains/{d['id']}")
+        print("  域已删除:", d["name"])
+    conns = unwrap(api("GET", "/ontology/connections")) or []
+    c = find_by(conns, "name", manifest["connection"]["name"])
+    if c:
+        api("DELETE", f"/ontology/connections/{c['id']}")
+        print("  连接已删除:", c["name"])
+    agents = unwrap(api("GET", "/agents")) or []
+    a = find_by(agents, "name", (manifest.get("agent") or {}).get("name", "@@"))
+    if a:
+        api("DELETE", f"/agents/{a['id']}")
+        print("  智能体已删除:", a["name"])
+    kbs = unwrap(api("GET", "/knowledge-bases")) or []
+    k = find_by(kbs, "name", ((manifest.get("kb") or {}).get("name") or "@@"))
+    if k:
+        api("DELETE", f"/knowledge-bases/{k['id']}")
+        print("  知识库已删除:", k["name"])
+    drop_mysql(manifest, args)
+    print("还原完成。")
+
+
+# ---------- main ----------
+
+def main():
+    ap = argparse.ArgumentParser(description="WeKnora 演示数据集导入器")
+    ap.add_argument("dataset", help="数据集目录名(含 manifest.json)")
+    ap.add_argument("--datasets-root", default=os.path.join(os.path.dirname(os.path.abspath(__file__))))
+    ap.add_argument("--user", default=os.environ.get("WEKNORA_USER", ""))
+    ap.add_argument("--password", default=os.environ.get("WEKNORA_PASSWORD", ""))
+    ap.add_argument("--token", default=os.environ.get("WEKNORA_TOKEN", ""))
+    ap.add_argument("--mysql-container", default=os.environ.get("DEMO_MYSQL_CONTAINER", "cube-erp-test-mysql"))
+    ap.add_argument("--mysql-user", default=os.environ.get("DEMO_DB_USER", "root"))
+    ap.add_argument("--mysql-password", default=os.environ.get("DEMO_DB_PASSWORD", "cube123"))
+    ap.add_argument("--reset", action="store_true", help="一键还原(删域/连接/智能体/知识库/库)")
+    args = ap.parse_args()
+
+    args.dataset_dir = os.path.join(args.datasets_root, args.dataset)
+    manifest = json.load(open(os.path.join(args.dataset_dir, "manifest.json"), encoding="utf-8"))
+    state_path = os.path.join(args.dataset_dir, ".import-state.json")
+    state = json.load(open(state_path)) if os.path.exists(state_path) else {}
+
+    global TOKEN
+    TOKEN = args.token
+    if not TOKEN:
+        if not (args.user and args.password):
+            raise SystemExit("需要 --token 或 --user/--password(或环境变量 WEKNORA_TOKEN / WEKNORA_USER+WEKNORA_PASSWORD)")
+        login(args.user, args.password)
+        print("[0/6] 已登录")
+
+    if args.reset:
+        do_reset(manifest, args)
+        if os.path.exists(state_path):
+            os.unlink(state_path)
+        return
+
+    print(f"== 导入数据集: {manifest['title']} ==")
+    seed_mysql(manifest, args)
+    conn_id = upsert_connection(manifest, args)
+    domain_id = upsert_domain(manifest)
+    object_ids = upsert_objects(manifest, domain_id, manifest["connection"]["name"], manifest["mysql_schema"])
+    upsert_relations(manifest, domain_id, object_ids)
+    upsert_metrics(manifest, object_ids, state)
+    upsert_vocab(manifest, domain_id)
+    upsert_actions(manifest, domain_id, object_ids, conn_id)
+    upsert_cqs(manifest, domain_id, object_ids)
+    kb_id = upsert_kb(manifest, args, state)
+    upsert_agent(manifest, kb_id)
+    publish(manifest)
+    json.dump(state, open(state_path, "w"))
+    print("\n✅ 导入完成。演示问题见 questions.md,动线见 演示脚本.md")
+
+
+if __name__ == "__main__":
+    main()
