@@ -106,13 +106,18 @@ type AgentConfig struct {
 	// a negative value is unlimited — the loop runs until the model stops,
 	// the user cancels, or another guard fires. See UnlimitedMaxIterations.
 	MaxIterations  int      `json:"max_iterations"`
-	AllowedTools   []string `json:"allowed_tools"`           // List of allowed tool names
-	Temperature    float64  `json:"temperature"`             // LLM temperature for agent
-	KnowledgeBases []string `json:"knowledge_bases"`         // Accessible knowledge base IDs
-	KnowledgeIDs   []string `json:"knowledge_ids"`           // Accessible knowledge IDs (individual documents)
+	AllowedTools   []string `json:"allowed_tools"`   // List of allowed tool names
+	Temperature    float64  `json:"temperature"`     // LLM temperature for agent
+	KnowledgeBases []string `json:"knowledge_bases"` // Accessible knowledge base IDs
+	KnowledgeIDs   []string `json:"knowledge_ids"`   // Accessible knowledge IDs (individual documents)
 	// KgDomains 知识图谱绑定节(§8):限定 kg_* 工具可见的已发布域;空 = 全部已发布域。
-	KgDomains []string `json:"kg_domains,omitempty"`
-	SystemPrompt   string   `json:"system_prompt,omitempty"` // Unified system prompt (uses web_search_status placeholder for dynamic behavior)
+	KgDomains    []string `json:"kg_domains,omitempty"`
+	SystemPrompt string   `json:"system_prompt,omitempty"` // Unified system prompt (uses web_search_status placeholder for dynamic behavior)
+	// 数据建模 (Cube 语义层) 范围: 编排里圈定本智能体可查询的语义模型。
+	// Mode: "none"(默认, 不注册查询工具) | "all"(全部已发布模型) | "selected"。
+	// 与 AllowedTools 解耦: 工具随编排自动注册, 不占工具勾选位。
+	SemanticModelMode string   `json:"semantic_model_mode,omitempty"`
+	SemanticModels    []string `json:"semantic_models,omitempty"`
 	// Deprecated: Use SystemPrompt instead. Kept for backward compatibility during migration.
 	SystemPromptWebEnabled  string        `json:"system_prompt_web_enabled,omitempty"`  // Deprecated: Custom prompt when web search is enabled
 	SystemPromptWebDisabled string        `json:"system_prompt_web_disabled,omitempty"` // Deprecated: Custom prompt when web search is disabled

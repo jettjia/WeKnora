@@ -8,10 +8,12 @@ import knowledgeIcon from '@/assets/img/zhishiku.svg'
 import agentIcon from '@/assets/img/agent.svg'
 import artifactIcon from '@/assets/img/artifact.svg'
 import organizationIcon from '@/assets/img/organization.svg'
+import automationIcon from '@/assets/img/automation.svg'
+import semanticIcon from '@/assets/img/semantic.svg'
 import toolboxIcon from '@/assets/img/toolbox.svg'
 
 const props = withDefaults(defineProps<{
-  type: 'knowledge' | 'agent' | 'artifact' | 'organization' | 'toolbox'
+  type: 'knowledge' | 'agent' | 'artifact' | 'organization' | 'automation' | 'semantic' | 'toolbox'
   size?: number
 }>(), { size: 20 })
 
@@ -21,6 +23,8 @@ const icons = {
   agent: agentIcon,
   artifact: artifactIcon,
   organization: organizationIcon,
+  automation: automationIcon,
+  semantic: semanticIcon,
   toolbox: toolboxIcon,
 }
 const iconStyle = computed(() => ({

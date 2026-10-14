@@ -813,6 +813,7 @@ export default {
     channelGitLab: 'GitLab',
     channelSeafile: 'Seafile',
     channelIma: 'Tencent IMA',
+    channelPDS: 'Alibaba Cloud PDS',
     channelUpload: 'アップロード',
     channelManual: '手動作成',
     channelUrl: 'Web',
@@ -6957,6 +6958,11 @@ kgBindingAll: '全ての公開ドメイン（制限なし）',
       singleLibraryOnly: '1つのデータソースは1つのライブラリのみ同期できます。別のライブラリを選ぶ前に現在の選択を解除してください。',
       selectionRequired: 'ライブラリ、フォルダまたはファイルを1つ以上選択してください',
     },
+    pds: {
+      accessKeyId: 'Access Key ID',
+      accessKeySecret: 'Access Key Secret',
+      domainId: 'Domain ID',
+    },
     resourceHint: '同期するスペースまたはフォルダを選択してください',
     untitled: '無題',
     resourceLoadFailed: 'リソースの読み込みに失敗しました',
@@ -7033,7 +7039,8 @@ kgBindingAll: '全ての公開ドメイン（制限なし）',
       rss: 'RSS / Atomフィード',
       ima: 'Tencent IMA',
       gitlab: 'GitLab',
-      seafile: 'Seafile'
+      seafile: 'Seafile',
+      pds: 'Alibaba Cloud PDS'
     },
     connectorDesc: {
       feishu: 'Feishu Wikiからドキュメント、スプレッドシート、ファイルを同期します',
@@ -7047,7 +7054,8 @@ kgBindingAll: '全ての公開ドメイン（制限なし）',
       rss: 'RSS / Atomフィードから記事を同期します',
       ima: 'Tencent IMAのナレッジベースからドキュメント、ノート、ファイルを同期します（AIセッションと動画の解析は非対応）',
       gitlab: 'GitLabプロジェクトからファイルを同期します',
-      seafile: 'Seafileライブラリのフォルダとファイルを同期します'
+      seafile: 'Seafileライブラリのフォルダとファイルを同期します',
+      pds: 'Alibaba Cloud PDSドライブからファイルを同期します'
     },
     drive: {
       folderTokenLabel: 'Driveフォルダトークン',

@@ -54,6 +54,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/application/service/file"
 	"github.com/Tencent/WeKnora/internal/application/service/memory"
 	"github.com/Tencent/WeKnora/internal/application/service/retriever"
+	"github.com/Tencent/WeKnora/internal/automation"
 	"github.com/Tencent/WeKnora/internal/browserskill"
 	"github.com/Tencent/WeKnora/internal/common"
 	"github.com/Tencent/WeKnora/internal/config"
@@ -67,6 +68,7 @@ import (
 	gitlabConnector "github.com/Tencent/WeKnora/internal/datasource/connector/gitlab"
 	imaConnector "github.com/Tencent/WeKnora/internal/datasource/connector/ima"
 	notionConnector "github.com/Tencent/WeKnora/internal/datasource/connector/notion"
+	pdsConnector "github.com/Tencent/WeKnora/internal/datasource/connector/pds"
 	rssConnector "github.com/Tencent/WeKnora/internal/datasource/connector/rss"
 	seafileConnector "github.com/Tencent/WeKnora/internal/datasource/connector/seafile"
 	yuqueConnector "github.com/Tencent/WeKnora/internal/datasource/connector/yuque"
@@ -587,6 +589,16 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewDataSourceHandler))
 	// Wiki page handler
 	must(container.Provide(handler.NewWikiPageHandler))
+	// Automation module (自动化): scheduled agent runs
+	logger.Debugf(ctx, "[Container] Registering automation module...")
+	must(container.Provide(automation.NewRepository))
+	must(container.Provide(automation.NewService))
+	must(container.Provide(automation.NewScheduler))
+	must(container.Provide(automation.NewRunner))
+	must(container.Provide(automation.NewHandler))
+	must(container.Invoke(func(svc *automation.Service, sched *automation.Scheduler) {
+		svc.SetScheduleUpdater(sched)
+	}))
 	// IM integration
 	logger.Debugf(ctx, "[Container] Registering IM integration...")
 	must(container.Provide(imPkg.NewService))
@@ -1885,6 +1897,9 @@ func initConnectorRegistry() (*datasource.ConnectorRegistry, error) {
 	}
 	if err := registry.Register(seafileConnector.NewConnector()); err != nil {
 		errs = errors.Join(errs, fmt.Errorf("register seafile connector: %w", err))
+	}
+	if err := registry.Register(pdsConnector.NewConnector()); err != nil {
+		errs = errors.Join(errs, fmt.Errorf("register pds connector: %w", err))
 	}
 
 	// Future connectors will be registered here:

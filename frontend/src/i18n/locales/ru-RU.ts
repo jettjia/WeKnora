@@ -998,6 +998,11 @@ export default {
       singleLibraryOnly: 'Один источник данных синхронизирует одну библиотеку. Снимите текущий выбор, прежде чем выбрать другую библиотеку.',
       selectionRequired: 'Выберите хотя бы одну библиотеку, папку или файл',
     },
+    pds: {
+      accessKeyId: 'Access Key ID',
+      accessKeySecret: 'Access Key Secret',
+      domainId: 'Domain ID',
+    },
     resourceHint: 'Выберите пространства или папки для синхронизации',
     untitled: 'Без названия',
     resourceLoadFailed: 'Не удалось загрузить список ресурсов',
@@ -1160,7 +1165,8 @@ export default {
       ima: 'Синхронизация документов, заметок и файлов из баз знаний Tencent IMA (ИИ-сессии и разбор видео не поддерживаются)',
       rss: 'Синхронизация статей из лент RSS / Atom',
       gitlab: 'Синхронизация файлов из проектов GitLab',
-      seafile: 'Синхронизация папок и файлов из библиотек Seafile'
+      seafile: 'Синхронизация папок и файлов из библиотек Seafile',
+      pds: 'Синхронизация файлов с диска Alibaba Cloud PDS'
     },
     connector: {
       feishu: 'Feishu (Фэйшу)',
@@ -1174,7 +1180,8 @@ export default {
       ima: 'Tencent IMA',
       rss: 'RSS / Atom лента',
       gitlab: 'GitLab',
-      seafile: 'Seafile'
+      seafile: 'Seafile',
+      pds: 'Alibaba Cloud PDS'
     },
     logDetail: {
       startTime: 'Время начала',
@@ -7270,6 +7277,7 @@ kgBindingAll: 'Все опубликованные домены (без огра
     channelGitLab: 'GitLab',
     channelSeafile: 'Seafile',
     channelIma: 'Tencent IMA',
+    channelPDS: 'Alibaba Cloud PDS',
     channelUpload: 'Загрузка',
     channelManual: 'Вручную',
     channelUrl: 'Веб',

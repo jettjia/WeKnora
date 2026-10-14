@@ -998,6 +998,11 @@ export default {
       singleLibraryOnly: '데이터 소스 하나는 라이브러리 하나만 동기화합니다. 다른 라이브러리를 선택하기 전에 현재 선택을 해제하세요.',
       selectionRequired: '라이브러리, 폴더 또는 파일을 하나 이상 선택하세요',
     },
+    pds: {
+      accessKeyId: 'Access Key ID',
+      accessKeySecret: 'Access Key Secret',
+      domainId: 'Domain ID',
+    },
     resourceHint: '동기화할 공간/폴더를 선택하세요',
     untitled: '제목 없음',
     resourceLoadFailed: '리소스 목록 로드 실패',
@@ -1160,7 +1165,8 @@ export default {
       ima: 'Tencent IMA 지식베이스에서 문서, 노트 및 파일 동기화 (AI 세션과 동영상 분석은 지원되지 않음)',
       rss: 'RSS / Atom 피드에서 글 동기화',
       gitlab: 'GitLab 프로젝트의 파일 동기화',
-      seafile: 'Seafile 라이브러리의 폴더와 파일 동기화'
+      seafile: 'Seafile 라이브러리의 폴더와 파일 동기화',
+      pds: 'Alibaba Cloud PDS 드라이브의 파일 동기화'
     },
     connector: {
       feishu: '페이슈 (Feishu)',
@@ -1174,7 +1180,8 @@ export default {
       ima: 'Tencent IMA',
       rss: 'RSS / Atom 피드',
       gitlab: 'GitLab',
-      seafile: 'Seafile'
+      seafile: 'Seafile',
+      pds: 'Alibaba Cloud PDS'
     },
     logDetail: {
       startTime: '시작 시간',
@@ -7270,6 +7277,7 @@ kgBindingAll: '전체 게시 도메인(제한 없음)',
     channelGitLab: 'GitLab',
     channelSeafile: 'Seafile',
     channelIma: 'Tencent IMA',
+    channelPDS: 'Alibaba Cloud PDS',
     channelUpload: '업로드',
     channelManual: '수동',
     channelUrl: '웹',

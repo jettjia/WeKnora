@@ -332,15 +332,15 @@ func (c *SummaryConfig) Scan(value interface{}) error {
 // to the frontend by GetSession so the chat input can restore the same agent,
 // model, KB scope, etc. the user had selected last time.
 type SessionLastRequestState struct {
-	AgentID             string         `json:"agent_id,omitempty"`
-	AgentEnabled        bool           `json:"agent_enabled"`
-	ModelID             string         `json:"model_id,omitempty"`
-	ReasoningEffort     string         `json:"reasoning_effort,omitempty"`
-	KnowledgeBaseIDs    []string       `json:"knowledge_base_ids,omitempty"`
-	KnowledgeIDs        []string       `json:"knowledge_ids,omitempty"`
-	TagIDs              []string       `json:"tag_ids,omitempty"`
-	MCPServiceIDs       []string       `json:"mcp_service_ids,omitempty"`
-	SkillNames          []string       `json:"skill_names,omitempty"`
+	AgentID          string   `json:"agent_id,omitempty"`
+	AgentEnabled     bool     `json:"agent_enabled"`
+	ModelID          string   `json:"model_id,omitempty"`
+	ReasoningEffort  string   `json:"reasoning_effort,omitempty"`
+	KnowledgeBaseIDs []string `json:"knowledge_base_ids,omitempty"`
+	KnowledgeIDs     []string `json:"knowledge_ids,omitempty"`
+	TagIDs           []string `json:"tag_ids,omitempty"`
+	MCPServiceIDs    []string `json:"mcp_service_ids,omitempty"`
+	SkillNames       []string `json:"skill_names,omitempty"`
 	// KgDomains 会话级业务建模域(§8 对话即选择):非空时覆盖智能体配置的 KgDomains,
 	// 决定本次对话 kg_* 工具是否注入与作用范围。
 	KgDomains           []string       `json:"kg_domains,omitempty"`

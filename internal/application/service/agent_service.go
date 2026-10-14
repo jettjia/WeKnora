@@ -23,6 +23,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/rerank"
 	"github.com/Tencent/WeKnora/internal/ontology"
 	"github.com/Tencent/WeKnora/internal/sandbox"
+	"github.com/Tencent/WeKnora/internal/semantic"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
@@ -1378,8 +1379,53 @@ func (s *agentService) registerTools(
 		}
 	}
 
+	// 数据建模 (Cube 语义层 + Action): 工具随智能体编排自动注册, 不走 AllowedTools 勾选。
+	// 绑定范围 (all=nil 不过滤 / selected=模型名集合) 传入工具, 运行时强制限定;
+	// 数据组权限在此之上仍然生效 (securityContext 按会话用户解析)。
+	if semantic.Default() != nil && config.SemanticModelMode != "" && config.SemanticModelMode != "none" {
+		bound := config.SemanticModels
+		if config.SemanticModelMode != "all" {
+			bound = normalizeSemanticModels(config.SemanticModels)
+		} else {
+			bound = nil
+		}
+		if config.SemanticModelMode == "all" || len(bound) > 0 {
+			if t := tools.NewCubeMetaTool(bound); t != nil {
+				registry.RegisterTool(t)
+			}
+			if t := tools.NewCubeQueryTool(bound); t != nil {
+				registry.RegisterTool(t)
+			}
+			if t := tools.NewCubeSQLTool(bound); t != nil {
+				registry.RegisterTool(t)
+			}
+			if t := tools.NewActionMetaTool(bound); t != nil {
+				registry.RegisterTool(t)
+			}
+			if t := tools.NewActionRunTool(bound); t != nil {
+				registry.RegisterTool(t)
+			}
+			logger.Infof(ctx, "[semantic] cube + action tools registered for agent (mode=%s, models=%d)",
+				config.SemanticModelMode, len(config.SemanticModels))
+		}
+	}
+
 	logger.Infof(ctx, "Registered %d tools", len(registry.ListTools()))
 	return nil
+}
+
+// normalizeSemanticModels deduplicates and trims a model name list.
+func normalizeSemanticModels(names []string) []string {
+	seen := make(map[string]bool, len(names))
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		if n == "" || seen[n] {
+			continue
+		}
+		seen[n] = true
+		out = append(out, n)
+	}
+	return out
 }
 
 // withoutWikiWriteTools drops the tools that write Wiki state. They execute

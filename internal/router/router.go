@@ -12,8 +12,10 @@ import (
 	swaggerFiles "github.com/swaggo/files"
 	ginSwagger "github.com/swaggo/gin-swagger"
 	"go.uber.org/dig"
+	"gorm.io/gorm"
 
 	"github.com/Tencent/WeKnora/internal/application/service"
+	"github.com/Tencent/WeKnora/internal/automation"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/handler/session"
@@ -22,7 +24,6 @@ import (
 	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
-	"gorm.io/gorm"
 
 	_ "github.com/Tencent/WeKnora/docs" // swagger docs
 )
@@ -55,6 +56,8 @@ type RouterParams struct {
 	AuditLogService              interfaces.AuditLogService
 	ChunkHandler                 *handler.ChunkHandler
 	SessionHandler               *session.Handler
+	AutomationHandler            *automation.Handler
+	AutomationScheduler          *automation.Scheduler
 	MessageHandler               *handler.MessageHandler
 	MessageSuggestionHandler     *handler.MessageSuggestionHandler
 	ModelHandler                 *handler.ModelHandler
@@ -94,10 +97,10 @@ type RouterParams struct {
 	WeKnoraCloudHandler          *handler.WeKnoraCloudHandler
 	WikiPageHandler              *handler.WikiPageHandler
 	MemoryHandler                *handler.MemoryHandler
-	HostSandbox                  service.HostSandboxManager
-	// DB backs the self-contained ontology (知识图谱) module; dig injects it
-	// from the container like every other dependency.
-	DB *gorm.DB
+	// DB backs the self-contained semantic (数据建模) and ontology (知识图谱)
+	// modules; dig injects the same connection from the container.
+	DB          *gorm.DB
+	HostSandbox service.HostSandboxManager
 }
 
 // NewRouter 创建新的路由
@@ -302,6 +305,10 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterChunkRoutes(v1, params.ChunkHandler, rbacGuards)
 		RegisterSessionRoutes(v1, params.SessionHandler, params.MessageSuggestionHandler, rbacGuards)
 		RegisterChatRoutes(v1, params.SessionHandler, rbacGuards)
+		automation.RegisterRoutes(v1, params.AutomationHandler, rbacGuards.Viewer(), rbacGuards.Contributor(), rbacGuards.Admin())
+		if err := params.AutomationScheduler.Start(context.Background()); err != nil {
+			logger.Errorf(context.Background(), "[automation] scheduler start failed: %v", err)
+		}
 		RegisterMessageRoutes(v1, params.MessageHandler, rbacGuards)
 		RegisterModelRoutes(v1, params.ModelHandler, params.ModelCredentialsHandler, rbacGuards)
 		RegisterSandboxConfigRoutes(v1, params.SandboxConfigHandler, params.SandboxSkillHandler, rbacGuards)
@@ -331,6 +338,8 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterWeKnoraCloudRoutes(v1, params.WeKnoraCloudHandler, rbacGuards)
 		RegisterWikiPageRoutes(v1, params.WikiPageHandler, rbacGuards)
 		RegisterMemoryRoutes(v1, params.MemoryHandler, rbacGuards)
+		// 数据建模模块 (CUBE_ENABLE 门控; 关闭时为 no-op)
+		RegisterSemanticRoutes(v1, params.DB, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 
 		// Fail fast if any declared API-key policy points at a route

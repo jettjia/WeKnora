@@ -63,18 +63,18 @@ type QuestionOrigin struct {
 // replacing the previous 14-parameter method signatures.
 // EventBus is passed separately to avoid circular dependency with the event package.
 type QARequest struct {
-	Session             *Session           // The conversation session
-	Query               string             // User query text
-	AssistantMessageID  string             // Pre-created assistant message ID
-	SummaryModelID      string             // Optional model override; empty = use agent/KB default
-	ReasoningEffort     string             // Optional per-request override; empty = use agent default
-	CustomAgent         *CustomAgent       // Optional custom agent for config override
-	SharedAgentReadOnly bool               // True only when access came from an agent share; source-workspace writes are forbidden
-	KnowledgeBaseIDs    []string           // Knowledge base IDs to search (from request + @mentions)
-	KnowledgeIDs        []string           // Specific knowledge (file) IDs to search
-	TagScopes           []TagScope         // Tag-constrained KB scopes from @mentions
-	MCPServiceIDs       []string           // Per-request MCP service IDs from @mentions
-	SkillNames          []string           // Per-request skill names from @mentions
+	Session             *Session     // The conversation session
+	Query               string       // User query text
+	AssistantMessageID  string       // Pre-created assistant message ID
+	SummaryModelID      string       // Optional model override; empty = use agent/KB default
+	ReasoningEffort     string       // Optional per-request override; empty = use agent default
+	CustomAgent         *CustomAgent // Optional custom agent for config override
+	SharedAgentReadOnly bool         // True only when access came from an agent share; source-workspace writes are forbidden
+	KnowledgeBaseIDs    []string     // Knowledge base IDs to search (from request + @mentions)
+	KnowledgeIDs        []string     // Specific knowledge (file) IDs to search
+	TagScopes           []TagScope   // Tag-constrained KB scopes from @mentions
+	MCPServiceIDs       []string     // Per-request MCP service IDs from @mentions
+	SkillNames          []string     // Per-request skill names from @mentions
 	// KgDomains 会话级业务建模域(§8 对话即选择):非空时覆盖智能体默认绑定,
 	// 决定本次对话 kg_* 工具是否注入与作用范围。
 	KgDomains           []string           // Per-request business-modeling domains from @mentions

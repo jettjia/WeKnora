@@ -183,6 +183,9 @@ var toolDisplayNames = map[string]string{
 	agenttools.ToolDatabaseQuery:             "查询数据",
 	agenttools.ToolDataAnalysis:              "数据分析",
 	agenttools.ToolDataSchema:                "查看数据结构",
+	agenttools.ToolCubeMeta:                  "查询业务模型",
+	agenttools.ToolCubeQuery:                 "查询业务数据",
+	agenttools.ToolCubeSQL:                   "预览业务SQL",
 	agenttools.ToolWebSearch:                 "搜索网页",
 	agenttools.ToolWebFetch:                  "获取网页",
 	agenttools.LegacyToolExecuteSkillScript:  "执行技能脚本",
@@ -192,8 +195,7 @@ var toolDisplayNames = map[string]string{
 	agenttools.LegacyToolReadSandboxFile:     "读取沙箱文件",
 	agenttools.ToolWriteSandboxFile:          "写入沙箱文件",
 	agenttools.ToolEditSandboxFile:           "编辑沙箱文件",
-	agenttools.ToolShellExec:                 "执行沙箱命令",
-}
+	agenttools.ToolShellExec:                 "执行沙箱命令"}
 
 // toolHintSensitiveArgs lists tools whose arguments should NOT be shown in hints
 // (e.g., database_query exposes raw SQL which leaks implementation details).

@@ -1000,6 +1000,11 @@ export default {
       singleLibraryOnly: '一个数据源只能同步一个资料库，请先取消已选资料库中的内容再改选。',
       selectionRequired: '请至少勾选一个资料库、目录或文件',
     },
+    pds: {
+      accessKeyId: 'Access Key ID',
+      accessKeySecret: 'Access Key Secret',
+      domainId: 'Domain ID',
+    },
     resourceHint: '选择要同步的内容空间/文件夹',
     untitled: '无标题',
     resourceLoadFailed: '加载资源列表失败',
@@ -1162,7 +1167,8 @@ export default {
       ima: '同步腾讯 IMA 知识库中的文档、笔记与文件（暂不支持 AI 会话与视频解析）',
       rss: '同步 RSS / Atom 订阅源中的文章',
       gitlab: '同步 GitLab 项目中的文件',
-      seafile: '同步 Seafile 资料库中的目录与文件'
+      seafile: '同步 Seafile 资料库中的目录与文件',
+      pds: '同步阿里云 PDS 网盘中的文件'
     },
     connector: {
       feishu: '飞书',
@@ -1176,7 +1182,8 @@ export default {
       ima: '腾讯 IMA',
       rss: 'RSS / Atom 订阅',
       gitlab: 'GitLab',
-      seafile: 'Seafile'
+      seafile: 'Seafile',
+      pds: '阿里云 PDS'
     },
     logDetail: {
       startTime: '开始时间',
@@ -7284,6 +7291,7 @@ export default {
     channelGitLab: 'GitLab',
     channelSeafile: 'Seafile',
     channelIma: '腾讯 IMA',
+    channelPDS: '阿里云 PDS',
     channelUpload: '上传',
     channelManual: '手动',
     channelUrl: '网页',

@@ -38,6 +38,7 @@ const (
 	ChannelRSS              = "rss"               // RSS / Atom feed
 	ChannelIMA              = "ima"               // Tencent IMA (ima.qq.com)
 	ChannelSeafile          = "seafile"           // Seafile
+	ChannelPDS              = "pds"               // Alibaba Cloud PDS (Drive and Photo Service)
 )
 
 // Knowledge parse status constants
