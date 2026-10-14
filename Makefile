@@ -392,3 +392,21 @@ dev-engine:
 
 dev-engine-stop:
 	- docker rm -f weknora-semantica-engine-dev
+
+# ========== 全栈部署(基础 + Cube 语义层 + 本体引擎 + 本地 override) ==========
+# 组合各 overlay 一次起全套;ONTOLOGY_* 配置放 .env(app 容器经 env_file 读取)。
+# override 文件与 .env.docker 缺失时自动跳过(开发机/部署服务器两相宜)。
+STACK_FLAGS = $(shell echo "-f docker-compose.yml -f docker-compose.cube.yml -f docker-compose.ontology.yml"; [ -f docker-compose.override.yml ] && echo "-f docker-compose.override.yml"; for e in .env .env.local .env.docker; do [ -f $$e ] && echo -n "--env-file $$e "; done)
+
+stack-up:
+	docker compose $(STACK_FLAGS) up -d --build
+	@echo "全栈已启动。引擎内网名: http://semantica-engine:8000(app 容器内可达)"
+
+stack-down:
+	docker compose $(STACK_FLAGS) down
+
+stack-logs:
+	docker compose $(STACK_FLAGS) logs -f --tail=100
+
+stack-ps:
+	docker compose $(STACK_FLAGS) ps

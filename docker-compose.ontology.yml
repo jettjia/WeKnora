@@ -21,9 +21,22 @@ services:
       # SEMANTICA_API_KEY 并让 BFF 以 ONTOLOGY_ENGINE_API_KEY 携带。
       # 未开启匿名/未设 Key 时，受保护路由一律 503。
       - SEMANTICA_ALLOW_ANONYMOUS=true
+    # 健康检查:官方镜像为 python:3.11-slim(无 curl),用内嵌 urllib 探活
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     restart: unless-stopped
     networks:
       - WeKnora-network
+
+  # app 启动顺序:等引擎健康后再起(引擎离线本身不阻断建模,但发布投影/校验首检会降级)
+  app:
+    depends_on:
+      semantica-engine:
+        condition: service_healthy
 
   # 演示用 mock 物流开放平台(行动 api 绑定的外呼目标);生产不部署本服务。
   # 宿主机 18777 与开发脚本约定一致;容器名固定,便于数据连接指向 http://host.docker.internal:18777 或内网名。
