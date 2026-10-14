@@ -1,11 +1,13 @@
 # 知识图谱·本体建模模块的独立部署 overlay（仿 docker-compose.cube.yml 模式）。
 #
-# 用法：
-#   docker compose -f docker-compose.yml -f docker-compose.ontology.yml up -d
+# 用法（在原部署命令上追加本 overlay 即可）：
+#   docker compose -f docker-compose.yml -f docker-compose.cube.yml -f docker-compose.ontology.yml -f docker-compose.override.yml \
+#     --env-file .env --env-file .env.local --env-file .env.docker up -d
 #
 # 不加本 overlay = 模块完全不部署，官方部署行为零变化。
-# app 容器经 env_file(.env) 读取 ONTOLOGY_* 配置（见 .env.example C3 节），
-# 无需在本文件重复；引擎无状态，可随时重建。
+# ONTOLOGY_* 配置：本文件 app 服务以 environment 插值读取，值来自 --env-file 链
+# （.env.docker > .env.local > .env）：docker 部署值放 .env.docker（服务名引擎），
+# 本地开发(.env.local + make dev-engine)不受影响。引擎无状态，可随时重建。
 services:
   semantica-engine:
     build:
