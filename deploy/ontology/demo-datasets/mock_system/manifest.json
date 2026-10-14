@@ -134,7 +134,8 @@
             "1"
           ]
         }
-      ]
+      ],
+      "impact": "受治理 UPDATE employee.status(0→1);低风险直接执行,入职记录落审计"
     },
     {
       "name": "扩编核准",
@@ -176,7 +177,9 @@
             "已核准"
           ]
         }
-      ]
+      ],
+      "impact": "受治理 UPDATE department.approve_status;审批通过后核准状态自动更新",
+      "riskType": "超编风险"
     }
   ],
   "cqs": [
@@ -600,6 +603,14 @@
           "note": ""
         }
       ]
+    }
+  ],
+  "riskTypes": [
+    {
+      "name": "超编风险",
+      "level": "mid",
+      "triggers": "部门在编将超过编制上限(编制使用率>100%)",
+      "policy": "超编入职必须走扩编核准:HR 发起,人力负责人批准;核准状态更新留痕"
     }
   ]
 }

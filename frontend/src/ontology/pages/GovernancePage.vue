@@ -285,11 +285,56 @@
                 </t-table>
             </div>
         </t-tab-panel>
+        <t-tab-panel value="risks">
+            <template #label>{{ t('kg.gov.riskReg') }}</template>
+            <div class="gv-panel">
+                <div class="gv-panel__hd">
+                    <h4>{{ t('kg.gov.riskReg') }}</h4>
+                    <span class="cn-muted">{{ t('kg.gov.riskRegDesc') }}</span>
+                    <t-button size="small" theme="primary" variant="outline" @click="riskOpen()">{{ t('kg.gov.riskNew') }}</t-button>
+                    <t-button size="small" variant="text" @click="loadRisks">{{ t('kg.gov.rescan') }}</t-button>
+                </div>
+                <t-table row-key="id" size="small" :data="risks" :columns="riskCols">
+                    <template #level="{ row }">
+                        <t-tag size="small" variant="light" :theme="row.level === 'high' ? 'danger' : row.level === 'mid' ? 'warning' : 'success'">{{ t('kg.gov.riskLevel' + row.level.charAt(0).toUpperCase() + row.level.slice(1)) }}</t-tag>
+                    </template>
+                    <template #op="{ row }">
+                        <t-button size="small" variant="text" theme="primary" @click="riskOpen(row)">{{ t('kg.common.edit') }}</t-button>
+                        <t-popconfirm :content="t('kg.gov.riskDelConfirm')" @confirm="riskDel(row)"><t-button size="small" variant="text" theme="danger">{{ t('kg.common.delete') }}</t-button></t-popconfirm>
+                    </template>
+                </t-table>
+                <p v-if="!risks.length" class="gv-empty">{{ t('kg.gov.riskEmpty') }}</p>
+            </div>
+        </t-tab-panel>
     </t-tabs>
+
+    <!-- 风险登记表编辑弹窗 -->
+    <t-dialog v-model:visible="riskVisible" :header="riskForm.id ? t('kg.gov.riskEdit') : t('kg.gov.riskNew')" width="560px" @confirm="riskSave">
+        <div class="act-appr">
+            <div class="act-appr__sect">{{ t('kg.gov.riskName') }}</div>
+            <t-input v-model="riskForm.name" :placeholder="t('kg.gov.riskNamePh')" />
+            <div class="act-appr__sect" style="margin-top: 10px">{{ t('kg.gov.riskLevel') }}</div>
+            <t-select v-model="riskForm.level" style="width: 200px">
+                <t-option value="high" :label="t('kg.gov.riskLevelHigh')" />
+                <t-option value="mid" :label="t('kg.gov.riskLevelMid')" />
+                <t-option value="low" :label="t('kg.gov.riskLevelLow')" />
+            </t-select>
+            <div class="act-appr__sect" style="margin-top: 10px">{{ t('kg.gov.riskTriggers') }}</div>
+            <t-textarea v-model="riskForm.triggers" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('kg.gov.riskTriggersPh')" />
+            <div class="act-appr__sect" style="margin-top: 10px">{{ t('kg.gov.riskPolicyLabel') }}</div>
+            <t-textarea v-model="riskForm.policy" :autosize="{ minRows: 3, maxRows: 6 }" :placeholder="t('kg.gov.riskPolicyPh')" />
+        </div>
+    </t-dialog>
 
     <!-- 审批弹窗:冻结入参明细 + 意见(正式弹窗,替代 prompt) -->
     <t-dialog v-model:visible="actVisible" :header="(actKind === 'approve' ? t('kg.gov.runApprove') : t('kg.gov.runReject')) + ' · ' + (actTarget?.actionName || '')" width="560px" @confirm="actConfirm">
         <div class="act-appr">
+            <div v-if="actTarget?.actionImpact" class="act-appr__sect">{{ t('kg.gov.runImpact') }}</div>
+            <p v-if="actTarget?.actionImpact" class="act-appr__impact">{{ actTarget.actionImpact }}</p>
+            <template v-if="actTarget?.riskPolicy">
+                <div class="act-appr__sect">{{ t('kg.gov.riskPolicyRef') }} · {{ actTarget.riskPolicy.name }}({{ actTarget.riskPolicy.level }})</div>
+                <p class="act-appr__impact act-appr__impact--policy">{{ actTarget.riskPolicy.policy }}</p>
+            </template>
             <div class="act-appr__sect">{{ t('kg.gov.runParams') }}</div>
             <table class="act-appr__params">
                 <tbody>
@@ -516,6 +561,7 @@ async function retryRun(run: api.ActionRun) {
 
 const runCols = [
     { colKey: 'actionName', title: () => t('kg.gov.runAction'), width: 150 },
+    { colKey: 'actionImpact', title: () => t('kg.gov.runImpact'), ellipsis: true },
     { colKey: 'requestedBy', title: () => t('kg.gov.runBy'), width: 130 },
     { colKey: 'requestVia', title: () => t('kg.gov.runVia'), width: 80, cell: (_h: unknown, { row }: any) => (row.requestVia === 'agent' ? '智能体' : '手动') },
     { colKey: 'params', title: () => t('kg.gov.runParams'), cell: 'params' },
@@ -525,6 +571,7 @@ const runCols = [
 ]
 const runHistoryCols = [
     { colKey: 'actionName', title: () => t('kg.gov.runAction'), width: 150 },
+    { colKey: 'actionImpact', title: () => t('kg.gov.runImpact'), ellipsis: true },
     { colKey: 'requestedBy', title: () => t('kg.gov.runBy'), width: 120 },
     { colKey: 'params', title: () => t('kg.gov.runParams'), cell: 'params' },
     { colKey: 'status', title: () => t('kg.gov.runStatus'), width: 100, cell: 'status' },
@@ -649,8 +696,47 @@ async function load() {
     loadVis()
     loadDecisions()
 }
+// ---- 风险登记表(借鉴 open_bkn risk_types) ----
+const risks = ref<api.RiskType[]>([])
+const riskVisible = ref(false)
+const riskForm = ref<{ id: string; name: string; level: string; triggers: string; policy: string }>(
+  { id: '', name: '', level: 'mid', triggers: '', policy: '' })
+
+const riskCols = computed(() => [
+  { colKey: 'name', title: t('kg.gov.riskName') },
+  { colKey: 'level', title: t('kg.gov.riskLevel'), cell: 'level', width: 90 },
+  { colKey: 'triggers', title: t('kg.gov.riskTriggers'), ellipsis: true },
+  { colKey: 'policy', title: t('kg.gov.riskPolicyLabel'), ellipsis: true },
+  { colKey: 'op', title: t('kg.common.op'), cell: 'op', width: 130 },
+])
+
+async function loadRisks() {
+  risks.value = await api.listRiskTypes()
+}
+
+function riskOpen(row?: api.RiskType) {
+  riskForm.value = row
+    ? { id: row.id, name: row.name, level: row.level, triggers: row.triggers || '', policy: row.policy || '' }
+    : { id: '', name: '', level: 'mid', triggers: '', policy: '' }
+  riskVisible.value = true
+}
+
+async function riskSave() {
+  if (!riskForm.value.name.trim()) return
+  if (riskForm.value.id) await api.updateRiskType(riskForm.value.id, riskForm.value)
+  else await api.createRiskType(riskForm.value)
+  riskVisible.value = false
+  await loadRisks()
+}
+
+async function riskDel(row: api.RiskType) {
+  await api.deleteRiskType(row.id)
+  await loadRisks()
+}
+
 onMounted(load)
 onMounted(loadRuns)
+onMounted(loadRisks)
 
 async function loadReport() {
     validating.value = true
@@ -1046,6 +1132,21 @@ function fmtTime(v: string) {
 .act-appr__sect {
     font-weight: 600;
     margin: 10px 0 6px;
+}
+
+.act-appr__impact {
+    margin: 0 0 6px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: var(--td-warning-color-1, #fdf3e6);
+    color: var(--td-warning-color-7, #a06a00);
+    font-size: 12.5px;
+    line-height: 1.5;
+}
+
+.act-appr__impact--policy {
+    background: var(--td-danger-color-1, #fdecee);
+    color: var(--td-danger-color-7, #b4232f);
 }
 
 .act-appr__params {

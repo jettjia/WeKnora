@@ -394,6 +394,29 @@
                     </div>
                 </div>
             </template>
+            <template v-else-if="tab === 'skill'">
+                <div class="dw-panel">
+                    <div class="dw-panel__hd">
+                        <div class="dw-panel__title">{{ t('kg.dw.skillTab') }}</div>
+                        <div>
+                            <t-button v-if="canEdit" size="small" theme="primary" @click="skillEdit">{{ t('kg.dw.skillEdit') }}</t-button>
+                            <t-button v-if="canEdit" size="small" variant="outline" style="margin-left: 6px" :loading="skillRegening" @click="skillRegen">{{ t('kg.dw.skillRegen') }}</t-button>
+                            <t-button size="small" variant="outline" style="margin-left: 6px" @click="exportBkn">{{ t('kg.dw.exportBkn') }}</t-button>
+                        </div>
+                    </div>
+                    <div class="dw-panel__bd">
+                        <p class="dw-hint">{{ t('kg.dw.skillTip') }}</p>
+                        <pre v-if="!skillEditing" class="dw-skilldoc">{{ skillContent || t('kg.common.empty') }}</pre>
+                        <template v-else>
+                            <t-textarea v-model="skillDraft" :autosize="{ minRows: 16, maxRows: 30 }" class="dw-skilldoc-edit" />
+                            <div style="margin-top: 10px">
+                                <t-button size="small" theme="primary" :loading="skillSaving" @click="skillSave">{{ t('kg.common.save') }}</t-button>
+                                <t-button size="small" variant="outline" style="margin-left: 8px" @click="skillEditing = false">{{ t('kg.common.cancel') }}</t-button>
+                            </div>
+                        </template>
+                    </div>
+                </div>
+            </template>
         </div>
 
         <!-- 健康分抽屉(v1.15 openHealth:五维条 + 待办问题) -->
@@ -1069,6 +1092,7 @@ const tabChips = computed(() => [
     { key: 'cqs', label: t('kg.dw.cqs'), n: stats.value?.competencyQuestions ?? 0 },
     { key: 'versions', label: t('kg.dw.versions'), n: versions.value.length },
     { key: 'grants', label: t('kg.dw.grants'), n: stats.value?.grants ?? 0 },
+    { key: 'skill', label: t('kg.dw.skillTab'), n: null as number | null },
 ])
 
 // ---- 健康分(五维 + 待办问题,openHealth 交互) ----
@@ -1202,6 +1226,9 @@ async function loadMembers() {
 }
 // 权限矩阵展示:用户行解析为 WeKnora 成员用户名(旧数据 subjectName 存的是 ID 也能显示名字)
 const memberNameMap = ref<Record<string, string>>({})
+watch(() => tab.value === 'skill', async (on) => {
+    if (on && !skillContent.value) await loadSkill()
+})
 watch(() => tab.value === 'grants', async (on) => {
     if (!on || Object.keys(memberNameMap.value).length) return
     try {
@@ -1302,6 +1329,58 @@ async function runCompare() {
 
 function doExport() {
     api.exportDomain(props.domainId)
+}
+
+// ---- 使用指南(SKILL,借鉴 open_bkn) + .bkn 导出 ----
+const skillContent = ref('')
+const skillEditing = ref(false)
+const skillDraft = ref('')
+const skillSaving = ref(false)
+const skillRegening = ref(false)
+
+async function loadSkill() {
+    try {
+        const d = await api.getDomainSkill(props.domainId)
+        skillContent.value = d.content || ''
+    } catch { skillContent.value = '' }
+}
+
+function skillEdit() {
+    skillDraft.value = skillContent.value
+    skillEditing.value = true
+}
+
+async function skillSave() {
+    skillSaving.value = true
+    try {
+        await api.saveDomainSkill(props.domainId, skillDraft.value)
+        skillContent.value = skillDraft.value
+        skillEditing.value = false
+    } finally {
+        skillSaving.value = false
+    }
+}
+
+async function skillRegen() {
+    skillRegening.value = true
+    try {
+        // 重新自动生成:取服务端生成稿覆盖保存(自定义稿被替换,可再编辑)
+        const d = await api.getDomainSkill(props.domainId, true)
+        await api.saveDomainSkill(props.domainId, d.content)
+        await loadSkill()
+    } finally {
+        skillRegening.value = false
+    }
+}
+
+async function exportBkn() {
+    const blob = await api.exportDomainBkn(props.domainId)
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${domain.value?.name || props.domainId}.bkn.md`
+    a.click()
+    URL.revokeObjectURL(url)
 }
 
 async function onImportFile(e: Event) {
@@ -2416,3 +2495,21 @@ async function rollback(v: Version) {
     font-family: var(--td-font-family-mono, monospace);
 }
 </style>
+
+/* 使用指南(SKILL)文档块 */
+.dw-skilldoc {
+    margin: 0;
+    padding: 14px 16px;
+    border-radius: 8px;
+    border: 1px solid var(--td-component-border);
+    background: var(--td-bg-color-container);
+    font-size: 12.5px;
+    line-height: 1.65;
+    white-space: pre-wrap;
+    max-height: 62vh;
+    overflow: auto;
+}
+
+.dw-skilldoc-edit {
+    font-family: inherit;
+}

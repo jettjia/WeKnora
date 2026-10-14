@@ -123,6 +123,7 @@
                         <template #name="{ row }">
                             <b>{{ row.name }}</b>
                             <t-tag v-if="row.approvalRequired" size="small" variant="outline" style="margin-left: 6px">{{ t('kg.action.approval') }}</t-tag>
+                            <div v-if="row.impact" class="ow-impact" :title="row.impact">{{ row.impact }}</div>
                         </template>
                         <template #risk="{ row }">
                             <t-tag size="small" variant="light" :theme="row.risk === 'high' ? 'danger' : row.risk === 'mid' ? 'warning' : 'default'">{{ riskLabel(row.risk) }}</t-tag>
@@ -743,6 +744,16 @@ defineExpose({ reload: load })
     display: flex;
     gap: 8px;
     width: 100%;
+}
+
+.ow-impact {
+    font-size: 11.5px;
+    color: var(--td-text-color-secondary);
+    margin-top: 2px;
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .ow-contract {

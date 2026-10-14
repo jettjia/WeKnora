@@ -289,7 +289,24 @@ def upsert_vocab(manifest, domain_id):
     print(f"[3/6] 词表就绪: {len(manifest.get('vocabularies', []))} 本")
 
 
-def upsert_actions(manifest, domain_id, object_ids, conn_id):
+def upsert_risk_types(manifest, state):
+    rts = unwrap(api("GET", "/ontology/risk-types")) or []
+    name2id = {r["name"]: r["id"] for r in rts}
+    saved = state.setdefault("riskTypes", {})
+    for spec in manifest.get("riskTypes", []):
+        rid = name2id.get(spec["name"]) or saved.get(spec["name"])
+        if rid:
+            saved[spec["name"]] = rid
+            continue
+        d = unwrap(api("POST", "/ontology/risk-types", {
+            "name": spec["name"], "level": spec.get("level", "mid"),
+            "triggers": spec.get("triggers", ""), "policy": spec.get("policy", "")}))
+        saved[spec["name"]] = d.get("id", "")
+        name2id[spec["name"]] = d.get("id", "")
+    print(f"[3/6] 风险登记表就绪: {len(manifest.get('riskTypes', []))} 条")
+
+
+def upsert_actions(manifest, domain_id, object_ids, conn_id, state):
     acts = unwrap(api("GET", f"/ontology/domains/{domain_id}/actions")) or []
     existing = {a["name"]: a for a in acts}
     for spec in manifest.get("actions", []):
@@ -301,6 +318,8 @@ def upsert_actions(manifest, domain_id, object_ids, conn_id):
             "bindingConfig": spec.get("bindingConfig") or None,
             "paramsSchema": spec.get("params") or [],
             "risk": spec.get("risk", "low"),
+            "impact": spec.get("impact", ""),
+            "riskTypeId": state.get("riskTypes", {}).get(spec.get("riskType", ""), ""),
             "approvalRequired": bool(spec.get("approvalRequired")),
             "description": spec.get("description", ""),
         }
@@ -308,6 +327,15 @@ def upsert_actions(manifest, domain_id, object_ids, conn_id):
         if cfg and cfg.get("connectionId") == "@self":
             cfg["connectionId"] = conn_id
         if spec["name"] in existing:
+            # 已存在:仅补 riskTypeId/impact(rules 行动无密封凭据,可安全整体更新)
+            want_rt = body["riskTypeId"]
+            cur = existing[spec["name"]]
+            if (want_rt and cur.get("riskTypeId") != want_rt) or (body["impact"] and not cur.get("impact")):
+                upd = {**body}
+                upd["bindingConfig"] = cur.get("bindingConfig")
+                upd["paramsSchema"] = cur.get("paramsSchema")
+                upd["conditions"] = cur.get("conditions")
+                api("PUT", f"/ontology/actions/{cur['id']}", upd)
             continue
         api("POST", "/ontology/actions", body)
     print(f"[3/6] 行动就绪: {len(manifest.get('actions', []))} 个")
@@ -481,7 +509,8 @@ def main():
     upsert_relations(manifest, domain_id, object_ids)
     upsert_metrics(manifest, object_ids, state)
     upsert_vocab(manifest, domain_id)
-    upsert_actions(manifest, domain_id, object_ids, conn_id)
+    upsert_risk_types(manifest, state)
+    upsert_actions(manifest, domain_id, object_ids, conn_id, state)
     upsert_cqs(manifest, domain_id, object_ids)
     kb_id = upsert_kb(manifest, args, state)
     upsert_agent(manifest, kb_id)

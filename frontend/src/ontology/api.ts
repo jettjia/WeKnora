@@ -205,6 +205,8 @@ export interface Action {
   paramsSchema: unknown
   conditions: ActionCondition[] | null
   risk: string
+  impact: string
+  riskTypeId: string
   approvalRequired: boolean
   identity: string
   description: string
@@ -253,10 +255,20 @@ export const deleteAction = (id: string) => del(`${BASE}/actions/${id}`)
 
 // MCP 服务/工具发现(复用宿主 /api/v1/mcp-services 端点,envelope 为 {success,data})
 // ---- 行动审批(批次B 审批闭环) ----
+export interface RiskTypePolicy {
+  id: string
+  name: string
+  level: string
+  policy: string
+  triggers: string
+}
+
 export interface ActionRun {
   id: string
   actionId: string
   actionName: string
+  actionImpact: string
+  riskPolicy: RiskTypePolicy | null
   domainId: string
   binding: string
   params: Record<string, unknown> | null
@@ -893,3 +905,27 @@ export interface TraceHit {
 
 export const updateCQWithTrace = (id: string, b: Partial<CQ>, extraTrace: TraceHit[]) =>
   put<CQ>(`${BASE}/cqs/${id}`, { ...b, extraTrace })
+
+// ---- 治理增强(借鉴 open_bkn):风险登记表 / 使用指南 / .bkn 导出 ----
+
+export interface RiskType {
+  id: string
+  name: string
+  level: string
+  triggers: string
+  policy: string
+  status: string
+  createdBy?: string
+}
+
+export const listRiskTypes = () => get<RiskType[]>(`${BASE}/risk-types`)
+export const createRiskType = (b: Partial<RiskType>) => post<RiskType>(`${BASE}/risk-types`, b)
+export const updateRiskType = (id: string, b: Partial<RiskType>) => put<RiskType>(`${BASE}/risk-types/${id}`, b)
+export const deleteRiskType = (id: string) => del(`${BASE}/risk-types/${id}`)
+
+export const getDomainSkill = (domainId: string, fresh = false) =>
+  get<{ content: string; generated: boolean }>(`${BASE}/domains/${domainId}/skill${fresh ? '?fresh=1' : ''}`)
+export const saveDomainSkill = (domainId: string, content: string) =>
+  put<{ saved: boolean }>(`${BASE}/domains/${domainId}/skill`, { content })
+export const exportDomainBkn = (domainId: string) =>
+  getDown(`${BASE}/domains/${domainId}/export-bkn`)

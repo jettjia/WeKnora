@@ -31,7 +31,7 @@ func ModuleModels() []any {
 	return []any{
 		&Domain{}, &Object{}, &Attribute{}, &Metric{}, &Relation{}, &Action{},
 		&Vocabulary{}, &VocabularyTerm{}, &Shape{}, &CompetencyQuestion{},
-		&Grant{}, &Change{}, &Version{}, &AuditLog{},
+		&Grant{}, &Change{}, &Version{}, &AuditLog{}, &RiskType{},
 		&Connection{}, &Proposal{}, &ProposalComment{}, &ActionRun{}, &OntologyEmbedding{},
 	}
 }
@@ -123,6 +123,14 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.GET("/domains/:id/stats", h.DomainStats)
 	og.GET("/domains/:id/role", h.MyDomainRole)
 	og.GET("/domains/:id/ttl", h.DomainTTL)
+	og.GET("/domains/:id/skill", h.GetDomainSkill)
+	og.PUT("/domains/:id/skill", contributor, h.SaveDomainSkill)
+	og.GET("/domains/:id/export-bkn", h.ExportDomainBKN)
+	// 风险登记表(借鉴 open_bkn risk_types):读=viewer,变更=admin
+	og.GET("/risk-types", h.ListRiskTypes)
+	og.POST("/risk-types", admin, h.CreateRiskType)
+	og.PUT("/risk-types/:id", admin, h.UpdateRiskType)
+	og.DELETE("/risk-types/:id", admin, h.DeleteRiskType)
 	// 授权矩阵（查看 viewer；变更 admin）
 	og.GET("/domains/:id/grants", h.ListGrants)
 	og.POST("/domains/:id/grants", admin, h.CreateGrant)

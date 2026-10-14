@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -683,6 +684,8 @@ type ActionRequest struct {
 	ParamsSchema     json.RawMessage      `json:"paramsSchema"`
 	Conditions       []ActionCondition    `json:"conditions"`
 	Risk             string               `json:"risk"`
+	Impact           string               `json:"impact"`     // 影响声明(可选显式声明;缺省按绑定合成)
+	RiskTypeID       string               `json:"riskTypeId"` // 引用风险登记表
 	ApprovalRequired bool                 `json:"approvalRequired"`
 	Identity         string               `json:"identity"`
 	Description      string               `json:"description"`
@@ -691,7 +694,7 @@ type ActionRequest struct {
 func (req ActionRequest) toAction() (*Action, error) {
 	a := &Action{DomainID: req.DomainID, Name: req.Name, TargetObjectID: req.TargetObjectID,
 		TargetType: req.TargetType, Binding: req.Binding, Risk: req.Risk, ApprovalRequired: req.ApprovalRequired,
-		Identity: req.Identity, Description: req.Description}
+		Identity: req.Identity, Description: req.Description, Impact: req.Impact, RiskTypeID: req.RiskTypeID}
 	if req.BindingConfig != nil {
 		if raw, err := json.Marshal(req.BindingConfig); err == nil {
 			a.BindingConfig = types.JSON(raw)
@@ -718,6 +721,12 @@ func (h *Handler) ListActions(c *gin.Context) {
 	if err != nil {
 		h.fail(c, err)
 		return
+	}
+	// 旧行动缺影响声明:读取时按绑定合成(不回写,持久化在创建/更新时落)
+	for i := range acts {
+		if acts[i].Impact == "" {
+			acts[i].Impact = ComposeActionImpact(&acts[i])
+		}
 	}
 	h.ok(c, acts)
 }
@@ -2029,4 +2038,141 @@ func (h *Handler) VersionSnapshot(c *gin.Context) {
 	name := "snapshot-" + snap.Version + ".json"
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
 	c.Data(http.StatusOK, "application/json", snap.Snapshot)
+}
+
+// ---- 治理增强(借鉴 open_bkn):风险登记表 / 域使用指南 / .bkn 导出 ----
+
+func (h *Handler) ListRiskTypes(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	rts, err := h.engine.ListRiskTypes(c.Request.Context(), tenantID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, rts)
+}
+
+func (h *Handler) CreateRiskType(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req RiskTypeInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	rt, err := h.engine.CreateRiskType(c.Request.Context(), tenantID, userID, &req)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, rt)
+}
+
+func (h *Handler) UpdateRiskType(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req RiskTypeInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	rt, err := h.engine.UpdateRiskType(c.Request.Context(), tenantID, userID, pathID(c), &req)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, rt)
+}
+
+func (h *Handler) DeleteRiskType(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if err := h.engine.DeleteRiskType(c.Request.Context(), tenantID, userID, pathID(c)); err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, gin.H{"deleted": true})
+}
+
+// GetDomainSkill 返回域使用指南:自定义优先,否则按域内容自动生成。
+func (h *Handler) GetDomainSkill(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var doc string
+	var generated bool
+	var err error
+	if c.Query("fresh") == "1" {
+		// 强制重新生成(忽略自定义稿;不落库,配合前端“重新生成→保存”)
+		doc, err = h.engine.GenerateSkillDoc(c.Request.Context(), tenantID, pathID(c))
+		generated = true
+	} else {
+		doc, generated, err = h.engine.GetDomainSkill(c.Request.Context(), tenantID, pathID(c))
+	}
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, gin.H{"content": doc, "generated": generated})
+}
+
+func (h *Handler) SaveDomainSkill(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req struct {
+		Content string `json:"content"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := h.engine.SaveDomainSkill(c.Request.Context(), tenantID, userID, pathID(c), req.Content); err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, gin.H{"saved": true})
+}
+
+// ExportDomainBKN 下载域的 .bkn 风格规格(markdown 单文件)。
+func (h *Handler) ExportDomainBKN(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	doc, err := h.engine.ExportDomainBKN(c.Request.Context(), tenantID, pathID(c))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	dom, _ := h.engine.repo.GetDomain(c.Request.Context(), tenantID, pathID(c))
+	name := "domain.bkn.md"
+	if dom != nil {
+		name = dom.Name + ".bkn.md"
+	}
+	c.Header("Content-Disposition", "attachment; filename="+urlQuerySafe(name))
+	c.Data(http.StatusOK, "text/markdown; charset=utf-8", []byte(doc))
+}
+
+func urlQuerySafe(s string) string {
+	repl := strings.NewReplacer(" ", "_", "/", "_", "\\", "_", "?", "", "&", "", "=", "")
+	return repl.Replace(s)
 }

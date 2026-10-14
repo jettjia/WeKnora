@@ -32,6 +32,7 @@ type PublishedActionSummary struct {
 	Params       []ActionParamView `json:"params"`
 	Conditions   []ActionCondition `json:"conditions"`
 	ApprovalHint string            `json:"approvalHint"`
+	Impact       string            `json:"impact"` // 影响声明(open_bkn impact contract)
 }
 
 // ActionParamView flattens a params-schema entry for tool output.
@@ -87,7 +88,7 @@ func (e *Engine) ListPublishedActions(ctx context.Context, tenantID uint64, doma
 			sum := PublishedActionSummary{
 				ID: a.ID, Name: a.Name, DomainName: domName[a.DomainID],
 				TargetObject: objName[a.TargetObjectID], Binding: a.Binding,
-				Description: a.Description,
+				Description: a.Description, Impact: ComposeActionImpact(&a),
 			}
 			if len(a.ParamsSchema) > 0 {
 				var params []map[string]any
@@ -133,6 +134,7 @@ type RunActionResult struct {
 	Pending     bool   `json:"pending,omitempty"`     // true = 已提交审批,未执行
 	RunID       string `json:"runId,omitempty"`       // 审批单号(pending 时返回)
 	ApproveHint string `json:"approveHint,omitempty"` // 审批说明(谁批/在哪批/冻结入参)
+	Impact      string `json:"impact,omitempty"`      // 影响声明:批准后将发生什么
 }
 
 // RunAction executes one published action. mode: tool | rest(治理页试运行)。
@@ -169,7 +171,8 @@ func (e *Engine) RunAction(ctx context.Context, tenantID uint64, userID, actionI
 			"approveHint": "审批人=域管理员或空间管理员;治理审计→行动审批"})
 		return &RunActionResult{OK: false, ActionName: a.Name, Pending: true, RunID: run.ID,
 			Detail:      "该行动需人工审批,已冻结入参并生成审批单;审批通过后平台自动按冻结参数执行",
-			ApproveHint: "审批入口:建模中心→治理审计→行动审批(审批人=域管理员或空间管理员)"}, nil
+			ApproveHint: "审批入口:建模中心→治理审计→行动审批(审批人=域管理员或空间管理员)",
+			Impact:      ComposeActionImpact(a)}, nil
 	}
 
 	res := &RunActionResult{ActionName: a.Name}
@@ -518,8 +521,26 @@ func (e *Engine) RejectRun(ctx context.Context, tenantID uint64, userID, callerN
 }
 
 // ListRuns 审批队列与历史(治理审计→行动审批;actionID 非空时为单行动的执行历史)。
+// enrichRuns 为审批/详情展示补齐行动影响声明与风险控制策略(展示字段,不入库)。
+func (e *Engine) enrichRuns(ctx context.Context, tenantID uint64, runs []ActionRun) {
+	for i := range runs {
+		a, err := e.repo.GetAction(ctx, tenantID, runs[i].ActionID)
+		if err != nil {
+			continue
+		}
+		runs[i].ActionImpact = ComposeActionImpact(a)
+		if p := e.RiskPolicyFor(ctx, tenantID, a); p != nil {
+			runs[i].RiskPolicy = p
+		}
+	}
+}
+
 func (e *Engine) ListRuns(ctx context.Context, tenantID uint64, status, actionID string) ([]ActionRun, error) {
-	return e.repo.ListRuns(ctx, tenantID, status, actionID, 200)
+	runs, err := e.repo.ListRuns(ctx, tenantID, status, actionID, 200)
+	if err == nil {
+		e.enrichRuns(ctx, tenantID, runs)
+	}
+	return runs, err
 }
 
 // RetryRun 失败重跑:曾获批准的执行失败审批单,复用冻结入参再次执行(审批人同权限)。

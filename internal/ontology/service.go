@@ -724,6 +724,7 @@ func (e *Engine) CreateAction(ctx context.Context, tenantID uint64, userID strin
 	if a.Risk == RiskHigh {
 		a.ApprovalRequired = true // 高风险强制审批（§5.3.2 行动模块）
 	}
+	ApplyActionImpact(a) // 影响声明:显式声明优先,否则按绑定合成
 	if err := e.repo.CreateAction(ctx, a); err != nil {
 		return nil, err
 	}
@@ -746,6 +747,7 @@ func (e *Engine) UpdateAction(ctx context.Context, tenantID uint64, userID strin
 	if a.Risk == RiskHigh {
 		a.ApprovalRequired = true
 	}
+	ApplyActionImpact(a) // 影响声明随编辑刷新
 	if err := e.repo.SaveAction(ctx, a); err != nil {
 		return nil, err
 	}

@@ -133,18 +133,20 @@ const (
 
 // Domain 业务域：本体组织单元 + 交付单元（§5.3.0）。
 type Domain struct {
-	ID          string         `gorm:"type:varchar(36);primaryKey" json:"id"`
-	TenantID    uint64         `gorm:"index" json:"tenantId"`
-	Name        string         `gorm:"type:varchar(128);uniqueIndex:idx_ont_domain_name_tenant" json:"name"`
-	IRI         string         `gorm:"type:varchar(255)" json:"iri"`
-	Description string         `gorm:"type:text" json:"description"`
-	Status      string         `gorm:"type:varchar(16);default:draft" json:"status"`
-	Audience    string         `gorm:"type:varchar(255)" json:"audience"`
-	OwnerName   string         `gorm:"type:varchar(64)" json:"ownerName"`
-	CreatedBy   string         `gorm:"type:varchar(64)" json:"createdBy"`
-	CreatedAt   time.Time      `json:"createdAt"`
-	UpdatedAt   time.Time      `json:"updatedAt"`
-	DeletedAt   gorm.DeletedAt `gorm:"index" json:"-"`
+	ID          string `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID    uint64 `gorm:"index" json:"tenantId"`
+	Name        string `gorm:"type:varchar(128);uniqueIndex:idx_ont_domain_name_tenant" json:"name"`
+	IRI         string `gorm:"type:varchar(255)" json:"iri"`
+	Description string `gorm:"type:text" json:"description"`
+	Status      string `gorm:"type:varchar(16);default:draft" json:"status"`
+	Audience    string `gorm:"type:varchar(255)" json:"audience"`
+	OwnerName   string `gorm:"type:varchar(64)" json:"ownerName"`
+	// SkillDoc 域使用指南(借鉴 open_bkn 每网络一份 SKILL.md);空则服务端按域内容自动生成。
+	SkillDoc  string         `gorm:"type:text" json:"skillDoc"`
+	CreatedBy string         `gorm:"type:varchar(64)" json:"createdBy"`
+	CreatedAt time.Time      `json:"createdAt"`
+	UpdatedAt time.Time      `json:"updatedAt"`
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 // Object 业务对象（概念类 owl:Class，§5.3.0b）。
@@ -259,6 +261,10 @@ type ActionRun struct {
 	Result         types.JSON `gorm:"type:jsonb" json:"result"`
 	CreatedAt      time.Time  `json:"createdAt"`
 	UpdatedAt      time.Time  `json:"updatedAt"`
+
+	// 展示字段(不入库):审批/详情页用,由 ListRuns 按行动补齐
+	ActionImpact string          `gorm:"-" json:"actionImpact,omitempty"`
+	RiskPolicy   *RiskTypePolicy `gorm:"-" json:"riskPolicy,omitempty"`
 }
 
 // ActionBindingConfig 行动执行绑定配置(批次A2,对齐既有交互资产):
@@ -315,17 +321,21 @@ func (OntologyEmbedding) TableName() string { return "ontology_embeddings" }
 
 // Action 行动(继承 fork action 语义;执行在 WeKnora,决策记录落引擎)。
 type Action struct {
-	ID               string         `gorm:"type:varchar(36);primaryKey" json:"id"`
-	TenantID         uint64         `gorm:"index" json:"tenantId"`
-	DomainID         string         `gorm:"type:varchar(36);index" json:"domainId"`
-	Name             string         `gorm:"type:varchar(128)" json:"name"`
-	TargetObjectID   string         `gorm:"type:varchar(36);index" json:"targetObjectId"`
-	TargetType       string         `gorm:"type:varchar(16)" json:"targetType"` // connection | api | task(展示语义,历史字段)
-	Binding          string         `gorm:"type:varchar(16);default:rules" json:"binding"`
-	BindingConfig    types.JSON     `gorm:"type:jsonb" json:"bindingConfig"`
-	ParamsSchema     types.JSON     `gorm:"type:jsonb" json:"paramsSchema"`
-	Conditions       types.JSON     `gorm:"type:jsonb" json:"conditions"`
-	Risk             string         `gorm:"type:varchar(8);default:low" json:"risk"`
+	ID             string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID       uint64     `gorm:"index" json:"tenantId"`
+	DomainID       string     `gorm:"type:varchar(36);index" json:"domainId"`
+	Name           string     `gorm:"type:varchar(128)" json:"name"`
+	TargetObjectID string     `gorm:"type:varchar(36);index" json:"targetObjectId"`
+	TargetType     string     `gorm:"type:varchar(16)" json:"targetType"` // connection | api | task(展示语义,历史字段)
+	Binding        string     `gorm:"type:varchar(16);default:rules" json:"binding"`
+	BindingConfig  types.JSON `gorm:"type:jsonb" json:"bindingConfig"`
+	ParamsSchema   types.JSON `gorm:"type:jsonb" json:"paramsSchema"`
+	Conditions     types.JSON `gorm:"type:jsonb" json:"conditions"`
+	Risk           string     `gorm:"type:varchar(8);default:low" json:"risk"`
+	// Impact 影响声明(借鉴 open_bkn impact contract):执行本行动将产生的可观察变化;
+	// 创建/更新时按绑定合成,也允许显式声明覆盖。
+	Impact           string         `gorm:"type:text" json:"impact"`
+	RiskTypeID       string         `gorm:"type:varchar(36)" json:"riskTypeId"` // 引用风险登记表(可为空)
 	ApprovalRequired bool           `json:"approvalRequired"`
 	Identity         string         `gorm:"type:varchar(128)" json:"identity"`
 	Description      string         `gorm:"type:text" json:"description"`
@@ -336,6 +346,24 @@ type Action struct {
 	UpdatedAt        time.Time      `json:"updatedAt"`
 	DeletedAt        gorm.DeletedAt `gorm:"index" json:"-"`
 }
+
+// RiskType 风险登记表(借鉴 open_bkn risk_types):一类业务风险的控制策略,
+// 行动通过 RiskTypeID 引用;审批时向审批人展示对应控制策略。
+type RiskType struct {
+	ID        string         `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID  uint64         `gorm:"index" json:"tenantId"`
+	Name      string         `gorm:"type:varchar(128)" json:"name"`
+	Level     string         `gorm:"type:varchar(8);default:mid" json:"level"` // high | mid | low
+	Triggers  string         `gorm:"type:text" json:"triggers"`                // 什么情形触发本风险
+	Policy    string         `gorm:"type:text" json:"policy"`                  // 控制策略(审批人看什么)
+	Status    string         `gorm:"type:varchar(16);default:published" json:"status"`
+	CreatedBy string         `gorm:"type:varchar(64)" json:"createdBy"`
+	CreatedAt time.Time      `json:"createdAt"`
+	UpdatedAt time.Time      `json:"updatedAt"`
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
+}
+
+func (RiskType) TableName() string { return "ontology_risk_types" }
 
 // Vocabulary SKOS 受控词表（枚举取值的官方口径，§5.3.1a）。
 type Vocabulary struct {
