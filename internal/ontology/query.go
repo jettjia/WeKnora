@@ -198,9 +198,9 @@ func (e *Engine) TracePathScoped(ctx context.Context, tenantID uint64, fromName,
 			paths = append(paths, cur.path)
 			continue
 		}
-		// 上限 8 个元素 = 4 跳:支持 销售域→物流域→售后域 的三域贯通路径
-		// (客户→下单→订单→生成发货单→发货单→由承运商配送→承运商 共 7 个元素)。
-		if visited[cur.name] || len(cur.path) > 8 {
+		// 上限 12 个元素 = 6 跳:三域贯通(销售→物流,7 元素)与灾备五跳链
+		// (数据域→服务器→时间点→任务→作业→验证,11 元素)都要走得通。
+		if visited[cur.name] || len(cur.path) > 12 {
 			continue
 		}
 		visited[cur.name] = true

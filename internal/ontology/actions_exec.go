@@ -456,7 +456,18 @@ func (e *Engine) ApproveRun(ctx context.Context, tenantID uint64, userID, caller
 	if len(run.Params) > 0 {
 		_ = json.Unmarshal(run.Params, &params)
 	}
-	res, err := e.runActionAPI(ctx, tenantID, a, params)
+	// 按绑定分发执行:此前硬编码 runActionAPI,rules/mcp 绑定的审批行动
+	// 批准后必然以空 URL POST 失败(端到端实测踩过)。
+	var res *RunActionResult
+	var exerr error
+	switch a.Binding {
+	case ActionBindingRules:
+		res, exerr = e.runActionRules(ctx, tenantID, a, params)
+	case ActionBindingMCP:
+		res, exerr = e.runActionMCP(ctx, tenantID, a, params)
+	default:
+		res, exerr = e.runActionAPI(ctx, tenantID, a, params)
+	}
 	now2 := time.Now()
 	run.ExecutedAt = &now2
 	run.UpdatedAt = now2
@@ -466,7 +477,7 @@ func (e *Engine) ApproveRun(ctx context.Context, tenantID uint64, userID, caller
 		run.Result = types.JSON(raw)
 	}
 	run.Status = map[bool]string{true: RunSuccess, false: RunFailed}[res.OK]
-	if err != nil {
+	if exerr != nil {
 		run.Status = RunFailed
 	}
 	_ = e.repo.SaveRun(ctx, run)
