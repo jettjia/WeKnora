@@ -5,6 +5,7 @@ const zhCN = {
   menu: { knowledgeGraph: '建模中心' },
   kg: {
     nav: { overview: '总览', domains: '本体建模', connections: '数据连接', governance: '治理审计' },
+      mention: { domain: '业务域' },
     ov: {
       subtitle: '知识资产健康度 · 连接状态 · 提案与版本动态',
       manageConn: '管理数据连接', enterModeling: '进入本体建模',
@@ -312,6 +313,7 @@ const enUS: typeof zhCN = {
   menu: { knowledgeGraph: 'Modeling Hub' },
   kg: {
     nav: { overview: 'Overview', domains: 'Ontology', connections: 'Connections', governance: 'Governance' },
+      mention: { domain: '业务域' },
     ov: {
       subtitle: 'Knowledge-asset health · connection status · proposal & version activity',
       manageConn: 'Manage connections', enterModeling: 'Enter ontology',

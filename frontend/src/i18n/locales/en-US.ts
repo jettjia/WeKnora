@@ -324,6 +324,7 @@ export default {
   },
   menu: {
     sessionInProgress: 'Conversation in progress',
+    sessionUnread: 'New reply',
     knowledgeBase: 'Knowledge Base',
     agents: 'Agents',
     artifacts: 'Artifacts',
@@ -973,8 +974,8 @@ export default {
     statusDraft: 'Draft',
     noDescription: 'No description',
     emptyKnowledgeDragDrop: 'Knowledge is empty, drag and drop to upload',
-    pdfDocFormat: 'pdf, doc format files, max 10M',
-    textMarkdownFormat: 'text, markdown format files, max 200K',
+    pdfDocFormat: 'pdf, doc format files, max {size}MB',
+    textMarkdownFormat: 'text, markdown format files, max {size}MB',
     dragFileNotText: 'Please drag files instead of text or links',
     searchPlaceholder: 'Search knowledge bases...',
     docSearchPlaceholder: 'Search document names...',
@@ -1009,6 +1010,11 @@ export default {
     chunkLoadFailed: 'Failed to load chunks'
   },
   uploadConfirm: {
+    imageEmbeddingModel: "Image indexing embedding model",
+    imageIndexInherited: "Image indexing uses the embedding model assigned to this knowledge base. Change it in knowledge base settings.",
+    imageVectorIndex: "Image vector indexing for this import",
+    imageVectorIndexHint: "Generate image vectors for this upload or reparse without changing knowledge base defaults. Retrieval still follows the knowledge base image vector search setting.",
+    imageVectorRequiresIndex: "Enable vector indexing in knowledge base settings first.",
     documentSummary: "Document summary",
     documentSummaryDescription: "Choose whether to automatically summarize documents in this import.",
     generateSummary: "Generate document summaries",
@@ -1823,6 +1829,7 @@ export default {
       skillTranscriptLive: 'Install log',
       skillTranscriptLiveHint: 'Installing — click to watch',
       skillTranscriptTitle: 'Install run',
+      skillTranscriptPrompt: 'Install instructions',
       skillTranscriptHide: 'Hide install run',
       skillGuidance: {
         placeholder: 'Add installation guidance, such as required CLIs, setup documentation, or environment constraints',
@@ -1941,6 +1948,7 @@ export default {
       installedCount: 'Installed on {count} sandboxes',
       installPanelGroup: 'Installed',
       installPanelAvailable: 'Not installed',
+      installAction: 'Install',
       viewInstallProgress: 'View progress',
       manageOnSandbox: 'Manage this skill on “{name}”',
       manageDrawerDesc: 'Manage enablement, variables, and uninstall on sandbox “{name}”.',
@@ -2814,7 +2822,13 @@ export default {
     mcpStale: 'Needs resync',
     belongsToKb: 'Knowledge base: ',
     belongsToOrg: 'Space: ',
-    noCompatibleKbForAgent: 'This agent\'s tools don\'t match any knowledge base\'s capabilities in scope, so nothing can be referenced.'
+    noCompatibleKbForAgent: 'This agent\'s tools don\'t match any knowledge base\'s capabilities in scope, so nothing can be referenced.',
+    tag: 'Tags',
+    searchPlaceholder: 'Search KBs, files, skills…',
+    searchInGroup: 'Search in {group}…',
+    typeToSearch: "Keep typing after {'@'} to search…",
+    viewAll: 'View all',
+    back: 'Back'
   },
   file: {
     upload: 'Upload File'
@@ -3517,11 +3531,11 @@ export default {
         imageLoadError: 'Image failed to load',
         noCaption: 'No caption',
         noOcr: 'No text recognized',
-        caption: 'Caption',
-        ocr: 'Text in image (OCR)',
-        attributes: 'Attributes',
+        caption: 'Image description',
+        ocr: 'Text in image',
+        attributes: 'Image attributes',
         source: 'Source document',
-        details: 'Details',
+        details: 'Basic information',
         dimensions: 'Size',
         status: 'Status',
         openSource: 'Open source document',
@@ -3537,6 +3551,17 @@ export default {
         viewerClose: 'Close (Esc)',
         prev: 'Previous (←)',
         next: 'Next (→)',
+        sourceFilter: 'By document',
+        sourceFilterTitle: 'Filter by source document',
+        sourceFilterSearch: 'Search document names',
+        sourceFilterEmpty: 'No matching documents',
+        sourceFilterSubtitle: 'The gallery shows only images from the selected documents, so captions and OCR can be checked one by one',
+        sourceFilterSelected: '{count} documents selected',
+        sourceFilterClear: 'Clear selection',
+        sourceFilterTooMany: 'At most 1000 documents can be selected',
+        sourceFilterSelectAll: 'Select all / none (across every hit)',
+        sourceFilterOverflowRecent: 'Many documents: showing only the most recent {cap}. Refine with a keyword.',
+        sourceFilterOverflowHits: '{total} documents hit; showing the first {cap}. Narrow the keyword before selecting all.',
         // Display names for the builtin attributes the gallery itself
         // declares. Attributes contributed by other sources fall back to the
         // pipeline's own wording (see the imageAttr namespace).
@@ -3636,6 +3661,16 @@ export default {
       helpZoomDesc: 'Zoom the canvas',
       neighborsProgress: 'Showing {visible} of {total} neighbors ({hidden} not loaded)',
       neighborsAllShown: 'All {total} neighbors are already on the canvas (click Expand to focus on this node’s subgraph)',
+      graphNavigationHint: 'Drag the canvas to pan · Scroll to zoom',
+      focusGroup: 'Focus this group',
+      focusGroupViewing: 'Viewing: {name}',
+      focusGroupBack: 'Back to full graph',
+      focusGroupSwitch: 'Switch to another group',
+      unlinkedHidden: '{count} unlinked pages hidden',
+      unlinkedSection: 'Unlinked pages · {count}',
+      offscreenSection: 'No visible connections (links exist) · {count}',
+      hideUnlinked: 'Hide unlinked pages ({count})',
+      showUnlinked: 'Show unlinked pages ({count})',
       neighborsNone: 'This page has no linked neighbors',
       neighborsCenterUnreachable: 'Showing {visible} of {total} neighbors ({hidden} unreachable: dead links, filtered, or deleted)',
       neighborsOverviewHidden: 'Showing {visible} of {total} neighbors ({hidden} outside the overview — click Expand to pivot here)',
@@ -4050,6 +4085,7 @@ export default {
         desktopRetry: 'Reconnect',
         notStarted: 'The terminal is not running yet. Starting it connects to this conversation\'s sandbox, creating or resuming one if none is available.',
         paused: 'This conversation\'s sandbox is paused. Starting the terminal resumes it.',
+        stopped: 'This conversation\'s sandbox is not running: it was stopped, or reclaimed after being idle. Starting the terminal restarts it; if it was reclaimed, a new sandbox is created and previous files and installed software are not kept.',
         start: 'Start terminal',
         connecting: 'Connecting to sandbox…',
         needsProvision: 'This conversation has no running sandbox. Creating one starts a new sandbox, billed according to your workspace configuration.',
@@ -4060,6 +4096,8 @@ export default {
         retry: 'Reconnect',
         sessionEnded: 'Terminal session ended',
         idleDisconnected: 'The terminal disconnected after being idle. The sandbox will pause on its own TTL. You can reconnect.',
+        idleDisconnectedNewShell: 'The terminal disconnected after being idle and its shell has ended (background jobs started with nohup keep running). Reconnecting opens a new shell.',
+        disconnectedNewShell: 'Connection lost and the terminal\'s shell has ended (background jobs started with nohup keep running). Reconnecting opens a new shell.',
         authRevoked: 'Your session is no longer valid, so the terminal was disconnected. Sign in again, then reconnect.',
     },
     questionMinimapTitle: 'Q&A',
@@ -4071,6 +4109,7 @@ export default {
     truncatedHint: 'This answer was cut off at the per-response output limit. Above is what the model produced before the cut.',
     rewind: {
       tooltip: 'Rewind to here',
+      confirmTitle: 'Rewind to here?',
       confirmBody: 'Later messages will be deleted. Rewinding from a question also removes that question and puts it back in the input. The workspace rolls back when a checkpoint is available. This cannot be undone.',
       confirmButton: 'Rewind',
       cancelButton: 'Cancel',
@@ -4400,35 +4439,26 @@ export default {
       },
       sections: {
         access: {
-          tab: 'Accounts & access {count}',
-          title: 'Accounts & access',
-          description: 'Manage system administrators, public registration, and workspace-creation rules.'
+          title: 'Registration & access',
+          description: 'Manage registration, password requirements, and workspace-creation rules.'
         },
         tenant: {
-          tab: 'Workspace defaults {count}',
           title: 'Workspace defaults',
           description: 'Set initial quotas and compatibility behavior for new workspaces without rewriting existing workspaces.'
         },
         runtime: {
-          tab: 'Runtime & concurrency {count}',
           title: 'Runtime & concurrency',
           description: 'Configure concurrency capacity for background worker pools and model services.',
           restartHint: 'Worker settings require restart'
         },
         security: {
-          tab: 'Network security {count}',
           title: 'Network security',
           description: 'Manage the SSRF allowlist and whether the Docker sandbox is allowed (a local docker.sock is equivalent to root on the host).'
         },
         other: {
-          tab: 'Other {count}',
           title: 'Other settings',
           description: 'Settings in this deployment that are not part of a standard product group.'
         }
-      },
-      runtimeTable: {
-        setting: 'Setting and purpose',
-        value: 'Current value'
       },
       runtime: {
         title: 'Task Queue Runtime',
@@ -4748,34 +4778,45 @@ export default {
         success: 'Reset to default',
         failed: 'Reset failed'
       },
-      admins: {
-        label: 'System administrators',
-        description: 'Users with platform-level privileges. Type an email and press Enter to promote a user; click × on a tag to revoke. You (yourself) are an administrator and are not shown in the list — you cannot revoke your own access.',
-        placeholder: 'Type a user email and press Enter',
-        loadFailed: 'Failed to load system administrators',
-        saveSuccess: 'System administrators updated',
-        saveFailed: 'Failed to update system administrators',
-        confirm: {
-          promote: {
-            header: 'Promote to system administrator',
-            body: 'Promote {email} to system administrator? This user will gain platform-level privileges: access to every workspace, system settings, and the admin roster itself.',
-            confirmBtn: 'Promote'
-          },
-          revoke: {
-            header: 'Revoke system administrator',
-            body: 'Revoke system-administrator privileges from {email}? They will lose access to all system-level features.',
-            confirmBtn: 'Revoke'
-          }
-        }
+      userList: {
+        title: 'Platform users',
+        rowLabel: 'User management',
+        rowDesc: 'View every registered user across workspaces, with pagination and username/email filtering.',
+        searchPlaceholder: 'Filter by username or email (current page)',
+        refresh: 'Refresh',
+        active: 'Active',
+        inactive: 'Disabled',
+        colUsername: 'Username',
+        colStatus: 'Status',
+        colRole: 'Role',
+        colCreated: 'Created',
+        colAction: 'Actions',
+        prev: 'Previous',
+        next: 'Next',
+        pageCount: '{shown} shown / {total} on page',
+        enable: 'Enable',
+        disable: 'Disable',
+        resetPassword: 'Reset password',
+        confirmDisable: 'Disable account {name}? Their active sessions will be revoked immediately.',
+        confirmEnable: 'Enable account {name}?',
+        enabledMsg: 'Enabled {name}',
+        disabledMsg: 'Disabled {name}',
+        actionFailed: 'Action failed',
+        loadFailed: 'Failed to load users',
+        roleAdmin: 'System admin',
+        roleUser: 'Regular user',
+        confirmRevoke: 'Revoke system-admin privileges from {name}?',
+        confirmPromote: 'Promote {name} to system administrator?',
+        revokeBtn: 'Revoke',
+        promoteBtn: 'Promote',
+        revokedMsg: 'Revoked admin privileges from {name}',
+        promotedMsg: 'Promoted {name} to system administrator',
+        roleFailed: 'Failed to change role',
       },
       passwordReset: {
-        label: 'Reset user password',
-        description: 'Set a new password for another user who cannot sign in. A successful reset invalidates all of that user\'s current sessions, so they must sign in again with the new password.',
-        action: 'Reset password',
         dialogTitle: 'Reset another user\'s password',
         warning: 'This is a high-risk action. Verify the user email carefully. You cannot reset your own password here.',
         emailLabel: 'User email',
-        emailPlaceholder: 'Enter the email of the user to reset',
         newPasswordLabel: 'New password',
         newPasswordPlaceholder: 'Enter new password',
         confirmPasswordLabel: 'Confirm new password',
@@ -4785,8 +4826,6 @@ export default {
         failed: 'Failed to reset password',
       },
       createUser: {
-        label: 'Create user',
-        description: 'Provision a new local user account. If the platform\'s default workspace mode is set to "create personal", the user gets a personal workspace just like a self-registered user would.',
         action: 'Create user',
         dialogTitle: 'Create a new user',
         warning: 'This is a high-risk action. Verify the username and email carefully — they are how the new user will sign in.',
@@ -4809,10 +4848,6 @@ export default {
           usernameLength: 'Username must be 2-50 characters',
           emailRequired: 'Enter an email address',
           emailInvalid: 'Enter a valid email address',
-          passwordRequired: 'Enter a new password',
-          passwordLength: 'Password must be 8-32 characters',
-          passwordLetter: 'Password must contain a letter',
-          passwordNumber: 'Password must contain a number',
           confirmRequired: 'Enter the new password again',
           passwordMismatch: 'The passwords do not match'
         },
@@ -5523,6 +5558,14 @@ export default {
       documentsPlaceholder: 'Enter one candidate document per line',
       documentsHint: 'Each non-empty line is sent as a separate document to the ReRank model',
       imageFile: 'Image file',
+      similarityMode: 'Similarity',
+      similarityQuery: 'Query',
+      similarityQueryPlaceholder: 'Enter a query, e.g. a dog running on grass',
+      similarityCandidates: 'Candidates',
+      similarityCandidatesPlaceholder: 'One candidate text per line',
+      similarityHint: 'The query is embedded as a search query and the candidates as documents, as in retrieval; results are sorted by cosine similarity, highest first',
+      similarityImage: 'Candidate image (optional)',
+      similarityImageCandidate: 'Image',
       audioFile: 'Audio file',
       chooseFile: 'Choose file',
       parameters: 'Request parameters',
@@ -5624,6 +5667,9 @@ export default {
     "serverDocumentation": "Original server documentation",
     "noServerDocumentation": "This MCP server's initialize result did not include instructions or serverInfo.description (both are optional). Tool text lives in each tool's description below.",
     "policyHint": "Tool and approval switches save immediately and survive directory refreshes.",
+    "columnTool": "Tool",
+    "columnEnabled": "Enabled",
+    "columnApproval": "Approval",
     "failed": "Could not load the tool directory",
     "setupProgress": "MCP setup steps",
     "connection": "Connection",
@@ -5666,6 +5712,9 @@ export default {
     authTypeApiKey: 'API Key / Token',
     authTypeOAuth: 'OAuth 2.0 (authorize on first connect)',
     oauthScopes: 'Scopes (optional, space-separated)',
+    oauthClientId: 'Client ID (optional)',
+    oauthClientIdDesc: 'A client registered with the authorization server in advance. Leave empty to register one automatically (dynamic client registration). When you change the Client ID, update the Client Secret too.',
+    oauthClientSecret: 'Client Secret (optional)',
     oauthAuthorization: 'Authorization Status',
     oauthAuthorized: 'Authorized',
     oauthRefreshable: 'Token expired; it will refresh automatically on next use',
@@ -6283,6 +6332,22 @@ export default {
       script: 'script',
       instructions: 'Instructions'
     },
+    attachmentTarget: {
+      list: 'all attachments',
+      file: 'attachment',
+      images: 'images in {name}',
+      imagesUnnamed: 'attachment images',
+      image: 'image {n} of {name}',
+      imageUnnamed: 'attachment image {n}'
+    },
+    imageView: {
+      summary: 'Viewed image {numbers} of {total} in "{file}"',
+      single: 'Viewed image "{file}"',
+      descriptionsHeading: 'Descriptions from the vision model',
+      imageLabel: 'Image #{n}',
+      noDescription: 'Could not be described',
+      remaining: '{count} more not viewed'
+    },
     sandboxFiles: {
       found: 'Found {count} file(s)',
       empty: 'No files',
@@ -6596,6 +6661,13 @@ export default {
       kbMetricRag: 'RAG KBs',
       kbMetricWiki: 'Wiki KBs',
       statusInactive: '{count} ticked tool(s) cannot take effect with the current config',
+      searchConversations: 'Search past conversations',
+      searchConversationsDesc: 'Look up what was discussed in this user\'s own earlier conversations',
+      groupStored: 'Stored, not offered here',
+      switchManagedDesc: 'Controlled by other settings of this agent, not by this list, so ticking it here does not turn it on. Untick it to remove it.',
+      unrecognizedDesc: 'Not a tool this version offers, so the agent cannot call it. Untick it to remove it.',
+      keptUnknownWarning: 'Saved. These stored tools are not offered by this version and were kept, but the agent cannot call them: {names}',
+      droppedWarning: 'Saved. These tools are controlled by other settings of this agent and were removed from the tool list: {names}',
       effectiveLabel: 'Effective Tools',
       effectiveDesc: 'Computed from the current config — these are the tools the agent will actually be able to call',
       effectiveEmpty: 'No tool available — the agent will fall back to plain model chat'
@@ -7072,6 +7144,9 @@ export default {
     yuqueFolderModeHint: 'Files documents by their Yuque table-of-contents path. Note: folder moves made in the knowledge base afterwards are overwritten by the Yuque structure the next time that document syncs.',
     yuqueTOCOnly: 'Sync only documents visible in the Yuque TOC',
     yuqueTOCOnlyHint: 'Requires the "Mirror the Yuque TOC" layout. Documents already in the knowledge base are untouched — one the Yuque TOC does not list is simply no longer added, never deleted.',
+    dingtalkIngestLabel: 'DingTalk ingestion scope',
+    dingtalkIncludeUploadedFiles: 'Ingest uploaded files (docx / pptx / xlsx / pdf)',
+    dingtalkIncludeUploadedFilesHint: 'Off by default. When on, Word / PowerPoint / Excel / PDF files uploaded to the selected scope are downloaded and parsed into the knowledge base, up to 64 MiB per file; their text counts towards storage and embedding cost. When off they are simply skipped — the sync log says the switch is not enabled, and copies already in the knowledge base are kept.',
     prereqBarText_dingtalk: 'First time? Click to see the DingTalk app setup guide',
     prereqStep1Brief_dingtalk: 'Create an internal enterprise app',
     prereqStep1Desc_dingtalk: 'Create an internal app in DingTalk Open Platform and copy its Client ID and Client Secret.',
