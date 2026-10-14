@@ -2151,22 +2151,22 @@ func (h *Handler) SaveDomainSkill(c *gin.Context) {
 	h.ok(c, gin.H{"saved": true})
 }
 
-// ExportDomainBKN 下载域的 .bkn 风格规格(markdown 单文件)。
-func (h *Handler) ExportDomainBKN(c *gin.Context) {
+// ExportDomainOntology 下载域的 .ontology 规格声明(markdown 单文件)。
+func (h *Handler) ExportDomainOntology(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	doc, err := h.engine.ExportDomainBKN(c.Request.Context(), tenantID, pathID(c))
+	doc, err := h.engine.ExportDomainOntology(c.Request.Context(), tenantID, pathID(c))
 	if err != nil {
 		h.fail(c, err)
 		return
 	}
 	dom, _ := h.engine.repo.GetDomain(c.Request.Context(), tenantID, pathID(c))
-	name := "domain.bkn.md"
+	name := "domain.ontology.md"
 	if dom != nil {
-		name = dom.Name + ".bkn.md"
+		name = dom.Name + ".ontology.md"
 	}
 	c.Header("Content-Disposition", "attachment; filename="+urlQuerySafe(name))
 	c.Data(http.StatusOK, "text/markdown; charset=utf-8", []byte(doc))

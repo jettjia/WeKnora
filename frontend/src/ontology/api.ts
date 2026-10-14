@@ -927,5 +927,5 @@ export const getDomainSkill = (domainId: string, fresh = false) =>
   get<{ content: string; generated: boolean }>(`${BASE}/domains/${domainId}/skill${fresh ? '?fresh=1' : ''}`)
 export const saveDomainSkill = (domainId: string, content: string) =>
   put<{ saved: boolean }>(`${BASE}/domains/${domainId}/skill`, { content })
-export const exportDomainBkn = (domainId: string) =>
-  getDown(`${BASE}/domains/${domainId}/export-bkn`)
+export const exportDomainOntology = (domainId: string) =>
+  getDown(`${BASE}/domains/${domainId}/export-ontology`)

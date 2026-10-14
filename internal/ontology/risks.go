@@ -1,7 +1,7 @@
 package ontology
 
 // 治理增强(借鉴 open_bkn bkn-specification 案例包):风险登记表、行动影响声明、
-// 域使用指南(SKILL)、.bkn 规格导出。四者均为纯增量,不改既有执行语义。
+// 域使用指南(SKILL)、.ontology 规格导出。四者均为纯增量,不改既有执行语义。
 
 import (
 	"context"
@@ -253,10 +253,10 @@ func (e *Engine) SaveDomainSkill(ctx context.Context, tenantID uint64, userID, d
 	return nil
 }
 
-// ---- .bkn 规格导出 ----
+// ---- .ontology 规格导出 ----
 
-// ExportDomainBKN 渲染域的 .bkn 风格规格(单文件 markdown,可进 Git/AI 起草)。
-func (e *Engine) ExportDomainBKN(ctx context.Context, tenantID uint64, domainID string) (string, error) {
+// ExportDomainOntology 渲染域的 .ontology 规格声明(单文件 markdown,可进 Git/AI 起草)。
+func (e *Engine) ExportDomainOntology(ctx context.Context, tenantID uint64, domainID string) (string, error) {
 	dom, err := e.repo.GetDomain(ctx, tenantID, domainID)
 	if err != nil {
 		return "", err
@@ -277,8 +277,8 @@ func (e *Engine) ExportDomainBKN(ctx context.Context, tenantID uint64, domainID 
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "---\ntype: knowledge_network\nid: %s\nname: %s\ntags: [WeKnora, 本体建模]\n---\n\n", dom.ID, dom.Name)
-	fmt.Fprintf(&b, "# %s · 本体规格(.bkn 导出)\n\n%s\n\n版本 IRI:%s\n\n", dom.Name, dom.Description, dom.IRI)
+	fmt.Fprintf(&b, "---\ntype: ontology\nid: %s\nname: %s\nformat: ontology\ntags: [WeKnora, 本体建模]\n---\n\n", dom.ID, dom.Name)
+	fmt.Fprintf(&b, "# %s · 本体规格(.ontology)\n\n%s\n\n版本 IRI:%s\n\n", dom.Name, dom.Description, dom.IRI)
 
 	b.WriteString("## Object Types\n\n")
 	for _, o := range objs {

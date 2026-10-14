@@ -401,7 +401,7 @@
                         <div>
                             <t-button v-if="canEdit" size="small" theme="primary" @click="skillEdit">{{ t('kg.dw.skillEdit') }}</t-button>
                             <t-button v-if="canEdit" size="small" variant="outline" style="margin-left: 6px" :loading="skillRegening" @click="skillRegen">{{ t('kg.dw.skillRegen') }}</t-button>
-                            <t-button size="small" variant="outline" style="margin-left: 6px" @click="exportBkn">{{ t('kg.dw.exportBkn') }}</t-button>
+                            <t-button size="small" variant="outline" style="margin-left: 6px" @click="exportOntology">{{ t('kg.dw.exportOntology') }}</t-button>
                         </div>
                     </div>
                     <div class="dw-panel__bd">
@@ -1373,12 +1373,12 @@ async function skillRegen() {
     }
 }
 
-async function exportBkn() {
-    const blob = await api.exportDomainBkn(props.domainId)
+async function exportOntology() {
+    const blob = await api.exportDomainOntology(props.domainId)
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `${domain.value?.name || props.domainId}.bkn.md`
+    a.download = `${domain.value?.name || props.domainId}.ontology.md`
     a.click()
     URL.revokeObjectURL(url)
 }
