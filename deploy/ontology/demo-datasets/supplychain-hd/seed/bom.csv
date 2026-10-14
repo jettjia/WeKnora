@@ -1,0 +1,6 @@
+bom_material_code,parent_material_code,material_code,material_name,bom_level,qty_per
+P-001,P-001,M-001,主控芯片,1,1
+P-001,P-001,M-002,温度传感器,1,2
+P-001,P-001,M-003,外壳,1,1
+P-002,P-002,M-001,主控芯片,1,1
+P-002,P-002,M-004,电源模块,1,1

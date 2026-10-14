@@ -1,0 +1,6 @@
+seq_no,material_code,material_name,inventory_org,inventory_qty,reserved_qty,available_inventory_qty
+1,M-001,主控芯片,华东仓,2600,600,2000
+2,M-002,温度传感器,华东仓,7000,1000,6000
+3,M-003,外壳,自制车间,4500,500,4000
+4,M-004,电源模块,华东仓,1800,300,1500
+5,P-001,智能温控器,成品仓,800,300,500

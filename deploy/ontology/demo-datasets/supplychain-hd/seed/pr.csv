@@ -1,0 +1,3 @@
+entry_id,id,billno,biztime,material_number,material_name,qty,bill_status
+PR-2026-001-E1,PR-2026-001,PR-2026-001,2026-10-13,M-001,主控芯片,3000,草稿
+PR-2026-001-E2,PR-2026-001,PR-2026-001,2026-10-13,M-002,温度传感器,4000,草稿

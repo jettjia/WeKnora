@@ -1,0 +1,605 @@
+{
+  "id": "mock_system",
+  "title": "人力编制与入职决策(移植自 bkn-foundry mock_system)",
+  "mysql_schema": "demo_hr",
+  "connection": {
+    "name": "人力演示库",
+    "dbType": "mysql",
+    "host": "127.0.0.1",
+    "port": 13306,
+    "database": "demo_hr",
+    "username": "root"
+  },
+  "domain": {
+    "name": "人力运营域",
+    "description": "部门编制/员工入职/技能匹配(源自 bkn-foundry mock_system 案例移植)",
+    "ownerName": "admin"
+  },
+  "relations": [
+    {
+      "name": "隶属于",
+      "from": "员工",
+      "to": "员工部门关系",
+      "viaType": "fk",
+      "viaNote": "人力演示库.employee.id → 人力演示库.emp_dept.employee_id"
+    },
+    {
+      "name": "归属部门",
+      "from": "员工部门关系",
+      "to": "部门",
+      "viaType": "fk",
+      "viaNote": "人力演示库.emp_dept.department_id → 人力演示库.department.department_id"
+    },
+    {
+      "name": "掌握技能",
+      "from": "员工",
+      "to": "员工技能",
+      "viaType": "fk",
+      "viaNote": "人力演示库.employee.id → 人力演示库.emp_skill.employee_id"
+    },
+    {
+      "name": "对应技能",
+      "from": "员工技能",
+      "to": "技能",
+      "viaType": "fk",
+      "viaNote": "人力演示库.emp_skill.skill_id → 人力演示库.skill.id"
+    }
+  ],
+  "metrics": [
+    {
+      "name": "各部门在编人数",
+      "object": "员工部门关系",
+      "expr": "count(distinct employee_id) group by department_name",
+      "ownerName": "人力演示"
+    },
+    {
+      "name": "待入职人数",
+      "object": "员工",
+      "expr": "count(id) where status = 0",
+      "ownerName": "人力演示"
+    },
+    {
+      "name": "研发部编制使用率",
+      "object": "部门",
+      "expr": "current_headcount / budget_headcount where name = '研发部'",
+      "ownerName": "人力演示"
+    }
+  ],
+  "vocabularies": [
+    {
+      "name": "人力运营概念",
+      "purpose": "编制与入职术语",
+      "terms": [
+        {
+          "name": "编制",
+          "parent": ""
+        },
+        {
+          "name": "超编",
+          "parent": "编制"
+        },
+        {
+          "name": "待入职",
+          "parent": ""
+        },
+        {
+          "name": "技能匹配",
+          "parent": ""
+        },
+        {
+          "name": "扩编核准",
+          "parent": ""
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "name": "办理入职",
+      "object": "员工",
+      "binding": "rules",
+      "risk": "low",
+      "approvalRequired": false,
+      "description": "待入职员工办理入职(状态 0→1,低风险直接执行)。",
+      "bindingConfig": {
+        "table": "employee",
+        "where": [
+          {
+            "param": "employee_id",
+            "column": "id"
+          }
+        ],
+        "effects": [
+          {
+            "param": "new_status",
+            "column": "status"
+          }
+        ],
+        "connectionId": "@self"
+      },
+      "params": [
+        {
+          "name": "employee_id",
+          "type": "string",
+          "label": "员工ID",
+          "required": true
+        },
+        {
+          "name": "new_status",
+          "type": "enum",
+          "label": "入职状态",
+          "required": true,
+          "enumValues": [
+            "0",
+            "1"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "扩编核准",
+      "object": "部门",
+      "binding": "rules",
+      "risk": "mid",
+      "approvalRequired": true,
+      "description": "部门超编扩招核准(中风险,需 HR 负责人批准):更新部门扩编核准状态。",
+      "bindingConfig": {
+        "table": "department",
+        "where": [
+          {
+            "param": "department_id",
+            "column": "department_id"
+          }
+        ],
+        "effects": [
+          {
+            "param": "new_status",
+            "column": "approve_status"
+          }
+        ],
+        "connectionId": "@self"
+      },
+      "params": [
+        {
+          "name": "department_id",
+          "type": "string",
+          "label": "部门ID",
+          "required": true
+        },
+        {
+          "name": "new_status",
+          "type": "enum",
+          "label": "核准状态",
+          "required": true,
+          "enumValues": [
+            "扩编核准中",
+            "已核准"
+          ]
+        }
+      ]
+    }
+  ],
+  "cqs": [
+    {
+      "question": "陈晓入职后研发部会不会超编?",
+      "answerable": "yes",
+      "objects": [
+        "部门",
+        "员工"
+      ]
+    },
+    {
+      "question": "掌握 Go 开发的员工有哪些,分别在什么部门?",
+      "answerable": "yes",
+      "objects": [
+        "员工",
+        "技能"
+      ]
+    }
+  ],
+  "kb": {
+    "name": "人力编制管理规范",
+    "description": "入职三查与超编扩招核准规范",
+    "embeddingModelId": "9f9ee7f2-8220-4f2e-b8da-68e0a4773818"
+  },
+  "agent": {
+    "name": "人力运营助手",
+    "description": "人力编制与入职决策演示(mock_system 数据集)",
+    "systemPrompt": "你是人力运营决策助手,绑定「人力运营域」业务模型与《人力编制管理规范》知识库。收到入职/编制类问题时:\n1. 用 kg_query_sql 查 员工(入职状态/应聘岗位/技能标签)与 部门(编制上限/当前在编/扩编核准状态);\n2. 入职三查:①部门编制余量(编制上限-当前在编)②技能匹配(员工技能对照岗位)③入职材料完备;\n3. 编制有余量 → 用 kg_run_action 办理入职(低风险直接执行)并如实汇报;\n4. 超编或超编扩招 → 按《人力编制管理规范》走 扩编核准(中风险需审批,如实告知审批单号);\n5. 结论引用制度条款与查询数字,不编造。",
+    "chatModelHint": "qwen",
+    "rerankModelHint": "rerank"
+  },
+  "tables": {
+    "department": {
+      "csv": "department.csv",
+      "pk": "department_id",
+      "columns": [
+        {
+          "name": "department_id",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "description",
+          "type": "TEXT"
+        },
+        {
+          "name": "budget_headcount",
+          "type": "BIGINT"
+        },
+        {
+          "name": "current_headcount",
+          "type": "BIGINT"
+        },
+        {
+          "name": "approve_status",
+          "type": "VARCHAR(255)"
+        }
+      ]
+    },
+    "employee": {
+      "csv": "employee.csv",
+      "pk": "id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "status",
+          "type": "BIGINT"
+        },
+        {
+          "name": "salary",
+          "type": "BIGINT"
+        },
+        {
+          "name": "hire_date",
+          "type": "DATETIME"
+        },
+        {
+          "name": "candidate_position",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "skill_tags",
+          "type": "VARCHAR(255)"
+        }
+      ]
+    },
+    "emp_dept": {
+      "csv": "emp_dept.csv",
+      "pk": "id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "employee_id",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "employee_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "department_id",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "department_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "position",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "join_date",
+          "type": "DATETIME"
+        }
+      ]
+    },
+    "skill": {
+      "csv": "skill.csv",
+      "pk": "id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "category",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "description",
+          "type": "TEXT"
+        }
+      ]
+    },
+    "emp_skill": {
+      "csv": "emp_skill.csv",
+      "pk": "id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "employee_id",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "employee_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "skill_id",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "skill_name",
+          "type": "VARCHAR(255)"
+        }
+      ]
+    }
+  },
+  "objects": [
+    {
+      "name": "部门",
+      "description": "组织部门与编制。",
+      "table": "department",
+      "displayKey": "name",
+      "attributes": [
+        {
+          "name": "部门ID",
+          "column": "department_id",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "部门名称",
+          "column": "name",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "部门描述",
+          "column": "description",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "编制上限",
+          "column": "budget_headcount",
+          "type": "number",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "当前在编",
+          "column": "current_headcount",
+          "type": "number",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "扩编核准状态",
+          "column": "approve_status",
+          "type": "string",
+          "required": 0,
+          "note": "正常/扩编核准中/已核准"
+        }
+      ]
+    },
+    {
+      "name": "员工",
+      "description": "员工与候选人档案。",
+      "table": "employee",
+      "displayKey": "name",
+      "attributes": [
+        {
+          "name": "员工ID",
+          "column": "id",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "姓名",
+          "column": "name",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "入职状态",
+          "column": "status",
+          "type": "number",
+          "required": 0,
+          "note": "0=待入职 1=已入职"
+        },
+        {
+          "name": "薪资",
+          "column": "salary",
+          "type": "number",
+          "required": 0,
+          "note": "mask:hash"
+        },
+        {
+          "name": "入职日期",
+          "column": "hire_date",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "应聘岗位",
+          "column": "candidate_position",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "技能标签",
+          "column": "skill_tags",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "name": "员工部门关系",
+      "description": "员工与部门的隶属关系(含职位)。",
+      "table": "emp_dept",
+      "displayKey": "id",
+      "attributes": [
+        {
+          "name": "关系ID",
+          "column": "id",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "员工ID",
+          "column": "employee_id",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "员工姓名",
+          "column": "employee_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "部门ID",
+          "column": "department_id",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "部门名称",
+          "column": "department_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "职位",
+          "column": "position",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "加入日期",
+          "column": "join_date",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "name": "技能",
+      "description": "技能目录。",
+      "table": "skill",
+      "displayKey": "name",
+      "attributes": [
+        {
+          "name": "技能ID",
+          "column": "id",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "技能名称",
+          "column": "name",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "技能分类",
+          "column": "category",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "技能描述",
+          "column": "description",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "name": "员工技能",
+      "description": "员工-技能关联。",
+      "table": "emp_skill",
+      "displayKey": "id",
+      "attributes": [
+        {
+          "name": "关联ID",
+          "column": "id",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "员工ID",
+          "column": "employee_id",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "员工姓名",
+          "column": "employee_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "技能ID",
+          "column": "skill_id",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "技能名称",
+          "column": "skill_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        }
+      ]
+    }
+  ]
+}

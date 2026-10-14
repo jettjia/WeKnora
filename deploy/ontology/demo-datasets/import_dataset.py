@@ -384,7 +384,7 @@ def upsert_agent(manifest, kb_id):
         "model_id": ag.get("chatModelHint") and resolve_model(ag["chatModelHint"], want_type="KnowledgeQA") or "",
         "rerank_model_id": kb_id and (ag.get("rerankModelHint") and resolve_model(ag["rerankModelHint"], want_type="Rerank") or "") or "",
         "temperature": 0,
-        "max_iterations": 12,
+        "max_iterations": 18,
         "thinking": False,
         "citation_enabled": True,
         "allowed_tools": ["thinking"] + (["search_knowledge"] if kb_id else []),

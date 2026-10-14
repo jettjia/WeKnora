@@ -1,0 +1,4 @@
+supplier_code,supplier_name,paycond_name,purchaserid_name,supply_material
+SUP-001,华芯电子,月结60天,王采购,M-001
+SUP-002,森传感科技,预付30%,李采购,M-002
+SUP-003,精工电子,月结30天,王采购,M-004

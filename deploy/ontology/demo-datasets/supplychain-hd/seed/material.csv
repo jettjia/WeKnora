@@ -1,0 +1,5 @@
+material_code,material_name,materialattr,purchase_fixedleadtime,baseunit_name
+M-001,主控芯片,外购,7,个
+M-002,温度传感器,外购,5,个
+M-003,外壳,自制,0,个
+M-004,电源模块,外购,10,个

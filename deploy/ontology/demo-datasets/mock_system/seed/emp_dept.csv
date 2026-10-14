@@ -1,0 +1,5 @@
+id,employee_id,employee_name,department_id,department_name,position,join_date
+R-001,E-001,张伟,D-001,研发部,后端工程师,2025-03-01
+R-002,E-002,李娜,D-001,研发部,前端工程师,2025-06-15
+R-003,E-003,王强,D-002,市场部,数据分析师,2026-01-10
+R-004,E-006,刘洋,D-001,研发部,架构师,2024-11-20

@@ -1,0 +1,4 @@
+department_id,name,description,budget_headcount,current_headcount,approve_status
+D-001,研发部,产品研发,12,11,正常
+D-002,市场部,品牌与增长,6,6,正常
+D-003,财务部,财务与合规,4,4,正常

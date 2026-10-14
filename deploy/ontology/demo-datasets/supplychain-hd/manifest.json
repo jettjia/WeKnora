@@ -1,0 +1,1239 @@
+{
+  "id": "supplychain-hd",
+  "title": "供应链 MRP 缺口决策(移植自 bkn-foundry supplychain-hd)",
+  "mysql_schema": "demo_scm",
+  "connection": {
+    "name": "供应链演示库",
+    "dbType": "mysql",
+    "host": "127.0.0.1",
+    "port": 13306,
+    "database": "demo_scm",
+    "username": "root"
+  },
+  "domain": {
+    "name": "供应链域",
+    "description": "需求预测→产品→BOM→库存→MRP→采购/生产全链路;大单接单决策演示",
+    "ownerName": "admin"
+  },
+  "relations": [
+    {
+      "name": "产品构成",
+      "from": "产品",
+      "to": "产品BOM",
+      "viaType": "fk",
+      "viaNote": "供应链演示库.product.material_number → 供应链演示库.bom.bom_material_code"
+    },
+    {
+      "name": "BOM展开物料",
+      "from": "产品BOM",
+      "to": "物料",
+      "viaType": "fk",
+      "viaNote": "供应链演示库.bom.material_code → 供应链演示库.material.material_code"
+    },
+    {
+      "name": "物料库存",
+      "from": "物料",
+      "to": "库存",
+      "viaType": "fk",
+      "viaNote": "供应链演示库.material.material_code → 供应链演示库.inventory.material_code"
+    },
+    {
+      "name": "签约产品",
+      "from": "销售订单",
+      "to": "产品",
+      "viaType": "fk",
+      "viaNote": "供应链演示库.salesorder.product_code → 供应链演示库.product.material_number"
+    },
+    {
+      "name": "需求预测产品",
+      "from": "需求预测",
+      "to": "产品",
+      "viaType": "fk",
+      "viaNote": "供应链演示库.forecast.product_code → 供应链演示库.product.material_number"
+    },
+    {
+      "name": "生成需求计划",
+      "from": "需求预测",
+      "to": "产品需求计划",
+      "viaType": "fk",
+      "viaNote": "供应链演示库.forecast.product_code → 供应链演示库.pp.product_code"
+    },
+    {
+      "name": "展开物料需求",
+      "from": "产品需求计划",
+      "to": "物料需求计划",
+      "viaType": "fk",
+      "viaNote": "供应链演示库.pp.product_code → 供应链演示库.mrp.finished_product_code"
+    },
+    {
+      "name": "需求物料",
+      "from": "物料需求计划",
+      "to": "物料",
+      "viaType": "fk",
+      "viaNote": "供应链演示库.mrp.main_material → 供应链演示库.material.material_code"
+    },
+    {
+      "name": "采购申请明细",
+      "from": "物料",
+      "to": "采购申请单",
+      "viaType": "fk",
+      "viaNote": "供应链演示库.material.material_code → 供应链演示库.pr.material_number"
+    },
+    {
+      "name": "申请转订单",
+      "from": "采购申请单",
+      "to": "采购订单",
+      "viaType": "derived",
+      "viaNote": "同物料采购流转(演示关系)"
+    },
+    {
+      "name": "订单关联供应商",
+      "from": "采购订单",
+      "to": "供应商",
+      "viaType": "fk",
+      "viaNote": "供应链演示库.po.supplier_number → 供应链演示库.supplier.supplier_code"
+    }
+  ],
+  "metrics": [
+    {
+      "name": "物料净需求合计",
+      "object": "物料需求计划",
+      "expr": "sum(material_demand_quantity)",
+      "ownerName": "供应链演示"
+    },
+    {
+      "name": "主控芯片可用库存",
+      "object": "库存",
+      "expr": "sum(available_inventory_qty) where material_code = 'M-001'",
+      "ownerName": "供应链演示"
+    },
+    {
+      "name": "签约订单总量",
+      "object": "销售订单",
+      "expr": "sum(signing_quantity)",
+      "ownerName": "供应链演示"
+    }
+  ],
+  "vocabularies": [
+    {
+      "name": "供应链概念",
+      "purpose": "MRP 决策核心术语",
+      "terms": [
+        {
+          "name": "需求预测",
+          "parent": ""
+        },
+        {
+          "name": "产品需求计划",
+          "parent": ""
+        },
+        {
+          "name": "物料需求计划(MRP)",
+          "parent": ""
+        },
+        {
+          "name": "净需求",
+          "parent": "物料需求计划(MRP)"
+        },
+        {
+          "name": "缺口",
+          "parent": "净需求"
+        },
+        {
+          "name": "外购件",
+          "parent": ""
+        },
+        {
+          "name": "自制件",
+          "parent": ""
+        },
+        {
+          "name": "BOM",
+          "parent": ""
+        },
+        {
+          "name": "采购申请",
+          "parent": ""
+        },
+        {
+          "name": "采购订单",
+          "parent": ""
+        },
+        {
+          "name": "可用库存",
+          "parent": ""
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "name": "提交采购申请",
+      "object": "采购申请单",
+      "binding": "rules",
+      "risk": "mid",
+      "approvalRequired": true,
+      "description": "外购缺口补货:提交采购申请进入审批流(中风险,需采购主管批准)。",
+      "bindingConfig": {
+        "table": "pr",
+        "where": [
+          {
+            "param": "entry_id",
+            "column": "entry_id"
+          }
+        ],
+        "effects": [
+          {
+            "param": "new_status",
+            "column": "bill_status"
+          }
+        ],
+        "connectionId": "@self"
+      },
+      "params": [
+        {
+          "name": "entry_id",
+          "type": "string",
+          "label": "申请明细ID",
+          "required": true
+        },
+        {
+          "name": "new_status",
+          "type": "enum",
+          "label": "提交状态",
+          "required": true,
+          "enumValues": [
+            "已提交",
+            "已审核",
+            "已关闭"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "下达生产计划",
+      "object": "工厂生产计划",
+      "binding": "rules",
+      "risk": "low",
+      "approvalRequired": false,
+      "description": "自制缺口由生产计划承接:下达工厂工单(低风险,直接执行)。",
+      "bindingConfig": {
+        "table": "mps",
+        "where": [
+          {
+            "param": "seq_no",
+            "column": "seq_no"
+          }
+        ],
+        "effects": [
+          {
+            "param": "new_status",
+            "column": "plan_status"
+          }
+        ],
+        "connectionId": "@self"
+      },
+      "params": [
+        {
+          "name": "seq_no",
+          "type": "string",
+          "label": "生产序号",
+          "required": true
+        },
+        {
+          "name": "new_status",
+          "type": "enum",
+          "label": "下达状态",
+          "required": true,
+          "enumValues": [
+            "已下达",
+            "暂停"
+          ]
+        }
+      ]
+    }
+  ],
+  "cqs": [
+    {
+      "question": "接 5000 台智能温控器的订单,哪些物料存在缺口?",
+      "answerable": "yes",
+      "objects": [
+        "产品",
+        "物料需求计划"
+      ]
+    },
+    {
+      "question": "主控芯片的缺口向哪家供应商补货?",
+      "answerable": "yes",
+      "objects": [
+        "物料",
+        "供应商"
+      ]
+    }
+  ],
+  "kb": {
+    "name": "供应链决策规范",
+    "description": "大单接单 MRP 核验与缺口补货决策规范",
+    "embeddingModelId": "9f9ee7f2-8220-4f2e-b8da-68e0a4773818"
+  },
+  "agent": {
+    "name": "供应链决策助手",
+    "description": "供应链 MRP 缺口决策演示(supplychain-hd 数据集)",
+    "systemPrompt": "你是供应链接单决策助手,绑定「供应链域」业务模型与《供应链决策规范》知识库。收到接单/交期类问题时:\n1. 用 kg_query_sql 查 销售订单(签约数量/承诺交期)与 产品需求计划;\n2. 沿 产品→BOM→物料 展开用量,对照 库存可用量,结合 物料需求计划(净需求)找出缺口(净需求>0 即缺口);\n3. 外购缺口 → 查 供应商(供应物料字段)给补货建议,并用 kg_run_action 提交采购申请(中风险需审批,如实告知审批单号);\n4. 自制缺口 → 用 kg_run_action 下达生产计划(低风险直接执行);\n5. 结论必须:能否按期交付 + 缺口清单(数量/物料/建议措施)+ 制度依据(引用《供应链决策规范》条款)。\n数字全部来自查询结果,不得编造。",
+    "chatModelHint": "qwen",
+    "rerankModelHint": "rerank"
+  },
+  "tables": {
+    "product": {
+      "csv": "product.csv",
+      "pk": "material_number",
+      "columns": [
+        {
+          "name": "material_number",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "material_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "productline",
+          "type": "VARCHAR(255)"
+        }
+      ]
+    },
+    "material": {
+      "csv": "material.csv",
+      "pk": "material_code",
+      "columns": [
+        {
+          "name": "material_code",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "material_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "materialattr",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "purchase_fixedleadtime",
+          "type": "BIGINT"
+        },
+        {
+          "name": "baseunit_name",
+          "type": "VARCHAR(255)"
+        }
+      ]
+    },
+    "bom": {
+      "csv": "bom.csv",
+      "pk": "bom_material_code",
+      "columns": [
+        {
+          "name": "bom_material_code",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "parent_material_code",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "material_code",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "material_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "bom_level",
+          "type": "BIGINT"
+        },
+        {
+          "name": "qty_per",
+          "type": "BIGINT"
+        }
+      ]
+    },
+    "inventory": {
+      "csv": "inventory.csv",
+      "pk": "seq_no",
+      "columns": [
+        {
+          "name": "seq_no",
+          "type": "BIGINT"
+        },
+        {
+          "name": "material_code",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "material_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "inventory_org",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "inventory_qty",
+          "type": "BIGINT"
+        },
+        {
+          "name": "reserved_qty",
+          "type": "BIGINT"
+        },
+        {
+          "name": "available_inventory_qty",
+          "type": "BIGINT"
+        }
+      ]
+    },
+    "salesorder": {
+      "csv": "salesorder.csv",
+      "pk": "contract_number",
+      "columns": [
+        {
+          "name": "contract_number",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "product_code",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "product_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "signing_quantity",
+          "type": "BIGINT"
+        },
+        {
+          "name": "signing_date",
+          "type": "DATETIME"
+        },
+        {
+          "name": "promised_delivery_date",
+          "type": "DATETIME"
+        }
+      ]
+    },
+    "forecast": {
+      "csv": "forecast.csv",
+      "pk": "product_code",
+      "columns": [
+        {
+          "name": "product_code",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "product_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "month",
+          "type": "DATETIME"
+        },
+        {
+          "name": "confirmed_order",
+          "type": "BIGINT"
+        },
+        {
+          "name": "consensus_demand",
+          "type": "BIGINT"
+        }
+      ]
+    },
+    "pp": {
+      "csv": "pp.csv",
+      "pk": "product_code",
+      "columns": [
+        {
+          "name": "product_code",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "product_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "planned_date",
+          "type": "DATETIME"
+        },
+        {
+          "name": "planned_demand_quantity",
+          "type": "BIGINT"
+        },
+        {
+          "name": "plan_status",
+          "type": "VARCHAR(255)"
+        }
+      ]
+    },
+    "mrp": {
+      "csv": "mrp.csv",
+      "pk": "finished_product_code",
+      "columns": [
+        {
+          "name": "finished_product_code",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "component_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "main_material",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "material_demand_quantity",
+          "type": "BIGINT"
+        },
+        {
+          "name": "planned_date",
+          "type": "DATETIME"
+        },
+        {
+          "name": "supply_type",
+          "type": "VARCHAR(255)"
+        }
+      ]
+    },
+    "pr": {
+      "csv": "pr.csv",
+      "pk": "entry_id",
+      "columns": [
+        {
+          "name": "entry_id",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "id",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "billno",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "biztime",
+          "type": "DATETIME"
+        },
+        {
+          "name": "material_number",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "material_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "qty",
+          "type": "BIGINT"
+        },
+        {
+          "name": "bill_status",
+          "type": "VARCHAR(255)"
+        }
+      ]
+    },
+    "po": {
+      "csv": "po.csv",
+      "pk": "billno",
+      "columns": [
+        {
+          "name": "billno",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "biztime",
+          "type": "DATETIME"
+        },
+        {
+          "name": "org_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "material_number",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "qty",
+          "type": "BIGINT"
+        },
+        {
+          "name": "supplier_number",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "supplier_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "operatorname",
+          "type": "VARCHAR(255)"
+        }
+      ]
+    },
+    "supplier": {
+      "csv": "supplier.csv",
+      "pk": "supplier_code",
+      "columns": [
+        {
+          "name": "supplier_code",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "supplier_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "paycond_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "purchaserid_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "supply_material",
+          "type": "VARCHAR(255)"
+        }
+      ]
+    },
+    "mps": {
+      "csv": "mps.csv",
+      "pk": "seq_no",
+      "columns": [
+        {
+          "name": "seq_no",
+          "type": "BIGINT"
+        },
+        {
+          "name": "bom_code",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "product_name",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "quantity",
+          "type": "BIGINT"
+        },
+        {
+          "name": "planned_start_date",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "order_type",
+          "type": "VARCHAR(255)"
+        },
+        {
+          "name": "plan_status",
+          "type": "VARCHAR(255)"
+        }
+      ]
+    }
+  },
+  "objects": [
+    {
+      "name": "产品",
+      "description": "企业生产的成品。",
+      "table": "product",
+      "displayKey": "material_number",
+      "attributes": [
+        {
+          "name": "产品编码",
+          "column": "material_number",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "产品名称",
+          "column": "material_name",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "产品线",
+          "column": "productline",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "name": "物料",
+      "description": "生产物料主数据,外购或自制。",
+      "table": "material",
+      "displayKey": "material_code",
+      "attributes": [
+        {
+          "name": "物料编码",
+          "column": "material_code",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "物料名称",
+          "column": "material_name",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "物料属性",
+          "column": "materialattr",
+          "type": "string",
+          "required": 0,
+          "note": "外购/自制"
+        },
+        {
+          "name": "采购固定提前期",
+          "column": "purchase_fixedleadtime",
+          "type": "number",
+          "required": 0,
+          "note": "天"
+        },
+        {
+          "name": "物料规格",
+          "column": "baseunit_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "name": "产品BOM",
+      "description": "产品物料清单(父件-子件构成)。",
+      "table": "bom",
+      "displayKey": "bom_material_code",
+      "attributes": [
+        {
+          "name": "BOM所属产品",
+          "column": "bom_material_code",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "父级物料",
+          "column": "parent_material_code",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "物料编码",
+          "column": "material_code",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "物料名称",
+          "column": "material_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "物料层级",
+          "column": "bom_level",
+          "type": "number",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "单位用量",
+          "column": "qty_per",
+          "type": "number",
+          "required": 0,
+          "note": "单台用量"
+        }
+      ]
+    },
+    {
+      "name": "库存",
+      "description": "物料与成品的现存量与可用量。",
+      "table": "inventory",
+      "displayKey": "seq_no",
+      "attributes": [
+        {
+          "name": "库存编号",
+          "column": "seq_no",
+          "type": "number",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "物料编码",
+          "column": "material_code",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "物料名称",
+          "column": "material_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "库存组织",
+          "column": "inventory_org",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "库存数量",
+          "column": "inventory_qty",
+          "type": "number",
+          "required": 0,
+          "note": "现存量"
+        },
+        {
+          "name": "预留数量",
+          "column": "reserved_qty",
+          "type": "number",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "可用库存数量",
+          "column": "available_inventory_qty",
+          "type": "number",
+          "required": 0,
+          "note": "现存量-预留"
+        }
+      ]
+    },
+    {
+      "name": "销售订单",
+      "description": "已签约销售合同。",
+      "table": "salesorder",
+      "displayKey": "contract_number",
+      "attributes": [
+        {
+          "name": "合同编号",
+          "column": "contract_number",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "产品编码",
+          "column": "product_code",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "产品名称",
+          "column": "product_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "签约数量",
+          "column": "signing_quantity",
+          "type": "number",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "签约时间",
+          "column": "signing_date",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "承诺交期",
+          "column": "promised_delivery_date",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "name": "需求预测",
+      "description": "产品共识需求预测。",
+      "table": "forecast",
+      "displayKey": "product_code",
+      "attributes": [
+        {
+          "name": "产品编码",
+          "column": "product_code",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "产品名称",
+          "column": "product_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "预测月份",
+          "column": "month",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "已确认订单",
+          "column": "confirmed_order",
+          "type": "number",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "共识需求",
+          "column": "consensus_demand",
+          "type": "number",
+          "required": 0,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "name": "产品需求计划",
+      "description": "产品维度需求计划。",
+      "table": "pp",
+      "displayKey": "product_code",
+      "attributes": [
+        {
+          "name": "产品编码",
+          "column": "product_code",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "产品名称",
+          "column": "product_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "需求计划时间",
+          "column": "planned_date",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "需求数量",
+          "column": "planned_demand_quantity",
+          "type": "number",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "计划状态",
+          "column": "plan_status",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "name": "物料需求计划",
+      "description": "MRP 运算结果:净需求=毛需求-可用库存-在途。",
+      "table": "mrp",
+      "displayKey": "finished_product_code",
+      "attributes": [
+        {
+          "name": "成品料号",
+          "column": "finished_product_code",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "物料名称",
+          "column": "component_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "物料编码",
+          "column": "main_material",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "物料净需求",
+          "column": "material_demand_quantity",
+          "type": "number",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "计划日期",
+          "column": "planned_date",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "缺口类型",
+          "column": "supply_type",
+          "type": "string",
+          "required": 0,
+          "note": "外购缺口/自制缺口"
+        }
+      ]
+    },
+    {
+      "name": "采购申请单",
+      "description": "外购物料缺口的采购申请。",
+      "table": "pr",
+      "displayKey": "billno",
+      "attributes": [
+        {
+          "name": "申请明细主键",
+          "column": "entry_id",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "申请主键",
+          "column": "id",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "采购申请单号",
+          "column": "billno",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "业务时间",
+          "column": "biztime",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "物料编码",
+          "column": "material_number",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "物料名称",
+          "column": "material_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "数量",
+          "column": "qty",
+          "type": "number",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "提交状态",
+          "column": "bill_status",
+          "type": "string",
+          "required": 0,
+          "note": "草稿/已提交/已审核"
+        }
+      ]
+    },
+    {
+      "name": "采购订单",
+      "description": "发给供应商的正式采购订单。",
+      "table": "po",
+      "displayKey": "billno",
+      "attributes": [
+        {
+          "name": "采购订单单号",
+          "column": "billno",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "采购日期",
+          "column": "biztime",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "购买组织",
+          "column": "org_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "物料编码",
+          "column": "material_number",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "数量",
+          "column": "qty",
+          "type": "number",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "供应商编码",
+          "column": "supplier_number",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "供应商名称",
+          "column": "supplier_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "执行采购人",
+          "column": "operatorname",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "name": "供应商",
+      "description": "合作供应商主数据。",
+      "table": "supplier",
+      "displayKey": "supplier_code",
+      "attributes": [
+        {
+          "name": "供应商编码",
+          "column": "supplier_code",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "供应商名称",
+          "column": "supplier_name",
+          "type": "string",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "付款条件",
+          "column": "paycond_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "采购员",
+          "column": "purchaserid_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "供应物料",
+          "column": "supply_material",
+          "type": "string",
+          "required": 0,
+          "note": "主要供应物料编码"
+        }
+      ]
+    },
+    {
+      "name": "工厂生产计划",
+      "description": "自制件的工厂生产工单。",
+      "table": "mps",
+      "displayKey": "seq_no",
+      "attributes": [
+        {
+          "name": "生产序号",
+          "column": "seq_no",
+          "type": "number",
+          "required": 1,
+          "note": ""
+        },
+        {
+          "name": "产品编码",
+          "column": "bom_code",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "产品名称",
+          "column": "product_name",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "生产数量",
+          "column": "quantity",
+          "type": "number",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "计划开工时间",
+          "column": "planned_start_date",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "工单类型",
+          "column": "order_type",
+          "type": "string",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "下达状态",
+          "column": "plan_status",
+          "type": "string",
+          "required": 0,
+          "note": "未下达/已下达/暂停"
+        }
+      ]
+    }
+  ]
+}

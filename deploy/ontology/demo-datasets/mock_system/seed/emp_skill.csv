@@ -1,0 +1,5 @@
+id,employee_id,employee_name,skill_id,skill_name
+ES-1,E-001,张伟,S-001,Go开发
+ES-2,E-002,李娜,S-002,前端开发
+ES-3,E-003,王强,S-003,数据分析
+ES-4,E-006,刘洋,S-001,Go开发

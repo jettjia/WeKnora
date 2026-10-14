@@ -1,0 +1,2 @@
+seq_no,bom_code,product_name,quantity,planned_start_date,order_type,plan_status
+1,P-001,智能温控器外壳工单,1000,2026-10-20,自制工单,未下达
