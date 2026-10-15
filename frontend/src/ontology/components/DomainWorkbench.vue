@@ -861,7 +861,7 @@
             <div v-else-if="impStep === 3" class="dw-impstep">
                 <p class="dw-sub">③ {{ t('kg.gov.compare') }} / {{ t('kg.gov.suggest') }}</p>
                 <template v-if="impPreview">
-                    <p>对象 +{{ impPreview.objects.new }} / 跳过 {{ impPreview.objects.skipped }} · 属性 +{{ impPreview.attributes.new }} · 关系 +{{ impPreview.relations.new }} · 词表术语 +{{ impPreview.vocabTerms.new }} · CQ +{{ impPreview.cqs.new }}</p>
+                    <p>对象 +{{ impPreview.objects.new }} / 跳过 {{ impPreview.objects.skipped }} · 属性 +{{ impPreview.attributes.new }} · 关系 +{{ impPreview.relations.new }} · 行动 +{{ impPreview.actions.new }} · 指标 +{{ impPreview.metrics.new }} · 词表术语 +{{ impPreview.vocabTerms.new }} · CQ +{{ impPreview.cqs.new }}</p>
                     <p v-for="(n, i) in impPreview.notes" :key="i" class="dw-impnote">{{ n }}</p>
                 </template>
                 <p v-if="impError" class="dw-imperr">{{ impError }}</p>

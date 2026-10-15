@@ -258,10 +258,16 @@ def upsert_relations(manifest, domain_id, object_ids):
     print(f"[3/6] 关系就绪: {len(manifest.get('relations', []))} 条")
 
 
-def upsert_metrics(manifest, object_ids, state):
+def upsert_metrics(manifest, domain_id, object_ids, state):
     created = state.setdefault("metrics", {})
+    # 幂等:指标没有 GET 列表端点,借域导出包读已存在(重复运行不追加,历史脏数据也不会再翻倍)
+    existing = set()
+    pkg = unwrap(api("GET", f"/ontology/domains/{domain_id}/export")) or {}
+    obj_name = {o.get("id"): o.get("name") for o in pkg.get("objects", [])}
+    for m in pkg.get("metrics", []):
+        existing.add((obj_name.get(m.get("objectId"), ""), (m.get("name") or "").lower()))
     for spec in manifest.get("metrics", []):
-        if spec["name"] in created:
+        if spec["name"] in created or (spec["object"], spec["name"].lower()) in existing:
             continue
         oid = object_ids[spec["object"]]
         d = unwrap(api("POST", f"/ontology/objects/{oid}/metrics",
@@ -507,7 +513,7 @@ def main():
     domain_id = upsert_domain(manifest)
     object_ids = upsert_objects(manifest, domain_id, manifest["connection"]["name"], manifest["mysql_schema"])
     upsert_relations(manifest, domain_id, object_ids)
-    upsert_metrics(manifest, object_ids, state)
+    upsert_metrics(manifest, domain_id, object_ids, state)
     upsert_vocab(manifest, domain_id)
     upsert_risk_types(manifest, state)
     upsert_actions(manifest, domain_id, object_ids, conn_id, state)

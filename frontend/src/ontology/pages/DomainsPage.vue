@@ -69,22 +69,46 @@
             </template>
         </div>
 
-        <!-- 新建/编辑域(v1.13:域名称/状态/交付对象/负责人/域描述) -->
+        <!-- 新建/编辑域(v1.13:域名称/状态/交付对象/负责人/域描述;新建支持"从导出包导入"一步建域) -->
         <t-dialog v-model:visible="editorVisible" :header="editId ? t('kg.domain.editInfo') : t('kg.domain.create')" width="560px"
             @confirm="saveDomain">
             <t-form label-width="150px">
-                <t-form-item :label="t('kg.common.name')"><t-input v-model="form.name" :placeholder="t('kg.domain.namePh')" /></t-form-item>
-                <t-form-item :label="t('kg.common.status')">
-                    <t-select v-model="form.status" style="width: 140px">
-                        <t-option value="active" :label="t('kg.common.active')" />
-                        <t-option value="draft" :label="t('kg.common.prepare')" />
-                    </t-select>
+                <t-form-item v-if="!editId" :label="t('kg.domain.createMode')">
+                    <t-radio-group v-model="createMode">
+                        <t-radio value="blank">{{ t('kg.domain.createBlank') }}</t-radio>
+                        <t-radio value="import">{{ t('kg.domain.createImport') }}</t-radio>
+                    </t-radio-group>
                 </t-form-item>
-                <t-form-item :label="t('kg.domain.audience')"><t-input v-model="form.audience" :placeholder="t('kg.domain.audiencePh')" /></t-form-item>
-                <t-form-item :label="t('kg.domain.owner')"><t-input v-model="form.ownerName" /></t-form-item>
-                <t-form-item :label="t('kg.common.desc')"><t-textarea v-model="form.description" :autosize="{ minRows: 2 }" /></t-form-item>
+                <template v-if="editId || createMode === 'blank'">
+                    <t-form-item :label="t('kg.common.name')"><t-input v-model="form.name" :placeholder="t('kg.domain.namePh')" /></t-form-item>
+                    <t-form-item :label="t('kg.common.status')">
+                        <t-select v-model="form.status" style="width: 140px">
+                            <t-option value="active" :label="t('kg.common.active')" />
+                            <t-option value="draft" :label="t('kg.common.prepare')" />
+                        </t-select>
+                    </t-form-item>
+                    <t-form-item :label="t('kg.domain.audience')"><t-input v-model="form.audience" :placeholder="t('kg.domain.audiencePh')" /></t-form-item>
+                    <t-form-item :label="t('kg.domain.owner')"><t-input v-model="form.ownerName" /></t-form-item>
+                    <t-form-item :label="t('kg.common.desc')"><t-textarea v-model="form.description" :autosize="{ minRows: 2 }" /></t-form-item>
+                </template>
+                <template v-else>
+                    <t-form-item :label="t('kg.common.name')"><t-input v-model="form.name" :placeholder="t('kg.domain.importNamePh')" /></t-form-item>
+                    <t-form-item :label="t('kg.domain.importFormat')">
+                        <t-radio-group v-model="impFormat">
+                            <t-radio value="package">JSON {{ t('kg.gov.expPanel') }}包</t-radio>
+                            <t-radio value="ttl">TTL (Turtle)</t-radio>
+                        </t-radio-group>
+                    </t-form-item>
+                    <t-form-item :label="t('kg.domain.importContent')">
+                        <div style="width: 100%">
+                            <input type="file" accept=".json,.ttl" class="dp-impfile" @change="onImportFile" />
+                            <t-textarea v-model="impContent" :autosize="{ minRows: 4 }" :placeholder="t('kg.domain.importPastePh')" style="margin-top: 8px" />
+                        </div>
+                    </t-form-item>
+                    <t-form-item :label="t('kg.common.desc')"><t-textarea v-model="form.description" :autosize="{ minRows: 2 }" /></t-form-item>
+                </template>
             </t-form>
-            <p class="dp-hint">{{ t('kg.domain.deliverTip') }}</p>
+            <p class="dp-hint">{{ editId || createMode === 'blank' ? t('kg.domain.deliverTip') : t('kg.domain.importTip') }}</p>
         </t-dialog>
 
         <!-- 域总表(admin) -->
@@ -185,6 +209,10 @@ const exploreVisible = ref(false)
 const exploreDomainId = ref('')
 const delTarget = ref<DomainView | null>(null)
 const form = reactive({ name: '', description: '', status: 'draft', audience: '', ownerName: '' })
+// 新建域两模式:blank 空白新建 / import 从导出包一步建域+导入(域交接)
+const createMode = ref<'blank' | 'import'>('blank')
+const impFormat = ref('package')
+const impContent = ref('')
 const propVisible = ref(false)
 const proposals = ref<Proposal[]>([])
 const commentsFor = ref('')
@@ -363,16 +391,52 @@ function openEditor(d?: DomainView) {
     Object.assign(form, d
         ? { name: d.name, description: d.description, status: d.status, audience: d.audience, ownerName: d.ownerName }
         : { name: '', description: '', status: 'draft', audience: '', ownerName: '' })
+    createMode.value = 'blank'
+    impFormat.value = 'package'
+    impContent.value = ''
     editorVisible.value = true
 }
 
+function onImportFile(e: Event) {
+    const f = (e.target as HTMLInputElement).files?.[0]
+    if (!f) return
+    f.text().then((txt) => {
+        impContent.value = txt
+        if (f.name.toLowerCase().endsWith('.ttl')) impFormat.value = 'ttl'
+    })
+}
+
 async function saveDomain() {
-    if (!form.name.trim() || !form.audience.trim()) {
-        MessagePlugin.warning(t('kg.domain.required'))
+    if (editId.value) {
+        if (!form.name.trim() || !form.audience.trim()) {
+            MessagePlugin.warning(t('kg.domain.required'))
+            return
+        }
+        await api.updateDomain(editId.value, { ...form })
+    } else if (createMode.value === 'import') {
+        if (!impContent.value.trim()) {
+            MessagePlugin.warning(t('kg.domain.importNeedContent'))
+            return
+        }
+        const res = await api.importNewDomain({
+            name: form.name, description: form.description, format: impFormat.value, content: impContent.value,
+        })
+        editorVisible.value = false
+        await loadDomains()
+        MessagePlugin.success(t('kg.domain.importOK', {
+            a: res.domain.name, o: res.preview.objects.new, p: res.preview.attributes.new,
+            r: res.preview.relations.new, x: res.preview.actions.new, m: res.preview.metrics.new,
+        }))
+        const fresh = domains.value.find((d) => d.id === res.domain.id)
+        if (fresh) onCardClick(fresh)
         return
+    } else {
+        if (!form.name.trim() || !form.audience.trim()) {
+            MessagePlugin.warning(t('kg.domain.required'))
+            return
+        }
+        await api.createDomain({ ...form })
     }
-    if (editId.value) await api.updateDomain(editId.value, { ...form })
-    else await api.createDomain({ ...form })
     editorVisible.value = false
     await loadDomains()
     MessagePlugin.success(t('kg.common.save'))
@@ -482,6 +546,11 @@ function openExplore(domainId: string) {
     color: var(--td-text-color-secondary);
     font-size: 12px;
     margin: 0 0 10px;
+}
+
+.dp-impfile {
+    font-size: 12px;
+    max-width: 100%;
 }
 
 .dp-prop {

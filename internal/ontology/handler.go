@@ -150,6 +150,31 @@ func (h *Handler) CreateDomain(c *gin.Context) {
 	h.ok(c, created)
 }
 
+// ImportNewDomain 一步建域+导入:新环境拿导出包直接生成一个完整草稿域(域交接入口)。
+func (h *Handler) ImportNewDomain(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		Format      string `json:"format"`
+		Content     string `json:"content"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	d, prev, err := h.engine.ImportNewDomain(c.Request.Context(), tenantID, userID, req.Name, req.Description, req.Format, req.Content)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, gin.H{"domain": d, "preview": prev})
+}
+
 func (h *Handler) UpdateDomain(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {

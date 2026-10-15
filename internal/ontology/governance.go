@@ -541,15 +541,16 @@ func (e *Engine) ExportDomain(ctx context.Context, tenantID uint64, domainID str
 
 // ImportPreview is the step-② diff of an import against the current draft.
 type ImportPreview struct {
-	Format     string          `json:"format"` // package | ttl
-	DomainName string          `json:"domainName"`
-	Objects    ImportCounts    `json:"objects"`
-	Attributes ImportCounts    `json:"attributes"`
-	Relations  ImportCounts    `json:"relations"`
-	Actions    ImportCounts    `json:"actions"`
-	VocabTerms ImportCounts    `json:"vocabTerms"`
-	CQs        ImportCounts    `json:"cqs"`
-	Notes      []string        `json:"notes"`
+	Format     string       `json:"format"` // package | ttl
+	DomainName string       `json:"domainName"`
+	Objects    ImportCounts `json:"objects"`
+	Attributes ImportCounts `json:"attributes"`
+	Relations  ImportCounts `json:"relations"`
+	Actions    ImportCounts `json:"actions"`
+	Metrics    ImportCounts `json:"metrics"`
+	VocabTerms ImportCounts `json:"vocabTerms"`
+	CQs        ImportCounts `json:"cqs"`
+	Notes      []string     `json:"notes"`
 	added      map[string]bool // 内部:apply 阶段防重(对象名)
 }
 
@@ -635,12 +636,74 @@ func (e *Engine) buildImportPreview(ctx context.Context, tenantID uint64, d *Dom
 			prev.Relations.Detail = append(prev.Relations.Detail, "新增: "+r.Name)
 		}
 	}
-	prev.Actions.New = len(pkg.Actions)
-	prev.CQs.New = len(pkg.CQs)
-	for _, v := range pkg.Vocabularies {
-		prev.VocabTerms.New += len(v.Terms)
+	// 行动/指标:与 apply 口径一致,按名查重后再计数(包内重复行也不重复计)
+	existAct := map[string]bool{}
+	if as, err := e.repo.ListActions(ctx, tenantID, d.ID); err == nil {
+		for _, x := range as {
+			existAct[strings.ToLower(x.Name)] = true
+		}
 	}
-	prev.Notes = append(prev.Notes, "导入永远落入草稿区(origin=import),发布仍走 BLOCKER 门禁")
+	existMet := map[string]map[string]bool{} // 已存在对象 → 已有指标名(lower)
+	for _, o := range existing {
+		names := map[string]bool{}
+		if ms, err := e.repo.ListMetrics(ctx, tenantID, o.ID); err == nil {
+			for _, x := range ms {
+				names[strings.ToLower(x.Name)] = true
+			}
+		}
+		existMet[o.ID] = names
+	}
+	seenMet := map[string]bool{}
+	for _, a := range pkg.Actions {
+		if existAct[strings.ToLower(a.Name)] {
+			prev.Actions.Skipped++
+		} else {
+			prev.Actions.New++
+		}
+	}
+	for _, m := range pkg.Metrics {
+		oname := strings.ToLower(objNameOf(pkg.Objects, m.ObjectID))
+		key := oname + "/" + strings.ToLower(m.Name)
+		if seenMet[key] {
+			continue
+		}
+		seenMet[key] = true
+		if oid, ok := haveObj[oname]; ok && existMet[oid][strings.ToLower(m.Name)] {
+			prev.Metrics.Skipped++
+		} else {
+			prev.Metrics.New++
+		}
+	}
+	existVocab := map[string]bool{}
+	if vs, err := e.repo.ListVocabularies(ctx, tenantID, d.ID); err == nil {
+		for _, x := range vs {
+			existVocab[strings.ToLower(x.Name)] = true
+		}
+	}
+	for _, v := range pkg.Vocabularies {
+		if existVocab[strings.ToLower(v.Vocabulary.Name)] {
+			prev.VocabTerms.Skipped += len(v.Terms)
+		} else {
+			prev.VocabTerms.New += len(v.Terms)
+		}
+	}
+	existCQ := map[string]bool{}
+	if cs, err := e.repo.ListCQs(ctx, tenantID, d.ID); err == nil {
+		for _, x := range cs {
+			existCQ[strings.ToLower(strings.TrimSpace(x.Question))] = true
+		}
+	}
+	for _, c := range pkg.CQs {
+		if existCQ[strings.ToLower(strings.TrimSpace(c.Question))] {
+			prev.CQs.Skipped++
+		} else {
+			prev.CQs.New++
+		}
+	}
+	if len(pkg.Shapes) > 0 {
+		prev.Notes = append(prev.Notes, fmt.Sprintf("SHACL 约束 %d 条随包导入", len(pkg.Shapes)))
+	}
+	prev.Notes = append(prev.Notes, "行动的风险登记引用置空(风险登记表为租户内数据),导入永远落入草稿区(origin=import),发布仍走 BLOCKER 门禁")
 	return prev
 }
 
@@ -659,8 +722,16 @@ func (e *Engine) ApplyImport(ctx context.Context, tenantID uint64, userID, domai
 		return prev, nil
 	}
 	oldToNew := map[string]string{} // 包内对象ID → 新对象ID
+	existing, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
+	haveObj := map[string]string{} // lower(对象名) → 已存在对象ID(apply 层按名幂等)
+	for _, o := range existing {
+		haveObj[strings.ToLower(o.Name)] = o.ID
+	}
 	for _, o := range pkg.Objects {
 		name := o.Name
+		if _, dup := haveObj[strings.ToLower(name)]; dup {
+			continue // 同名已存在:与 preview 的 skipped 口径一致,不重复建
+		}
 		created := &Object{
 			ID: newID(), TenantID: tenantID, DomainID: d.ID, Name: name,
 			Alias: o.Alias, ParentID: o.ParentID, SortGroup: o.SortGroup,
@@ -674,13 +745,9 @@ func (e *Engine) ApplyImport(ctx context.Context, tenantID uint64, userID, domai
 		e.logChange(ctx, tenantID, d.ID, userID, "对象", "新建",
 			fmt.Sprintf("导入对象「%s」(origin=import)", name), OriginImport)
 	}
-	// 属性:跟随对象;挂在已存在对象上的属性也导入(append)
-	existing, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
-	haveObj := map[string]string{}
-	for _, o := range existing {
-		haveObj[strings.ToLower(o.Name)] = o.ID
-	}
+	// 属性:跟随对象;已存在对象上的同名属性跳过(幂等),新属性照常追加
 	attrCount := 0
+	haveAttr := map[string]map[string]bool{} // 对象ID → 已有属性名(lower,按需加载)
 	for _, a := range pkg.Attributes {
 		oid := oldToNew[a.ObjectID]
 		if oid == "" {
@@ -692,6 +759,19 @@ func (e *Engine) ApplyImport(ctx context.Context, tenantID uint64, userID, domai
 		if oid == "" {
 			continue
 		}
+		names, ok := haveAttr[oid]
+		if !ok {
+			names = map[string]bool{}
+			if as, err := e.repo.ListAttributes(ctx, tenantID, oid); err == nil {
+				for _, x := range as {
+					names[strings.ToLower(x.Name)] = true
+				}
+			}
+			haveAttr[oid] = names
+		}
+		if names[strings.ToLower(a.Name)] {
+			continue
+		}
 		if err := e.repo.CreateAttribute(ctx, &Attribute{
 			ID: newID(), TenantID: tenantID, ObjectID: oid, Name: a.Name,
 			Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask,
@@ -699,9 +779,16 @@ func (e *Engine) ApplyImport(ctx context.Context, tenantID uint64, userID, domai
 		}); err != nil {
 			continue
 		}
+		names[strings.ToLower(a.Name)] = true
 		attrCount++
 	}
 	relCount := 0
+	haveRel := map[string]bool{}
+	if rs, err := e.repo.ListRelations(ctx, tenantID, d.ID); err == nil {
+		for _, x := range rs {
+			haveRel[strings.ToLower(x.Name)] = true
+		}
+	}
 	for _, r := range pkg.Relations {
 		from := oldToNew[r.FromObjectID]
 		if from == "" {
@@ -718,6 +805,9 @@ func (e *Engine) ApplyImport(ctx context.Context, tenantID uint64, userID, domai
 		if from == "" || to == "" {
 			continue
 		}
+		if haveRel[strings.ToLower(r.Name)] {
+			continue
+		}
 		if err := e.repo.CreateRelation(ctx, &Relation{
 			ID: newID(), TenantID: tenantID, DomainID: d.ID, Name: r.Name,
 			FromObjectID: from, ToObjectID: to, Cardinality: r.Cardinality,
@@ -726,11 +816,125 @@ func (e *Engine) ApplyImport(ctx context.Context, tenantID uint64, userID, domai
 		}); err != nil {
 			continue
 		}
+		haveRel[strings.ToLower(r.Name)] = true
 		relCount++
 		e.logChange(ctx, tenantID, d.ID, userID, "关系", "新建",
 			fmt.Sprintf("导入关系「%s」(origin=import)", r.Name), OriginImport)
 	}
+	metCount := 0
+	haveMet := map[string]map[string]bool{} // 对象ID → 已有指标名(lower,按需加载)
+	for _, m := range pkg.Metrics {
+		oid := oldToNew[m.ObjectID]
+		if oid == "" {
+			if id, ok := haveObj[strings.ToLower(objNameOf(pkg.Objects, m.ObjectID))]; ok {
+				oid = id
+			}
+		}
+		if oid == "" {
+			continue
+		}
+		names, ok := haveMet[oid]
+		if !ok {
+			names = map[string]bool{}
+			if ms, err := e.repo.ListMetrics(ctx, tenantID, oid); err == nil {
+				for _, x := range ms {
+					names[strings.ToLower(x.Name)] = true
+				}
+			}
+			haveMet[oid] = names
+		}
+		if names[strings.ToLower(m.Name)] {
+			continue
+		}
+		if err := e.repo.CreateMetric(ctx, &Metric{
+			ID: newID(), TenantID: tenantID, ObjectID: oid, Name: m.Name,
+			Expr: m.Expr, Window: m.Window, OwnerName: m.OwnerName,
+		}); err != nil {
+			continue
+		}
+		names[strings.ToLower(m.Name)] = true
+		metCount++
+		e.logChange(ctx, tenantID, d.ID, userID, "指标", "新建",
+			fmt.Sprintf("导入指标「%s」(origin=import)", m.Name), OriginImport)
+	}
+	actCount := 0
+	haveAct := map[string]bool{}
+	if as, err := e.repo.ListActions(ctx, tenantID, d.ID); err == nil {
+		for _, x := range as {
+			haveAct[strings.ToLower(x.Name)] = true
+		}
+	}
+	for _, a := range pkg.Actions {
+		if haveAct[strings.ToLower(a.Name)] {
+			continue
+		}
+		na := a
+		na.ID = newID()
+		na.TenantID = tenantID
+		na.DomainID = d.ID
+		na.TargetObjectID = oldToNew[a.TargetObjectID]
+		if na.TargetObjectID == "" {
+			if id, ok := haveObj[strings.ToLower(objNameOf(pkg.Objects, a.TargetObjectID))]; ok {
+				na.TargetObjectID = id
+			}
+		}
+		na.Status = ObjectDraft
+		na.CreatedBy = userID
+		na.LastRunAt = nil
+		// 风险登记表是租户内数据,跨环境引用会悬空;导入置空,可在目标环境重新登记关联
+		na.RiskTypeID = ""
+		ApplyActionImpact(&na)
+		if err := e.repo.CreateAction(ctx, &na); err != nil {
+			continue
+		}
+		haveAct[strings.ToLower(a.Name)] = true
+		actCount++
+		e.logChange(ctx, tenantID, d.ID, userID, "行动", "新建",
+			fmt.Sprintf("导入行动「%s」(origin=import)", a.Name), OriginImport)
+	}
+	shapeCount := 0
+	haveShape := map[string]bool{} // 目标对象+约束内容 相同即视为已存在
+	if ss, err := e.repo.ListShapes(ctx, tenantID, d.ID); err == nil {
+		for _, x := range ss {
+			haveShape[x.TargetObjectID+"|"+string(x.Constraints)] = true
+		}
+	}
+	for _, s := range pkg.Shapes {
+		tid := oldToNew[s.TargetObjectID]
+		if tid == "" {
+			if id, ok := haveObj[strings.ToLower(objNameOf(pkg.Objects, s.TargetObjectID))]; ok {
+				tid = id
+			}
+		}
+		key := tid + "|" + string(s.Constraints)
+		if haveShape[key] {
+			continue
+		}
+		if err := e.repo.CreateShape(ctx, &Shape{
+			ID: newID(), TenantID: tenantID, DomainID: d.ID,
+			TargetObjectID: tid, Constraints: s.Constraints,
+		}); err != nil {
+			continue
+		}
+		haveShape[key] = true
+		shapeCount++
+	}
+	existVocab := map[string]bool{}
+	if vs, err := e.repo.ListVocabularies(ctx, tenantID, d.ID); err == nil {
+		for _, x := range vs {
+			existVocab[strings.ToLower(x.Name)] = true
+		}
+	}
+	existCQ := map[string]bool{}
+	if cs, err := e.repo.ListCQs(ctx, tenantID, d.ID); err == nil {
+		for _, x := range cs {
+			existCQ[strings.ToLower(strings.TrimSpace(x.Question))] = true
+		}
+	}
 	for _, v := range pkg.Vocabularies {
+		if existVocab[strings.ToLower(v.Vocabulary.Name)] {
+			continue // 同名词表已存在:整表跳过(幂等,与 preview 口径一致)
+		}
 		labels := make([]string, 0, len(v.Terms))
 		for _, t := range v.Terms {
 			labels = append(labels, t.Label)
@@ -743,6 +947,9 @@ func (e *Engine) ApplyImport(ctx context.Context, tenantID uint64, userID, domai
 		}
 	}
 	for _, c := range pkg.CQs {
+		if existCQ[strings.ToLower(strings.TrimSpace(c.Question))] {
+			continue
+		}
 		_ = e.repo.CreateCQ(ctx, &CompetencyQuestion{
 			ID: newID(), TenantID: tenantID, DomainID: d.ID, Question: c.Question,
 			Priority: c.Priority, Category: c.Category, Status: CQUnanswerable,
@@ -750,11 +957,38 @@ func (e *Engine) ApplyImport(ctx context.Context, tenantID uint64, userID, domai
 		})
 	}
 	e.audit(ctx, tenantID, userID, "domain.import", "domain:"+d.Name,
-		map[string]any{"objects": len(oldToNew), "attributes": attrCount, "relations": relCount})
+		map[string]any{"objects": len(oldToNew), "attributes": attrCount, "relations": relCount,
+			"metrics": metCount, "actions": actCount, "shapes": shapeCount})
 	prev.Objects.New = len(oldToNew)
 	prev.Attributes.New = attrCount
 	prev.Relations.New = relCount
+	prev.Metrics.New = metCount
+	prev.Actions.New = actCount
 	return prev, nil
+}
+
+// ImportNewDomain 一步建域+导入(新环境的域交接入口):先解析包,域名缺省取包内域名,
+// 建域后立即 ApplyImport 落草稿区;建域成功而导入部分失败时不回滚,可再走导入向导补导(按名幂等)。
+func (e *Engine) ImportNewDomain(ctx context.Context, tenantID uint64, userID, name, description, format, content string) (*Domain, *ImportPreview, error) {
+	pkg, err := parseImport(format, content)
+	if err != nil {
+		return nil, nil, err
+	}
+	if strings.TrimSpace(name) == "" {
+		name = strings.TrimSpace(pkg.Domain.Name)
+	}
+	if name == "" {
+		return nil, nil, fmt.Errorf("包内没有域名,请填写新域名称")
+	}
+	d, err := e.CreateDomain(ctx, tenantID, userID, &Domain{Name: name, Description: description, Status: StatusDraft})
+	if err != nil {
+		return nil, nil, fmt.Errorf("创建域失败(同名域可能已存在): %w", err)
+	}
+	prev, err := e.ApplyImport(ctx, tenantID, userID, d.ID, format, content, "apply")
+	if err != nil {
+		return d, nil, err
+	}
+	return d, prev, nil
 }
 
 // parseTTLImport extracts our dialect's owl:Class / owl:ObjectProperty /

@@ -228,6 +228,7 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.GET("/domains/:id/export", h.ExportDomain)
 	og.POST("/domains/:id/import/preview", contributor, h.PreviewImport)
 	og.POST("/domains/:id/import", contributor, h.ApplyImport)
+	og.POST("/governance/import-domain", contributor, h.ImportNewDomain) // 一步建域+导入(域交接)
 	// 图谱探索（§5.4 纯本域子图 + 实体下推 + 实例级延伸）
 	og.GET("/domains/:id/graph", h.DomainGraph)
 	og.GET("/domains/:id/graph/path", h.DomainGraphPath)

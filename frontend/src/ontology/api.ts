@@ -694,6 +694,7 @@ export interface ImportPreview {
   attributes: ImportCounts
   relations: ImportCounts
   actions: ImportCounts
+  metrics: ImportCounts
   vocabTerms: ImportCounts
   cqs: ImportCounts
   notes: string[]
@@ -703,6 +704,9 @@ export const previewImport = (domainId: string, format: string, content: string)
   post<ImportPreview>(`${BASE}/domains/${domainId}/import/preview`, { format, content, mode: 'preview' })
 export const applyImport = (domainId: string, format: string, content: string) =>
   post<ImportPreview>(`${BASE}/domains/${domainId}/import`, { format, content, mode: 'apply' })
+// 一步建域+导入:新环境拿导出包直接生成完整草稿域(域交接)
+export const importNewDomain = (payload: { name?: string; description?: string; format: string; content: string }) =>
+  post<{ domain: Domain; preview: ImportPreview }>(`${BASE}/governance/import-domain`, payload)
 
 // ---- 图谱探索(§5.4 纯本域子图) ----
 
