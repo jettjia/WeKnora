@@ -561,8 +561,12 @@ type ImportCounts struct {
 	Detail  []string `json:"detail"`
 }
 
-// parseImport turns package-JSON or our-dialect TTL into a normalized package.
+// parseImport turns package-JSON / our-dialect TTL / JSON-LD into a normalized package.
+// format 为 "auto" 或空时按内容嗅探({开头且含 @context/@graph → jsonld;其余 JSON → 包;否则 TTL)。
 func parseImport(format, content string) (*DomainPackage, error) {
+	if format == "" || format == "auto" {
+		format = sniffImportFormat(content)
+	}
 	switch format {
 	case "package", "json":
 		var pkg DomainPackage
@@ -575,6 +579,12 @@ func parseImport(format, content string) (*DomainPackage, error) {
 		return &pkg, nil
 	case "ttl":
 		pkg, err := parseTTLImport(content)
+		if err != nil {
+			return nil, err
+		}
+		return pkg, nil
+	case "jsonld":
+		pkg, err := ParseJSONLDImport([]byte(content))
 		if err != nil {
 			return nil, err
 		}

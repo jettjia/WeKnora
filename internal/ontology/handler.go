@@ -1758,14 +1758,54 @@ func (h *Handler) ExportDomain(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	pkg, err := h.engine.ExportDomain(c.Request.Context(), tenantID, pathID(c))
-	if err != nil {
-		h.fail(c, err)
-		return
+	// ?format=jsonld|rdfxml|ttl → RDF 序列化;缺省/package → 全量保真包 JSON(导入往返用,保持原语义)
+	format := c.Query("format")
+	switch format {
+	case "", "package":
+		pkg, err := h.engine.ExportDomain(c.Request.Context(), tenantID, pathID(c))
+		if err != nil {
+			h.fail(c, err)
+			return
+		}
+		name := "ontology-" + pkg.Domain.Name + ".json"
+		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
+		c.JSON(http.StatusOK, pkg)
+	case "ttl", "jsonld", "rdfxml":
+		d, err := h.engine.repo.GetDomain(c.Request.Context(), tenantID, pathID(c))
+		if err != nil {
+			h.fail(c, err)
+			return
+		}
+		var body []byte
+		var ctype, ext string
+		switch format {
+		case "ttl":
+			ttl, err := h.engine.DomainTTL(c.Request.Context(), tenantID, pathID(c))
+			if err != nil {
+				h.fail(c, err)
+				return
+			}
+			body, ctype, ext = []byte(ttl), "text/turtle; charset=utf-8", ".ttl"
+		case "jsonld":
+			body, err = h.engine.ProjectDomainJSONLD(c.Request.Context(), tenantID, pathID(c))
+			if err != nil {
+				h.fail(c, err)
+				return
+			}
+			ctype, ext = "application/ld+json; charset=utf-8", ".jsonld"
+		default: // rdfxml
+			xml, err := h.engine.ProjectDomainRDFXML(c.Request.Context(), tenantID, pathID(c))
+			if err != nil {
+				h.fail(c, err)
+				return
+			}
+			body, ctype, ext = []byte(xml), "application/rdf+xml; charset=utf-8", ".rdf"
+		}
+		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", "ontology-"+d.Name+ext))
+		c.Data(http.StatusOK, ctype, body)
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("不支持的导出格式: %s(可用 ttl|jsonld|rdfxml,缺省为全量包 JSON)", format)})
 	}
-	name := "ontology-" + pkg.Domain.Name + ".json"
-	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", name))
-	c.JSON(http.StatusOK, pkg)
 }
 
 // PreviewImport is wizard step ② (解析预览,不写库).

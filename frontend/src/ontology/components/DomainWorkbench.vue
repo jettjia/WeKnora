@@ -849,6 +849,7 @@
             <div v-if="impStep === 1" class="dw-impstep">
                 <p class="dw-sub">① {{ t('kg.gov.importWiz') }} — {{ t('kg.gov.alignKind') }}</p>
                 <t-radio-group v-model="impFormat">
+                    <t-radio value="auto">{{ t('kg.gov.importAuto') }}</t-radio>
                     <t-radio value="package">JSON {{ t('kg.gov.expPanel') }} 包</t-radio>
                     <t-radio value="ttl">TTL (Turtle)</t-radio>
                 </t-radio-group>
@@ -1317,7 +1318,7 @@ const cmpB = ref('')
 const cmpDiff = ref<api.VersionDiff | null>(null)
 const impVisible = ref(false)
 const impStep = ref(1)
-const impFormat = ref('package')
+const impFormat = ref('auto')
 const impContent = ref('')
 const impPreview = ref<api.ImportPreview | null>(null)
 const impError = ref('')
@@ -1387,7 +1388,6 @@ async function onImportFile(e: Event) {
     const f = (e.target as HTMLInputElement).files?.[0]
     if (!f) return
     impContent.value = await f.text()
-    if (f.name.toLowerCase().endsWith('.ttl')) impFormat.value = 'ttl'
 }
 
 async function runPreview() {

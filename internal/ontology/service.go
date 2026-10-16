@@ -963,11 +963,11 @@ func constraintsFromAttrs(attrs []Attribute, _ map[string][]VocabularyTerm, load
 	return out
 }
 
-// projectDomainTTL renders one domain's ontology as Turtle (约束页 SHACL 原文).
-func (e *Engine) projectDomainTTL(ctx context.Context, tenantID uint64, domainID string) string {
+// assembleDomainProjection 装配域投影输入(对象/属性/词表术语/关系/约束),多格式渲染共用。
+func (e *Engine) assembleDomainProjection(ctx context.Context, tenantID uint64, domainID string) (*Domain, []Object, map[string][]Attribute, map[string][]VocabularyTerm, []Relation, []Shape, error) {
 	d, err := e.repo.GetDomain(ctx, tenantID, domainID)
 	if err != nil {
-		return ""
+		return nil, nil, nil, nil, nil, nil, err
 	}
 	objs, _ := e.repo.ListObjects(ctx, tenantID, domainID)
 	attrs := map[string][]Attribute{}
@@ -982,7 +982,34 @@ func (e *Engine) projectDomainTTL(ctx context.Context, tenantID uint64, domainID
 	}
 	rels, _ := e.repo.ListRelations(ctx, tenantID, domainID)
 	shapes, _ := e.repo.ListShapes(ctx, tenantID, domainID)
+	return d, objs, attrs, terms, rels, shapes, nil
+}
+
+// projectDomainTTL renders one domain's ontology as Turtle (约束页 SHACL 原文).
+func (e *Engine) projectDomainTTL(ctx context.Context, tenantID uint64, domainID string) string {
+	d, objs, attrs, terms, rels, shapes, err := e.assembleDomainProjection(ctx, tenantID, domainID)
+	if err != nil {
+		return ""
+	}
 	return ProjectTTL(d, objs, attrs, terms, rels, shapes)
+}
+
+// ProjectDomainJSONLD 域投影 JSON-LD(Web/API 生态互操作, rdfio.go)。
+func (e *Engine) ProjectDomainJSONLD(ctx context.Context, tenantID uint64, domainID string) ([]byte, error) {
+	d, objs, attrs, terms, rels, shapes, err := e.assembleDomainProjection(ctx, tenantID, domainID)
+	if err != nil {
+		return nil, err
+	}
+	return ProjectJSONLD(d, objs, attrs, terms, rels, shapes)
+}
+
+// ProjectDomainRDFXML 域投影 RDF/XML(Protégé/RDF4J 传统工具链互操作, rdfio.go)。
+func (e *Engine) ProjectDomainRDFXML(ctx context.Context, tenantID uint64, domainID string) (string, error) {
+	d, objs, attrs, terms, rels, shapes, err := e.assembleDomainProjection(ctx, tenantID, domainID)
+	if err != nil {
+		return "", err
+	}
+	return ProjectRDFXML(d, objs, attrs, terms, rels, shapes), nil
 }
 
 func (e *Engine) DomainTTL(ctx context.Context, tenantID uint64, domainID string) (string, error) {
