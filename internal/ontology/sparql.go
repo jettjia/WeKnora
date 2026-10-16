@@ -113,15 +113,8 @@ const sparqlProp = "http://semantica.local/prop/"
 // SparqlTemplates 模板库(引擎图实测形状:类型谓词走裸 rdf:type,宾语为 entity/owl:Class 短形)。
 func SparqlTemplates() []SparqlTemplate {
 	rdfType := "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+	// 注:不含"全部类清单"——类浏览是图谱"模型"模式的本职,SPARQL 模板只补图谱没有的视图
 	return []SparqlTemplate{
-		{
-			ID: "classes", Label: "全部类及说明",
-			Query: fmt.Sprintf(`SELECT ?cls ?label ?comment WHERE {
-  ?cls <%s> <%sowl:Class> ;
-       <%srdfs:label> ?label .
-  OPTIONAL { ?cls <%srdfs:comment> ?comment }
-} ORDER BY ?label LIMIT 200`, rdfType, sparqlEntity, sparqlProp, sparqlProp),
-		},
 		{
 			ID: "props", Label: "全部属性及其域/值域",
 			Query: fmt.Sprintf(`SELECT ?prop ?label ?d ?r WHERE {
