@@ -154,6 +154,32 @@ func (c *EngineClient) ProjectTTL(ctx context.Context, name, description, ttl st
 	}, nil)
 }
 
+// sparqlResponseRaw 引擎 /api/sparql 的表格响应契约(查询语义错误走 200+error 字段)。
+type sparqlResponseRaw struct {
+	Columns   []string         `json:"columns"`
+	Rows      []map[string]any `json:"rows"`
+	Total     int              `json:"total"`
+	Truncated bool             `json:"truncated"`
+	Error     *string          `json:"error"`
+}
+
+// Sparql 执行引擎侧 SPARQL(查询文本由调用方治理:白名单/LIMIT/审计注释已前置)。
+func (c *EngineClient) Sparql(ctx context.Context, query string) (*SparqlResult, error) {
+	var raw sparqlResponseRaw
+	if err := c.do(ctx, http.MethodPost, "/api/sparql", &struct {
+		Query string `json:"query"`
+	}{query}, &raw); err != nil {
+		return nil, err
+	}
+	if raw.Error != nil && *raw.Error != "" {
+		return nil, fmt.Errorf("SPARQL 执行错误: %s", *raw.Error)
+	}
+	if raw.Rows == nil {
+		raw.Rows = []map[string]any{}
+	}
+	return &SparqlResult{Columns: raw.Columns, Rows: raw.Rows, Total: raw.Total, Truncated: raw.Truncated}, nil
+}
+
 // RecordAlignment registers an alignment in the engine registry (治理审计·采纳对齐;
 // 契约字段为 relation——2026-10-10 实测校准,引擎落注册表供 SPARQL/决策链消费)。
 func (c *EngineClient) RecordAlignment(ctx context.Context, sourceIRI, targetIRI, relation string) error {

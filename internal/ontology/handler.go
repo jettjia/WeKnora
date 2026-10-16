@@ -175,6 +175,33 @@ func (h *Handler) ImportNewDomain(c *gin.Context) {
 	h.ok(c, gin.H{"domain": d, "preview": prev})
 }
 
+// DomainSparql SPARQL 工作台:只读白名单 + LIMIT 治理 + LRU 缓存 + 审计,执行在引擎。
+func (h *Handler) DomainSparql(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req struct {
+		Query string `json:"query"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	res, err := h.engine.DomainSparqlQuery(c.Request.Context(), tenantID, userID, pathID(c), req.Query)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, res)
+}
+
+// SparqlTemplatesHandler 预定义模板库(真机验证过的查询)。
+func (h *Handler) SparqlTemplatesHandler(c *gin.Context) {
+	h.ok(c, SparqlTemplates())
+}
+
 func (h *Handler) UpdateDomain(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {

@@ -708,6 +708,25 @@ export const applyImport = (domainId: string, format: string, content: string) =
 export const importNewDomain = (payload: { name?: string; description?: string; format: string; content: string }) =>
   post<{ domain: Domain; preview: ImportPreview }>(`${BASE}/governance/import-domain`, payload)
 
+// ---- SPARQL 工作台(治理代理:白名单/LIMIT/缓存/审计在服务端) ----
+export interface SparqlTemplate {
+  id: string
+  label: string
+  query: string
+}
+export interface SparqlResult {
+  columns: string[]
+  rows: Record<string, unknown>[]
+  total: number
+  truncated: boolean
+  cached: boolean
+  elapsedMs: number
+  scope: string
+}
+export const sparqlTemplates = () => get<SparqlTemplate[]>(`${BASE}/sparql/templates`)
+export const domainSparql = (domainId: string, query: string) =>
+  post<SparqlResult>(`${BASE}/domains/${domainId}/sparql`, { query })
+
 // ---- 图谱探索(§5.4 纯本域子图) ----
 
 export interface GraphNode {

@@ -1638,6 +1638,23 @@ func (e *Engine) Overview(ctx context.Context, tenantID uint64) (*Overview, erro
 	return ov, nil
 }
 
+// auditPayloadNum 从审计 payload 取数值(JSON 存储后整型落为 float64)。
+func auditPayloadNum(p types.JSON, key string) int64 {
+	var m map[string]any
+	if json.Unmarshal(p, &m) != nil {
+		return 0
+	}
+	switch v := m[key].(type) {
+	case float64:
+		return int64(v)
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	}
+	return 0
+}
+
 // auditToRecent maps one audit entry onto a timeline row (unknown actions out).
 func auditToRecent(a AuditLog) (RecentRow, bool) {
 	at := a.CreatedAt
@@ -1677,6 +1694,9 @@ func auditToRecent(a AuditLog) (RecentRow, bool) {
 		return RecentRow{at, "purple", "语义问数下推", audTarget, "问数"}, true
 	case "domain.import":
 		return RecentRow{at, "purple", "本体导入落草稿区", audTarget, "导入"}, true
+	case "sparql.query":
+		return RecentRow{at, "purple", "SPARQL 查询 " + audTarget,
+			fmt.Sprintf("%d 行 · %dms", auditPayloadNum(a.Detail, "rows"), auditPayloadNum(a.Detail, "ms")), "查询"}, true
 	case AuditConnDelete:
 		return RecentRow{at, "red", "移除数据连接", audTarget, "连接"}, true
 	case AuditDomainDelete:

@@ -7,7 +7,15 @@
                 <t-radio-group v-model="mode" variant="default-filled" size="small">
                     <t-radio-button value="model">{{ t('kg.inst.modeModel') }}</t-radio-button>
                     <t-radio-button value="inst">{{ t('kg.inst.modeInst') }}</t-radio-button>
+                    <t-radio-button value="sparql">{{ t('kg.gx.sparqlTab') }}</t-radio-button>
                 </t-radio-group>
+                <template v-if="mode === 'sparql'">
+                    <t-select v-model="sqTemplate" class="gx-pathsel" size="small" clearable :placeholder="t('kg.gx.sparqlTemplate')" @change="applyTemplate">
+                        <t-option v-for="tp in sqTemplates" :key="tp.id" :value="tp.id" :label="tp.label" />
+                    </t-select>
+                    <t-button size="small" theme="primary" :loading="sqLoading" @click="runSparql">{{ t('kg.gx.sparqlRun') }}</t-button>
+                    <t-tag size="small" variant="light">{{ t('kg.gx.sparqlHint') }}</t-tag>
+                </template>
                 <template v-if="mode === 'inst'">
                     <t-select v-model="instObjectId" class="gx-pathsel" clearable :placeholder="t('kg.inst.instPick')">
                         <t-option v-for="o in bindableObjects" :key="o.id" :value="o.id" :label="o.name" />
@@ -34,30 +42,42 @@
                 </t-tag>
                 <t-input v-model="keyword" class="gx-search" :placeholder="t('kg.common.search')" clearable />
                 <!-- 布局切换:力导向(探索) / 层级(治理,按父子与方向分级) -->
-                <t-radio-group v-model="layoutMode" variant="default-filled" size="small">
+                <t-radio-group v-if="mode === 'model'" v-model="layoutMode" variant="default-filled" size="small">
                     <t-radio-button value="force">{{ t('kg.gx.layoutForce') }}</t-radio-button>
                     <t-radio-button value="hier">{{ t('kg.gx.layoutHier') }}</t-radio-button>
                 </t-radio-group>
                 <!-- 两点路径追踪(限本域) -->
-                <t-select v-model="pathFrom" class="gx-pathsel" size="small" clearable :placeholder="t('kg.gx.from')">
+                <t-select v-if="mode === 'model'" v-model="pathFrom" class="gx-pathsel" size="small" clearable :placeholder="t('kg.gx.from')">
                     <t-option v-for="n in objects" :key="n.id" :value="n.id" :label="n.name" />
                 </t-select>
-                <span class="gx-arrow">→</span>
-                <t-select v-model="pathTo" class="gx-pathsel" size="small" clearable :placeholder="t('kg.gx.to')">
+                <span v-if="mode === 'model'" class="gx-arrow">→</span>
+                <t-select v-if="mode === 'model'" v-model="pathTo" class="gx-pathsel" size="small" clearable :placeholder="t('kg.gx.to')">
                     <t-option v-for="n in objects" :key="n.id" :value="n.id" :label="n.name" />
                 </t-select>
-                <t-button size="small" variant="outline" :disabled="!pathFrom || !pathTo || pathFrom === pathTo" @click="tracePath">
+                <t-button v-if="mode === 'model'" size="small" variant="outline" :disabled="!pathFrom || !pathTo || pathFrom === pathTo" @click="tracePath">
                     {{ t('kg.gx.trace') }}
                 </t-button>
-                <t-tag v-if="pathResult" size="small" :theme="pathResult.length ? 'success' : 'warning'" variant="light">
+                <t-tag v-if="mode === 'model' && pathResult" size="small" :theme="pathResult.length ? 'success' : 'warning'" variant="light">
                     {{ pathResult.length ? pathResult.map((n) => n.name).join(' → ') : t('kg.gx.unreachable') }}
                 </t-tag>
-                <t-button size="small" variant="text" @click="fitView">{{ t('kg.gx.fitView') }}</t-button>
+                <t-button v-if="mode === 'model'" size="small" variant="text" @click="fitView">{{ t('kg.gx.fitView') }}</t-button>
                 </template>
             </div>
 
+            <!-- SPARQL 工作台(治理代理:只读白名单/LIMIT/缓存/审计在服务端) -->
+            <div v-if="mode === 'sparql'" class="gx-sqpanel">
+                <t-textarea v-model="sqQuery" class="gx-sparqledit" :autosize="{ minRows: 6, maxRows: 12 }"
+                    :placeholder="t('kg.gx.sparqlEmpty')" />
+                <p v-if="sqError" class="gx-sqerr">{{ sqError }}</p>
+                <template v-if="sqRes">
+                    <p class="gx-sqmeta">{{ t('kg.inst.totalN', { n: sqRes.total }) }}<template v-if="sqRes.truncated"> · {{ t('kg.gx.sparqlTruncated') }}</template><template v-if="sqRes.cached"> · {{ t('kg.gx.sparqlCached') }}</template> · {{ sqRes.elapsedMs }}ms · {{ sqRes.scope }}</p>
+                    <t-table row-key="_row" size="small" max-height="420" :data="sqRows" :columns="sqCols" />
+                </template>
+                <p v-else-if="!sqError" class="gx-sqmeta">{{ t('kg.gx.sparqlEmpty') }}</p>
+            </div>
+
             <!-- G6 画布(canvas 渲染,滚轮缩放/平移/节点拖拽;空域引导态用覆盖层) -->
-            <div class="gx-canvaswrap">
+            <div v-else class="gx-canvaswrap">
                 <div ref="canvasHost" class="gx-canvas"></div>
                 <div v-if="emptyVisible" class="gx-empty">
                     <template v-if="mode === 'model'">
@@ -334,7 +354,7 @@ async function tracePath() {
 }
 
 // ---- 实例模式(实例级关系图) ----
-const mode = ref<'model' | 'inst'>('model')
+const mode = ref<'model' | 'inst' | 'sparql'>('model')
 const instObjectId = ref('')
 const instG = ref<api.InstanceGraph | null>(null)
 const instGLoading = ref(false)
@@ -380,7 +400,45 @@ const instDetailEdges = computed(() => {
         .filter((x): x is { edge: api.InstanceEdge; node: api.InstanceNode } => x !== null)
 })
 
+// ---- SPARQL 工作台(查询治理在服务端,前端只做模板填充与表格渲染) ----
+const sqTemplates = ref<api.SparqlTemplate[]>([])
+const sqTemplate = ref('')
+const sqQuery = ref('')
+const sqLoading = ref(false)
+const sqRes = ref<api.SparqlResult | null>(null)
+const sqError = ref('')
+
+const sqCols = computed(() => (sqRes.value?.columns || []).map((c) => ({ colKey: c, title: c })))
+const sqRows = computed(() => (sqRes.value?.rows || []).map((r, i) => ({ ...r, _row: i })))
+
+function applyTemplate(id: string) {
+    const tp = sqTemplates.value.find((x) => x.id === id)
+    if (tp) sqQuery.value = tp.query
+}
+
+async function runSparql() {
+    if (!sqQuery.value.trim()) return
+    sqLoading.value = true
+    sqError.value = ''
+    try {
+        sqRes.value = await api.domainSparql(props.domainId, sqQuery.value)
+    } catch (e: any) {
+        sqError.value = e?.message || String(e)
+        sqRes.value = null
+    } finally {
+        sqLoading.value = false
+    }
+}
+
 watch(mode, (m) => {
+    if (m === 'sparql' && !sqTemplates.value.length) {
+        api.sparqlTemplates().then((ts) => { sqTemplates.value = ts }).catch(() => {})
+    }
+    if (m === 'sparql') {
+        selected.value = null
+        selectedInst.value = null
+        pathResult.value = null
+    }
     if (m === 'inst' && !instG.value && bindableObjects.value.length) {
         instObjectId.value = instObjectId.value || bindableObjects.value[0].id
     }
@@ -516,7 +574,7 @@ function setNodeStyle(n: ViewModelNode, c: ReturnType<typeof palette>) {
 }
 
 async function redraw() {
-    if (!props.visible) return
+    if (!props.visible || mode.value === 'sparql') return
     await nextTick()
     await ensureGraph()
     if (!g6) return
