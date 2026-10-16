@@ -3,7 +3,7 @@
     <t-drawer :visible="visible" size="100%" :close-btn="true" @update:visible="emit('update:visible', $event)" :header="t('kg.dw.graphInfo') + ' · ' + (domainName || '')" :footer="false">
         <div class="gx-body">
             <div class="gx-toolbar">
-                <t-tag theme="primary" variant="light">{{ t('kg.dw.overview') }}: {{ domainName }}</t-tag>
+                <t-tag theme="primary" variant="light">{{ mode === 'sparql' ? t('kg.gx.sparqlScope') : t('kg.dw.overview') + ': ' + domainName }}</t-tag>
                 <t-radio-group v-model="mode" variant="default-filled" size="small">
                     <t-radio-button value="model">{{ t('kg.inst.modeModel') }}</t-radio-button>
                     <t-radio-button value="inst">{{ t('kg.inst.modeInst') }}</t-radio-button>
@@ -27,7 +27,7 @@
                         {{ t('kg.inst.skipped') }} {{ instG.skipped.length }}
                     </t-tag>
                 </template>
-                <template v-else>
+                <template v-else-if="mode === 'model'">
                 <!-- 对象筛选 chips(≤15 个对象时);大域改用搜索/路径选择 -->
                 <template v-if="objects.length <= 15">
                     <t-check-tag v-for="o in objects" :key="o.id" :checked="filterIds.has(o.id)" size="small"

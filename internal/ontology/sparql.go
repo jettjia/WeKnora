@@ -166,7 +166,7 @@ func (e *Engine) DomainSparqlQuery(ctx context.Context, tenantID uint64, userID,
 	}
 	validated = fmt.Sprintf("# weknora:domain=%s\n%s", d.Name, validated)
 	if hit, ok := sparqlLRU.get(validated); ok {
-		hit.Scope = "引擎联合图(部署级隔离) · 缓存命中"
+		hit.Scope = "引擎联合图(部署级隔离)"
 		return hit, nil
 	}
 	start := time.Now()
