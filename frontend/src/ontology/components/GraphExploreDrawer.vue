@@ -29,11 +29,7 @@
                 </template>
                 <template v-else-if="mode === 'model'">
                 <!-- 对象筛选 chips(≤15 个对象时);大域改用搜索/路径选择 -->
-                <template v-if="objects.length <= 15">
-                    <t-check-tag v-for="o in objects" :key="o.id" :checked="filterIds.has(o.id)" size="small"
-                        @change="toggleFilter(o.id)">{{ o.name }}</t-check-tag>
-                </template>
-                <t-tag v-else size="small" variant="light">{{ t('kg.gx.manyObjects', { n: objects.length }) }}</t-tag>
+                <t-tag v-if="objects.length > 15" size="small" variant="light">{{ t('kg.gx.manyObjects', { n: objects.length }) }}</t-tag>
                 <t-tag v-if="truncated > 0" size="small" theme="warning" variant="light">
                     {{ t('kg.gx.truncated', { n: truncated }) }}
                 </t-tag>
@@ -169,7 +165,6 @@ const domainName = ref('')
 const keyword = ref('')
 const selected = ref<GraphNode | null>(null)
 const graph = ref<DomainGraph | null>(null)
-const filterIds = ref<Set<string>>(new Set())
 const detailAttrs = ref<api.Attribute[]>([])
 const sample = ref<{ source: string; sql: string; columns: string[]; rows: Record<string, unknown>[]; limited: boolean } | null>(null)
 const sampleLoading = ref(false)
@@ -180,13 +175,6 @@ const pathResult = ref<GraphNode[] | null>(null)
 const truncated = ref(0)
 const layoutMode = ref<'force' | 'hier'>('force')
 const expandedGroups = ref<Set<string>>(new Set())
-
-function toggleFilter(id: string) {
-    const next = new Set(filterIds.value)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    filterIds.value = next
-}
 
 function shortName(name: string) {
     return name.slice(0, 4)
@@ -221,10 +209,7 @@ const MAX_NODES = 80
 
 const modelView = computed(() => {
     const ns = graph.value?.nodes || []
-    const filtered = ns.filter((n) => {
-        if (filterIds.value.size && !filterIds.value.has(n.id)) return false
-        return !keyword.value || n.name.toLowerCase().includes(keyword.value.toLowerCase())
-    })
+    const filtered = ns.filter((n) => !keyword.value || n.name.toLowerCase().includes(keyword.value.toLowerCase()))
     let visible: ViewModelNode[] = []
     const vedges: ViewModelEdge[] = []
     let grouped = false
@@ -696,7 +681,6 @@ watch(() => [props.visible, props.domainId], async ([v]) => {
         return
     }
     selected.value = null
-    filterIds.value = new Set()
     keyword.value = ''
     pathFrom.value = ''
     pathTo.value = ''
