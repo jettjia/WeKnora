@@ -1173,6 +1173,7 @@ type GraphNode struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
 	Status    string `json:"status"`
+	SortGroup string `json:"sortGroup"` // 层级聚合用:超 60 节点按分组折叠超节点
 	AttrCount int    `json:"attrCount"`
 	BindCount int    `json:"bindCount"`
 }
@@ -1210,7 +1211,7 @@ func (e *Engine) DomainGraph(ctx context.Context, tenantID uint64, domainID stri
 			}
 		}
 		g.Nodes = append(g.Nodes, GraphNode{ID: o.ID, Name: o.Name, Status: o.Status,
-			AttrCount: len(attrs), BindCount: binds})
+			SortGroup: o.SortGroup, AttrCount: len(attrs), BindCount: binds})
 	}
 	rels, _ := e.repo.ListRelations(ctx, tenantID, domainID)
 	for _, r := range rels {

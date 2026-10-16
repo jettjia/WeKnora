@@ -281,6 +281,9 @@ const zhCN = {
       emptyTitle: '本域还没有可探索的子图', emptySub: '先在对象页签建模并绑定字段,发布后即可探索',
       attrs: '属性', bound: '已绑定', knowledge: '知识属性', preview: '下推预览',
       previewHint: '点击「下推预览」按物理绑定读取源库样例(只读,限 10 行)',
+      layoutForce: '力导向', layoutHier: '层级', fitView: '重置视图',
+      groupedTag: '已按分组折叠为 {n} 组,点击组节点展开', ungrouped: '未分组',
+      manyObjects: '{n} 个对象,请用搜索或路径选择定位', truncated: '画布仅渲染前 80 个(其余 {n} 个请筛选)',
     },
     inst: {
       tab: '实例',
@@ -595,6 +598,9 @@ const enUS: typeof zhCN = {
       emptyTitle: 'No explorable subgraph in this domain yet', emptySub: 'Model objects and bind fields first; explore after publishing',
       attrs: 'Attributes', bound: 'bound', knowledge: 'Knowledge properties', preview: 'Pushdown preview',
       previewHint: 'Click "Pushdown preview" to read a sample from the source (read-only, max 10 rows)',
+      layoutForce: 'Force', layoutHier: 'Hierarchy', fitView: 'Fit view',
+      groupedTag: 'Collapsed into {n} groups by SortGroup — click a group node to expand', ungrouped: 'Ungrouped',
+      manyObjects: '{n} objects — use search or path tracing to locate', truncated: 'Only the first 80 rendered ({n} more — use filters)',
     },
     inst: {
       tab: 'Instances',

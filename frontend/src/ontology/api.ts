@@ -714,6 +714,7 @@ export interface GraphNode {
   id: string
   name: string
   status: string
+  sortGroup: string
   attrCount: number
   bindCount: number
 }

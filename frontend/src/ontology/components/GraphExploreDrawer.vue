@@ -25,18 +25,26 @@
                     <t-check-tag v-for="o in objects" :key="o.id" :checked="filterIds.has(o.id)" size="small"
                         @change="toggleFilter(o.id)">{{ o.name }}</t-check-tag>
                 </template>
-                <t-tag v-else size="small" variant="light">{{ objects.length }} 个对象,请用搜索或路径选择定位</t-tag>
+                <t-tag v-else size="small" variant="light">{{ t('kg.gx.manyObjects', { n: objects.length }) }}</t-tag>
                 <t-tag v-if="truncated > 0" size="small" theme="warning" variant="light">
-                    画布仅渲染前 80 个(其余 {{ truncated }} 个请筛选)
+                    {{ t('kg.gx.truncated', { n: truncated }) }}
+                </t-tag>
+                <t-tag v-if="groupedInfo" size="small" theme="primary" variant="light">
+                    {{ t('kg.gx.groupedTag', { n: groupedInfo.groups }) }}
                 </t-tag>
                 <t-input v-model="keyword" class="gx-search" :placeholder="t('kg.common.search')" clearable />
+                <!-- 布局切换:力导向(探索) / 层级(治理,按父子与方向分级) -->
+                <t-radio-group v-model="layoutMode" variant="default-filled" size="small">
+                    <t-radio-button value="force">{{ t('kg.gx.layoutForce') }}</t-radio-button>
+                    <t-radio-button value="hier">{{ t('kg.gx.layoutHier') }}</t-radio-button>
+                </t-radio-group>
                 <!-- 两点路径追踪(限本域) -->
                 <t-select v-model="pathFrom" class="gx-pathsel" size="small" clearable :placeholder="t('kg.gx.from')">
-                    <t-option v-for="n in nodes" :key="n.id" :value="n.id" :label="n.name" />
+                    <t-option v-for="n in objects" :key="n.id" :value="n.id" :label="n.name" />
                 </t-select>
                 <span class="gx-arrow">→</span>
                 <t-select v-model="pathTo" class="gx-pathsel" size="small" clearable :placeholder="t('kg.gx.to')">
-                    <t-option v-for="n in nodes" :key="n.id" :value="n.id" :label="n.name" />
+                    <t-option v-for="n in objects" :key="n.id" :value="n.id" :label="n.name" />
                 </t-select>
                 <t-button size="small" variant="outline" :disabled="!pathFrom || !pathTo || pathFrom === pathTo" @click="tracePath">
                     {{ t('kg.gx.trace') }}
@@ -44,45 +52,25 @@
                 <t-tag v-if="pathResult" size="small" :theme="pathResult.length ? 'success' : 'warning'" variant="light">
                     {{ pathResult.length ? pathResult.map((n) => n.name).join(' → ') : t('kg.gx.unreachable') }}
                 </t-tag>
+                <t-button size="small" variant="text" @click="fitView">{{ t('kg.gx.fitView') }}</t-button>
                 </template>
             </div>
 
-            <svg v-if="mode === 'model'" class="gx-canvas" viewBox="0 0 800 480">
-                <!-- 空域引导态(设计行为:新建/复制域尚未发布抽取时) -->
-                <g v-if="!nodes.length">
-                    <text x="400" y="210" text-anchor="middle" class="gx-empty-title">{{ t('kg.gx.emptyTitle') }}</text>
-                    <text x="400" y="238" text-anchor="middle" class="gx-empty-sub">{{ t('kg.gx.emptySub') }}</text>
-                    <text x="400" y="264" text-anchor="middle" class="gx-empty-sub">{{ t('kg.engine.note') }}</text>
-                </g>
-                <g v-for="e in edges" :key="e.id" :class="{ 'gx-edge--trace': traceIds.has(e.id) }">
-                    <line :x1="e.x1" :y1="e.y1" :x2="e.x2" :y2="e.y2" class="gx-edge" />
-                    <text v-if="traceIds.has(e.id)" :x="(e.x1 + e.x2) / 2" :y="(e.y1 + e.y2) / 2 - 4" text-anchor="middle" class="gx-edge__label">{{ e.name }}</text>
-                </g>
-                <g v-for="n in nodes" :key="n.id" :transform="`translate(${n.x},${n.y})`" class="gx-node"
-                    :class="{ 'is-draft': n.status === 'draft', 'is-trace': traceNodeIds.has(n.id) }"
-                    @click="selectNode(n)">
-                    <circle r="22" class="gx-node__circle" />
-                    <text y="4" text-anchor="middle" class="gx-node__label">{{ shortName(n.name) }}</text>
-                    <text y="38" text-anchor="middle" class="gx-node__name">{{ n.name }}</text>
-                    <text y="52" text-anchor="middle" class="gx-node__meta">{{ n.attrCount }}·{{ n.bindCount }}</text>
-                </g>
-            </svg>
-            <svg v-else class="gx-canvas" viewBox="0 0 800 480">
-                <g v-if="!instNodesView.length">
-                    <text x="400" y="210" text-anchor="middle" class="gx-empty-title">{{ t('kg.inst.instEmpty') }}</text>
-                    <text x="400" y="238" text-anchor="middle" class="gx-empty-sub">{{ t('kg.inst.noBind') }}</text>
-                </g>
-                <g v-for="e in instEdgesView" :key="e.id">
-                    <line :x1="e.x1" :y1="e.y1" :x2="e.x2" :y2="e.y2" class="gx-edge--inst" />
-                    <text :x="(e.x1 + e.x2) / 2" :y="(e.y1 + e.y2) / 2 - 4" text-anchor="middle" class="gx-edge__instlabel">{{ e.name }}</text>
-                </g>
-                <g v-for="n in instNodesView" :key="n.id" :transform="`translate(${n.x},${n.y})`" class="gx-inode"
-                    :class="{ 'is-center': n.center }" @click="selectedInst = n">
-                    <circle r="16" class="gx-inode__circle" />
-                    <text y="4" text-anchor="middle" class="gx-inode__label">{{ instShort(n.label) }}</text>
-                    <text y="30" text-anchor="middle" class="gx-inode__name">{{ n.objectName }}</text>
-                </g>
-            </svg>
+            <!-- G6 画布(canvas 渲染,滚轮缩放/平移/节点拖拽;空域引导态用覆盖层) -->
+            <div class="gx-canvaswrap">
+                <div ref="canvasHost" class="gx-canvas"></div>
+                <div v-if="emptyVisible" class="gx-empty">
+                    <template v-if="mode === 'model'">
+                        <p class="gx-empty-title">{{ t('kg.gx.emptyTitle') }}</p>
+                        <p class="gx-empty-sub">{{ t('kg.gx.emptySub') }}</p>
+                        <p class="gx-empty-sub">{{ t('kg.engine.note') }}</p>
+                    </template>
+                    <template v-else>
+                        <p class="gx-empty-title">{{ t('kg.inst.instEmpty') }}</p>
+                        <p class="gx-empty-sub">{{ t('kg.inst.noBind') }}</p>
+                    </template>
+                </div>
+            </div>
 
             <!-- 实体详情两段式:知识属性 + 实时业务数据(下推 SQL) -->
             <div v-if="mode === 'model' && selected" class="gx-detail">
@@ -92,7 +80,7 @@
                         {{ selected.status === 'published' ? t('kg.common.published') : t('kg.common.draft') }}
                     </t-tag>
                     <span class="gx-detail__meta">{{ t('kg.gx.attrs') }} {{ selected.attrCount }} · {{ t('kg.gx.bound') }} {{ selected.bindCount }}</span>
-                    <t-button variant="text" size="small" @click="selected = null">×</t-button>
+                    <t-button variant="text" size="small" @click="clearSelection">×</t-button>
                 </div>
                 <div class="gx-detail__cols">
                     <div class="gx-detail__col">
@@ -127,7 +115,7 @@
                 <div class="gx-detail__head">
                     <b>{{ selectedInst.objectName }}:{{ selectedInst.label }}</b>
                     <t-tag v-if="selectedInst.center" size="small" theme="primary" variant="light">{{ t('kg.inst.center') }}</t-tag>
-                    <t-button variant="text" size="small" @click="selectedInst = null">×</t-button>
+                    <t-button variant="text" size="small" @click="clearSelection">×</t-button>
                 </div>
                 <p class="gx-sample-note">{{ selectedInst.title }}</p>
                 <h4 class="gx-reltitle">{{ t('kg.inst.related') }} <span class="gx-relpill">{{ instDetailEdges.length }}</span></h4>
@@ -144,7 +132,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+/* eslint-disable @typescript-eslint/no-explicit-any */
+// 渲染层:AntV G6 v5(canvas,动态 import 懒加载独立分包)。
+// 治理语义不变:纯本域子图、筛选 chips、两点路径追踪、PROV-O 详情+下推采样、空域引导。
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import * as api from '../api'
@@ -153,26 +144,6 @@ import type { DomainGraph, GraphNode } from '../api'
 const props = defineProps<{ visible: boolean; domainId: string }>()
 const emit = defineEmits<{ (e: 'update:visible', v: boolean): void }>()
 const { t } = useI18n()
-
-interface Positioned {
-    id: string
-    name: string
-    status: string
-    attrCount: number
-    bindCount: number
-    x: number
-    y: number
-}
-interface GEdge {
-    id: string
-    name: string
-    fromId: string
-    toId: string
-    x1: number
-    y1: number
-    x2: number
-    y2: number
-}
 
 const domainName = ref('')
 const keyword = ref('')
@@ -187,6 +158,8 @@ const pathFrom = ref('')
 const pathTo = ref('')
 const pathResult = ref<GraphNode[] | null>(null)
 const truncated = ref(0)
+const layoutMode = ref<'force' | 'hier'>('force')
+const expandedGroups = ref<Set<string>>(new Set())
 
 function toggleFilter(id: string) {
     const next = new Set(filterIds.value)
@@ -205,95 +178,115 @@ function instShort(label: string) {
     return label.slice(0, 4) + '…' + label.slice(-3)
 }
 
-// 纯本域子图:节点=本域对象,边=本域关系;力导向布局(数据来自 /graph 端点)
-const nodes = computed<Positioned[]>(() => {
+const objects = computed(() => graph.value?.nodes || [])
+
+// ---- 对象级视图:筛选 → 分组聚合(>60 折叠超节点,点击展开) → 发布优先截断(80) ----
+interface ViewModelNode {
+    id: string
+    name: string
+    isGroup: boolean
+    group?: string
+    count?: number
+    raw?: GraphNode
+}
+interface ViewModelEdge {
+    id: string
+    name: string
+    source: string
+    target: string
+}
+
+const GROUP_THRESHOLD = 60
+const MAX_NODES = 80
+
+const modelView = computed(() => {
     const ns = graph.value?.nodes || []
     const filtered = ns.filter((n) => {
         if (filterIds.value.size && !filterIds.value.has(n.id)) return false
         return !keyword.value || n.name.toLowerCase().includes(keyword.value.toLowerCase())
     })
-    // 大域保护:画布最多渲染 80 个节点(已发布优先),超出提示用筛选/搜索缩小
-    const MAX_NODES = 80
-    const ranked = filtered.length > MAX_NODES
-        ? [...filtered].sort((a, b) => (a.status === 'published' ? 0 : 1) - (b.status === 'published' ? 0 : 1)).slice(0, MAX_NODES)
-        : filtered
-    truncated.value = filtered.length - ranked.length
-    // 力导向布局(确定性):斥力 + 边引力 + 向心力,大域比环形更可读
-    const W = 800, H = 480
-    const idx = new Map(ranked.map((n, i) => [n.id, i]))
-    const pos = ranked.map((n, i) => {
-        const angle = (2 * Math.PI * i) / Math.max(ranked.length, 1)
-        return { x: W / 2 + 200 * Math.cos(angle), y: H / 2 + 140 * Math.sin(angle) }
-    })
-    const pairs: [number, number][] = []
-    const ids = new Set(ranked.map((n) => n.id))
-    for (const e of graph.value?.edges || []) {
-        if (!ids.has(e.fromId) || !ids.has(e.toId)) continue
-        const a = idx.get(e.fromId), b = idx.get(e.toId)
-        if (a !== undefined && b !== undefined && a !== b) pairs.push([a, b])
-    }
-    const k = Math.sqrt((W * H) / Math.max(ranked.length, 1))
-    for (let iter = 0; iter < 220; iter++) {
-        const cool = 1 - iter / 240
-        const fx = new Array(ranked.length).fill(0)
-        const fy = new Array(ranked.length).fill(0)
-        for (let i = 0; i < ranked.length; i++) {
-            for (let j = i + 1; j < ranked.length; j++) {
-                let dx = pos[i].x - pos[j].x, dy = pos[i].y - pos[j].y
-                let d2 = dx * dx + dy * dy
-                if (d2 < 1) { dx = (i % 7) - 3 || 1; dy = (j % 5) - 2 || 1; d2 = dx * dx + dy * dy }
-                const d = Math.sqrt(d2)
-                const f = (k * k) / d2
-                fx[i] += (dx / d) * f; fy[i] += (dy / d) * f
-                fx[j] -= (dx / d) * f; fy[j] -= (dy / d) * f
+    let visible: ViewModelNode[] = []
+    const vedges: ViewModelEdge[] = []
+    let grouped = false
+    if (filtered.length > GROUP_THRESHOLD) {
+        // 层级聚合:按 SortGroup 折叠 ≥4 成员的组为超节点;已展开的组还原成员
+        grouped = true
+        const byGroup = new Map<string, GraphNode[]>()
+        for (const n of filtered) {
+            const g = n.sortGroup || t('kg.gx.ungrouped')
+            if (!byGroup.has(g)) byGroup.set(g, [])
+            byGroup.get(g)!.push(n)
+        }
+        for (const [g, members] of byGroup) {
+            if (members.length >= 4 && !expandedGroups.value.has(g)) {
+                visible.push({ id: `group::${g}`, name: `${g} ×${members.length}`, isGroup: true, group: g, count: members.length })
+            } else {
+                for (const m of members) visible.push({ id: m.id, name: m.name, isGroup: false, raw: m })
             }
         }
-        for (const [a, b] of pairs) {
-            const dx = pos[b].x - pos[a].x, dy = pos[b].y - pos[a].y
-            const d = Math.sqrt(dx * dx + dy * dy) || 1
-            const f = ((d * d) / k) * 0.02
-            fx[a] += (dx / d) * f; fy[a] += (dy / d) * f
-            fx[b] -= (dx / d) * f; fy[b] -= (dy / d) * f
-        }
-        for (let i = 0; i < ranked.length; i++) {
-            fx[i] += (W / 2 - pos[i].x) * 0.012
-            fy[i] += (H / 2 - pos[i].y) * 0.012
-            const mag = Math.sqrt(fx[i] * fx[i] + fy[i] * fy[i])
-            const disp = Math.min(mag, 26 * cool)
-            if (mag > 0) {
-                pos[i].x += (fx[i] / mag) * disp
-                pos[i].y += (fy[i] / mag) * disp
+        const idOf = new Map<string, string>() // 成员对象ID → 所在节点ID(超节点或自身)
+        for (const v of visible) {
+            if (v.isGroup) {
+                const members = byGroup.get(v.group!) || []
+                for (const m of members) idOf.set(m.id, v.id)
+            } else {
+                idOf.set(v.raw!.id, v.id)
             }
-            pos[i].x = Math.min(W - 40, Math.max(40, pos[i].x))
-            pos[i].y = Math.min(H - 40, Math.max(40, pos[i].y))
+        }
+        const seen = new Set<string>()
+        for (const r of graph.value?.edges || []) {
+            const s = idOf.get(r.fromId), tg = idOf.get(r.toId)
+            if (!s || !tg || s === tg) continue
+            const key = `${s}|${r.name}|${tg}`
+            if (seen.has(key)) continue // 折叠后平行边去重
+            seen.add(key)
+            vedges.push({ id: `ge::${key}`, name: r.name, source: s, target: tg })
+        }
+    } else {
+        for (const m of filtered) visible.push({ id: m.id, name: m.name, isGroup: false, raw: m })
+        const ids = new Set(visible.map((v) => v.id))
+        for (const r of graph.value?.edges || []) {
+            if (ids.has(r.fromId) && ids.has(r.toId)) {
+                vedges.push({ id: r.id, name: r.name, source: r.fromId, target: r.toId })
+            }
         }
     }
-    return ranked.map((n, i) => ({ ...n, x: pos[i].x, y: pos[i].y }))
+    // 终极保护:仍超 80 个节点时发布优先截断(提示用筛选/搜索缩小)
+    let truncatedCount = 0
+    if (visible.length > MAX_NODES) {
+        const ranked = [...visible].sort((a, b) => (a.raw && a.raw.status === 'published' ? 0 : 1) - (b.raw && b.raw.status === 'published' ? 0 : 1))
+        truncatedCount = visible.length - MAX_NODES
+        const keep = new Set(ranked.slice(0, MAX_NODES).map((v) => v.id))
+        visible = visible.filter((v) => keep.has(v.id) || v.isGroup)
+        const ids = new Set(visible.filter((v) => !v.isGroup).map((v) => v.id))
+        for (const v of visible.filter((x) => x.isGroup)) {
+            // 被截断后空组超节点移除
+            const members = membersOfGroup(v.group!)
+            if (!members.some((m) => ids.has(m.id))) v.count = 0
+        }
+        visible = visible.filter((v) => !v.isGroup || (v.count || 0) > 0)
+    }
+    truncated.value = truncatedCount
+    return { nodes: visible, edges: vedges, grouped }
 })
-const edges = computed<GEdge[]>(() => {
-    const pos = new Map(nodes.value.map((n) => [n.id, n]))
-    return (graph.value?.edges || [])
-        .filter((r) => pos.has(r.fromId) && pos.has(r.toId))
-        .map((r) => ({
-            id: r.id, name: r.name, fromId: r.fromId, toId: r.toId,
-            x1: pos.get(r.fromId)!.x, y1: pos.get(r.fromId)!.y,
-            x2: pos.get(r.toId)!.x, y2: pos.get(r.toId)!.y,
-        }))
-})
-const objects = computed(() => graph.value?.nodes || [])
 
-// 路径追踪高亮(BFS 在后端 /graph/path 完成,前端只标记命中的边)
+function membersOfGroup(group: string): GraphNode[] {
+    const ns = graph.value?.nodes || []
+    return ns.filter((n) => (n.sortGroup || t('kg.gx.ungrouped')) === group)
+}
+
+const groupedInfo = computed(() => {
+    if (!modelView.value.grouped) return null
+    return { groups: modelView.value.nodes.filter((v) => v.isGroup).length }
+})
+
+// 路径追踪命中的节点/边 id(超节点聚合时,成员命中折算到所在超节点)
 const traceNodeIds = computed(() => new Set((pathResult.value || []).map((n) => n.id)))
-const traceIds = computed(() => {
+const traceEdgePairs = computed(() => {
     const seq = pathResult.value || []
-    const set = new Set<string>()
-    for (let i = 0; i + 1 < seq.length; i++) {
-        const e = edges.value.find((x) =>
-            (x.fromId === seq[i].id && x.toId === seq[i + 1].id) ||
-            (x.fromId === seq[i + 1].id && x.toId === seq[i].id))
-        if (e) set.add(e.id)
-    }
-    return set
+    const pairs: [string, string][] = []
+    for (let i = 0; i + 1 < seq.length; i++) pairs.push([seq[i].id, seq[i + 1].id])
+    return pairs
 })
 
 const sampleCols = computed(() =>
@@ -311,6 +304,13 @@ async function selectNode(n: GraphNode) {
     detailAttrs.value = []
     const detail = await api.getObject(n.id)
     detailAttrs.value = detail.attributes || []
+}
+
+function clearSelection() {
+    selected.value = null
+    selectedInst.value = null
+    sample.value = null
+    pathResult.value = null
 }
 
 async function loadSample() {
@@ -333,7 +333,7 @@ async function tracePath() {
     pathResult.value = res.path || []
 }
 
-// ---- 实例模式(实例级关系图:中心内圈 + 对端外圈,确定性布局) ----
+// ---- 实例模式(实例级关系图) ----
 const mode = ref<'model' | 'inst'>('model')
 const instObjectId = ref('')
 const instG = ref<api.InstanceGraph | null>(null)
@@ -356,28 +356,16 @@ async function loadInstGraph() {
     }
 }
 
-const instNodesView = computed(() => {
+const instView = computed(() => {
     const ns = instG.value?.nodes || []
-    const cx = 400
-    const cy = 240
-    const centers = ns.filter((n) => n.center)
-    const others = ns.filter((n) => !n.center)
-    return ns.map((n) => {
-        const pool = n.center ? centers : others
-        const a = (2 * Math.PI * pool.indexOf(n)) / Math.max(pool.length, 1) - Math.PI / 2
-        return { ...n, x: cx + (n.center ? 120 : 235) * Math.cos(a), y: cy + (n.center ? 92 : 165) * Math.sin(a) }
-    })
+    const nodes = ns.map((n) => ({ id: n.id, name: n.label, objectName: n.objectName, center: n.center, raw: n }))
+    const ids = new Set(nodes.map((n) => n.id))
+    const edges = (instG.value?.edges || [])
+        .filter((e) => ids.has(e.fromNode) && ids.has(e.toNode))
+        .map((e) => ({ id: e.id, name: e.name, source: e.fromNode, target: e.toNode }))
+    return { nodes, edges }
 })
-const instEdgesView = computed(() => {
-    const pos = new Map(instNodesView.value.map((n) => [n.id, n]))
-    return (instG.value?.edges || [])
-        .filter((e) => pos.has(e.fromNode) && pos.has(e.toNode))
-        .map((e) => ({
-            id: e.id, name: e.name,
-            x1: pos.get(e.fromNode)!.x, y1: pos.get(e.fromNode)!.y,
-            x2: pos.get(e.toNode)!.x, y2: pos.get(e.toNode)!.y,
-        }))
-})
+
 const instDetailEdges = computed(() => {
     if (!selectedInst.value || !instG.value) return []
     const nodeId = selectedInst.value.id
@@ -399,8 +387,245 @@ watch(mode, (m) => {
     if (m === 'model') selectedInst.value = null
 })
 
+// ---- G6 渲染层(动态 import,独立分包;主题色从 CSS 变量解析,自动适配暗色) ----
+type G6Graph = import('@antv/g6').Graph
+const canvasHost = ref<HTMLElement | null>(null)
+let g6Lib: typeof import('@antv/g6') | null = null
+let g6: G6Graph | null = null
+let g6Sig = '' // 当前实例配置签名(mode+layout),不匹配则销毁重建
+
+const emptyVisible = computed(() =>
+    mode.value === 'model' ? !modelView.value.nodes.length : !instView.value.nodes.length)
+
+function palette() {
+    const css = getComputedStyle(document.documentElement)
+    const pick = (name: string, fb: string) => css.getPropertyValue(name).trim() || fb
+    const accent = pick('--app-accent-purple', '#8b5cf6')
+    const brand = pick('--td-brand-color', '#0052d9')
+    const success = pick('--td-success-color', '#2ba471')
+    return {
+        accent,
+        brand,
+        success,
+        stroke: pick('--td-component-stroke', '#dcdcdc'),
+        text2: pick('--td-text-color-secondary', '#5f6672'),
+        bg: pick('--td-bg-color-container', '#ffffff'),
+    }
+}
+
+function rgba(hex: string, a: number) {
+    const m = hex.replace('#', '')
+    const full = m.length === 3 ? m.split('').map((c) => c + c).join('') : m
+    const n = parseInt(full.slice(0, 6), 16)
+    if (Number.isNaN(n)) return hex
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`
+}
+
+async function ensureGraph() {
+    const sig = `${mode.value}|${mode.value === 'model' ? layoutMode.value : 'force'}`
+    if (g6 && g6Sig === sig) return
+    if (g6) {
+        g6.destroy()
+        g6 = null
+    }
+    if (!g6Lib) g6Lib = await import('@antv/g6')
+    const host = canvasHost.value
+    if (!host) return
+    const c = palette()
+    const isModel = mode.value === 'model'
+    // 注意:G6 v5 移植版 force 的 nodeStrength 正值=斥力(与 d3 相反,负值会互相吸引塌缩成一点)
+    const layout = isModel && layoutMode.value === 'hier'
+        ? { type: 'antv-dagre' as const, rankdir: 'LR', nodesep: 26, ranksep: 80 }
+        : { type: 'force' as const, linkDistance: isModel ? 120 : 100, nodeStrength: isModel ? 1000 : 800, preventOverlap: true, nodeSize: isModel ? 56 : 48 }
+    g6 = new g6Lib.Graph({
+        container: host,
+        autoFit: 'view',
+        autoResize: true,
+        padding: 24,
+        animation: false,
+        layout,
+        behaviors: ['zoom-canvas', 'drag-canvas', 'drag-element'],
+        plugins: [{ key: 'gx-minimap', type: 'minimap', size: [150, 100], position: 'right-bottom' }],
+        node: {
+            state: {
+                highlight: { lineWidth: 2.4 },
+                dim: { fillOpacity: 0.18, strokeOpacity: 0.25, labelOpacity: 0.25, iconOpacity: 0.25 },
+            },
+        },
+        edge: {
+            state: {
+                highlight: { lineWidth: 2.4 },
+                dim: { strokeOpacity: 0.12, labelOpacity: 0.12 },
+            },
+        },
+    })
+    g6Sig = sig
+    // 主题色与元素外观走 data.style(每次重绘按当前主题解析),实例上只挂事件一次
+    g6.on('node:click', (e: any) => {
+        const id = e.target?.id as string
+        const data = g6?.getNodeData(id)
+        if (!data) return
+        const raw = (data.data || {}) as { isGroup?: boolean; group?: string; raw?: GraphNode; inst?: api.InstanceNode }
+        if (raw.isGroup) {
+            const next = new Set(expandedGroups.value)
+            next.add(raw.group!)
+            expandedGroups.value = next
+            return
+        }
+        if (mode.value === 'inst') {
+            if (raw.inst) selectedInst.value = raw.inst
+            applyEmphasis(id)
+        } else if (raw.raw) {
+            selectNode(raw.raw)
+            applyEmphasis(id)
+        }
+    })
+    g6.on('canvas:click', () => {
+        clearSelection()
+        clearEmphasis()
+    })
+    ;(window as any).__gxGraph = g6
+}
+
+function setNodeStyle(n: ViewModelNode, c: ReturnType<typeof palette>) {
+    if (mode.value === 'inst') return {}
+    const raw = n.raw
+    const draft = raw?.status === 'draft'
+    if (n.isGroup) {
+        return {
+            size: 58, fill: rgba(c.accent, 0.1), stroke: c.accent, lineWidth: 1.6, lineDash: [6, 4],
+            iconText: String(n.count || ''), iconFontSize: 13, iconFill: c.accent, iconFontWeight: 600,
+            labelText: n.name, labelPlacement: 'bottom', labelFontSize: 11, labelFill: c.text2,
+        }
+    }
+    return {
+        size: 44, fill: rgba(c.accent, 0.16), stroke: c.accent, lineWidth: 1.4,
+        lineDash: draft ? [4, 3] : undefined, strokeOpacity: draft ? 0.75 : 1,
+        iconText: shortName(n.name), iconFontSize: 12, iconFill: c.accent, iconFontWeight: 600,
+        labelText: n.name, labelPlacement: 'bottom', labelFontSize: 10, labelFill: c.text2,
+    }
+}
+
+async function redraw() {
+    if (!props.visible) return
+    await nextTick()
+    await ensureGraph()
+    if (!g6) return
+    const c = palette()
+    if (mode.value === 'model') {
+        const data = {
+            nodes: modelView.value.nodes.map((n) => ({ id: n.id, data: { ...n }, style: setNodeStyle(n, c) })),
+            edges: modelView.value.edges.map((e) => ({
+                id: e.id, source: e.source, target: e.target, data: { name: e.name },
+                style: {
+                    stroke: c.stroke, lineWidth: 1.3, endArrow: true, endArrowSize: 7,
+                    labelText: e.name, labelFontSize: 9.5, labelFill: c.text2,
+                    labelBackground: true, labelBackgroundFill: c.bg, labelBackgroundOpacity: 0.85, labelBackgroundRadius: 3,
+                },
+            })),
+        }
+        g6.setData(data as any)
+    } else {
+        const data = {
+            nodes: instView.value.nodes.map((n) => ({
+                id: n.id, data: { inst: n.raw },
+                style: {
+                    size: n.center ? 54 : 38,
+                    fill: n.center ? rgba(c.accent, 0.2) : rgba(c.brand, 0.14),
+                    stroke: n.center ? c.accent : c.brand,
+                    lineWidth: n.center ? 1.8 : 1.3,
+                    iconText: instShort(n.name), iconFontSize: 10, iconFill: c.text2,
+                    labelText: n.objectName, labelPlacement: 'bottom', labelFontSize: 9.5, labelFill: c.text2,
+                },
+            })),
+            edges: instView.value.edges.map((e) => ({
+                id: e.id, source: e.source, target: e.target, data: { name: e.name },
+                style: {
+                    stroke: rgba(c.brand, 0.45), lineWidth: 1.2,
+                    labelText: e.name, labelFontSize: 9, labelFill: c.text2,
+                    labelBackground: true, labelBackgroundFill: c.bg, labelBackgroundOpacity: 0.8, labelBackgroundRadius: 3,
+                },
+            })),
+        }
+        g6.setData(data as any)
+    }
+    await g6.render()
+    // 小图 autoFit 会放大 3 倍以上导致字号失衡,限制最大缩放
+    const zoom = g6.getZoom()
+    if (zoom > 1.2) await g6.zoomTo(1.2)
+    applyEmphasis()
+}
+
+// 强调态:路径追踪(绿色)> 邻居高亮(选中节点的邻域保持,其余变暗)
+function nodeGroupOf(id: string): string | null {
+    const v = modelView.value.nodes.find((x) => x.id === id)
+    return v?.group || null
+}
+
+async function applyEmphasis(clickedId?: string) {
+    if (!g6) return
+    const states: Record<string, string[]> = {}
+    if (mode.value === 'model' && pathResult.value && pathResult.value.length) {
+        const traced = new Set<string>()
+        for (const n of pathResult.value) {
+            traced.add(n.id)
+            const g = nodeGroupOf(n.id)
+            if (g) traced.add(`group::${g}`)
+        }
+        for (const v of modelView.value.nodes) {
+            states[v.id] = traced.has(v.id) ? ['highlight'] : ['dim']
+        }
+        for (const e of modelView.value.edges) {
+            const hit = traceEdgePairs.value.some(([a, b]) =>
+                (e.source === a && e.target === b) || (e.source === b && e.target === a) ||
+                (e.source === `group::${nodeGroupOf(a) || a}` && e.target === `group::${nodeGroupOf(b) || b}`))
+            states[e.id] = hit ? ['highlight'] : ['dim']
+        }
+    } else if (clickedId) {
+        const neighbor = new Set<string>([clickedId])
+        const edges = mode.value === 'model' ? modelView.value.edges : instView.value.edges
+        for (const e of edges) {
+            if (e.source === clickedId || e.target === clickedId) {
+                neighbor.add(e.source)
+                neighbor.add(e.target)
+            }
+        }
+        const nodes = mode.value === 'model' ? modelView.value.nodes : instView.value.nodes
+        for (const v of nodes) states[v.id] = neighbor.has(v.id) ? ['highlight'] : ['dim']
+        for (const e of edges) states[e.id] = neighbor.has(e.source) && neighbor.has(e.target) ? ['highlight'] : ['dim']
+    }
+    if (Object.keys(states).length) {
+        try {
+            await g6.setElementState(states)
+        } catch { /* 元素在 setData 差异渲染中可能已移除,忽略 */ }
+    }
+}
+
+function clearEmphasis() {
+    if (!g6) return
+    const states: Record<string, string[]> = {}
+    const nodes = mode.value === 'model' ? modelView.value.nodes : instView.value.nodes
+    const edges = mode.value === 'model' ? modelView.value.edges : instView.value.edges
+    for (const v of nodes) states[v.id] = []
+    for (const e of edges) states[e.id] = []
+    g6.setElementState(states).catch(() => {})
+}
+
+function fitView() {
+    g6?.fitView()
+}
+
+watch([mode, layoutMode, modelView, instView], () => {
+    redraw()
+})
+
 watch(() => [props.visible, props.domainId], async ([v]) => {
-    if (!v) return
+    if (!v) {
+        g6?.destroy()
+        g6 = null
+        g6Sig = ''
+        return
+    }
     selected.value = null
     filterIds.value = new Set()
     keyword.value = ''
@@ -409,6 +634,7 @@ watch(() => [props.visible, props.domainId], async ([v]) => {
     pathResult.value = null
     sample.value = null
     truncated.value = 0
+    expandedGroups.value = new Set()
     const domains = (await api.listDomains()) || []
     domainName.value = domains.find((d) => d.id === props.domainId)?.name || ''
     mode.value = 'model'
@@ -446,78 +672,39 @@ watch(() => [props.visible, props.domainId], async ([v]) => {
     color: var(--td-text-color-secondary);
 }
 
-.gx-canvas {
+.gx-canvaswrap {
+    position: relative;
     flex: 1;
-    min-height: 300px;
+    min-height: 320px;
+}
+
+.gx-canvas {
+    position: absolute;
+    inset: 0;
     border: 1px solid var(--td-component-stroke);
     border-radius: 10px;
-    background:
-        radial-gradient(circle, var(--td-component-stroke) 1px, transparent 1px) 0 0 / 24px 24px;
+    overflow: hidden;
 }
 
-.gx-node {
-    cursor: pointer;
+.gx-empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    text-align: center;
+    pointer-events: none;
 
-    &__circle {
-        fill: color-mix(in srgb, var(--app-accent-purple) 16%, transparent);
-        stroke: var(--app-accent-purple);
-        stroke-width: 1.4;
+    .gx-empty-title {
+        color: var(--td-text-color-secondary);
+        font-size: 15px;
+        margin: 0 0 6px;
     }
 
-    &.is-draft .gx-node__circle {
-        stroke-dasharray: 4 3;
-        opacity: 0.75;
+    .gx-empty-sub {
+        color: var(--td-text-color-disabled);
+        font-size: 12px;
+        margin: 2px 0;
     }
-
-    &.is-trace .gx-node__circle {
-        fill: color-mix(in srgb, var(--td-success-color) 22%, transparent);
-        stroke: var(--td-success-color);
-    }
-
-    &__label {
-        font-size: 11px;
-        fill: var(--app-accent-purple);
-    }
-
-    &__name {
-        font-size: 11px;
-        fill: var(--td-text-color-secondary);
-    }
-
-    &__meta {
-        font-size: 9px;
-        fill: var(--td-text-color-disabled);
-    }
-
-    &:hover .gx-node__circle {
-        fill: color-mix(in srgb, var(--td-brand-color) 20%, transparent);
-        stroke: var(--td-brand-color);
-    }
-}
-
-.gx-edge {
-    stroke: var(--td-component-stroke);
-    stroke-width: 1.4;
-
-    &--trace .gx-edge {
-        stroke: var(--td-success-color);
-        stroke-width: 2;
-    }
-
-    &__label {
-        font-size: 10px;
-        fill: var(--td-success-color);
-    }
-}
-
-.gx-empty-title {
-    fill: var(--td-text-color-secondary);
-    font-size: 15px;
-}
-
-.gx-empty-sub {
-    fill: var(--td-text-color-disabled);
-    font-size: 12px;
 }
 
 .gx-detail {
@@ -589,48 +776,6 @@ watch(() => [props.visible, props.domainId], async ([v]) => {
     padding: 6px 8px;
     white-space: pre-wrap;
     margin: 6px 0;
-}
-.gx-inode {
-    cursor: pointer;
-
-    &__circle {
-        fill: color-mix(in srgb, var(--td-brand-color) 14%, transparent);
-        stroke: var(--td-brand-color);
-        stroke-width: 1.3;
-    }
-
-    &.is-center .gx-inode__circle {
-        fill: color-mix(in srgb, var(--app-accent-purple) 20%, transparent);
-        stroke: var(--app-accent-purple);
-        stroke-width: 1.6;
-    }
-
-    &__label {
-        font-size: 10px;
-        fill: var(--td-text-color-primary);
-    }
-
-    &__name {
-        font-size: 9px;
-        fill: var(--td-text-color-secondary);
-    }
-
-    &:hover .gx-inode__circle {
-        fill: color-mix(in srgb, var(--td-brand-color) 22%, transparent);
-    }
-}
-
-.gx-edge--inst {
-    stroke: color-mix(in srgb, var(--td-brand-color) 45%, transparent);
-    stroke-width: 1.2;
-}
-
-.gx-edge__instlabel {
-    font-size: 9px;
-    fill: var(--td-text-color-secondary);
-    paint-order: stroke;
-    stroke: var(--td-bg-color-container);
-    stroke-width: 3px;
 }
 
 .gx-reltitle {
