@@ -311,7 +311,7 @@ type OntologyEmbedding struct {
 	DomainID    string     `gorm:"column:domain_id;type:varchar(36)" json:"domainId"`
 	Name        string     `gorm:"column:name;type:varchar(255)" json:"name"`
 	Text        string     `gorm:"column:text;type:text" json:"text"`
-	Vector      types.JSON `gorm:"column:vector;type:jsonb" json:"-"`
+	Vector      types.JSON `gorm:"column:vector" json:"-"` // PG:pgvector vector 列(fork 000014);SQLite:JSON 文本。类型归迁移管,不给 AutoMigrate 留改写入口
 	Model       string     `gorm:"column:model;type:varchar(128)" json:"model"`
 	BuiltAt     time.Time  `gorm:"column:built_at" json:"builtAt"`
 }

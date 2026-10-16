@@ -7,7 +7,9 @@ package ontology
 //   - 惰性重建:要素表 MAX(updated_at) > 索引 MAX(built_at) 才全量重嵌,
 //     无需挂要素 CRUD 钩子
 //   - 只索引已发布对象及其属性/口径、已发布关系;词表术语与能力问题无发布态,始终索引
-//   - 余弦相似度在 Go 侧暴力计算(要素量级数百,无需向量库)
+//   - 向量存储双形态(fork 000014):PostgreSQL 为 pgvector vector 列(HNSW 表达式索引,
+//     SQL 侧 top-K),SQLite 为 JSON 文本;两者统一走 "[v1,v2,...]" 字面量(同时是合法
+//     pgvector 输入与 JSON),查询在 PG 上先试向量下推,任何异常回退 Go 侧暴力余弦
 
 import (
 	"context"
@@ -16,11 +18,11 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/Tencent/WeKnora/internal/types"
 	"gorm.io/gorm"
 )
 
@@ -203,12 +205,22 @@ func (e *Engine) rebuildSemanticIndex(ctx context.Context, tenantID uint64) erro
 			return err
 		}
 		for i, el := range els {
-			raw, err := json.Marshal(vectors[i])
+			raw, err := json.Marshal(vectors[i]) // "[v1,v2,...]":pgvector 字面量与 JSON 双合法
 			if err != nil {
 				return err
 			}
-			if err := tx.Create(&OntologyEmbedding{TenantID: tenantID, ElementType: el.Type, ElementID: el.ID,
-				DomainID: el.DomainID, Name: el.Name, Text: el.Text, Vector: types.JSON(raw), BuiltAt: now}).Error; err != nil {
+			// PG:CAST 文本→vector;SQLite 不能用 CAST(未知类型名按 NUMERIC 亲和性会把文本毁成 0),
+			// 直接存文本,行保持可 json.Unmarshal 的回退形态
+			vecPh := "?"
+			if tx.Dialector.Name() == "postgres" {
+				vecPh = "CAST(? AS vector)"
+			}
+			if err := tx.Exec(
+				fmt.Sprintf(`INSERT INTO ontology_embeddings
+				 (tenant_id, element_type, element_id, domain_id, name, text, vector, model, built_at)
+				 VALUES (?, ?, ?, ?, ?, ?, %s, ?, ?)`, vecPh),
+				tenantID, el.Type, el.ID, el.DomainID, el.Name, el.Text, string(raw), "", now,
+			).Error; err != nil {
 				return err
 			}
 		}
@@ -216,8 +228,10 @@ func (e *Engine) rebuildSemanticIndex(ctx context.Context, tenantID uint64) erro
 	})
 }
 
-// SemanticSearch 语义搜索:问句嵌入 → 全索引余弦 → top-k。
-// 未注入嵌入模型时返回错误,调用方降级关键词检索。
+// SemanticSearch 语义搜索:问句嵌入 → top-k。
+// PG 上优先向量下推(fork 000014:vector 列 + HNSW 表达式索引);SQLite 或下推异常
+// (维度不匹配/索引缺失等)自动回退 Go 侧暴力余弦。未注入嵌入模型时返回错误,
+// 调用方降级关键词检索。
 func (e *Engine) SemanticSearch(ctx context.Context, tenantID uint64, query string, limit int) ([]SemanticHit, error) {
 	q := strings.TrimSpace(query)
 	if q == "" {
@@ -237,6 +251,58 @@ func (e *Engine) SemanticSearch(ctx context.Context, tenantID uint64, query stri
 	if err != nil {
 		return nil, err
 	}
+	if e.repo.DB().Dialector.Name() == "postgres" {
+		if hits, err := e.semanticSearchPG(ctx, tenantID, qv, limit); err == nil {
+			return hits, nil
+		}
+		// 下推失败(维度不匹配/类型异常等)→ 回退暴力路径
+	}
+	return e.semanticSearchScan(ctx, tenantID, qv, limit)
+}
+
+// semanticSearchPG SQL 向量下推:维度统一且与问句一致时,一条语句完成过滤+top-K。
+// 表达式维度与索引(fork 000014 HNSW)保持一致,命中同一索引。
+func (e *Engine) semanticSearchPG(ctx context.Context, tenantID uint64, qv []float32, limit int) ([]SemanticHit, error) {
+	if len(qv) == 0 {
+		return nil, fmt.Errorf("空查询向量")
+	}
+	db := e.repo.DB().WithContext(ctx)
+	var dims []int
+	if err := db.Raw(`SELECT DISTINCT vector_dims(vector) FROM ontology_embeddings
+		WHERE tenant_id = ? AND vector IS NOT NULL`, tenantID).Scan(&dims).Error; err != nil {
+		return nil, err
+	}
+	if len(dims) != 1 || dims[0] != len(qv) {
+		return nil, fmt.Errorf("维度不统一(索引维度 %v,查询维度 %d),回退暴力检索", dims, len(qv))
+	}
+	dim := dims[0]
+	rows := []struct {
+		ElementType string
+		ElementID   string
+		DomainID    string
+		Name        string
+		Text        string
+		Dist        float64
+	}{}
+	// vector::vector(dim) 与 HNSW 表达式索引同形;CAST(? AS vector(dim)) 顺带校验查询维度
+	sql := fmt.Sprintf(`SELECT element_type, element_id, domain_id, name, text,
+		(vector::vector(%d)) <=> (CAST(? AS vector(%d))) AS dist
+		FROM ontology_embeddings
+		WHERE tenant_id = ? AND vector IS NOT NULL
+		ORDER BY dist LIMIT ?`, dim, dim)
+	if err := db.Raw(sql, marshalVectorLiteral(qv), tenantID, limit).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	hits := make([]SemanticHit, 0, len(rows))
+	for _, r := range rows {
+		hits = append(hits, SemanticHit{Type: r.ElementType, ID: r.ElementID, Name: r.Name,
+			DomainID: r.DomainID, Text: r.Text, Score: 1 - r.Dist})
+	}
+	return hits, nil
+}
+
+// semanticSearchScan 回退路径:全量载入,JSON 解析后 Go 侧余弦(要素量级数百,代价可忽略)。
+func (e *Engine) semanticSearchScan(ctx context.Context, tenantID uint64, qv []float32, limit int) ([]SemanticHit, error) {
 	rows := []OntologyEmbedding{}
 	if err := e.repo.DB().WithContext(ctx).Where("tenant_id = ?", tenantID).Find(&rows).Error; err != nil {
 		return nil, err
@@ -255,6 +321,20 @@ func (e *Engine) SemanticSearch(ctx context.Context, tenantID uint64, query stri
 		hits = hits[:limit]
 	}
 	return hits, nil
+}
+
+// marshalVectorLiteral []float32 → pgvector 文本字面量 "[v1,v2,...]"(同时是合法 JSON)。
+func marshalVectorLiteral(v []float32) string {
+	var b strings.Builder
+	b.WriteByte('[')
+	for i, x := range v {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.FormatFloat(float64(x), 'g', -1, 32))
+	}
+	b.WriteByte(']')
+	return b.String()
 }
 
 func cosine32(a, b []float32) float64 {
