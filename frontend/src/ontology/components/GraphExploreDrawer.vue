@@ -393,6 +393,7 @@ const canvasHost = ref<HTMLElement | null>(null)
 let g6Lib: typeof import('@antv/g6') | null = null
 let g6: G6Graph | null = null
 let g6Sig = '' // 当前实例配置签名(mode+layout),不匹配则销毁重建
+let hostRO: ResizeObserver | null = null // 详情面板开合会改变容器高度,autoResize 不可靠,手动同步尺寸
 
 const emptyVisible = computed(() =>
     mode.value === 'model' ? !modelView.value.nodes.length : !instView.value.nodes.length)
@@ -445,7 +446,6 @@ async function ensureGraph() {
         animation: false,
         layout,
         behaviors: ['zoom-canvas', 'drag-canvas', 'drag-element'],
-        plugins: [{ key: 'gx-minimap', type: 'minimap', size: [150, 100], position: 'right-bottom' }],
         node: {
             state: {
                 highlight: { lineWidth: 2.4 },
@@ -460,6 +460,15 @@ async function ensureGraph() {
         },
     })
     g6Sig = sig
+    // 容器尺寸变化(详情面板开合/抽屉动画)时手动同步画布尺寸
+    hostRO?.disconnect()
+    hostRO = new ResizeObserver((entries) => {
+        const box = entries[0]?.contentRect
+        if (!box || !g6 || box.width < 10 || box.height < 10) return
+        g6.setSize(Math.floor(box.width), Math.floor(box.height))
+        g6.fitView()
+    })
+    hostRO.observe(host)
     // 主题色与元素外观走 data.style(每次重绘按当前主题解析),实例上只挂事件一次
     g6.on('node:click', (e: any) => {
         const id = e.target?.id as string
@@ -624,6 +633,8 @@ watch(() => [props.visible, props.domainId], async ([v]) => {
         g6?.destroy()
         g6 = null
         g6Sig = ''
+        hostRO?.disconnect()
+        hostRO = null
         return
     }
     selected.value = null
@@ -675,12 +686,13 @@ watch(() => [props.visible, props.domainId], async ([v]) => {
 .gx-canvaswrap {
     position: relative;
     flex: 1;
-    min-height: 320px;
+    min-height: 260px;
+    overflow: hidden;
 }
 
 .gx-canvas {
-    position: absolute;
-    inset: 0;
+    width: 100%;
+    height: 100%;
     border: 1px solid var(--td-component-stroke);
     border-radius: 10px;
     overflow: hidden;
@@ -708,8 +720,12 @@ watch(() => [props.visible, props.domainId], async ([v]) => {
 }
 
 .gx-detail {
-    border-top: 1px solid var(--td-component-stroke);
-    padding-top: 10px;
+    position: relative;
+    z-index: 1;
+    background: var(--td-bg-color-container);
+    border: 1px solid var(--td-component-stroke);
+    border-radius: 10px;
+    padding: 10px 12px;
 
     &__head {
         display: flex;
