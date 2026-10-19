@@ -465,8 +465,130 @@ function rgba(hex: string, a: number) {
     return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`
 }
 
-async function ensureGraph() {
-    const sig = `${mode.value}|${mode.value === 'model' ? layoutMode.value : 'force'}`
+// ---- 布局固化与确定性预排 ----
+// 力导向对无坐标节点用 Math.random 撒点(@antv/layout initNodePosition),每次进入形状都不同。
+// 对策:① 无固化坐标时按分组黄金角环形确定性预排,同样数据每次收敛结果一致;
+//      ② 力导向收敛终态坐标存 localStorage(animation:false 下布局在首绘前同步收敛,
+//         渲染完即为终局坐标),下次进入直接按固化坐标渲染(完全不跑布局),拖拽摆位随之保留。
+type PosMap = Record<string, { x: number; y: number }>
+
+function posStoreKey() {
+    return `weknora.gx.pos.${props.domainId}`
+}
+
+function loadSavedPos(): PosMap {
+    try {
+        return JSON.parse(localStorage.getItem(posStoreKey()) || '{}') || {}
+    } catch {
+        return {}
+    }
+}
+
+function savePositions(map: PosMap) {
+    try {
+        localStorage.setItem(posStoreKey(), JSON.stringify(map))
+    } catch { /* 存储不可用时放弃固化,不影响渲染 */ }
+}
+
+function collectPositions(ids: string[]): PosMap {
+    const map: PosMap = {}
+    if (!g6) return map
+    for (const id of ids) {
+        try {
+            const p = g6.getElementPosition(id) as number[]
+            if (typeof p?.[0] === 'number' && typeof p?.[1] === 'number') map[id] = { x: p[0], y: p[1] }
+        } catch { /* 元素可能在差异渲染中已移除 */ }
+    }
+    return map
+}
+
+const GOLDEN = 2.399963 // 黄金角:确定性环形散布,相邻点不重合(d3 力对重合点会引入随机抖动)
+
+function ringPos(i: number, cx: number, cy: number, r: number) {
+    const a = i * GOLDEN
+    return { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) }
+}
+
+function groupKeyOf(n: ViewModelNode) {
+    return n.isGroup ? n.group! : n.raw?.sortGroup || ''
+}
+
+function seedModelPositions(nodes: ViewModelNode[]): PosMap {
+    const byGroup = new Map<string, ViewModelNode[]>()
+    for (const n of nodes) {
+        const g = groupKeyOf(n)
+        if (!byGroup.has(g)) byGroup.set(g, [])
+        byGroup.get(g)!.push(n)
+    }
+    const groups = [...byGroup.keys()].sort((a, b) => a.localeCompare(b))
+    const map: PosMap = {}
+    const gR = 200 + groups.length * 12
+    groups.forEach((g, gi) => {
+        const gc = ringPos(gi, 0, 0, gR)
+        const members = byGroup.get(g)!.sort((a, b) => a.id.localeCompare(b.id))
+        members.forEach((m, mi) => {
+            map[m.id] = m.isGroup ? gc : ringPos(mi, gc.x, gc.y, 70 + Math.min(members.length * 6, 60))
+        })
+    })
+    return map
+}
+
+function seedInstPositions(list: { id: string; center?: boolean }[]): PosMap {
+    const map: PosMap = {}
+    let i = 0
+    for (const n of list) {
+        if (n.center) map[n.id] = { x: 0, y: 0 }
+        else map[n.id] = ringPos(i++, 0, 0, 130 + Math.min(list.length * 4, 60))
+    }
+    return map
+}
+
+// 部分命中(新增对象/超节点展开):缺位节点按分组就近落位,已固化坐标不动、不重跑力导向;
+// 落位时避让已放置节点(确定性外移),避免成员环伸进邻近超节点的势力范围造成挤叠
+function fillMissingPos(saved: PosMap, nodes: ViewModelNode[]): PosMap {
+    const out: PosMap = {}
+    for (const n of nodes) {
+        if (saved[n.id]) out[n.id] = saved[n.id]
+    }
+    const clearOf = (p: { x: number; y: number }) => {
+        for (let t = 0; t < 24; t++) {
+            let clash = false
+            for (const id of Object.keys(out)) {
+                if (Math.hypot(out[id].x - p.x, out[id].y - p.y) < 56) {
+                    clash = true
+                    break
+                }
+            }
+            if (!clash) return p
+            p = { x: p.x + 18, y: p.y + 26 }
+        }
+        return p
+    }
+    const missing = nodes.filter((n) => !out[n.id]).sort((a, b) => a.id.localeCompare(b.id))
+    const missIdx = new Map<string, number>()
+    for (const n of missing) {
+        const g = groupKeyOf(n)
+        const idx = missIdx.get(g) || 0
+        missIdx.set(g, idx + 1)
+        const superPos = saved[`group::${g}`]
+        if (superPos) {
+            out[n.id] = clearOf(ringPos(idx, superPos.x, superPos.y, 95))
+            continue
+        }
+        const mates = nodes.filter((x) => x !== n && out[x.id] && groupKeyOf(x) === g)
+        if (mates.length) {
+            const cx = mates.reduce((s, m) => s + out[m.id].x, 0) / mates.length
+            const cy = mates.reduce((s, m) => s + out[m.id].y, 0) / mates.length
+            out[n.id] = clearOf(ringPos(idx, cx, cy, 70))
+        } else {
+            out[n.id] = clearOf(ringPos(idx, 0, 0, 160))
+        }
+    }
+    return out
+}
+
+async function ensureGraph(layout: any, sigTail: string) {
+    const sig = `${mode.value}|${mode.value === 'model' ? layoutMode.value : 'inst'}|${sigTail}`
     if (g6 && g6Sig === sig) return
     if (g6) {
         g6.destroy()
@@ -475,19 +597,13 @@ async function ensureGraph() {
     if (!g6Lib) g6Lib = await import('@antv/g6')
     const host = canvasHost.value
     if (!host) return
-    const c = palette()
-    const isModel = mode.value === 'model'
-    // 注意:G6 v5 移植版 force 的 nodeStrength 正值=斥力(与 d3 相反,负值会互相吸引塌缩成一点)
-    const layout = isModel && layoutMode.value === 'hier'
-        ? { type: 'antv-dagre' as const, rankdir: 'LR', nodesep: 26, ranksep: 80 }
-        : { type: 'force' as const, linkDistance: isModel ? 120 : 100, nodeStrength: isModel ? 1000 : 800, preventOverlap: true, nodeSize: isModel ? 56 : 48 }
     g6 = new g6Lib.Graph({
         container: host,
         autoFit: 'view',
         autoResize: true,
         padding: 24,
         animation: false,
-        layout,
+        layout, // undefined = 完全不布局,节点按给定坐标渲染(固化路径)
         behaviors: ['zoom-canvas', 'drag-canvas', 'drag-element'],
         node: {
             state: {
@@ -536,6 +652,11 @@ async function ensureGraph() {
         clearSelection()
         clearEmphasis()
     })
+    // 拖拽摆位立即固化(仅模型+力导向;合并写,不覆盖未在当前视图的节点坐标)
+    g6.on('node:dragend', () => {
+        if (mode.value !== 'model' || layoutMode.value !== 'force') return
+        savePositions({ ...loadSavedPos(), ...collectPositions(modelView.value.nodes.map((n) => n.id)) })
+    })
     ;(window as any).__gxGraph = g6
 }
 
@@ -561,12 +682,42 @@ function setNodeStyle(n: ViewModelNode, c: ReturnType<typeof palette>) {
 async function redraw() {
     if (!props.visible || mode.value === 'sparql') return
     await nextTick()
-    await ensureGraph()
-    if (!g6) return
     const c = palette()
     if (mode.value === 'model') {
+        const nodes = modelView.value.nodes
+        const ids = nodes.map((n) => n.id)
+        // 布局决策:无固化坐标→确定性预排+力导向;部分命中→就近补位;全命中→按固化坐标渲染(不跑布局)
+        const saved = layoutMode.value === 'force' ? loadSavedPos() : ({} as PosMap)
+        const hits = ids.filter((id) => saved[id]).length
+        const simForce = layoutMode.value === 'force' && ids.length > 0 && hits === 0
+        // 注意:G6 v5 移植版 force 的 nodeStrength 正值=斥力(与 d3 相反,负值会互相吸引塌缩成一点);
+        // 间距参数随规模自适应,密集图不再压成一团
+        const layout = layoutMode.value === 'hier'
+            ? { type: 'antv-dagre' as const, rankdir: 'LR', nodesep: 26, ranksep: 80 }
+            : simForce
+                ? {
+                      type: 'force' as const,
+                      linkDistance: Math.min(90 + nodes.length * 3.5, 220),
+                      nodeStrength: Math.min(600 + nodes.length * 22, 3000),
+                      preventOverlap: true,
+                      nodeSize: 56,
+                  }
+                : undefined
+        await ensureGraph(layout, layoutMode.value === 'hier' ? 'dagre' : simForce ? 'sim' : 'fixed')
+        if (!g6) return
+        const positions: PosMap = layoutMode.value === 'hier'
+            ? {}
+            : simForce
+                ? seedModelPositions(nodes)
+                : hits === ids.length
+                    ? saved
+                    : fillMissingPos(saved, nodes)
         const data = {
-            nodes: modelView.value.nodes.map((n) => ({ id: n.id, data: { ...n }, style: setNodeStyle(n, c) })),
+            nodes: nodes.map((n) => ({
+                id: n.id,
+                data: { ...n },
+                style: { ...setNodeStyle(n, c), ...(positions[n.id] || {}) },
+            })),
             edges: modelView.value.edges.map((e) => ({
                 id: e.id, source: e.source, target: e.target, data: { name: e.name },
                 style: {
@@ -577,9 +728,26 @@ async function redraw() {
             })),
         }
         g6.setData(data as any)
+        await g6.render()
+        // 小图 autoFit 会放大 3 倍以上导致字号失衡,限制最大缩放
+        const zoom = g6.getZoom()
+        if (zoom > 1.2) await g6.zoomTo(1.2)
+        // animation:false 下力导向在首绘前同步收敛,渲染完即为终局坐标,立即固化
+        if (simForce) savePositions({ ...loadSavedPos(), ...collectPositions(ids) })
     } else {
+        const instNodes = instView.value.nodes
+        const layout = {
+            type: 'force' as const,
+            linkDistance: Math.min(80 + instNodes.length * 2, 140),
+            nodeStrength: Math.min(500 + instNodes.length * 15, 1500),
+            preventOverlap: true,
+            nodeSize: 48,
+        }
+        await ensureGraph(layout, 'inst')
+        if (!g6) return
+        const positions = seedInstPositions(instNodes)
         const data = {
-            nodes: instView.value.nodes.map((n) => ({
+            nodes: instNodes.map((n) => ({
                 id: n.id, data: { inst: n.raw },
                 style: {
                     size: n.center ? 54 : 38,
@@ -588,6 +756,7 @@ async function redraw() {
                     lineWidth: n.center ? 1.8 : 1.3,
                     iconText: instShort(n.name), iconFontSize: 10, iconFill: c.text2,
                     labelText: n.objectName, labelPlacement: 'bottom', labelFontSize: 9.5, labelFill: c.text2,
+                    ...(positions[n.id] || {}),
                 },
             })),
             edges: instView.value.edges.map((e) => ({
@@ -600,11 +769,10 @@ async function redraw() {
             })),
         }
         g6.setData(data as any)
+        await g6.render()
+        const zoom = g6.getZoom()
+        if (zoom > 1.2) await g6.zoomTo(1.2)
     }
-    await g6.render()
-    // 小图 autoFit 会放大 3 倍以上导致字号失衡,限制最大缩放
-    const zoom = g6.getZoom()
-    if (zoom > 1.2) await g6.zoomTo(1.2)
     applyEmphasis()
 }
 
@@ -673,6 +841,10 @@ watch([mode, layoutMode, modelView, instView], () => {
 
 watch(() => [props.visible, props.domainId], async ([v]) => {
     if (!v) {
+        // 关抽屉前最后一次固化(合并写,不覆盖未在当前视图的节点坐标)
+        if (g6 && mode.value === 'model' && layoutMode.value === 'force') {
+            savePositions({ ...loadSavedPos(), ...collectPositions(modelView.value.nodes.map((n) => n.id)) })
+        }
         g6?.destroy()
         g6 = null
         g6Sig = ''
