@@ -6,10 +6,26 @@
 
 ## 编号约定（重要）
 
-**000001–000004 为 feat/jett-0.8.2 线的 semantic / automation 模块迁移**
-（本分支已从该线复制进来,内容一致:两条线共享同一个 fork 目录视图,任何数据库
-在两条线之间切换水位都连续）。本分支（feat/ontology-modeling,基于官方 main）
-的模块迁移从 **000005** 起编号:000005 本体核心 / 000006 数据连接 / 000007 提案。
+000001–000004 为 feat/jett-0.8.2 线的 semantic / automation 模块迁移。
+**000003（automation）已移除**——官方已将该功能收编为 `migrations/versioned/
+000128_automations`（表结构不兼容旧版,旧库需 DROP 后由官方迁移重建）;
+序列号保留空洞,序列版本号 = 目录内最大文件号（当前 14）,与文件个数无关。
+本分支（feat/ontology-modeling,基于官方 main）的模块迁移从 **000005** 起
+编号:000005 本体核心 / 000006 数据连接 / 000007 提案 / … / 000014 pgvector。
+
+## 独立演进与合并纪律（重要）
+
+- **本序列只由本分支演进**:官方仓库没有 fork 目录、没有 fork 运行器
+  （`migration.go` 里的 fork 支持、`fork_schema_migrations` 记账表均为本线
+  自有代码,上游 tree 已核实为 0 引用）。上游合并不会动这些行,auto-merge
+  天然保留;官方迁移照常进 `migrations/versioned/`,两边水位互不可见。
+- 执行顺序固定:**先官方 versioned,后 fork**（`RunMigrationsWithOptions`）,
+  两序列各自记账、互不 shadow 编号。
+- 若未来上游重构 `migration.go` 的共享部分（如 `runMigrationSource`）引发
+  冲突:解法是**保留本线 fork 逻辑、吸收上游对共享部分的重构**;fork 运行器
+  一旦丢失,`internal/database` 的版本测试会立刻失败（loudly）,不会静默。
+- 只有当 fork 序列整体完成历史使命（模块全部收编官方）时,才把剩余迁移改号
+  进 versioned 序列;在此之前不做,保持两边各自独立演进。
 
 ## 约定
 
