@@ -16,7 +16,6 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/agent/operations"
 	"github.com/Tencent/WeKnora/internal/application/service"
-	"github.com/Tencent/WeKnora/internal/automation"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/handler/session"
@@ -58,8 +57,6 @@ type RouterParams struct {
 	AuditLogService              interfaces.AuditLogService
 	ChunkHandler                 *handler.ChunkHandler
 	SessionHandler               *session.Handler
-	AutomationHandler            *automation.Handler
-	AutomationScheduler          *automation.Scheduler
 	MessageHandler               *handler.MessageHandler
 	MessageSuggestionHandler     *handler.MessageSuggestionHandler
 	ModelHandler                 *handler.ModelHandler
@@ -105,6 +102,7 @@ type RouterParams struct {
 	HostSandbox service.HostSandboxManager
 	// OperationDispatcher wires assistant/catalog operation risk handling (upstream 966d841d1 line).
 	OperationDispatcher *operations.HandlerDispatcher
+	AutomationHandler   *handler.AutomationHandler
 }
 
 // NewRouter 创建新的路由
@@ -310,10 +308,6 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterChunkRoutes(v1, params.ChunkHandler, rbacGuards)
 		RegisterSessionRoutes(v1, params.SessionHandler, params.MessageSuggestionHandler, rbacGuards)
 		RegisterChatRoutes(v1, params.SessionHandler, rbacGuards)
-		automation.RegisterRoutes(v1, params.AutomationHandler, rbacGuards.Viewer(), rbacGuards.Contributor(), rbacGuards.Admin())
-		if err := params.AutomationScheduler.Start(context.Background()); err != nil {
-			logger.Errorf(context.Background(), "[automation] scheduler start failed: %v", err)
-		}
 		RegisterMessageRoutes(v1, params.MessageHandler, rbacGuards)
 		RegisterModelRoutes(v1, params.ModelHandler, params.ModelCredentialsHandler, rbacGuards)
 		RegisterSandboxConfigRoutes(v1, params.SandboxConfigHandler, params.SandboxSkillHandler, rbacGuards)
@@ -345,6 +339,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterMemoryRoutes(v1, params.MemoryHandler, rbacGuards)
 		// 数据建模模块 (CUBE_ENABLE 门控; 关闭时为 no-op)
 		RegisterSemanticRoutes(v1, params.DB, rbacGuards)
+		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 
 		// Fail fast if any declared API-key policy points at a route

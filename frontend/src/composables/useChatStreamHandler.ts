@@ -126,6 +126,7 @@ export function pendingPromptEvents(prompt: unknown): ChatMessage[] {
       ? JSON.stringify(response.modified_args)
       : request.args === undefined ? '' : JSON.stringify(request.args),
     grant_scope: request.grant_scope,
+    grant_lapsed: request.grant_lapsed,
     tool_call_id: p.tool_call_id,
     requested_at: requestedAt,
     suspendable: true,
@@ -516,7 +517,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
           events.push({ type: 'answer', event_id: `step-${step.iteration}-answer`,
             content: preambleText, done: true, intermediate_answer: true, timestamp: stepTimestamp || undefined })
         }
-        if (!progressText && preambleText && hasToolCalls) {
+        if (!progressText && preambleText && hasToolCalls && !step.intermediate_answer) {
           events.push({
             type: 'answer',
             event_id: `step-${step.iteration}-preamble`,
@@ -985,6 +986,7 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
           delegated_task: d.delegated_task,
           args_json: d.args_json,
           grant_scope: d.grant_scope,
+          grant_lapsed: d.grant_lapsed,
           timeout_seconds: d.timeout_seconds,
           hot_wait_seconds: d.hot_wait_seconds,
           suspendable: d.suspendable,
@@ -1106,7 +1108,9 @@ export function useChatStreamHandler(options: UseChatStreamHandlerOptions) {
       }
       case 'tool_call': {
         if (dataPayload?.tool_name === 'final_answer') break
-        if (message.agentEventStream) {
+        // A page button follows the answer rather than starting more work; the
+        // server retracts that text with a progress event if the turn goes on.
+        if (message.agentEventStream && dataPayload?.tool_name !== 'open_page') {
           let retracted = false
           for (const ev of message.agentEventStream as ChatMessage[]) {
             if (ev.type === 'answer' && !ev.superseded && ev.content && String(ev.content).trim()) {

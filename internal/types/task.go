@@ -89,7 +89,6 @@ var queueDefinitions = []QueueDefinition{
 	// Scheduled agent runs (automation module): long-lived agent executions
 	// belong on the low-traffic maintenance pool so they never crowd the KB
 	// parse pipeline.
-	{Name: QueueAutomation, Pool: WorkerPoolMaintenance, Weight: 1, TaskTypes: []string{TypeAutomationRun}},
 }
 
 // QueueDefinitions returns a copy so callers cannot mutate global topology.

@@ -44,6 +44,10 @@ var versionedSQLiteTables = []string{
 	"agent_prompts",
 	"agent_run_suspensions",
 	"agent_collaborations",
+	"agent_grants",
+	"automations",
+	"automation_runs",
+	"notifications",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -64,14 +68,14 @@ var versionedSQLiteColumns = map[string][]string{
 		"sandbox_config_tenant_id", // 000027
 		"host_workspace_dir",       // 000029
 	},
-	"tenant_invitations": {"token", "accepted_count"},        // 000054
-	"embed_channels":     {"allow_memory"},                   // 000060
-	"im_channels":        {"locale"},                         // 000030
-	"chunks":             {"source_locators"},                // 000033
-	"mcp_oauth_tokens":   {"principal_type", "principal_id"}, // 000064
-	"mcp_tool_approvals": {"enabled"},                        // 000091
-	"mcp_services":       {"usage_instructions"},             // 000092
-	"message_artifacts":  {"deleted_at"},                     // 000107
+	"tenant_invitations": {"token", "accepted_count"},          // 000054
+	"embed_channels":     {"allow_memory"},                     // 000060
+	"im_channels":        {"locale"},                           // 000030
+	"chunks":             {"source_locators"},                  // 000033
+	"mcp_oauth_tokens":   {"principal_type", "principal_id"},   // 000064
+	"mcp_tool_approvals": {"enabled", "risk", "observed_risk"}, // 000091, 000126
+	"mcp_services":       {"usage_instructions"},               // 000092
+	"message_artifacts":  {"deleted_at"},                       // 000107
 	"tenant_skills": {
 		"envs", "served", "catalog_id", "install_session_id", "install_message_id",
 	}, // 000028
@@ -81,12 +85,12 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 41
+const expectedSQLiteMigrationVersion = 45
 
 // The fork sequence (migrations/fork-sqlite) books against its own watermark
 // table; 000001-000004 stay reserved for the feat/jett-0.8.2 line (semantic /
 // automation), this branch's module migrations start at 000005.
-const expectedForkSQLiteMigrationVersion = 14 // 000001-4(jett 线)+ 000005-13(ontology 线)+ 000014(pgvector no-op,与 fork 序列对齐)拼接
+const expectedForkSQLiteMigrationVersion = 14 // 000003(automation)已被官方 000128 收编移除,序列号保留空洞;版本=最大文件号
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

@@ -535,11 +535,10 @@ func (s *agentService) registerOperationTools(
 	}
 	toolRegistry.RegisterTool(tools.NewRunOperationTool(runtime))
 	// Opening a page changes nothing; the user saves any form themselves.
-	openPage := tools.NewOpenPageTool(runtime)
-	toolRegistry.RegisterTool(openPage)
+	toolRegistry.RegisterTool(tools.NewOpenPageTool(runtime))
 	// Filling the page saves nothing either, but read-only runs only look.
 	if actor, ok := s.toolApprovalGate.(approval.PageActor); ok && actor != nil {
-		openPage.WithPageActor(actor)
+		toolRegistry.RegisterTool(tools.NewViewPageTool(runtime, actor))
 		toolRegistry.RegisterTool(tools.NewReadPageTool(actor))
 		toolRegistry.RegisterTool(tools.NewSelectTabTool(actor))
 		if operationAccess.Level != types.AssistantAccessReadOnly {
@@ -1485,7 +1484,8 @@ func (s *agentService) registerTools(
 			if toolToRegister.Name() != toolName {
 				logger.Warnf(ctx, "Tool name mismatch: expected %s, got %s", toolName, toolToRegister.Name())
 			}
-			if risk, writes := assistantWriteToolRisk[toolName]; writes && config.OperationsAgentID != "" {
+			confirms := config.OperationsAgentID != "" || config.AssistantAccess != types.AssistantAccessAutoWrite
+			if risk, writes := assistantWriteToolRisk[toolName]; writes && confirms {
 				gate, _ := s.toolApprovalGate.(approval.BuiltinApproval)
 				toolToRegister = tools.NewConfirmedTool(toolToRegister, risk,
 					operations.Access{Level: config.AssistantAccess}, gate)
