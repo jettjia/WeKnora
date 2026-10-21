@@ -105,10 +105,10 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 	}
 	defer db.Close()
 
-	// Create table
+	// Create table - use VARCHAR for all columns to avoid type conversion issues
 	colDefs := make([]string, len(headers))
 	for i, h := range headers {
-		colDefs[i] = fmt.Sprintf("\"%s\" %s", sanitizeColumnName(h), duckdbType(colTypes[i]))
+		colDefs[i] = fmt.Sprintf("\"%s\" VARCHAR", sanitizeColumnName(h))
 	}
 	createSQL := fmt.Sprintf("CREATE TABLE IF NOT EXISTS \"%s\" (%s)", tableName, strings.Join(colDefs, ", "))
 	if _, err := db.Exec(createSQL); err != nil {
@@ -117,6 +117,10 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 	}
 
 	// Insert data using db.Exec (simpler method)
+	// Open log file for debugging
+	logFile, _ := os.OpenFile("/tmp/csv_import_debug.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	defer logFile.Close()
+	
 	for i, row := range rows {
 		// Build VALUES clause for this row
 		valueStrs := make([]string, len(row))
@@ -127,16 +131,19 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 		}
 		insertSQL := fmt.Sprintf("INSERT INTO \"%s\" VALUES (%s)", tableName, strings.Join(valueStrs, ", "))
 		
-		fmt.Printf("[CSV Import] Executing: %s\n", insertSQL)
+		logFile.WriteString(fmt.Sprintf("[%s] Executing: %s\n", time.Now().Format("15:04:05"), insertSQL))
 		result, err := db.Exec(insertSQL)
 		if err != nil {
+			logFile.WriteString(fmt.Sprintf("[%s] ERROR on row %d: %v\n", time.Now().Format("15:04:05"), i+1, err))
 			fmt.Printf("[CSV Import] ERROR on row %d: %v\n", i+1, err)
 			logger.Errorf(c.Request.Context(), "[CSV Import] Failed to insert row %d: %v", i+1, err)
 		} else {
 			rowsAffected, _ := result.RowsAffected()
+			logFile.WriteString(fmt.Sprintf("[%s] SUCCESS row %d, affected: %d\n", time.Now().Format("15:04:05"), i+1, rowsAffected))
 			fmt.Printf("[CSV Import] SUCCESS row %d, affected: %d\n", i+1, rowsAffected)
 		}
 	}
+	logFile.WriteString(fmt.Sprintf("[%s] All rows inserted for table %s\n", time.Now().Format("15:04:05"), tableName))
 	logger.Infof(c.Request.Context(), "[CSV Import] All rows inserted")
 
 	// Create connection
