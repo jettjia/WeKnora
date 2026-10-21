@@ -122,11 +122,6 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to begin transaction: %v", err)})
 		return
 	}
-	defer func() {
-		if err != nil {
-			tx.Rollback()
-		}
-	}()
 
 	placeholders := make([]string, len(headers))
 	for i := range placeholders {
@@ -146,14 +141,14 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 		for i, v := range row {
 			values[i] = v
 		}
-		if _, err = stmt.Exec(values...); err != nil {
-			logger.Warnf(c.Request.Context(), "[CSV Import] Failed to insert row: %v", err)
+		if _, insertErr := stmt.Exec(values...); insertErr != nil {
+			logger.Warnf(c.Request.Context(), "[CSV Import] Failed to insert row: %v", insertErr)
 		}
 	}
 
 	// Commit transaction
-	if err = tx.Commit(); err != nil {
-		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to commit transaction: %v", err)})
+	if commitErr := tx.Commit(); commitErr != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to commit transaction: %v", commitErr)})
 		return
 	}
 
