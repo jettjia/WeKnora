@@ -59,7 +59,7 @@ TOKEN=$(curl -s -X POST http://127.0.0.1:8080/api/v1/auth/login \
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASS\"}" \
   | python3 -c "import sys,json; print(json.load(sys.stdin).get('token',''))")
 check "login success" "[ ${#TOKEN} -gt 50 ]"
-H1="Authorization: Bearer $TOKEN"; H2="X-Tenant-ID: 10001"; H3="Content-Type: application/json"
+H1="Authorization: Bearer $TOKEN"; H2="X-Tenant-ID: ${TENANT_ID:-10001}"; H3="Content-Type: application/json"
 
 # 拿 user id (后续建数据组要用)
 USER_ID=$(curl -s http://127.0.0.1:8080/api/v1/auth/me -H "$H1" -H "$H2" \

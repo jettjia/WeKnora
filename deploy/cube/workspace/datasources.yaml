@@ -1,17 +1,17 @@
 datasources:
     - database: erp_clt
-      host: 172.18.0.1
-      id: erp_test
+      host: 127.0.0.1
+      id: test_erp_conn
       password: cube123
       port: 13306
-      title: 测试ERP
+      title: ERP Test
       type: mysql
       user: root
-    - database: WeKnora
-      host: 172.18.0.1
-      id: pg_main
-      password: postgres123!@#
-      port: 5432
-      title: 平台库
-      type: postgres
-      user: postgres
+    - database: erp_clt
+      host: 127.0.0.1
+      id: e2e_1792546294_conn
+      password: cube123
+      port: 13306
+      title: E2E Test
+      type: mysql
+      user: root

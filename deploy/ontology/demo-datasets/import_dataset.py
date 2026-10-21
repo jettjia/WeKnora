@@ -264,7 +264,7 @@ def upsert_metrics(manifest, domain_id, object_ids, state):
     existing = set()
     pkg = unwrap(api("GET", f"/ontology/domains/{domain_id}/export")) or {}
     obj_name = {o.get("id"): o.get("name") for o in pkg.get("objects", [])}
-    for m in pkg.get("metrics", []):
+    for m in (pkg.get("metrics") or []):
         existing.add((obj_name.get(m.get("objectId"), ""), (m.get("name") or "").lower()))
     for spec in manifest.get("metrics", []):
         if spec["name"] in created or (spec["object"], spec["name"].lower()) in existing:
