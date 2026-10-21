@@ -63,3 +63,8 @@ miniprogram/project.private.config.json
 
 # Locally built BrowserSkill runtime and extension bundles
 /artifacts/browserskill/
+
+# Ontology module - runtime data
+data/duckdb/
+*.backup
+start-server.sh

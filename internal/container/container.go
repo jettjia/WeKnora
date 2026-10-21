@@ -1892,13 +1892,7 @@ func initNeo4jClient() (neo4j.Driver, error) {
 }
 
 func NewDuckDB() (*sql.DB, error) {
-	// Use file mode for persistence across restarts.
-	// Path: data/duckdb/weknora.db (relative to project root)
-	duckdbPath := "data/duckdb/weknora.db"
-	if err := os.MkdirAll(filepath.Dir(duckdbPath), 0755); err != nil {
-		return nil, fmt.Errorf("failed to create duckdb directory: %w", err)
-	}
-	sqlDB, err := sql.Open("duckdb", duckdbPath)
+	sqlDB, err := sql.Open("duckdb", ":memory:")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open duckdb: %w", err)
 	}
