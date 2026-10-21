@@ -244,6 +244,14 @@
                             <template v-else-if="form.kind === 'file'">
                                 <t-form-item :label="t('kg.conn.fileLabel')"><input type="file" accept=".xlsx,.csv" @change="onFilePick" /></t-form-item>
                                 <p v-if="fileTables.length" class="cn-note">✓ {{ t('kg.conn.fileParsed', { n: fileTables.length }) }}</p>
+                                <t-form-item v-if="fileTables.length && isCSVFile" label="导入选项">
+                                    <t-checkbox v-model="importToDuckDB">导入数据到 DuckDB（自动创建对象和属性）</t-checkbox>
+                                    <p class="cn-note" style="margin-top: 4px;">勾选后，CSV 数据将导入 DuckDB 并自动创建业务对象，智能体可直接查询</p>
+                                </t-form-item>
+                                <div v-if="csvImportResult" class="cn-done-tip">
+                                    <b>✓ CSV 导入成功</b>
+                                    <p>表名: {{ csvImportResult.tableName }} | 行数: {{ csvImportResult.rowCount }} | 列数: {{ csvImportResult.columnCount }}</p>
+                                </div>
                             </template>
                             <template v-else-if="form.kind === 'kb'">
                                 <t-form-item :label="t('kg.chips.kb')">
@@ -334,6 +342,8 @@ const savedId = ref('')
 const savedSnapshot = ref<SnapshotTable[]>([])
 const draftStatus = ref(false)
 const fileTables = ref<SnapshotTable[]>([])
+const importToDuckDB = ref(false)
+const csvImportResult = ref<any>(null)
 const kbList = ref<{ id: string; name: string; documents: number }[]>([])
 const scopeTables = ref<string[]>([])
 const wizardMeta = ref<{ name: string; columns: number; sensitive: string[] }[]>([])
@@ -526,6 +536,8 @@ function openWizard() {
     draftStatus.value = false
     diffSummary.value = ''
     fileTables.value = []
+    importToDuckDB.value = false
+    csvImportResult.value = null
     Object.assign(form, { name: '', kind: 'db', dbType: 'mysql', host: '', port: 3306, database: '', username: '', password: '', url: '', authType: 'none', authData: {}, kbId: '' })
     wizardVisible.value = true
 }
@@ -539,6 +551,8 @@ function startEdit(c: Connection) {
     draftStatus.value = false
     diffSummary.value = ''
     fileTables.value = []
+    importToDuckDB.value = false
+    csvImportResult.value = null
     Object.assign(form, {
         name: c.name, kind: c.kind, dbType: c.dbType || 'mysql', host: c.host, port: c.port,
         database: c.database, username: c.username, password: '',
@@ -548,6 +562,11 @@ function startEdit(c: Connection) {
     step.value = 2
     wizardVisible.value = true
 }
+
+// 判断是否为 CSV 文件
+const isCSVFile = computed(() => {
+    return fileTables.value.length > 0 && fileTables.value[0].schema === 'csv'
+})
 
 async function onFilePick(ev: Event) {
     const input = ev.target as HTMLInputElement
@@ -564,6 +583,34 @@ async function onFilePick(ev: Event) {
 async function testDraft() {
     testing.value = true
     try {
+        // CSV 导入到 DuckDB 的特殊流程
+        if (form.kind === 'file' && importToDuckDB.value && isCSVFile.value && !savedId.value) {
+            const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+            const file = fileInput?.files?.[0]
+            if (!file) {
+                MessagePlugin.error('请先选择 CSV 文件')
+                return
+            }
+            
+            // 需要选择目标域
+            const domains = await api.listDomains()
+            if (!domains.length) {
+                MessagePlugin.error('请先创建业务域')
+                return
+            }
+            
+            // 使用第一个域（或者可以让用户选择）
+            const targetDomain = domains[0]
+            const tableName = form.name || file.name.replace(/\.csv$/i, '')
+            
+            const result = await api.csvImport(file, targetDomain.id, tableName)
+            csvImportResult.value = result
+            draftStatus.value = true
+            MessagePlugin.success(`CSV 导入成功：${result.rowCount} 行数据已导入 DuckDB`)
+            return
+        }
+        
+        // 原有的连接创建/更新流程
         if (savedId.value) {
             const payload: ConnectionInput = { ...form, fileTables: fileTables.value }
             if (form.kind === 'api') payload.authData = { ...authData }

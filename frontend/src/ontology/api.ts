@@ -516,6 +516,23 @@ export const uploadFileStructure = (file: File) => {
   fd.append('file', file)
   return post<{ tables: SnapshotTable[] }>(`${BASE}/connections/file-structure`, fd)
 }
+
+// CSV 导入到 DuckDB（自动创建连接、对象、属性）
+export interface CSVImportResult {
+  connectionId: string
+  objectId: string
+  tableName: string
+  rowCount: number
+  columnCount: number
+}
+
+export const csvImport = (file: File, domainId: string, tableName?: string) => {
+  const fd = new FormData()
+  fd.append('file', file)
+  fd.append('domainId', domainId)
+  if (tableName) fd.append('tableName', tableName)
+  return post<CSVImportResult>(`${BASE}/connections/csv-import`, fd)
+}
 export const createConnection = (b: ConnectionInput) => post<Connection>(`${BASE}/connections`, b)
 export const updateConnection = (id: string, b: ConnectionInput) => put<Connection>(`${BASE}/connections/${id}`, b)
 export const deleteConnection = (id: string) => del(`${BASE}/connections/${id}`)
