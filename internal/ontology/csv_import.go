@@ -116,36 +116,28 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 		return
 	}
 
-	// Insert data directly (no transaction)
-	placeholders := make([]string, len(headers))
-	for i := range placeholders {
-		placeholders[i] = "?"
-	}
-	insertSQL := fmt.Sprintf("INSERT INTO \"%s\" VALUES (%s)", tableName, strings.Join(placeholders, ","))
-
-	stmt, err := db.Prepare(insertSQL)
-	if err != nil {
-		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to prepare insert: %v", err)})
-		return
-	}
-	defer stmt.Close()
-
+	// Insert data using db.Exec (simpler method)
 	for i, row := range rows {
-		values := make([]interface{}, len(row))
+		// Build VALUES clause for this row
+		valueStrs := make([]string, len(row))
 		for j, v := range row {
-			values[j] = v
+			// Escape single quotes in string values
+			escaped := strings.ReplaceAll(v, "'", "''")
+			valueStrs[j] = fmt.Sprintf("'%s'", escaped)
 		}
-		fmt.Printf("[CSV Import] Inserting row %d: %v\n", i+1, values)
-		result, insertErr := stmt.Exec(values...)
-		if insertErr != nil {
-			fmt.Printf("[CSV Import] ERROR inserting row %d: %v\n", i+1, insertErr)
-			logger.Warnf(c.Request.Context(), "[CSV Import] Failed to insert row %d: %v", i+1, insertErr)
+		insertSQL := fmt.Sprintf("INSERT INTO \"%s\" VALUES (%s)", tableName, strings.Join(valueStrs, ", "))
+		
+		fmt.Printf("[CSV Import] Executing: %s\n", insertSQL)
+		result, err := db.Exec(insertSQL)
+		if err != nil {
+			fmt.Printf("[CSV Import] ERROR on row %d: %v\n", i+1, err)
+			logger.Errorf(c.Request.Context(), "[CSV Import] Failed to insert row %d: %v", i+1, err)
 		} else {
 			rowsAffected, _ := result.RowsAffected()
-			fmt.Printf("[CSV Import] SUCCESS inserting row %d, rows affected: %d\n", i+1, rowsAffected)
+			fmt.Printf("[CSV Import] SUCCESS row %d, affected: %d\n", i+1, rowsAffected)
 		}
 	}
-	logger.Infof(c.Request.Context(), "[CSV Import] All rows inserted successfully")
+	logger.Infof(c.Request.Context(), "[CSV Import] All rows inserted")
 
 	// Create connection
 	connName := tableName
