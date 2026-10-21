@@ -97,7 +97,7 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 	}
 
 	// Load into DuckDB
-	duckdbPath := "data/duckdb/weknora.db"
+	duckdbPath := getDuckDBPath()
 	db, err := sql.Open("duckdb", duckdbPath)
 	if err != nil {
 		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to open duckdb: %v", err)})
@@ -285,7 +285,7 @@ func sanitizeObjectName(name string) string {
 
 // GetDuckDBSchema returns the schema of a DuckDB table.
 func GetDuckDBSchema(tableName string) ([]ColumnSchema, error) {
-	duckdbPath := "data/duckdb/weknora.db"
+	duckdbPath := getDuckDBPath()
 	db, err := sql.Open("duckdb", duckdbPath)
 	if err != nil {
 		return nil, err
@@ -321,7 +321,7 @@ type ColumnSchema struct {
 
 // ListDuckDBTables returns all tables in the DuckDB database.
 func ListDuckDBTables() ([]string, error) {
-	duckdbPath := "data/duckdb/weknora.db"
+	duckdbPath := getDuckDBPath()
 	if _, err := os.Stat(duckdbPath); os.IsNotExist(err) {
 		return nil, nil
 	}
@@ -350,6 +350,20 @@ func ListDuckDBTables() ([]string, error) {
 }
 
 // Ensure data/duckdb directory exists
+
+// getDuckDBPath returns the absolute path to the DuckDB database file.
+func getDuckDBPath() string {
+	// Try to get the project root directory
+	if cwd, err := os.Getwd(); err == nil {
+		// Check if we're in the project root
+		if _, err := os.Stat(filepath.Join(cwd, "data", "duckdb")); err == nil {
+			return filepath.Join(cwd, "data", "duckdb", "weknora.db")
+		}
+	}
+	// Fallback to relative path
+	return "data/duckdb/weknora.db"
+}
+
 func init() {
 	os.MkdirAll(filepath.Dir("data/duckdb/weknora.db"), 0755)
 }
