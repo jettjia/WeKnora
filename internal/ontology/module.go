@@ -194,11 +194,13 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/connections/file-structure", contributor, h.FileStructure)
 	og.GET("/kb-list", h.ListKBs)
 	og.POST("/connections", contributor, h.CreateConnection)
+	og.POST("/connections/csv-import", contributor, h.ImportCSV)
 	og.PUT("/connections/:id", contributor, h.UpdateConnection)
 	og.DELETE("/connections/:id", admin, h.DeleteConnection)
 	og.POST("/connections/:id/test", contributor, h.TestConnection)
 	og.POST("/connections/:id/refresh-structure", contributor, h.RefreshStructure)
 	og.PUT("/connections/:id/tables", contributor, h.SetConnectionTables)
+	// CSV 导入
 	og.PUT("/connections/:id/enabled", contributor, h.SetConnectionEnabled)
 	// 提案评审（读 viewer；提交/评审 contributor+；发布 admin）
 	og.GET("/proposals", h.ListProposals)

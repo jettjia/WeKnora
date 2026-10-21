@@ -2,10 +2,13 @@ package ontology
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
+	_ "github.com/duckdb/duckdb-go/v2"
 	"gorm.io/gorm"
 
 	"github.com/Tencent/WeKnora/internal/ontology/dbinspector"
@@ -312,8 +315,19 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 	if conn.Kind == ConnKindKB {
 		return e.KBDocumentQuery(ctx, tenantID, conn, filters, limit)
 	}
+	
+	// API 连接:调用 API 并解析 JSON 响应
+	if conn.Kind == ConnKindAPI {
+		return e.APIQuery(ctx, tenantID, conn, attrs, filters, limit)
+	}
+	
+	// DuckDB 连接:直接查询 DuckDB 文件
+	if conn.Kind == ConnKindDuckDB {
+		return e.DuckDBQuery(ctx, tenantID, conn, attrs, filters, limit)
+	}
+	
 	_ = tableName
-	// API/文件连接没有 SQL 下推通道,给出可读指引而不是密码学报错。
+	// 文件连接没有 SQL 下推通道,给出可读指引而不是密码学报错。
 	if conn.Kind != ConnKindDB {
 		return nil, fmt.Errorf("对象「%s」绑定的是 %s 连接(%s),不支持 SQL 下推;请通过受治理行动或关系路径获取该数据", objectName, conn.Kind, conn.Name)
 	}
@@ -386,6 +400,151 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 	return result, nil
 }
 
+// APIQuery executes a query against an API connection and returns the results
+// as a QueryResult. It calls the API, parses the JSON response, and extracts
+// the fields based on the object's attribute bindings.
+func (e *Engine) APIQuery(ctx context.Context, tenantID uint64, conn *Connection, attrs []Attribute, filters map[string]string, limit int) (*QueryResult, error) {
+	// Build the API URL with query parameters
+	apiURL := conn.URL
+	if apiURL == "" {
+		return nil, fmt.Errorf("API 连接缺少 URL")
+	}
+
+	// Parse auth data if encrypted
+	var authData map[string]string
+	if conn.AuthEnc != "" {
+		plain, err := decryptSecret(e.cfg.SecretKey, conn.AuthEnc)
+		if err != nil {
+			return nil, fmt.Errorf("解密认证信息失败: %w", err)
+		}
+		_ = json.Unmarshal([]byte(plain), &authData)
+	}
+
+	// Call the API
+	probe, err := ProbeAPI(ctx, apiURL, conn.AuthType, authData)
+	if err != nil {
+		return nil, fmt.Errorf("API 调用失败: %w", err)
+	}
+
+	// Parse the JSON response
+	jsonData, ok := probe.Sample.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("API 返回的数据格式不正确，期望 JSON 对象")
+	}
+
+	// Extract the data array or object
+	// For our mock API, the structure is: {"code": 0, "data": {...}}
+	var dataToProcess any
+	if dataField, ok := jsonData["data"]; ok {
+		dataToProcess = dataField
+	} else {
+		dataToProcess = jsonData
+	}
+
+	// Build column list from attributes
+	columns := []string{}
+	for _, attr := range attrs {
+		if attr.Bind != "" {
+			// Extract the field name from the bind path (e.g., "IoT传感器平台.endpoint.equipment_id" -> "equipment_id")
+			parts := strings.SplitN(attr.Bind, ".", 3)
+			if len(parts) == 3 {
+				columns = append(columns, parts[2])
+			}
+		}
+	}
+
+	// Convert data to rows
+	rows := []map[string]any{}
+	
+	// Handle different data structures
+	switch data := dataToProcess.(type) {
+	case map[string]any:
+		// Single object - convert to single row
+		row := map[string]any{}
+		for _, col := range columns {
+			if val, ok := extractJSONField(data, col); ok {
+				row[col] = val
+			}
+		}
+		rows = append(rows, row)
+	case []any:
+		// Array of objects - convert to multiple rows
+		for i, item := range data {
+			if i >= limit {
+				break
+			}
+			if obj, ok := item.(map[string]any); ok {
+				row := map[string]any{}
+				for _, col := range columns {
+					if val, ok := extractJSONField(obj, col); ok {
+						row[col] = val
+					}
+				}
+				rows = append(rows, row)
+			}
+		}
+	default:
+		return nil, fmt.Errorf("不支持的数据格式")
+	}
+
+	// Apply filters
+	if len(filters) > 0 {
+		filteredRows := []map[string]any{}
+		for _, row := range rows {
+			match := true
+			for col, val := range filters {
+				if rowVal, ok := row[col]; ok {
+					if fmt.Sprintf("%v", rowVal) != val {
+						match = false
+						break
+					}
+				} else {
+					match = false
+					break
+				}
+			}
+			if match {
+				filteredRows = append(filteredRows, row)
+			}
+		}
+		rows = filteredRows
+	}
+
+	// Build SQL representation (for debugging)
+	sqlText := fmt.Sprintf("GET %s", apiURL)
+	if len(filters) > 0 {
+		sqlText += " (filtered)"
+	}
+
+	return &QueryResult{
+		SQL:     sqlText,
+		Columns: columns,
+		Rows:    rows,
+		Elapsed: fmt.Sprintf("%dms", probe.LatencyMS),
+		Source:  fmt.Sprintf("%s · API · 实时数据", conn.Name),
+	}, nil
+}
+
+// extractJSONField extracts a field value from a JSON object, supporting dot notation
+func extractJSONField(obj map[string]any, field string) (any, bool) {
+	parts := strings.Split(field, ".")
+	var current any = obj
+	
+	for _, part := range parts {
+		if m, ok := current.(map[string]any); ok {
+			current, ok = m[part]
+			if !ok {
+				return nil, false
+			}
+		} else {
+			return nil, false
+		}
+	}
+	
+	return current, true
+}
+
+
 // quoteIdent guards a table/column identifier (allowlist letters, digits, _, $).
 func quoteIdent(s string) string {
 	clean := strings.Map(func(r rune) rune {
@@ -399,3 +558,117 @@ func quoteIdent(s string) string {
 	}
 	return clean
 }
+
+// DuckDBQuery queries data from a DuckDB connection.
+func (e *Engine) DuckDBQuery(ctx context.Context, tenantID uint64, conn *Connection, attrs []Attribute, filters map[string]string, limit int) (*QueryResult, error) {
+	start := time.Now()
+
+	// Extract table name from the first attribute's bind path
+	if len(attrs) == 0 {
+		return nil, fmt.Errorf("对象没有绑定任何属性")
+	}
+
+	// Bind format: "connName.tableName.columnName"
+	firstBind := attrs[0].Bind
+	parts := strings.SplitN(firstBind, ".", 3)
+	if len(parts) < 3 {
+		return nil, fmt.Errorf("属性绑定格式错误: %s", firstBind)
+	}
+	tableName := parts[1]
+
+	// Build column list
+	columns := make([]string, 0, len(attrs))
+	for _, attr := range attrs {
+		bindParts := strings.SplitN(attr.Bind, ".", 3)
+		if len(bindParts) == 3 {
+			columns = append(columns, fmt.Sprintf("\"%s\"", sanitizeColumnName(bindParts[2])))
+		}
+	}
+
+	if len(columns) == 0 {
+		return nil, fmt.Errorf("没有有效的列绑定")
+	}
+
+	// Build WHERE clause from filters
+	whereClauses := []string{}
+	for key, value := range filters {
+		whereClauses = append(whereClauses, fmt.Sprintf("\"%s\" = '%s'", sanitizeColumnName(key), strings.ReplaceAll(value, "'", "''")))
+	}
+
+	whereSQL := ""
+	if len(whereClauses) > 0 {
+		whereSQL = " WHERE " + strings.Join(whereClauses, " AND ")
+	}
+
+	// Build final query
+	querySQL := fmt.Sprintf("SELECT %s FROM \"%s\"%s LIMIT %d",
+		strings.Join(columns, ", "),
+		tableName,
+		whereSQL,
+		limit,
+	)
+
+	// Open DuckDB
+	duckdbPath := conn.Database
+	if duckdbPath == "" {
+		duckdbPath = "data/duckdb/weknora.db"
+	}
+
+	db, err := sql.Open("duckdb", duckdbPath)
+	if err != nil {
+		return nil, fmt.Errorf("打开 DuckDB 失败: %w", err)
+	}
+	defer db.Close()
+
+	// Execute query
+	rows, err := db.QueryContext(ctx, querySQL)
+	if err != nil {
+		return nil, fmt.Errorf("DuckDB 查询失败: %w", err)
+	}
+	defer rows.Close()
+
+	// Get column names from result
+	resultColumns, err := rows.Columns()
+	if err != nil {
+		return nil, fmt.Errorf("获取列名失败: %w", err)
+	}
+
+	// Scan rows
+	resultRows := []map[string]any{}
+	for rows.Next() {
+		values := make([]any, len(resultColumns))
+		valuePtrs := make([]any, len(resultColumns))
+		for i := range values {
+			valuePtrs[i] = &values[i]
+		}
+
+		if err := rows.Scan(valuePtrs...); err != nil {
+			return nil, fmt.Errorf("扫描行数据失败: %w", err)
+		}
+
+		row := make(map[string]any)
+		for i, col := range resultColumns {
+			val := values[i]
+			// Convert []byte to string for better readability
+			if b, ok := val.([]byte); ok {
+				row[col] = string(b)
+			} else {
+				row[col] = val
+			}
+		}
+		resultRows = append(resultRows, row)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("遍历结果失败: %w", err)
+	}
+
+	return &QueryResult{
+		SQL:     querySQL,
+		Columns: resultColumns,
+		Rows:    resultRows,
+		Elapsed: fmt.Sprintf("%.2fms", float64(time.Since(start).Microseconds())/1000.0),
+		Source:  fmt.Sprintf("%s · duckdb · 下推", conn.Name),
+	}, nil
+}
+

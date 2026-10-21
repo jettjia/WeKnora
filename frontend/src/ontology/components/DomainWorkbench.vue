@@ -153,9 +153,14 @@
                             <div v-for="o in objects" :key="o.id" class="dw-obj" @click="openWorkbench(o.id)">
                                 <div class="dw-obj__head">
                                     <b>{{ o.name }}</b>
-                                    <t-tag size="small" :theme="o.status === 'published' ? 'success' : 'warning'" variant="light" style="margin-left: auto">
-                                        {{ o.status === 'published' ? t('kg.common.published') : t('kg.common.draft') }}
-                                    </t-tag>
+                                    <div style="margin-left: auto; display: flex; gap: 4px; align-items: center;">
+                                        <t-tag v-if="objSourceTypes[o.id]" size="small" theme="primary" variant="light">
+                                            {{ objSourceTypes[o.id] }}
+                                        </t-tag>
+                                        <t-tag size="small" :theme="o.status === 'published' ? 'success' : 'warning'" variant="light">
+                                            {{ o.status === 'published' ? t('kg.common.published') : t('kg.common.draft') }}
+                                        </t-tag>
+                                    </div>
                                 </div>
                                 <div class="dw-obj__counts">
                                     {{ attrCounts[o.id] ?? 0 }} {{ t('kg.gx.attrs') }} · {{ relCountOf(o.id) }} {{ t('kg.dw.relations') }} · {{ actCountOf(o.id) }} {{ t('kg.dw.actions') }}
@@ -1061,6 +1066,20 @@ const attrCounts = computed<Record<string, number>>(() => {
     Object.entries(objDetails.value).forEach(([id, d]) => { m[id] = d.attributes?.length ?? m[id] ?? 0 })
     return m
 })
+// 对象数据源类型:从属性 bind 字段提取连接名(格式:连接名。表名。字段名)
+const objSourceTypes = computed<Record<string, string>>(() => {
+    const m: Record<string, string> = {}
+    Object.entries(objDetails.value).forEach(([id, d]) => {
+        const attrs = d.attributes || []
+        if (attrs.length > 0 && attrs[0].bind) {
+            const parts = attrs[0].bind.split('.')
+            if (parts.length >= 1) {
+                m[id] = parts[0]
+            }
+        }
+    })
+    return m
+})
 const relCountOf = (id: string) => relations.value.filter((r) => r.fromObjectId === id || r.toObjectId === id).length
 const actCountOf = (id: string) => actions.value.filter((a) => a.targetObjectId === id).length
 const attrTotal = computed(() => (graph.value?.nodes || []).reduce((s, n) => s + (n.attrCount || 0), 0))
@@ -1529,6 +1548,8 @@ async function reload() {
     stats.value = st
     objects.value = objs || []
     relations.value = rels || []
+    // 加载对象详情以获取数据源类型
+    await loadObjectSourceTypes()
     actions.value = acts || []
     vocabs.value = vb || []
     shapes.value = sh || []
@@ -1546,6 +1567,16 @@ async function reload() {
     api.domainGraph(props.domainId).then((g) => (graph.value = g)).catch(() => (graph.value = null))
 }
 watch(() => props.domainId, () => reload(), { immediate: true })
+
+// 加载对象数据源类型(从属性 bind 字段提取连接名)
+async function loadObjectSourceTypes() {
+    const results = await Promise.allSettled(objects.value.map((o) => api.getObject(o.id)))
+    const details: Record<string, api.ObjectDetail> = {}
+    results.forEach((r, i) => {
+        if (r.status === 'fulfilled') details[objects.value[i].id] = r.value
+    })
+    objDetails.value = { ...objDetails.value, ...details }
+}
 
 async function loadHealthDetails() {
     if (detailsLoaded.value) return

@@ -41,18 +41,23 @@ func (a MySQLAdapter) Dialector(cfg *ConnectionConfig) (gorm.Dialector, error) {
 	return mysql.New(mysql.Config{DSN: dsnCfg.FormatDSN()}), nil
 }
 
-// ListTables returns user tables (system schemas excluded).
+// ListTables returns user tables from the connected database only.
 func (a MySQLAdapter) ListTables(ctx context.Context, db *gorm.DB) ([]TableRef, error) {
 	var rows []struct {
 		TableSchema string `gorm:"column:TABLE_SCHEMA"`
 		TableName   string `gorm:"column:TABLE_NAME"`
 	}
+	
+	// 获取当前连接的数据库名
+	var dbName string
+	db.WithContext(ctx).Raw("SELECT DATABASE()").Scan(&dbName)
+	
 	err := db.WithContext(ctx).Raw(`
 		SELECT TABLE_SCHEMA, TABLE_NAME
 		FROM information_schema.tables
 		WHERE table_type = 'BASE TABLE'
-		  AND table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')
-		ORDER BY TABLE_SCHEMA, TABLE_NAME`).Scan(&rows).Error
+		  AND table_schema = ?
+		ORDER BY TABLE_SCHEMA, TABLE_NAME`, dbName).Scan(&rows).Error
 	out := make([]TableRef, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, TableRef{Schema: r.TableSchema, Name: r.TableName})

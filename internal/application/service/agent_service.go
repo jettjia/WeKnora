@@ -1277,10 +1277,12 @@ func (s *agentService) registerTools(
 	for _, n := range kgToolSet {
 		allowedTools = withoutString(allowedTools, n)
 	}
+	logger.Infof(ctx, "[DEBUG] Before kg check: allowedTools=%v, KgDomains=%v", allowedTools, config.KgDomains)
 	if len(config.KgDomains) > 0 {
 		allowedTools = append(allowedTools, kgToolSet...)
 		logger.Infof(ctx, "KG capabilities enabled via bound domains %v (5 tools)", config.KgDomains)
 	}
+	logger.Infof(ctx, "[DEBUG] After kg check: allowedTools=%v", allowedTools)
 
 	// Tool capability sets — used by the hard safety nets below to drop tools
 	// whose runtime prerequisite (a matching KB surface) is missing.

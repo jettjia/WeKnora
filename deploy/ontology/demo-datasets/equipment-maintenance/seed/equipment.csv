@@ -1,0 +1,16 @@
+equipment_id,equipment_name,equipment_type,manufacturer,model,purchase_date,install_location,runtime_hours,last_maintenance_date,status,criticality
+EQ-001,数控车床A1,CNC机床,沈阳机床,CK6150,2022-03-15,一车间-A区,4520,2026-09-15,running,high
+EQ-002,数控铣床A2,CNC机床,大连机床,VMC850,2022-06-20,一车间-A区,3890,2026-09-20,running,high
+EQ-003,立式加工中心B1,CNC机床,北京精雕,JDGR400,2023-01-10,一车间-B区,2150,2026-10-01,running,high
+EQ-004,五轴加工中心B2,CNC机床,德玛吉,DMU50,2023-08-05,一车间-B区,1280,2026-10-10,running,critical
+EQ-005,数控车床C1,CNC机床,沈阳机床,CK6150,2021-11-30,二车间-C区,5680,2026-08-20,running,high
+EQ-006,液压冲压机D1,冲压设备,徐州锻压,JH21-80,2022-09-12,二车间-D区,3200,2026-09-25,running,medium
+EQ-007,液压冲压机D2,冲压设备,徐州锻压,JH21-110,2023-02-28,二车间-D区,2450,2026-10-05,running,medium
+EQ-008,伺服冲压机E1,冲压设备,宁波精达,SEF-60,2023-07-15,三车间-E区,1680,2026-10-08,running,medium
+EQ-009,自动冲压线E2,冲压设备,济南二机床,AP25-2500,2024-01-20,三车间-E区,890,2026-10-12,running,high
+EQ-010,焊接机器人F1,焊接设备,发那科,M-20iD,2022-05-18,三车间-F区,3560,2026-09-18,running,high
+EQ-011,焊接机器人F2,焊接设备,安川,MOTOMAN-AR1440,2022-12-08,三车间-F区,2780,2026-09-28,running,high
+EQ-012,装配线G1,装配设备,自研定制,AL-3000,2021-08-25,四车间-G区,6120,2026-08-15,running,critical
+EQ-013,装配线G2,装配设备,自研定制,AL-5000,2023-04-10,四车间-G区,1950,2026-10-02,running,high
+EQ-014,三坐标测量仪H1,检测设备,蔡司,CONTURA,2023-09-20,五车间-H区,1120,2026-10-15,running,medium
+EQ-015,视觉检测系统H2,检测设备,基恩士,XV-2000,2024-02-15,五车间-H区,560,2026-10-18,running,medium

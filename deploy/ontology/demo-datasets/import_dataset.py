@@ -177,6 +177,7 @@ def drop_mysql(manifest, args):
 # ---------- 建模中心 ----------
 
 def upsert_connection(manifest, args):
+    """创建或更新数据库连接，返回连接 ID"""
     conn = manifest["connection"]
     existing = find_by(unwrap(api("GET", "/ontology/connections")), "name", conn["name"])
     body = {"name": conn["name"], "kind": "db", "dbType": conn.get("dbType", "mysql"),
@@ -198,6 +199,45 @@ def upsert_connection(manifest, args):
     return cid
 
 
+def upsert_api_connections(manifest, args):
+    """创建或更新 API 连接，返回 {name: id} 映射"""
+    api_conns = manifest.get("api_connections", [])
+    if not api_conns:
+        return {}
+    
+    conn_ids = {}
+    existing_conns = unwrap(api("GET", "/ontology/connections")) or []
+    
+    for api_conn in api_conns:
+        existing = find_by(existing_conns, "name", api_conn["name"])
+        body = {
+            "name": api_conn["name"],
+            "kind": "api",
+            "dbType": "api",
+            "url": api_conn["url"],
+            "authType": api_conn.get("authType", "none"),
+            "description": api_conn.get("description", "")
+        }
+        
+        if existing:
+            api("PUT", f"/ontology/connections/{existing['id']}", body)
+            cid = existing["id"]
+            print(f"[2/6] API 连接已存在,已更新: {api_conn['name']}")
+        else:
+            cid = (unwrap(api("POST", "/ontology/connections", body)) or {}).get("id", "")
+            print(f"[2/6] API 连接已创建: {api_conn['name']}")
+        
+        # 刷新结构快照
+        try:
+            api("POST", f"/ontology/connections/{cid}/refresh-structure", {})
+        except SystemExit:
+            print(f"  ⚠ API 连接结构刷新失败: {api_conn['name']}")
+        
+        conn_ids[api_conn["name"]] = cid
+    
+    return conn_ids
+
+
 def upsert_domain(manifest):
     dom = manifest["domain"]
     existing = find_by(unwrap(api("GET", "/ontology/domains")), "name", dom["name"])
@@ -211,7 +251,7 @@ def upsert_domain(manifest):
     return d["id"]
 
 
-def upsert_objects(manifest, domain_id, conn_name, schema):
+def upsert_objects(manifest, domain_id, conn_name, schema, api_conn_ids=None):
     objects = unwrap(api("GET", f"/ontology/domains/{domain_id}/objects")) or []
     name2id = {o["name"]: o["id"] for o in objects}
     result = {}
@@ -510,8 +550,9 @@ def main():
     print(f"== 导入数据集: {manifest['title']} ==")
     seed_mysql(manifest, args)
     conn_id = upsert_connection(manifest, args)
+    api_conn_ids = upsert_api_connections(manifest, args)
     domain_id = upsert_domain(manifest)
-    object_ids = upsert_objects(manifest, domain_id, manifest["connection"]["name"], manifest["mysql_schema"])
+    object_ids = upsert_objects(manifest, domain_id, manifest["connection"]["name"], manifest["mysql_schema"], api_conn_ids)
     upsert_relations(manifest, domain_id, object_ids)
     upsert_metrics(manifest, domain_id, object_ids, state)
     upsert_vocab(manifest, domain_id)

@@ -505,10 +505,11 @@ const (
 
 // Connection kinds (类型筛选 chips：全部/数据库/API/文件/知识库).
 const (
-	ConnKindDB   = "db"
-	ConnKindAPI  = "api"
-	ConnKindFile = "file"
-	ConnKindKB   = "kb"
+	ConnKindDB     = "db"
+	ConnKindAPI    = "api"
+	ConnKindFile   = "file"
+	ConnKindKB     = "kb"
+	ConnKindDuckDB = "duckdb"
 )
 
 // Connection 数据连接 = 一条只读链接：不搬数据、不定时、不自动（§0.4）。

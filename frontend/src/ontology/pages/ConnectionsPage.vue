@@ -501,7 +501,12 @@ async function onCardMenu(value: string, c: Connection) {
 }
 
 async function load() {
-    connections.value = (await api.listConnections()) || []
+    const [conns, kbs] = await Promise.all([
+        api.listConnections(),
+        api.listKBs()
+    ])
+    connections.value = conns || []
+    kbList.value = kbs || []
 }
 onMounted(load)
 
