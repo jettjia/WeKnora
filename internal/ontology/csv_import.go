@@ -116,14 +116,25 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 		return
 	}
 
-	// Insert data
+	// Insert data with transaction
+	tx, err := db.Begin()
+	if err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to begin transaction: %v", err)})
+		return
+	}
+	defer func() {
+		if err != nil {
+			tx.Rollback()
+		}
+	}()
+
 	placeholders := make([]string, len(headers))
 	for i := range placeholders {
 		placeholders[i] = "?"
 	}
 	insertSQL := fmt.Sprintf("INSERT INTO \"%s\" VALUES (%s)", tableName, strings.Join(placeholders, ","))
 
-	stmt, err := db.Prepare(insertSQL)
+	stmt, err := tx.Prepare(insertSQL)
 	if err != nil {
 		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to prepare insert: %v", err)})
 		return
@@ -135,14 +146,21 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 		for i, v := range row {
 			values[i] = v
 		}
-		if _, err := stmt.Exec(values...); err != nil {
+		if _, err = stmt.Exec(values...); err != nil {
 			logger.Warnf(c.Request.Context(), "[CSV Import] Failed to insert row: %v", err)
 		}
+	}
+
+	// Commit transaction
+	if err = tx.Commit(); err != nil {
+		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to commit transaction: %v", err)})
+		return
 	}
 
 	// Create connection
 	connName := tableName
 	conn := &Connection{
+		ID:       uuid.New().String(),
 		TenantID: tenantID,
 		Name:     connName,
 		Kind:     ConnKindDuckDB,
@@ -156,6 +174,7 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 
 	// Create object
 	obj := &Object{
+		ID:          uuid.New().String(),
 		TenantID:    tenantID,
 		DomainID:    domainID,
 		Name:        sanitizeObjectName(tableName),
@@ -170,6 +189,7 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 	// Create attributes
 	for i, colName := range headers {
 		attr := &Attribute{
+			ID:       uuid.New().String(),
 			TenantID: tenantID,
 			ObjectID: obj.ID,
 			Name:     colName,
