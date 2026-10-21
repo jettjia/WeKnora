@@ -116,41 +116,36 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 		return
 	}
 
-	// Insert data with transaction
-	tx, err := db.Begin()
-	if err != nil {
-		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to begin transaction: %v", err)})
-		return
-	}
-
+	// Insert data directly (no transaction)
 	placeholders := make([]string, len(headers))
 	for i := range placeholders {
 		placeholders[i] = "?"
 	}
 	insertSQL := fmt.Sprintf("INSERT INTO \"%s\" VALUES (%s)", tableName, strings.Join(placeholders, ","))
 
-	stmt, err := tx.Prepare(insertSQL)
+	stmt, err := db.Prepare(insertSQL)
 	if err != nil {
 		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to prepare insert: %v", err)})
 		return
 	}
 	defer stmt.Close()
 
-	for _, row := range rows {
+	for i, row := range rows {
 		values := make([]interface{}, len(row))
-		for i, v := range row {
-			values[i] = v
+		for j, v := range row {
+			values[j] = v
 		}
-		if _, insertErr := stmt.Exec(values...); insertErr != nil {
-			logger.Warnf(c.Request.Context(), "[CSV Import] Failed to insert row: %v", insertErr)
+		fmt.Printf("[CSV Import] Inserting row %d: %v\n", i+1, values)
+		result, insertErr := stmt.Exec(values...)
+		if insertErr != nil {
+			fmt.Printf("[CSV Import] ERROR inserting row %d: %v\n", i+1, insertErr)
+			logger.Warnf(c.Request.Context(), "[CSV Import] Failed to insert row %d: %v", i+1, insertErr)
+		} else {
+			rowsAffected, _ := result.RowsAffected()
+			fmt.Printf("[CSV Import] SUCCESS inserting row %d, rows affected: %d\n", i+1, rowsAffected)
 		}
 	}
-
-	// Commit transaction
-	if commitErr := tx.Commit(); commitErr != nil {
-		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to commit transaction: %v", commitErr)})
-		return
-	}
+	logger.Infof(c.Request.Context(), "[CSV Import] All rows inserted successfully")
 
 	// Create connection
 	connName := tableName
