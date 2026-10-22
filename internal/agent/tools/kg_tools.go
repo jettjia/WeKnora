@@ -189,3 +189,117 @@ func (t *KgTracePathTool) Execute(ctx context.Context, args json.RawMessage) (*t
 	raw, _ := json.Marshal(map[string]any{"paths": paths, "count": len(paths)})
 	return &types.ToolResult{Success: true, Output: string(raw), Data: map[string]any{"json": string(raw)}}, nil
 }
+
+// ---- kg_get_subgraph ----
+
+var kgGetSubgraphTool = BaseTool{
+	name: ToolKgGetSubgraph,
+	description: `Get a subgraph centered on a specific published object, expanding N hops of related objects, attributes and relations.
+- Use to understand the business context around an object.
+- Returns nodes (objects with attributes) and edges (relations).
+- Max depth: 5 hops, default: 2 hops.`,
+	schema: utils.GenerateSchema[KgGetSubgraphInput](),
+}
+
+type KgGetSubgraphInput struct {
+	CenterObject string `json:"center_object" jsonschema:"Center object name to expand from"`
+	Depth        int    `json:"depth,omitempty" jsonschema:"Number of hops to expand (1-5, default 2)"`
+}
+
+type KgGetSubgraphTool struct {
+	BaseTool
+	domainScope []string
+}
+
+func NewKgGetSubgraphTool() *KgGetSubgraphTool { return &KgGetSubgraphTool{BaseTool: kgGetSubgraphTool} }
+
+func (t *KgGetSubgraphTool) WithDomainScope(domains []string) *KgGetSubgraphTool {
+	t.domainScope = domains
+	return t
+}
+
+func (t *KgGetSubgraphTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
+	eng := ontology.Default()
+	if eng == nil {
+		return kgUnavailable(), nil
+	}
+	var input KgGetSubgraphInput
+	if err := json.Unmarshal(args, &input); err != nil {
+		return &types.ToolResult{Success: false, Error: fmt.Sprintf("parse args: %v", err)}, nil
+	}
+	if input.Depth <= 0 {
+		input.Depth = 2
+	}
+	if input.Depth > 5 {
+		input.Depth = 5
+	}
+	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
+	userID, _ := ctx.Value(types.UserIDContextKey).(string)
+	subgraph, err := eng.GetSubgraphScoped(ctx, tenantID, input.CenterObject, input.Depth, t.domainScope)
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}, nil
+	}
+	eng.RecordKGQuery(ctx, tenantID, userID, "kg_get_subgraph", map[string]any{
+		"summary": "center=" + input.CenterObject, "nodes": len(subgraph.Nodes), "edges": len(subgraph.Edges),
+	})
+	raw, _ := json.Marshal(subgraph)
+	return &types.ToolResult{Success: true, Output: string(raw), Data: map[string]any{"json": string(raw)}}, nil
+}
+
+// ---- kg_enhance_rag ----
+
+var kgEnhanceRAGTool = BaseTool{
+	name: ToolKgEnhanceRAG,
+	description: `Enhance RAG context by analyzing which ontology objects and attributes are relevant to the user's question.
+- Use before querying knowledge base to understand what the ontology can answer.
+- Returns mentioned objects, attributes, and query suggestions.
+- Helps LLM understand the business context.`,
+	schema: utils.GenerateSchema[KgEnhanceRAGInput](),
+}
+
+type KgEnhanceRAGInput struct {
+	Question string `json:"question" jsonschema:"User's question to analyze"`
+}
+
+type KgEnhanceRAGTool struct {
+	BaseTool
+	domainScope []string
+}
+
+func NewKgEnhanceRAGTool() *KgEnhanceRAGTool { return &KgEnhanceRAGTool{BaseTool: kgEnhanceRAGTool} }
+
+func (t *KgEnhanceRAGTool) WithDomainScope(domains []string) *KgEnhanceRAGTool {
+	t.domainScope = domains
+	return t
+}
+
+func (t *KgEnhanceRAGTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
+	eng := ontology.Default()
+	if eng == nil {
+		return kgUnavailable(), nil
+	}
+	var input KgEnhanceRAGInput
+	if err := json.Unmarshal(args, &input); err != nil {
+		return &types.ToolResult{Success: false, Error: fmt.Sprintf("parse args: %v", err)}, nil
+	}
+	if len(input.Question) > 8192 {
+		return &types.ToolResult{Success: false, Error: "问题文本过长,最大允许8192字符"}, nil
+	}
+	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
+	userID, _ := ctx.Value(types.UserIDContextKey).(string)
+	enhancement, err := eng.EnhanceRAGScoped(ctx, tenantID, input.Question, t.domainScope)
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}, nil
+	}
+	eng.RecordKGQuery(ctx, tenantID, userID, "kg_enhance_rag", map[string]any{
+		"summary": "question=" + input.Question[:min(100, len(input.Question))], "objects": len(enhancement.MentionedObjects),
+	})
+	raw, _ := json.Marshal(enhancement)
+	return &types.ToolResult{Success: true, Output: string(raw), Data: map[string]any{"json": string(raw)}}, nil
+}
+
+const (
+	ToolKgGetSubgraph = "kg_get_subgraph"
+	ToolKgEnhanceRAG  = "kg_enhance_rag"
+)
+

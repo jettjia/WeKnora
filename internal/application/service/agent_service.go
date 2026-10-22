@@ -1416,6 +1416,10 @@ func (s *agentService) registerTools(
 			toolToRegister = tools.NewKgQuerySQLTool().WithDomainScope(config.KgDomains)
 		case tools.ToolKgTracePath:
 			toolToRegister = tools.NewKgTracePathTool().WithDomainScope(config.KgDomains)
+		case tools.ToolKgGetSubgraph:
+			toolToRegister = tools.NewKgGetSubgraphTool().WithDomainScope(config.KgDomains)
+		case tools.ToolKgEnhanceRAG:
+			toolToRegister = tools.NewKgEnhanceRAGTool().WithDomainScope(config.KgDomains)
 		case tools.ToolKgListActions:
 			toolToRegister = tools.NewKgListActionsTool().WithDomainScope(config.KgDomains)
 		case tools.ToolKgRunAction:

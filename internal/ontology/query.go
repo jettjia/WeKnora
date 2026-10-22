@@ -675,3 +675,256 @@ func (e *Engine) DuckDBQuery(ctx context.Context, tenantID uint64, conn *Connect
 	}, nil
 }
 
+
+// SubgraphNode 子图节点
+type SubgraphNode struct {
+	Kind       string    `json:"kind"`       // 对象|属性
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	DomainID   string    `json:"domainId"`
+	DomainName string    `json:"domainName"`
+	Attributes []HitAttr `json:"attributes,omitempty"`
+	Depth      int       `json:"depth"` // 距离中心节点的跳数
+}
+
+// SubgraphEdge 子图边
+type SubgraphEdge struct {
+	From   string `json:"from"`   // 节点 ID
+	To     string `json:"to"`     // 节点 ID
+	Relation string `json:"relation"` // 关系名称
+}
+
+// Subgraph 子图结果
+type Subgraph struct {
+	Center string         `json:"center"` // 中心对象名
+	Nodes  []SubgraphNode `json:"nodes"`
+	Edges  []SubgraphEdge `json:"edges"`
+	Depth  int            `json:"depth"` // 实际展开深度
+}
+
+// GetSubgraph 以指定对象为中心，BFS 展开 N 跳内的关联对象/属性/关系
+func (e *Engine) GetSubgraph(ctx context.Context, tenantID uint64, centerObject string, maxDepth int) (*Subgraph, error) {
+	return e.GetSubgraphScoped(ctx, tenantID, centerObject, maxDepth, nil)
+}
+
+// GetSubgraphScoped 限定域范围的子图查询
+func (e *Engine) GetSubgraphScoped(ctx context.Context, tenantID uint64, centerObject string, maxDepth int, domainIDs []string) (*Subgraph, error) {
+	if maxDepth <= 0 || maxDepth > 5 {
+		maxDepth = 2 // 默认 2 跳，最大 5 跳
+	}
+
+	// 查找中心对象
+	domains, err := e.repo.ListDomains(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if len(domainIDs) > 0 {
+		domains = filterDomainsByNameOrID(domains, domainIDs)
+	}
+
+	var centerObj *Object
+	var centerDomain *Domain
+	for i := range domains {
+		d := &domains[i]
+		objs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
+		for j := range objs {
+			o := &objs[j]
+			if o.Status == ObjectPublished && (o.Name == centerObject || o.ID == centerObject) {
+				centerObj = o
+				centerDomain = d
+				break
+			}
+		}
+		if centerObj != nil {
+			break
+		}
+	}
+
+	if centerObj == nil {
+		return nil, fmt.Errorf("未找到已发布的对象: %s", centerObject)
+	}
+
+	// BFS 展开
+	nodes := []SubgraphNode{}
+	edges := []SubgraphEdge{}
+	visited := map[string]bool{centerObj.ID: true}
+	addedEdges := map[string]bool{} // 避免重复边
+	queue := []struct {
+		obj   *Object
+		dom   *Domain
+		depth int
+	}{{centerObj, centerDomain, 0}}
+
+	// 添加中心节点
+	centerAttrs, _ := e.repo.ListAttributes(ctx, tenantID, centerObj.ID)
+	hitAttrs := make([]HitAttr, 0, len(centerAttrs))
+	for _, a := range centerAttrs {
+		hitAttrs = append(hitAttrs, HitAttr{Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask})
+	}
+	nodes = append(nodes, SubgraphNode{
+		Kind:       "对象",
+		ID:         centerObj.ID,
+		Name:       centerObj.Name,
+		DomainID:   centerDomain.ID,
+		DomainName: centerDomain.Name,
+		Attributes: hitAttrs,
+		Depth:      0,
+	})
+
+	actualDepth := 0
+	for len(queue) > 0 {
+		curr := queue[0]
+		queue = queue[1:]
+
+		if curr.depth >= maxDepth {
+			continue
+		}
+
+		// 查找关联关系
+		rels, _ := e.repo.ListRelations(ctx, tenantID, curr.dom.ID)
+		for _, rel := range rels {
+			if rel.Status != ObjectPublished {
+				continue
+			}
+
+			var neighborID string
+			if rel.FromObjectID == curr.obj.ID {
+				neighborID = rel.ToObjectID
+			} else if rel.ToObjectID == curr.obj.ID {
+				neighborID = rel.FromObjectID
+			} else {
+				continue
+			}
+
+			// 避免重复边
+			edgeKey := rel.ID
+			if addedEdges[edgeKey] {
+				continue
+			}
+			addedEdges[edgeKey] = true
+
+			edges = append(edges, SubgraphEdge{
+				From:     curr.obj.ID,
+				To:       neighborID,
+				Relation: rel.Name,
+			})
+
+			if visited[neighborID] {
+				continue
+			}
+
+			// 获取邻居对象
+			neighborObj, err := e.repo.GetObject(ctx, tenantID, neighborID)
+			if err != nil || neighborObj.Status != ObjectPublished {
+				continue
+			}
+
+			visited[neighborID] = true
+			neighborAttrs, _ := e.repo.ListAttributes(ctx, tenantID, neighborID)
+			nHitAttrs := make([]HitAttr, 0, len(neighborAttrs))
+			for _, a := range neighborAttrs {
+				nHitAttrs = append(nHitAttrs, HitAttr{Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask})
+			}
+
+			nodes = append(nodes, SubgraphNode{
+				Kind:       "对象",
+				ID:         neighborID,
+				Name:       neighborObj.Name,
+				DomainID:   curr.dom.ID,
+				DomainName: curr.dom.Name,
+				Attributes: nHitAttrs,
+				Depth:      curr.depth + 1,
+			})
+
+			queue = append(queue, struct {
+				obj   *Object
+				dom   *Domain
+				depth int
+			}{neighborObj, curr.dom, curr.depth + 1})
+
+			if curr.depth+1 > actualDepth {
+				actualDepth = curr.depth + 1
+			}
+		}
+	}
+
+	return &Subgraph{
+		Center: centerObj.Name,
+		Nodes:  nodes,
+		Edges:  edges,
+		Depth:  actualDepth,
+	}, nil
+}
+
+
+// RAGEnhancement RAG 增强上下文
+type RAGEnhancement struct {
+	Question        string   `json:"question"`
+	MentionedObjects []string `json:"mentionedObjects"` // 问题中涉及的对象
+	MentionedAttrs  []string `json:"mentionedAttrs"`   // 问题中涉及的属性
+	Suggestions     []string `json:"suggestions"`      // 查询建议
+	Context         string   `json:"context"`          // 增强上下文描述
+}
+
+// EnhanceRAG 分析问题涉及的对象/属性，返回增强上下文
+func (e *Engine) EnhanceRAG(ctx context.Context, tenantID uint64, question string) (*RAGEnhancement, error) {
+	return e.EnhanceRAGScoped(ctx, tenantID, question, nil)
+}
+
+// EnhanceRAGScoped 限定域范围的 RAG 增强
+func (e *Engine) EnhanceRAGScoped(ctx context.Context, tenantID uint64, question string, domainIDs []string) (*RAGEnhancement, error) {
+	// 简单关键词提取（可后续接入 NLP）
+	hits, err := e.SearchPublishedScoped(ctx, tenantID, question, domainIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	mentionedObjects := []string{}
+	mentionedAttrs := []string{}
+	seen := map[string]bool{}
+
+	for _, h := range hits {
+		if h.Kind == "对象" && !seen[h.Name] {
+			mentionedObjects = append(mentionedObjects, h.Name)
+			seen[h.Name] = true
+		}
+		for _, a := range h.Attributes {
+			if !seen[a.Name] {
+				mentionedAttrs = append(mentionedAttrs, a.Name)
+				seen[a.Name] = true
+			}
+		}
+	}
+
+	// 生成查询建议
+	suggestions := []string{}
+	if len(mentionedObjects) > 0 {
+		suggestions = append(suggestions, fmt.Sprintf("使用 kg_query_sql 查询 %s 的数据", mentionedObjects[0]))
+	}
+	if len(mentionedObjects) >= 2 {
+		suggestions = append(suggestions, fmt.Sprintf("使用 kg_trace_path 查找 %s 到 %s 的关系路径", mentionedObjects[0], mentionedObjects[1]))
+	}
+	if len(hits) == 0 {
+		suggestions = append(suggestions, "未找到匹配的本体对象，请检查问题描述或扩大搜索范围")
+	}
+
+	// 生成上下文描述
+	context := ""
+	if len(mentionedObjects) > 0 {
+		context = fmt.Sprintf("问题涉及 %d 个业务对象: %s", len(mentionedObjects), strings.Join(mentionedObjects, ", "))
+		if len(mentionedAttrs) > 0 {
+			context += fmt.Sprintf("，%d 个属性: %s", len(mentionedAttrs), strings.Join(mentionedAttrs[:min(5, len(mentionedAttrs))], ", "))
+		}
+	} else {
+		context = "未识别到明确的本体对象，建议先使用 kg_search 探索可用对象"
+	}
+
+	return &RAGEnhancement{
+		Question:         question,
+		MentionedObjects: mentionedObjects,
+		MentionedAttrs:   mentionedAttrs,
+		Suggestions:      suggestions,
+		Context:          context,
+	}, nil
+}
+

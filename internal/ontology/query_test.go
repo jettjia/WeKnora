@@ -205,3 +205,128 @@ func TestSearchPublishedWithPublishedObjects(t *testing.T) {
 		t.Fatal("搜索结果中未找到 测试设备")
 	}
 }
+
+func TestGetSubgraph(t *testing.T) {
+	ctx := t.Context()
+	eng, _ := newTestEngine(t)
+	const tenant = uint64(50)
+
+	// 创建域和对象
+	dom, err := eng.CreateDomain(ctx, tenant, "tester", &Domain{Name: "子图测试域", Status: StatusActive})
+	if err != nil {
+		t.Fatalf("CreateDomain: %v", err)
+	}
+
+	obj1, err := eng.CreateObject(ctx, tenant, "tester", &Object{DomainID: dom.ID, Name: "客户", Status: ObjectPublished})
+	if err != nil {
+		t.Fatalf("CreateObject 客户: %v", err)
+	}
+	obj2, err := eng.CreateObject(ctx, tenant, "tester", &Object{DomainID: dom.ID, Name: "订单", Status: ObjectPublished})
+	if err != nil {
+		t.Fatalf("CreateObject 订单: %v", err)
+	}
+	obj3, err := eng.CreateObject(ctx, tenant, "tester", &Object{DomainID: dom.ID, Name: "商品", Status: ObjectPublished})
+	if err != nil {
+		t.Fatalf("CreateObject 商品: %v", err)
+	}
+
+	// 创建属性
+	_, _ = eng.CreateAttribute(ctx, tenant, "tester", &Attribute{ObjectID: obj1.ID, Name: "客户名", Type: AttrString})
+	_, _ = eng.CreateAttribute(ctx, tenant, "tester", &Attribute{ObjectID: obj2.ID, Name: "订单号", Type: AttrString})
+	_, _ = eng.CreateAttribute(ctx, tenant, "tester", &Attribute{ObjectID: obj3.ID, Name: "SKU", Type: AttrString})
+
+	// 创建关系: 客户→订单→商品
+	_, _ = eng.CreateRelation(ctx, tenant, "tester", &Relation{
+		DomainID: dom.ID, Name: "下单", FromObjectID: obj1.ID, ToObjectID: obj2.ID,
+		Cardinality: "1:N", Status: ObjectPublished,
+	})
+	_, _ = eng.CreateRelation(ctx, tenant, "tester", &Relation{
+		DomainID: dom.ID, Name: "包含", FromObjectID: obj2.ID, ToObjectID: obj3.ID,
+		Cardinality: "N:M", Status: ObjectPublished,
+	})
+
+	// 测试子图查询
+	sg, err := eng.GetSubgraph(ctx, tenant, "客户", 2)
+	if err != nil {
+		t.Fatalf("GetSubgraph: %v", err)
+	}
+	if sg.Center != "客户" {
+		t.Fatalf("Center = %q, want 客户", sg.Center)
+	}
+	if len(sg.Nodes) != 3 {
+		t.Fatalf("Nodes = %d, want 3 (客户+订单+商品)", len(sg.Nodes))
+	}
+	if len(sg.Edges) != 2 {
+		t.Fatalf("Edges = %d, want 2 (下单+包含)", len(sg.Edges))
+	}
+	if sg.Depth != 2 {
+		t.Fatalf("Depth = %d, want 2", sg.Depth)
+	}
+
+	// 测试深度限制: depth=1 只展开 1 跳
+	sg2, err := eng.GetSubgraph(ctx, tenant, "客户", 1)
+	if err != nil {
+		t.Fatalf("GetSubgraph depth=1: %v", err)
+	}
+	if len(sg2.Nodes) != 2 {
+		t.Fatalf("depth=1 Nodes = %d, want 2 (客户+订单)", len(sg2.Nodes))
+	}
+
+	// 测试不存在的对象
+	_, err = eng.GetSubgraph(ctx, tenant, "不存在", 2)
+	if err == nil {
+		t.Fatal("不存在的对象应返回错误")
+	}
+}
+
+func TestEnhanceRAG(t *testing.T) {
+	ctx := t.Context()
+	eng, _ := newTestEngine(t)
+	const tenant = uint64(60)
+
+	// 创建域和已发布对象
+	dom, err := eng.CreateDomain(ctx, tenant, "tester", &Domain{Name: "RAG测试域", Status: StatusActive})
+	if err != nil {
+		t.Fatalf("CreateDomain: %v", err)
+	}
+
+	obj, err := eng.CreateObject(ctx, tenant, "tester", &Object{DomainID: dom.ID, Name: "设备", Status: ObjectPublished})
+	if err != nil {
+		t.Fatalf("CreateObject: %v", err)
+	}
+	_, _ = eng.CreateAttribute(ctx, tenant, "tester", &Attribute{ObjectID: obj.ID, Name: "设备编号", Type: AttrString})
+
+	// 测试增强
+	enh, err := eng.EnhanceRAG(ctx, tenant, "设备")
+	if err != nil {
+		t.Fatalf("EnhanceRAG: %v", err)
+	}
+	if enh.Question != "设备" {
+		t.Fatalf("Question = %q, want 设备", enh.Question)
+	}
+	if len(enh.MentionedObjects) == 0 {
+		t.Fatal("应识别到 设备 对象")
+	}
+	found := false
+	for _, o := range enh.MentionedObjects {
+		if o == "设备" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("MentionedObjects 应包含 设备: %v", enh.MentionedObjects)
+	}
+	if enh.Context == "" {
+		t.Fatal("Context 不应为空")
+	}
+
+	// 测试无匹配
+	enh2, err := eng.EnhanceRAG(ctx, tenant, "完全不相关的内容xyzabc")
+	if err != nil {
+		t.Fatalf("EnhanceRAG no match: %v", err)
+	}
+	if len(enh2.MentionedObjects) != 0 {
+		t.Fatalf("无匹配时 MentionedObjects 应为空: %v", enh2.MentionedObjects)
+	}
+}
