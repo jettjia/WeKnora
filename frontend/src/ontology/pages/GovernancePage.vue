@@ -5,22 +5,28 @@
                 <h2>{{ t('kg.nav.governance') }}</h2>
                 <p class="gv-sub">{{ t('kg.gov.subtitle') }}</p>
             </div>
-            <t-button size="small" variant="outline" @click="exportReport">⬇ {{ t('kg.gov.exportReport') }}</t-button>
+            <div class="gv-headops">
+                <t-input v-model="gvSearch" class="gv-search" size="small" clearable :placeholder="t('kg.gov.searchPlaceholder')" />
+                <t-dropdown :options="quickActionOptions" trigger="click" @click="handleQuickAction">
+                    <t-button size="small" variant="outline" :loading="quickBusy !== ''">⋯ {{ t('kg.gov.quickActions') }}</t-button>
+                </t-dropdown>
+                <t-button size="small" variant="outline" @click="exportReport">⬇ {{ t('kg.gov.exportReport') }}</t-button>
+            </div>
         </div>
         <t-tabs v-model="tab">
             <!-- gv1 校验报告:分级统计卡 + 违规明细 + 发布拦截记录 -->
             <t-tab-panel value="report">
                 <template #label>{{ t('kg.gov.report') }}</template>
                 <div class="gv-statgrid">
-                    <div class="gv-stat">
+                    <div class="gv-stat is-click" :class="{ 'is-on': reportLevel === 'BLOCKER' }" :title="t('kg.gov.clickToFilter')" @click="setLevelFilter('BLOCKER')">
                         <span>{{ t('kg.gov.blocker') }}</span>
                         <b class="is-err">{{ report?.blockers ?? 0 }}</b>
                     </div>
-                    <div class="gv-stat">
+                    <div class="gv-stat is-click" :class="{ 'is-on': reportLevel === '警告' }" :title="t('kg.gov.clickToFilter')" @click="setLevelFilter('警告')">
                         <span>{{ t('kg.gov.warn') }}</span>
                         <b class="is-warn">{{ report?.warnings ?? 0 }}</b>
                     </div>
-                    <div class="gv-stat">
+                    <div class="gv-stat is-click" :class="{ 'is-on': reportLevel === '提示' }" :title="t('kg.gov.clickToFilter')" @click="setLevelFilter('提示')">
                         <span>{{ t('kg.gov.hint') }}</span>
                         <b class="is-muted">{{ report?.hints ?? 0 }}</b>
                     </div>
@@ -35,6 +41,7 @@
                         <div class="gv-panel__hdr">
                             <span class="cn-muted">{{ t('kg.gov.vioNote') }}</span>
                             <t-button size="small" variant="outline" :loading="validating" @click="loadReport">{{ t('kg.gov.rerun') }}</t-button>
+                            <t-button size="small" variant="text" @click="exportViolationsCsv">{{ t('kg.gov.exportCSV') }}</t-button>
                         </div>
                     </div>
                     <t-table row-key="_k" size="small" :data="visibleRows" :columns="vioCols" max-height="380">
@@ -74,7 +81,7 @@
                             <h4>{{ t('kg.gov.maskRules') }}</h4>
                             <span class="cn-muted">{{ t('kg.gov.maskCycleNote') }}</span>
                         </div>
-                        <t-table row-key="id" size="small" max-height="300" :data="maskRules" :columns="maskRuleCols">
+                        <t-table row-key="id" size="small" max-height="300" :data="maskRulesView" :columns="maskRuleCols">
                             <template #policy="{ row }">
                                 <t-tag size="small" :theme="maskTheme(row.mask)" variant="light">{{ maskLabel(row.mask) }}</t-tag>
                             </template>
@@ -88,7 +95,7 @@
                             <h4>{{ t('kg.gov.maskCands') }}</h4>
                             <t-button size="small" variant="text" :loading="maskLoading" @click="loadMaskAll">{{ t('kg.gov.rescan') }}</t-button>
                         </div>
-                        <t-table row-key="attrId" size="small" max-height="220" :data="maskCandidates" :columns="maskCandCols">
+                        <t-table row-key="attrId" size="small" max-height="220" :data="maskCandsView" :columns="maskCandCols">
                             <template #suggest="{ row }">
                                 <t-tag size="small" variant="light" :theme="row.suggest === 'hash' ? 'danger' : 'warning'">
                                     {{ row.suggest === 'hash' ? t('kg.object.maskHash') : t('kg.object.maskMask') }}
@@ -139,7 +146,7 @@
                             <t-button size="small" variant="text" :loading="alignLoading" @click="loadAlignments">{{ t('kg.gov.rescan') }}</t-button>
                         </div>
                         <div class="gv-panel__sub"><span class="cn-muted">{{ t('kg.gov.dedupNote') }}</span></div>
-                        <div v-for="(a, i) in shownAlignments" :key="a.mergeId" class="gv-rowitem">
+                        <div v-for="(a, i) in alignmentsView" :key="a.mergeId" class="gv-rowitem">
                             <t-tag size="small" :theme="a.kind === '重名' ? 'danger' : a.kind === '同源绑定' ? 'warning' : 'default'" variant="light">{{ a.kind }}</t-tag>
                             <div class="gv-rowitem__main">
                                 <div class="gv-rowitem__title">{{ a.keepName }} ↔ {{ a.mergeName }}</div>
@@ -148,7 +155,7 @@
                             <t-button size="small" variant="outline" @click="openMerge(a)">{{ t('kg.gov.adjudicate') }}</t-button>
                             <t-button size="small" variant="text" @click="laterAlign(alignments.indexOf(a))">{{ t('kg.gov.laterShort') }}</t-button>
                         </div>
-                        <p v-if="!shownAlignments.length && !alignLoading" class="gv-empty">{{ t('kg.gov.noAlign') }}</p>
+                        <p v-if="!alignmentsView.length && !alignLoading" class="gv-empty">{{ t('kg.gov.noAlign') }}</p>
                     </div>
                     <div class="gv-panel">
                         <div class="gv-panel__hd">
@@ -158,7 +165,7 @@
                             </t-tag>
                         </div>
                         <div class="gv-panel__sub"><span class="cn-muted">{{ t('kg.gov.alignSugNote') }}</span></div>
-                        <div v-for="(sg, i) in shownAlignSugs" :key="sg.objectId + sg.targetIRI" class="gv-rowitem">
+                        <div v-for="(sg, i) in alignSugsView" :key="sg.objectId + sg.targetIRI" class="gv-rowitem">
                             <t-tag size="small" variant="light" :theme="sg.similarity >= 0.85 ? 'primary' : 'default'">
                                 {{ t('kg.gov.sim') }} {{ sg.similarity.toFixed(2) }}
                             </t-tag>
@@ -169,7 +176,7 @@
                             <t-button size="small" variant="outline" :loading="adopting === sg.objectId" @click="adoptSug(sg)">{{ t('kg.gov.adopt') }}</t-button>
                             <t-button size="small" variant="text" @click="laterSug(i)">{{ t('kg.gov.laterShort') }}</t-button>
                         </div>
-                        <p v-if="!shownAlignSugs.length" class="gv-empty">{{ t('kg.gov.alignSugEmpty') }}</p>
+                        <p v-if="!alignSugsView.length" class="gv-empty">{{ t('kg.gov.alignSugEmpty') }}</p>
                     </div>
                 </div>
             </t-tab-panel>
@@ -188,14 +195,14 @@
                                 @click="auditFilter = f.value">{{ f.label }}</button>
                         </div>
                         <div class="gv-auditlist">
-                            <div v-for="a in filteredAudits" :key="a.id" class="gv-rowitem is-click" @click="showAudit(a)">
+                            <div v-for="a in auditsView" :key="a.id" class="gv-rowitem is-click" @click="showAudit(a)">
                                 <div class="gv-rowitem__main">
                                     <div class="gv-rowitem__title">{{ auditTitle(a) }}</div>
                                     <div class="gv-rowitem__sub">{{ fmtTime(a.createdAt) }} · {{ auditCat(a) }} · {{ t('kg.gov.clickDetail') }}</div>
                                 </div>
                                 <span class="gv-chev">›</span>
                             </div>
-                            <p v-if="!filteredAudits.length" class="gv-empty">{{ t('kg.common.empty') }}</p>
+                            <p v-if="!auditsView.length" class="gv-empty">{{ t('kg.common.empty') }}</p>
                         </div>
                     </div>
                     <div class="gv-panel">
@@ -204,7 +211,7 @@
                             <span class="cn-muted">{{ t('kg.gov.decisionsNote') }}</span>
                             <t-button size="small" variant="text" :loading="decLoading" @click="loadDecisions">{{ t('kg.common.refresh') }}</t-button>
                         </div>
-                        <div v-for="d in decisionRows" :key="d.id" class="gv-rowitem is-click" @click="openReplay(d)">
+                        <div v-for="d in decisionsView" :key="d.id" class="gv-rowitem is-click" @click="openReplay(d)">
                             <i class="gv-dot is-purple"></i>
                             <div class="gv-rowitem__main">
                                 <div class="gv-rowitem__title">{{ d.title }}</div>
@@ -212,7 +219,7 @@
                             </div>
                             <t-tag size="small" variant="outline">{{ t('kg.gov.replayable') }}</t-tag>
                         </div>
-                        <p v-if="!decisionRows.length && !decLoading" class="gv-empty">{{ t('kg.gov.noDecisions') }}</p>
+                        <p v-if="!decisionsView.length && !decLoading" class="gv-empty">{{ t('kg.gov.noDecisions') }}</p>
                     </div>
                 </div>
             </t-tab-panel>
@@ -229,7 +236,7 @@
                         <span class="cn-muted">{{ t('kg.gov.gapNote') }}</span>
                         <t-button size="small" variant="text" :loading="gapLoading" @click="loadGaps">{{ t('kg.gov.rescan') }}</t-button>
                     </div>
-                    <div v-for="(g, i) in gaps" :key="i" class="gv-rowitem" :class="`is-${g.severity}`">
+                    <div v-for="(g, i) in gapsView" :key="i" class="gv-rowitem" :class="`is-${g.severity}`">
                         <t-tag size="small" variant="light" :theme="g.severity === 'high' ? 'danger' : g.severity === 'mid' ? 'warning' : 'default'">
                             {{ g.severity === 'high' ? t('kg.gov.sevHigh') : g.severity === 'mid' ? t('kg.gov.sevMid') : t('kg.gov.sevLow') }}
                         </t-tag>
@@ -241,7 +248,7 @@
                         <t-button v-else size="small" variant="outline" @click="openAdopt(g)">{{ t('kg.gov.adopt') }}</t-button>
                         <t-button size="small" variant="text" @click="emit('jump', { domainId: g.domainId, tab: g.goTo })">{{ t('kg.gov.goto') }}</t-button>
                     </div>
-                    <p v-if="!gaps.length && !gapLoading" class="gv-empty">{{ t('kg.gov.noGaps') }}</p>
+                    <p v-if="!gapsView.length && !gapLoading" class="gv-empty">{{ t('kg.gov.noGaps') }}</p>
                 </div>
             </t-tab-panel>
         <t-tab-panel value="approvals">
@@ -255,7 +262,7 @@
                     <span class="cn-muted">{{ t('kg.gov.approvalsDesc') }}</span>
                     <t-button size="small" variant="text" @click="loadRuns">{{ t('kg.gov.rescan') }}</t-button>
                 </div>
-                <t-table v-if="pendingRuns.length" row-key="id" size="small" :data="pendingRuns" :columns="runCols">
+                <t-table v-if="pendingRuns.length" row-key="id" size="small" :data="pendingRunsView" :columns="runCols">
                     <template #status="{ row }"><t-tag size="small" theme="warning" variant="light">{{ t('kg.gov.runPending') }}</t-tag></template>
                     <template #params="{ row }">
                         <code class="run-params">{{ paramsSummary(row) }}</code>
@@ -270,7 +277,7 @@
                 <div class="gv-panel__hd" style="margin-top: 18px">
                     <h4>{{ t('kg.gov.runHistory') }}</h4>
                 </div>
-                <t-table row-key="id" size="small" :data="historyRuns" :columns="runHistoryCols">
+                <t-table row-key="id" size="small" :data="historyRunsView" :columns="runHistoryCols">
                     <template #status="{ row }">
                         <t-tag size="small" variant="light" :theme="runTheme(row.status)">{{ t('kg.gov.run' + cap(row.status)) }}</t-tag>
                     </template>
@@ -294,7 +301,7 @@
                     <t-button size="small" theme="primary" variant="outline" @click="riskOpen()">{{ t('kg.gov.riskNew') }}</t-button>
                     <t-button size="small" variant="text" @click="loadRisks">{{ t('kg.gov.rescan') }}</t-button>
                 </div>
-                <t-table row-key="id" size="small" :data="risks" :columns="riskCols">
+                <t-table row-key="id" size="small" :data="risksView" :columns="riskCols">
                     <template #level="{ row }">
                         <t-tag size="small" variant="light" :theme="row.level === 'high' ? 'danger' : row.level === 'mid' ? 'warning' : 'success'">{{ t('kg.gov.riskLevel' + row.level.charAt(0).toUpperCase() + row.level.slice(1)) }}</t-tag>
                     </template>
@@ -442,6 +449,18 @@ const emit = defineEmits<{ (e: 'jump', payload: { domainId: string; tab: string 
 const { t } = useI18n()
 
 const tab = ref('report')
+// ---- 前端改进(2026-10-22):本页搜索过滤 + 统计卡级别联动 + 快捷操作 + 表级 CSV ----
+const gvSearch = ref('')
+const reportLevel = ref<'' | 'BLOCKER' | '警告' | '提示'>('')
+function setLevelFilter(level: '' | 'BLOCKER' | '警告' | '提示') {
+    reportLevel.value = reportLevel.value === level ? '' : level
+}
+const searchQ = computed(() => gvSearch.value.trim().toLowerCase())
+function hitAny(row: unknown, fields: string[]): boolean {
+    if (!searchQ.value) return true
+    const r = row as Record<string, unknown>
+    return fields.some((f) => String(r[f] ?? '').toLowerCase().includes(searchQ.value))
+}
 const domains = ref<DomainView[]>([])
 const report = ref<api.ValidationReport | null>(null)
 const validating = ref(false)
@@ -625,7 +644,9 @@ const checkedAtText = computed(() => {
 const visibleRows = computed(() =>
     (report.value?.rows || [])
         .map((r, i) => ({ ...r, _k: `${i}-${r.target}` }))
-        .filter((r) => !laterRowKeys.value.has(r._k)),
+        .filter((r) => !laterRowKeys.value.has(r._k))
+        .filter((r) => !reportLevel.value || r.level === reportLevel.value)
+        .filter((r) => hitAny(r, ['target', 'detail', 'kind', 'domain'])),
 )
 const shownAlignments = computed(() => alignments.value.filter((_, i) => !laterAlignIdx.value.has(i)))
 
@@ -639,6 +660,70 @@ const auditFilters = computed(() => [
 const filteredAudits = computed(() =>
     audits.value.filter((a) => auditFilter.value === 'all' || auditCat(a) === auditFilter.value),
 )
+
+const auditsView = computed(() => filteredAudits.value.filter((a) => hitAny(a, ['target', 'userId', 'action'])))
+const maskRulesView = computed(() => maskRules.value.filter((r) => hitAny(r, ['object', 'name', 'mask', 'domain'])))
+const maskCandsView = computed(() => maskCandidates.value.filter((r) => hitAny(r, ['objectName', 'attrName', 'domainName', 'suggest'])))
+const alignmentsView = computed(() => shownAlignments.value.filter((a) => hitAny(a, ['keepName', 'mergeName', 'reason', 'domainName'])))
+const alignSugsView = computed(() => shownAlignSugs.value.filter((sg) => hitAny(sg, ['objectName', 'targetLabel', 'note', 'domainName'])))
+const decisionsView = computed(() => decisionRows.value.filter((d) => hitAny(d, ['title', 'sub', 'kind'])))
+const gapsView = computed(() => gaps.value.filter((g) => hitAny(g, ['title', 'kind', 'suggestion', 'domainName'])))
+const pendingRunsView = computed(() => pendingRuns.value.filter((r) => hitAny(r, ['actionName', 'status', 'requesterName'])))
+const historyRunsView = computed(() => historyRuns.value.filter((r) => hitAny(r, ['actionName', 'status', 'requesterName'])))
+const risksView = computed(() => risks.value.filter((r) => hitAny(r, ['name', 'level', 'triggers', 'policy'])))
+
+// ---- 快捷操作(头部下拉):聚合现有加载器 ----
+const quickActionOptions = computed(() => [
+    { content: t('kg.gov.quickRefresh'), value: 'refresh' },
+    { content: t('kg.gov.quickValidate'), value: 'validate' },
+    { content: t('kg.gov.quickRescan'), value: 'rescan' },
+])
+const quickBusy = ref('')
+async function handleQuickAction(v: unknown) {
+    const val = typeof v === 'object' && v !== null ? String((v as { value?: unknown }).value ?? '') : String(v)
+    if (!val) return
+    quickBusy.value = val
+    try {
+        if (val === 'refresh') await load()
+        else if (val === 'validate') await loadReport()
+        else if (val === 'rescan') await Promise.all([loadMaskAll(), loadAlignments(), loadGaps()])
+    } finally {
+        quickBusy.value = ''
+    }
+}
+
+// ---- 表级 CSV(当前过滤视图) ----
+function exportCsv(name: string, headers: string[], rows: (string | number)[][]) {
+    try {
+        const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
+        const csv = '\ufeff' + [headers, ...rows].map((r) => r.map(esc).join(',')).join('\n')
+        const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `${name}_${new Date().toISOString().slice(0, 10)}.csv`
+        link.click()
+        URL.revokeObjectURL(url)
+        MessagePlugin.success(t('kg.gov.exportOK', { name }))
+    } catch {
+        MessagePlugin.error(t('kg.gov.exportFailed'))
+    }
+}
+function exportViolationsCsv() {
+    exportCsv('governance_violations', ['级别', '域', '目标', '类型', '说明'],
+        visibleRows.value.map((r) => [r.level, r.domain, r.target, r.kind, r.detail]))
+}
+function exportAuditsCsv() {
+    exportCsv('governance_audits', ['时间', '分类', '对象', '操作人'],
+        auditsView.value.map((a) => [fmtTime(a.createdAt), auditCat(a), auditTitle(a), a.userId || '']))
+}
+function exportGapsCsv() {
+    exportCsv('governance_gaps', ['级别', '类型', '标题', '建议', '域'],
+        gapsView.value.map((g) => [g.severity, g.kind, g.title, g.suggestion, g.domainName]))
+}
+function exportRisksCsv() {
+    exportCsv('governance_risks', ['名称', '等级', '触发情形', '控制策略'],
+        risksView.value.map((r) => [r.name, r.level, r.triggers, r.policy]))
+}
 
 function auditCat(a: AuditEntry): string {
     const act = a.action || ''
@@ -707,7 +792,7 @@ const riskCols = computed(() => [
   { colKey: 'level', title: t('kg.gov.riskLevel'), cell: 'level', width: 90 },
   { colKey: 'triggers', title: t('kg.gov.riskTriggers'), ellipsis: true },
   { colKey: 'policy', title: t('kg.gov.riskPolicyLabel'), ellipsis: true },
-  { colKey: 'op', title: t('kg.common.op'), cell: 'op', width: 130 },
+  { colKey: 'op', title: t('kg.common.actions'), cell: 'op', width: 130 },
 ])
 
 async function loadRisks() {
@@ -937,6 +1022,26 @@ function fmtTime(v: string) {
         font-size: var(--app-text-2xl, 20px);
         font-weight: 600;
     }
+}
+
+.gv-headops {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.gv-search {
+    width: 180px;
+}
+
+.gv-stat.is-click {
+    cursor: pointer;
+    transition: box-shadow 0.15s, background 0.15s;
+}
+
+.gv-stat.is-on {
+    background: var(--td-brand-color-light);
+    box-shadow: inset 0 0 0 1.5px var(--td-brand-color);
 }
 
 .gv-sub {
