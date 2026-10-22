@@ -5,7 +5,17 @@
                 <h2>{{ t('kg.nav.governance') }}</h2>
                 <p class="gv-sub">{{ t('kg.gov.subtitle') }}</p>
             </div>
-            <t-button size="small" variant="outline" @click="exportReport">⬇ {{ t('kg.gov.exportReport') }}</t-button>
+            <div class="gv-actions">
+                <t-input v-model="searchKeyword" :placeholder="t('kg.gov.searchPlaceholder')" size="small" clearable style="width: 200px; margin-right: 8px;">
+                    <template #prefix-icon><t-icon name="search" /></template>
+                </t-input>
+                <t-dropdown :options="quickActions" trigger="click" @click="handleQuickAction">
+                    <t-button size="small" variant="outline">
+                        <t-icon name="ellipsis" /> {{ t('kg.gov.quickActions') }}
+                    </t-button>
+                </t-dropdown>
+                <t-button size="small" variant="outline" @click="exportReport" style="margin-left: 8px">⬇ {{ t('kg.gov.exportReport') }}</t-button>
+            </div>
         </div>
         <t-tabs v-model="tab">
             <!-- gv1 校验报告:分级统计卡 + 违规明细 + 发布拦截记录 -->
@@ -127,7 +137,7 @@
             </t-tab-panel>
 
             <!-- gv5 对齐与合并:实体去重裁决 + 概念对齐建议 -->
-            <t-tab-panel v-if="false" value="align">
+            <t-tab-panel value="align">
                 <template #label>
                     {{ t('kg.gov.align') }}
                     <t-badge v-if="alignments.length" :count="alignments.length" size="small" />
@@ -218,7 +228,7 @@
             </t-tab-panel>
 
             <!-- gv4 知识缺口:清单 + 采纳(预填建概念入提案流) -->
-            <t-tab-panel v-if="false" value="gap">
+            <t-tab-panel value="gap">
                 <template #label>
                     {{ t('kg.gov.gap') }}
                     <t-badge v-if="gapCount" :count="gapCount" size="small" />
@@ -244,7 +254,7 @@
                     <p v-if="!gaps.length && !gapLoading" class="gv-empty">{{ t('kg.gov.noGaps') }}</p>
                 </div>
             </t-tab-panel>
-        <t-tab-panel v-if="false" value="approvals">
+        <t-tab-panel value="approvals">
             <template #label>
                 {{ t('kg.gov.approvals') }}
                 <t-badge v-if="pendingRuns.length" :count="pendingRuns.length" size="small" />
@@ -285,7 +295,7 @@
                 </t-table>
             </div>
         </t-tab-panel>
-        <t-tab-panel v-if="false" value="risks">
+        <t-tab-panel value="risks">
             <template #label>{{ t('kg.gov.riskReg') }}</template>
             <div class="gv-panel">
                 <div class="gv-panel__hd">
@@ -442,6 +452,33 @@ const emit = defineEmits<{ (e: 'jump', payload: { domainId: string; tab: string 
 const { t } = useI18n()
 
 const tab = ref('report')
+const searchKeyword = ref('')
+
+// 快速操作菜单
+const quickActions = computed(() => [
+    { content: t('kg.gov.quickRefresh'), value: 'refresh' },
+    { content: t('kg.gov.quickValidate'), value: 'validate' },
+    { content: t('kg.gov.quickExport'), value: 'export' },
+    { content: t('kg.gov.quickRescan'), value: 'rescan' },
+])
+
+function handleQuickAction(opt: any) {
+    const action = opt.value
+    if (action === 'refresh') {
+        loadReport()
+        loadAudit()
+        loadAlignments()
+        loadGaps()
+    } else if (action === 'validate') {
+        loadReport()
+    } else if (action === 'export') {
+        exportReport()
+    } else if (action === 'rescan') {
+        loadMaskAll()
+        loadAlignments()
+        loadGaps()
+    }
+}
 const domains = ref<DomainView[]>([])
 const report = ref<api.ValidationReport | null>(null)
 const validating = ref(false)
