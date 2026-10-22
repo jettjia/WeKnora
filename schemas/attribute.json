@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://weknora.dev/schemas/attribute.json",
+  "title": "Attribute",
+  "description": "对象属性（owl:DataProperty）：描述对象的特征，可绑定到物理数据源",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "属性唯一标识"
+    },
+    "tenantId": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "objectId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "所属对象 ID"
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "属性名称"
+    },
+    "type": {
+      "type": "string",
+      "enum": ["string", "integer", "float", "boolean", "date", "datetime", "enum", "json"],
+      "default": "string",
+      "description": "数据类型（对应 XSD 类型）"
+    },
+    "required": {
+      "type": "boolean",
+      "default": false,
+      "description": "是否必填（SHACL sh:minCount=1）"
+    },
+    "bind": {
+      "type": "string",
+      "maxLength": 255,
+      "description": "物理绑定路径（格式：连接.表.字段）"
+    },
+    "mask": {
+      "type": "string",
+      "enum": ["", "mask", "hash"],
+      "default": "",
+      "description": "脱敏策略（明文/掩码/哈希）"
+    },
+    "vocabId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "词表 ID（enum 类型引用，SHACL sh:in 跟随词表）"
+    },
+    "note": {
+      "type": "string",
+      "description": "备注说明"
+    },
+    "sortOrder": {
+      "type": "integer",
+      "default": 0,
+      "description": "排序序号"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": ["objectId", "name", "tenantId"],
+  "additionalProperties": false
+}

@@ -1,0 +1,70 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://weknora.dev/schemas/domain.json",
+  "title": "Domain",
+  "description": "业务域（Ontology Domain）：一组相关业务对象和关系的逻辑容器",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "域唯一标识"
+    },
+    "tenantId": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "租户 ID"
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "域名称（租户内唯一）"
+    },
+    "iri": {
+      "type": "string",
+      "format": "uri",
+      "description": "本体 IRI（如 kg:domain-供应链域）"
+    },
+    "description": {
+      "type": "string",
+      "description": "域描述"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "active", "archived"],
+      "default": "draft",
+      "description": "域状态"
+    },
+    "audience": {
+      "type": "string",
+      "maxLength": 255,
+      "description": "目标受众"
+    },
+    "ownerName": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "域负责人"
+    },
+    "skillDoc": {
+      "type": "string",
+      "description": "域使用指南（类似 SKILL.md）"
+    },
+    "createdBy": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "创建者"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "创建时间"
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "更新时间"
+    }
+  },
+  "required": ["name", "tenantId"],
+  "additionalProperties": false
+}

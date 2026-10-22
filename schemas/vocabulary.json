@@ -1,0 +1,57 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://weknora.dev/schemas/vocabulary.json",
+  "title": "Vocabulary",
+  "description": "词表（skos:ConceptScheme）：枚举值的受控词表，支持层级结构",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "tenantId": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "domainId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "所属域 ID"
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "词表名称"
+    },
+    "iri": {
+      "type": "string",
+      "format": "uri",
+      "description": "词表 IRI"
+    },
+    "purpose": {
+      "type": "string",
+      "description": "用途说明"
+    },
+    "usedBy": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "引用该词表的属性名列表"
+    },
+    "createdBy": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": ["domainId", "name", "tenantId"],
+  "additionalProperties": false
+}

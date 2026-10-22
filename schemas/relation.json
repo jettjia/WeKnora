@@ -1,0 +1,75 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://weknora.dev/schemas/relation.json",
+  "title": "Relation",
+  "description": "对象关系（owl:ObjectProperty）：描述对象之间的语义关联",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "tenantId": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "domainId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "所属域 ID"
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "关系名称（如 属于、包含、关联）"
+    },
+    "fromObjectId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "起始对象 ID"
+    },
+    "toObjectId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "目标对象 ID"
+    },
+    "cardinality": {
+      "type": "string",
+      "enum": ["1:1", "1:N", "N:1", "N:M"],
+      "default": "1:N",
+      "description": "基数约束"
+    },
+    "viaType": {
+      "type": "string",
+      "enum": ["foreign_key", "junction_table", "semantic", ""],
+      "description": "实现方式"
+    },
+    "viaNote": {
+      "type": "string",
+      "maxLength": 255,
+      "description": "实现说明（如外键字段名）"
+    },
+    "description": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "published", "deprecated"],
+      "default": "draft"
+    },
+    "createdBy": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": ["domainId", "name", "fromObjectId", "toObjectId", "tenantId"],
+  "additionalProperties": false
+}

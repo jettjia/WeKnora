@@ -1,0 +1,69 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://weknora.dev/schemas/object.json",
+  "title": "Object",
+  "description": "业务对象（owl:Class）：本体中的核心概念实体",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "对象唯一标识"
+    },
+    "tenantId": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "租户 ID"
+    },
+    "domainId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "所属域 ID"
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "对象名称"
+    },
+    "alias": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "别名（用于搜索和映射）"
+    },
+    "parentId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "父对象 ID（支持继承）"
+    },
+    "group": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "分组标签"
+    },
+    "description": {
+      "type": "string",
+      "description": "对象描述"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "published", "deprecated"],
+      "default": "draft",
+      "description": "对象状态"
+    },
+    "createdBy": {
+      "type": "string",
+      "maxLength": 64,
+      "description": "创建者"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": ["domainId", "name", "tenantId"],
+  "additionalProperties": false
+}

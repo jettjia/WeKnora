@@ -1,0 +1,107 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://weknora.dev/schemas/action.json",
+  "title": "Action",
+  "description": "动作（Ontology Action）：基于本体对象的业务操作，支持规则/API/任务绑定",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "tenantId": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "domainId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "所属域 ID"
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "动作名称"
+    },
+    "targetObjectId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "目标对象 ID"
+    },
+    "targetType": {
+      "type": "string",
+      "enum": ["connection", "api", "task"],
+      "description": "目标类型"
+    },
+    "binding": {
+      "type": "string",
+      "enum": ["rules", "api", "manual"],
+      "default": "rules",
+      "description": "绑定方式"
+    },
+    "bindingConfig": {
+      "type": "object",
+      "description": "绑定配置（JSON）"
+    },
+    "paramsSchema": {
+      "type": "object",
+      "description": "参数 Schema（JSON Schema 格式）"
+    },
+    "conditions": {
+      "type": "object",
+      "description": "执行条件（JSON）"
+    },
+    "risk": {
+      "type": "string",
+      "enum": ["low", "medium", "high", "critical"],
+      "default": "low",
+      "description": "风险等级"
+    },
+    "impact": {
+      "type": "string",
+      "description": "影响声明（执行本动作将产生的可观察变化）"
+    },
+    "riskTypeId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "风险类型 ID（引用风险登记表）"
+    },
+    "approvalRequired": {
+      "type": "boolean",
+      "default": false,
+      "description": "是否需要审批"
+    },
+    "identity": {
+      "type": "string",
+      "maxLength": 128,
+      "description": "执行身份"
+    },
+    "description": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "published", "deprecated"],
+      "default": "draft"
+    },
+    "lastRunAt": {
+      "type": ["string", "null"],
+      "format": "date-time",
+      "description": "最后执行时间"
+    },
+    "createdBy": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": ["domainId", "name", "targetObjectId", "tenantId"],
+  "additionalProperties": false
+}
