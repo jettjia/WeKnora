@@ -43,8 +43,8 @@
         <div class="kg-stat">找到 {{ data.count || 0 }} 条路径</div>
         <div v-if="data.paths" class="kg-paths">
           <div v-for="(path, i) in data.paths.slice(0, 3)" :key="i" class="kg-path">
-            <span v-for="(step, j) in path" :key="j" class="kg-step">
-              {{ step }}<span v-if="j < path.length - 1" class="kg-arrow"> → </span>
+            <span v-for="(step, j) in (path as unknown[])" :key="j" class="kg-step">
+              {{ step }}<span v-if="Number(j) < (path as unknown[]).length - 1" class="kg-arrow"> → </span>
             </span>
           </div>
         </div>
