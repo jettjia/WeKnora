@@ -396,6 +396,9 @@
                                 </t-popconfirm>
                             </template>
                         </t-table>
+                        <div class="dw-pmm">
+                            <PermissionMatrix :grants="grantsForMatrix" :can-edit="false" />
+                        </div>
                     </div>
                 </div>
             </template>
@@ -1012,6 +1015,7 @@
 
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
+import PermissionMatrix from './PermissionMatrix.vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import ObjectWorkbench from './ObjectWorkbench.vue'
@@ -1260,6 +1264,8 @@ watch(() => tab.value === 'grants', async (on) => {
         memberNameMap.value = map
     } catch { /* 成员不可得时回退 subjectName */ }
 })
+const grantsForMatrix = computed(() => grants.value.map((g) => ({ ...g, subjectName: memberNameOf(g) })))
+
 function memberNameOf(g: Grant) {
     if (g.subjectType !== 'user') return g.subjectName || g.subjectId
     return memberNameMap.value[g.subjectId] || g.subjectName || g.subjectId
@@ -2087,6 +2093,12 @@ async function rollback(v: Version) {
 }
 
 /* panel(原型 .panel/.panel-hd/.p-title) */
+.dw-pmm {
+    margin-top: 14px;
+    border-top: 1px dashed var(--td-component-stroke);
+    padding-top: 10px;
+}
+
 .dw-panel {
     background: var(--td-bg-color-container);
     border: 1px solid var(--td-component-stroke);

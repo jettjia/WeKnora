@@ -106,7 +106,7 @@ function roleTheme(role: string): string {
 }
 
 function roleLabel(role: string): string {
-  return role === 'owner' ? '所有者' : role === 'editor' ? '可编辑' : '可查看';
+  return role === 'owner' ? t('kg.dw.owner') : role === 'editor' ? t('kg.dw.editor') : t('kg.dw.viewerRole');
 }
 </script>
 
