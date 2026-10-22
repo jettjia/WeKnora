@@ -8,7 +8,7 @@
             <t-button size="small" variant="outline" @click="exportReport">⬇ {{ t('kg.gov.exportReport') }}</t-button>
         </div>
         <t-tabs v-model="tab">
-            <!-- gv1 校验报告:分级统计卡 + 违规明细 + 发布拦截记录 -->
+            <!-- Tab 1: 校验报告 -->
             <t-tab-panel value="report">
                 <template #label>{{ t('kg.gov.report') }}</template>
                 <div class="gv-statgrid">
@@ -65,7 +65,7 @@
                 </div>
             </t-tab-panel>
 
-            <!-- gv2 脱敏与权限:脱敏规则(三态轮换·回写审计)+ 候选 + 可见性矩阵 -->
+            <!-- Tab 2: 脱敏与权限 -->
             <t-tab-panel value="mask">
                 <template #label>{{ t('kg.gov.mask') }}</template>
                 <div class="gv-cols">
@@ -78,235 +78,113 @@
                             <template #policy="{ row }">
                                 <t-tag size="small" :theme="maskTheme(row.mask)" variant="light">{{ maskLabel(row.mask) }}</t-tag>
                             </template>
-                            <template #sample="{ row }">{{ maskSample(row.mask) }}</template>
-                            <template #cycle="{ row }">
-                                <t-button variant="text" size="small" :loading="cycling === row.id" @click="cycleMask(row)">{{ t('kg.gov.cycle') }}</t-button>
+                            <template #op="{ row }">
+                                <t-button size="small" variant="text" @click="cycleMask(row)">{{ t('kg.gov.cycle') }}</t-button>
                             </template>
                         </t-table>
-                        <p class="cn-note">{{ t('kg.gov.maskRulesTip') }}</p>
-                        <div class="gv-panel__hd" style="margin-top:10px">
-                            <h4>{{ t('kg.gov.maskCands') }}</h4>
-                            <t-button size="small" variant="text" :loading="maskLoading" @click="loadMaskAll">{{ t('kg.gov.rescan') }}</t-button>
-                        </div>
-                        <t-table row-key="attrId" size="small" max-height="220" :data="maskCandidates" :columns="maskCandCols">
-                            <template #suggest="{ row }">
-                                <t-tag size="small" variant="light" :theme="row.suggest === 'hash' ? 'danger' : 'warning'">
-                                    {{ row.suggest === 'hash' ? t('kg.object.maskHash') : t('kg.object.maskMask') }}
+                        <p class="gv-note">{{ t('kg.gov.maskAudit') }}: {{ maskAuditCount }} {{ t('kg.gov.times') }}</p>
+                    </div>
+                    <div class="gv-panel">
+                        <div class="gv-panel__hd"><h4>{{ t('kg.gov.maskCand') }}</h4></div>
+                        <t-table row-key="id" size="small" max-height="300" :data="maskCandidates" :columns="maskCandCols">
+                            <template #score="{ row }">
+                                <t-tag size="small" :theme="row.score >= 0.7 ? 'danger' : row.score >= 0.4 ? 'warning' : 'default'" variant="light">
+                                    {{ (row.score * 100).toFixed(0) }}%
                                 </t-tag>
                             </template>
-                            <template #apply="{ row }">
-                                <t-dropdown :options="[
-                                    { content: t('kg.object.maskMask'), value: 'mask' },
-                                    { content: t('kg.object.maskHash'), value: 'hash' },
-                                ]" trigger="click" @click="(opt: any) => applyMask(row, String(opt.value))">
-                                    <t-button size="small" variant="outline">{{ t('kg.gov.applyMask') }}</t-button>
-                                </t-dropdown>
+                            <template #op="{ row }">
+                                <t-button size="small" variant="text" theme="primary" @click="applyMask(row)">{{ t('kg.gov.applyMask') }}</t-button>
                             </template>
                         </t-table>
-                        <p v-if="!maskCandidates.length && !maskLoading" class="gv-empty">{{ t('kg.gov.noMaskCands') }}</p>
                     </div>
-                    <div class="gv-panel">
-                        <div class="gv-panel__hd">
-                            <h4>{{ t('kg.gov.visMatrix') }}</h4>
-                            <span class="cn-muted">{{ t('kg.gov.visNote') }}</span>
-                        </div>
-                        <t-table row-key="object" size="small" max-height="420" :data="visRows" :columns="visCols">
-                            <template #admin="{ row }">
-                                <t-tag size="small" theme="success" variant="light">{{ row.admin }}</t-tag>
-                            </template>
-                            <template #biz="{ row }">
-                                <t-tag size="small" :theme="row.biz === '脱敏后' ? 'warning' : 'success'" variant="light">{{ row.biz }}</t-tag>
-                            </template>
-                            <template #agent="{ row }">
-                                <t-tag size="small" :theme="row.agent === '脱敏后' ? 'warning' : 'success'" variant="light">{{ row.agent }}</t-tag>
-                            </template>
-                        </t-table>
-                        <p class="cn-note">{{ t('kg.gov.whitelistTip') }}</p>
-                    </div>
+                </div>
+                <div class="gv-panel" style="margin-top: 16px">
+                    <div class="gv-panel__hd"><h4>{{ t('kg.gov.visMatrix') }}</h4></div>
+                    <t-table row-key="id" size="small" :data="visibilityMatrix" :columns="visCols">
+                        <template #role="{ row }">
+                            <t-tag size="small" variant="outline">{{ row.role }}</t-tag>
+                        </template>
+                    </t-table>
                 </div>
             </t-tab-panel>
 
-            <!-- gv5 对齐与合并:实体去重裁决 + 概念对齐建议 -->
-            <t-tab-panel value="align">
-                <template #label>
-                    {{ t('kg.gov.align') }}
-                    <t-badge v-if="alignments.length" :count="alignments.length" size="small" />
-                </template>
-                <div class="gv-cols">
-                    <div class="gv-panel">
-                        <div class="gv-panel__hd">
-                            <h4>{{ t('kg.gov.dedup') }}</h4>
-                            <t-button size="small" variant="text" :loading="alignLoading" @click="loadAlignments">{{ t('kg.gov.rescan') }}</t-button>
-                        </div>
-                        <div class="gv-panel__sub"><span class="cn-muted">{{ t('kg.gov.dedupNote') }}</span></div>
-                        <div v-for="(a, i) in shownAlignments" :key="a.mergeId" class="gv-rowitem">
-                            <t-tag size="small" :theme="a.kind === '重名' ? 'danger' : a.kind === '同源绑定' ? 'warning' : 'default'" variant="light">{{ a.kind }}</t-tag>
-                            <div class="gv-rowitem__main">
-                                <div class="gv-rowitem__title">{{ a.keepName }} ↔ {{ a.mergeName }}</div>
-                                <div class="gv-rowitem__sub">{{ a.reason }}<template v-if="a.sharedAttrs"> · {{ t('kg.gov.sharedBinds', { n: a.sharedAttrs }) }}</template> · {{ a.domainName }}</div>
-                            </div>
-                            <t-button size="small" variant="outline" @click="openMerge(a)">{{ t('kg.gov.adjudicate') }}</t-button>
-                            <t-button size="small" variant="text" @click="laterAlign(alignments.indexOf(a))">{{ t('kg.gov.laterShort') }}</t-button>
-                        </div>
-                        <p v-if="!shownAlignments.length && !alignLoading" class="gv-empty">{{ t('kg.gov.noAlign') }}</p>
-                    </div>
-                    <div class="gv-panel">
-                        <div class="gv-panel__hd">
-                            <h4>{{ t('kg.gov.alignSug') }}</h4>
-                            <t-tag v-if="alignSugs.length" size="small" variant="light" theme="primary">
-                                {{ alignSugs[0].source === 'engine' ? 'engine' : 'builtin' }}
-                            </t-tag>
-                        </div>
-                        <div class="gv-panel__sub"><span class="cn-muted">{{ t('kg.gov.alignSugNote') }}</span></div>
-                        <div v-for="(sg, i) in shownAlignSugs" :key="sg.objectId + sg.targetIRI" class="gv-rowitem">
-                            <t-tag size="small" variant="light" :theme="sg.similarity >= 0.85 ? 'primary' : 'default'">
-                                {{ t('kg.gov.sim') }} {{ sg.similarity.toFixed(2) }}
-                            </t-tag>
-                            <div class="gv-rowitem__main">
-                                <div class="gv-rowitem__title">{{ sg.objectName }} ←→ {{ sg.targetLabel }}</div>
-                                <div class="gv-rowitem__sub">{{ sg.note }} · {{ sg.domainName }}</div>
-                            </div>
-                            <t-button size="small" variant="outline" :loading="adopting === sg.objectId" @click="adoptSug(sg)">{{ t('kg.gov.adopt') }}</t-button>
-                            <t-button size="small" variant="text" @click="laterSug(i)">{{ t('kg.gov.laterShort') }}</t-button>
-                        </div>
-                        <p v-if="!shownAlignSugs.length" class="gv-empty">{{ t('kg.gov.alignSugEmpty') }}</p>
-                    </div>
-                </div>
-            </t-tab-panel>
-
-            <!-- gv3 审计与决策:平台操作审计(筛选)+ 决策链回放 -->
+            <!-- Tab 3: 变更记录 -->
             <t-tab-panel value="audit">
                 <template #label>{{ t('kg.gov.audit') }}</template>
-                <div class="gv-cols">
-                    <div class="gv-panel">
-                        <div class="gv-panel__hd">
-                            <h4>{{ t('kg.gov.auditList') }}</h4>
-                            <span class="cn-muted">{{ t('kg.gov.auditNote') }}</span>
-                        </div>
-                        <div class="gv-pills">
-                            <button v-for="f in auditFilters" :key="f.value" class="gv-pill" :class="{ 'is-on': auditFilter === f.value }"
-                                @click="auditFilter = f.value">{{ f.label }}</button>
-                        </div>
-                        <div class="gv-auditlist">
-                            <div v-for="a in filteredAudits" :key="a.id" class="gv-rowitem is-click" @click="showAudit(a)">
-                                <div class="gv-rowitem__main">
-                                    <div class="gv-rowitem__title">{{ auditTitle(a) }}</div>
-                                    <div class="gv-rowitem__sub">{{ fmtTime(a.createdAt) }} · {{ auditCat(a) }} · {{ t('kg.gov.clickDetail') }}</div>
-                                </div>
-                                <span class="gv-chev">›</span>
-                            </div>
-                            <p v-if="!filteredAudits.length" class="gv-empty">{{ t('kg.common.empty') }}</p>
-                        </div>
-                    </div>
-                    <div class="gv-panel">
-                        <div class="gv-panel__hd">
-                            <h4>{{ t('kg.gov.decisions') }}</h4>
-                            <span class="cn-muted">{{ t('kg.gov.decisionsNote') }}</span>
-                            <t-button size="small" variant="text" :loading="decLoading" @click="loadDecisions">{{ t('kg.common.refresh') }}</t-button>
-                        </div>
-                        <div v-for="d in decisionRows" :key="d.id" class="gv-rowitem is-click" @click="openReplay(d)">
-                            <i class="gv-dot is-purple"></i>
-                            <div class="gv-rowitem__main">
-                                <div class="gv-rowitem__title">{{ d.title }}</div>
-                                <div class="gv-rowitem__sub">{{ d.sub }}</div>
-                            </div>
-                            <t-tag size="small" variant="outline">{{ t('kg.gov.replayable') }}</t-tag>
-                        </div>
-                        <p v-if="!decisionRows.length && !decLoading" class="gv-empty">{{ t('kg.gov.noDecisions') }}</p>
-                    </div>
-                </div>
-            </t-tab-panel>
-
-            <!-- gv4 知识缺口:清单 + 采纳(预填建概念入提案流) -->
-            <t-tab-panel value="gap">
-                <template #label>
-                    {{ t('kg.gov.gap') }}
-                    <t-badge v-if="gapCount" :count="gapCount" size="small" />
-                </template>
                 <div class="gv-panel">
                     <div class="gv-panel__hd">
-                        <h4>{{ t('kg.gov.gapList') }}</h4>
-                        <span class="cn-muted">{{ t('kg.gov.gapNote') }}</span>
-                        <t-button size="small" variant="text" :loading="gapLoading" @click="loadGaps">{{ t('kg.gov.rescan') }}</t-button>
+                        <h4>{{ t('kg.gov.changeLog') }}</h4>
+                        <t-button size="small" variant="text" @click="loadAudit">{{ t('kg.common.refresh') }}</t-button>
                     </div>
-                    <div v-for="(g, i) in gaps" :key="i" class="gv-rowitem" :class="`is-${g.severity}`">
-                        <t-tag size="small" variant="light" :theme="g.severity === 'high' ? 'danger' : g.severity === 'mid' ? 'warning' : 'default'">
-                            {{ g.severity === 'high' ? t('kg.gov.sevHigh') : g.severity === 'mid' ? t('kg.gov.sevMid') : t('kg.gov.sevLow') }}
-                        </t-tag>
-                        <div class="gv-rowitem__main">
-                            <div class="gv-rowitem__title">{{ g.title }}</div>
-                            <div class="gv-rowitem__sub">{{ g.kind }} · {{ g.suggestion }} · {{ g.domainName }}</div>
-                        </div>
-                        <t-button v-if="g.goTo === 'mask' && g.targetId" size="small" variant="outline" @click="emit('jump', { domainId: g.domainId, tab: 'mask' })">{{ t('kg.gov.goMask') }}</t-button>
-                        <t-button v-else size="small" variant="outline" @click="openAdopt(g)">{{ t('kg.gov.adopt') }}</t-button>
-                        <t-button size="small" variant="text" @click="emit('jump', { domainId: g.domainId, tab: g.goTo })">{{ t('kg.gov.goto') }}</t-button>
-                    </div>
-                    <p v-if="!gaps.length && !gapLoading" class="gv-empty">{{ t('kg.gov.noGaps') }}</p>
+                    <t-table row-key="id" size="small" :data="auditLogs" :columns="auditCols" max-height="500">
+                        <template #section="{ row }">
+                            <t-tag size="small" variant="outline">{{ sectionLabel(row.section) }}</t-tag>
+                        </template>
+                        <template #time="{ row }">{{ fmtTime(row.createdAt) }}</template>
+                    </t-table>
                 </div>
             </t-tab-panel>
-        <t-tab-panel value="approvals">
-            <template #label>
-                {{ t('kg.gov.approvals') }}
-                <t-badge v-if="pendingRuns.length" :count="pendingRuns.length" size="small" />
-            </template>
-            <div class="gv-panel">
-                <div class="gv-panel__hd">
-                    <h4>{{ t('kg.gov.runQueue') }} ({{ pendingRuns.length }})</h4>
-                    <span class="cn-muted">{{ t('kg.gov.approvalsDesc') }}</span>
-                    <t-button size="small" variant="text" @click="loadRuns">{{ t('kg.gov.rescan') }}</t-button>
-                </div>
-                <t-table v-if="pendingRuns.length" row-key="id" size="small" :data="pendingRuns" :columns="runCols">
-                    <template #status="{ row }"><t-tag size="small" theme="warning" variant="light">{{ t('kg.gov.runPending') }}</t-tag></template>
-                    <template #params="{ row }">
-                        <code class="run-params">{{ paramsSummary(row) }}</code>
-                    </template>
-                    <template #op="{ row }">
-                        <t-button size="small" theme="primary" variant="outline" @click="actRun(row, 'approve')">{{ t('kg.gov.runApprove') }}</t-button>
-                        <t-button size="small" theme="danger" variant="outline" style="margin-left: 6px" @click="actRun(row, 'reject')">{{ t('kg.gov.runReject') }}</t-button>
-                    </template>
-                </t-table>
-                <p v-else class="gv-empty">{{ t('kg.gov.runEmpty') }}</p>
 
-                <div class="gv-panel__hd" style="margin-top: 18px">
-                    <h4>{{ t('kg.gov.runHistory') }}</h4>
+            <!-- Tab 4: 高级治理（合并对齐、能力问题、风险） -->
+            <t-tab-panel value="advanced">
+                <template #label>{{ t('kg.gov.advanced') }}</template>
+                
+                <!-- 对齐合并 -->
+                <div class="gv-panel">
+                    <div class="gv-panel__hd">
+                        <h4>{{ t('kg.gov.alignMerge') }}</h4>
+                        <t-button size="small" theme="primary" variant="outline" @click="alignOpen">{{ t('kg.gov.alignNew') }}</t-button>
+                    </div>
+                    <t-table row-key="id" size="small" :data="alignments" :columns="alignCols" max-height="300">
+                        <template #status="{ row }">
+                            <t-tag size="small" :theme="row.status === 'applied' ? 'success' : 'warning'" variant="light">
+                                {{ row.status === 'applied' ? t('kg.gov.applied') : t('kg.gov.pending') }}
+                            </t-tag>
+                        </template>
+                        <template #op="{ row }">
+                            <t-button v-if="row.status === 'pending'" size="small" variant="text" theme="primary" @click="applyAlign(row)">{{ t('kg.gov.apply') }}</t-button>
+                            <t-button size="small" variant="text" theme="danger" @click="delAlign(row)">{{ t('kg.common.delete') }}</t-button>
+                        </template>
+                    </t-table>
+                    <p v-if="!alignments.length" class="gv-empty">{{ t('kg.gov.alignEmpty') }}</p>
                 </div>
-                <t-table row-key="id" size="small" :data="historyRuns" :columns="runHistoryCols">
-                    <template #status="{ row }">
-                        <t-tag size="small" variant="light" :theme="runTheme(row.status)">{{ t('kg.gov.run' + cap(row.status)) }}</t-tag>
-                    </template>
-                    <template #params="{ row }">
-                        <code class="run-params">{{ paramsSummary(row) }}</code>
-                    </template>
-                    <template #result="{ row }">{{ resultSummary(row) }}</template>
-                    <template #op="{ row }">
-                        <t-button v-if="row.status === 'failed' && row.approverName" size="small" variant="text"
-                            theme="primary" :loading="retryingId === row.id" @click="retryRun(row)">{{ t('kg.gov.runRetry') }}</t-button>
-                    </template>
-                </t-table>
-            </div>
-        </t-tab-panel>
-        <t-tab-panel value="risks">
-            <template #label>{{ t('kg.gov.riskReg') }}</template>
-            <div class="gv-panel">
-                <div class="gv-panel__hd">
-                    <h4>{{ t('kg.gov.riskReg') }}</h4>
-                    <span class="cn-muted">{{ t('kg.gov.riskRegDesc') }}</span>
-                    <t-button size="small" theme="primary" variant="outline" @click="riskOpen()">{{ t('kg.gov.riskNew') }}</t-button>
-                    <t-button size="small" variant="text" @click="loadRisks">{{ t('kg.gov.rescan') }}</t-button>
+
+                <!-- 能力问题 -->
+                <div class="gv-panel" style="margin-top: 16px">
+                    <div class="gv-panel__hd">
+                        <h4>{{ t('kg.gov.cq') }}</h4>
+                        <t-button size="small" theme="primary" variant="outline" @click="cqOpen">{{ t('kg.gov.cqNew') }}</t-button>
+                    </div>
+                    <t-table row-key="id" size="small" :data="cqs" :columns="cqCols" max-height="300">
+                        <template #status="{ row }">
+                            <t-tag size="small" :theme="cqTheme(row.status)" variant="light">{{ cqLabel(row.status) }}</t-tag>
+                        </template>
+                        <template #op="{ row }">
+                            <t-button size="small" variant="text" @click="cqOpen(row)">{{ t('kg.common.edit') }}</t-button>
+                            <t-button size="small" variant="text" theme="danger" @click="cqDel(row)">{{ t('kg.common.delete') }}</t-button>
+                        </template>
+                    </t-table>
                 </div>
-                <t-table row-key="id" size="small" :data="risks" :columns="riskCols">
-                    <template #level="{ row }">
-                        <t-tag size="small" variant="light" :theme="row.level === 'high' ? 'danger' : row.level === 'mid' ? 'warning' : 'success'">{{ t('kg.gov.riskLevel' + row.level.charAt(0).toUpperCase() + row.level.slice(1)) }}</t-tag>
-                    </template>
-                    <template #op="{ row }">
-                        <t-button size="small" variant="text" theme="primary" @click="riskOpen(row)">{{ t('kg.common.edit') }}</t-button>
-                        <t-popconfirm :content="t('kg.gov.riskDelConfirm')" @confirm="riskDel(row)"><t-button size="small" variant="text" theme="danger">{{ t('kg.common.delete') }}</t-button></t-popconfirm>
-                    </template>
-                </t-table>
-                <p v-if="!risks.length" class="gv-empty">{{ t('kg.gov.riskEmpty') }}</p>
-            </div>
-        </t-tab-panel>
-    </t-tabs>
+
+                <!-- 风险登记 -->
+                <div class="gv-panel" style="margin-top: 16px">
+                    <div class="gv-panel__hd">
+                        <h4>{{ t('kg.gov.riskReg') }}</h4>
+                        <t-button size="small" theme="primary" variant="outline" @click="riskOpen()">{{ t('kg.gov.riskNew') }}</t-button>
+                    </div>
+                    <t-table row-key="id" size="small" :data="risks" :columns="riskCols" max-height="300">
+                        <template #level="{ row }">
+                            <t-tag size="small" variant="light" :theme="row.level === 'high' ? 'danger' : row.level === 'mid' ? 'warning' : 'success'">{{ t('kg.gov.riskLevel' + row.level.charAt(0).toUpperCase() + row.level.slice(1)) }}</t-tag>
+                        </template>
+                        <template #op="{ row }">
+                            <t-button size="small" variant="text" theme="primary" @click="riskOpen(row)">{{ t('kg.common.edit') }}</t-button>
+                            <t-popconfirm :content="t('kg.gov.riskDelConfirm')" @confirm="riskDel(row)"><t-button size="small" variant="text" theme="danger">{{ t('kg.common.delete') }}</t-button></t-popconfirm>
+                        </template>
+                    </t-table>
+                    <p v-if="!risks.length" class="gv-empty">{{ t('kg.gov.riskEmpty') }}</p>
+                </div>
+            </t-tab-panel>
+        </t-tabs>
 
     <!-- 风险登记表编辑弹窗 -->
     <t-dialog v-model:visible="riskVisible" :header="riskForm.id ? t('kg.gov.riskEdit') : t('kg.gov.riskNew')" width="560px" @confirm="riskSave">
@@ -334,98 +212,7 @@
             <template v-if="actTarget?.riskPolicy">
                 <div class="act-appr__sect">{{ t('kg.gov.riskPolicyRef') }} · {{ actTarget.riskPolicy.name }}({{ actTarget.riskPolicy.level }})</div>
                 <p class="act-appr__impact act-appr__impact--policy">{{ actTarget.riskPolicy.policy }}</p>
-            </template>
-            <div class="act-appr__sect">{{ t('kg.gov.runParams') }}</div>
-            <table class="act-appr__params">
-                <tbody>
-                    <tr v-for="r in actParamRows" :key="r.key">
-                        <td class="act-appr__k">{{ r.key }}</td>
-                        <td class="act-appr__v">{{ r.value }}</td>
-                    </tr>
-                    <tr v-if="!actParamRows.length">
-                        <td class="act-appr__v">{{ t('kg.action.paramNone') }}</td>
-                    </tr>
-                </tbody>
-            </table>
-            <template v-if="actPreview">
-                <div v-if="actPreview.binding === 'rules'" class="act-appr__sect">{{ t('kg.gov.runPreview') }}</div>
-                <table v-if="actPreview.binding === 'rules' && previewRows.length" class="act-appr__params">
-                    <tbody>
-                        <tr>
-                            <td class="act-appr__k">{{ t('kg.gov.runPreviewBefore') }}</td>
-                            <td class="act-appr__k">{{ t('kg.gov.runPreviewAfter') }}</td>
-                        </tr>
-                        <tr v-for="r in previewRows" :key="r.key">
-                            <td class="act-appr__v">{{ r.before }}</td>
-                            <td class="act-appr__v act-appr__after">{{ r.after }}</td>
-                        </tr>
-                    </tbody>
-                </table>
-                <div v-else-if="actPreview.binding === 'api'" class="act-appr__sect">{{ t('kg.gov.runPreviewReq') }}</div>
-                <code v-if="actPreview.binding === 'api'" class="act-appr__req">{{ actPreview.method }} {{ actPreview.url }}</code>
-                <div v-if="actPreview.error" class="act-appr__hint">{{ actPreview.error }}</div>
-            </template>
-            <div class="act-appr__sect">{{ t('kg.gov.runComment') }}</div>
-            <t-textarea v-model="actComment" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('kg.gov.runCommentPh')" />
-            <div v-if="actKind === 'reject'" class="act-appr__reasons">
-                <t-tag v-for="r in ['信息不全,退回补充', '不符合业务规则', '重复提交', '审批权限存疑']" :key="r" size="small"
-                    variant="outline" style="cursor: pointer" @click="actComment = r">{{ r }}</t-tag>
-            </div>
-            <p class="act-appr__hint">{{ actKind === 'approve' ? t('kg.gov.runApproveHint') : t('kg.gov.runRejectHint') }}</p>
-        </div>
-    </t-dialog>
-
-        <!-- 审计详情弹层 -->
-        <t-dialog v-model:visible="auditVisible" :header="t('kg.gov.auditDetail')" width="560px" :footer="false">
-            <pre class="gv-json">{{ auditDetailText }}</pre>
-            <p class="cn-note">{{ t('kg.gov.auditTip') }}</p>
-        </t-dialog>
-
-        <!-- 合并裁决弹层(实体去重) -->
-        <t-dialog v-model:visible="mergeVisible" :header="t('kg.gov.mergeTitle')" width="520px"
-            :confirm-btn="{ content: t('kg.gov.merge'), theme: 'warning' }" @confirm="doMerge">
-            <p class="cn-note">{{ t('kg.gov.mergeConfirmText', { merge: mergePair?.mergeName, keep: mergePair?.keepName }) }}</p>
-            <div class="cn-kv"><span class="k">{{ t('kg.gov.alignKeep') }}</span><span class="v"><b>{{ mergePair?.keepName }}</b> · {{ t('kg.gov.mergeKeepHint') }}</span></div>
-            <div class="cn-kv"><span class="k">{{ t('kg.gov.alignMerge') }}</span><span class="v"><b>{{ mergePair?.mergeName }}</b> · {{ t('kg.gov.mergeIntoHint') }}</span></div>
-            <p class="cn-note">{{ t('kg.gov.mergeAuditNote') }}</p>
-        </t-dialog>
-
-        <!-- 决策链回放弹层(六段 + PROV-O) -->
-        <t-dialog v-model:visible="replayVisible" :header="replay?.title || t('kg.gov.replayTitle')" width="680px" :footer="false">
-            <template v-if="replay">
-                <div class="gv-replaytags">
-                    <t-tag size="small" theme="primary" variant="light">{{ replay.id.slice(0, 8) }}</t-tag>
-                    <t-tag size="small" variant="outline">record_decision · {{ t('kg.gov.replayable') }}</t-tag>
-                </div>
-                <table class="gv-stagetable">
-                    <tbody>
-                        <tr v-for="(s, i) in replay.stages" :key="i">
-                            <td class="k">{{ s[0] }}</td>
-                            <td>{{ s[1] }}</td>
-                        </tr>
-                    </tbody>
-                </table>
-                <h4 class="cn-sectitle">{{ t('kg.gov.provTitle') }}</h4>
-                <pre class="gv-json">{{ replay.prov }}</pre>
-                <t-button size="small" variant="outline" @click="copyProv">{{ t('kg.gov.copyProv') }}</t-button>
-            </template>
-        </t-dialog>
-
-        <!-- 缺口采纳弹层(预填新建概念) -->
-        <t-dialog v-model:visible="adoptVisible" :header="t('kg.gov.adoptTitle')" width="520px" @confirm="doAdopt">
-            <p class="cn-note">{{ t('kg.gov.adoptNote') }}</p>
-            <t-form label-width="88px">
-                <t-form-item :label="t('kg.nav.domains')">
-                    <t-select v-model="adoptForm.domainId">
-                        <t-option v-for="d in domains" :key="d.id" :value="d.id" :label="d.name" />
-                    </t-select>
-                </t-form-item>
-                <t-form-item :label="t('kg.common.name')"><t-input v-model="adoptForm.title" /></t-form-item>
-                <t-form-item :label="t('kg.object.attr')">
-                    <t-textarea v-model="adoptForm.attributes" :autosize="{ minRows: 2 }" :placeholder="t('kg.vocab.initial')" />
-                </t-form-item>
-            </t-form>
-        </t-dialog>
+            
     </div>
 </template>
 

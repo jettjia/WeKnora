@@ -91,6 +91,14 @@
       :output="output" :data="toolData" :success="success"
     />
 
+    <!-- Knowledge Graph Tools -->
+    <KgToolResult
+      v-else-if="displayType === 'kg_search' || displayType === 'kg_query_sql' || displayType === 'kg_trace_path' || displayType === 'kg_get_subgraph' || displayType === 'kg_enhance_rag' || displayType === 'kg_list_actions' || displayType === 'kg_run_action'"
+      :tool-name="displayType"
+      :data="toolData"
+      :output="output"
+    />
+
     <!-- Fallback: Display raw output -->
     <div v-else class="fallback-output">
       <div class="fallback-header">
@@ -150,6 +158,7 @@ import McpToolResult from './tool-results/McpToolResult.vue';
 import ImageViewResult from './tool-results/ImageViewResult.vue';
 import OperationsResult from './tool-results/OperationsResult.vue';
 import WeKnoraDocResult from './tool-results/WeKnoraDocResult.vue';
+import KgToolResult from './tool-results/KgToolResult.vue';
 
 interface Props {
   success?: boolean;
