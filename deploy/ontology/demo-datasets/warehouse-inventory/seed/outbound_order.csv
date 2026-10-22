@@ -1,0 +1,5 @@
+order_id,warehouse_id,sku,quantity,customer,order_date,ship_date,status
+OB001,W001,SKU-E001,30,京东电商,2026-10-20,,pending
+OB002,W001,SKU-D001,100,天猫超市,2026-10-19,2026-10-20,shipped
+OB003,W002,SKU-C001,50,唯品会,2026-10-20,,picking
+OB004,W003,SKU-A001,5,苏宁电器,2026-10-18,2026-10-19,completed

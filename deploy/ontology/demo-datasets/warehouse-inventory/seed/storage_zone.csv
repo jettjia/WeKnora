@@ -1,0 +1,7 @@
+zone_id,warehouse_id,zone_name,zone_type,capacity,used_capacity
+Z001,W001,A区-电子产品,electronics,3000,2500
+Z002,W001,B区-日用品,daily,2000,1800
+Z003,W002,C区-食品,food,2500,2000
+Z004,W002,D区-服装,clothing,1500,1200
+Z005,W003,E区-家电,appliance,4000,3500
+Z006,W003,F区-家具,furniture,3000,2800

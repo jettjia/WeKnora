@@ -1,0 +1,4 @@
+warehouse_id,warehouse_name,location,manager,capacity,status
+W001,华东仓,上海市嘉定区,张伟,10000,active
+W002,华南仓,广州市白云区,李娜,8000,active
+W003,华北仓,北京市大兴区,王强,12000,active

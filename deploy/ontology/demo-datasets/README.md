@@ -10,6 +10,7 @@
 | **exchange-recovery** | 灾备恢复域 / 灾备恢复助手 | 客户合同邮件误删 → 时间点选择 → 恢复任务审批执行 | 9 对象/9 关系/8 口径;中风险审批闭环(源自 bkn-foundry 原包数据) |
 | **supplychain-hd** | 供应链域 / 供应链决策助手 | 5000 台大单接单决策 → MRP 缺口 → 采购审批+生产直执行 | 12 对象/11 关系;BOM 展开决策链(种子为按 SKILL 生成) |
 | **mock_system** | 人力运营域 / 人力运营助手 | 入职三查 → 直执行;超编扩招 → 审批 | 5 对象/4 关系;轻量快演(种子为按 SKILL 生成) |
+| **warehouse-inventory** | 仓储管理域 / 仓储管理助手 | 低库存预警 → 在途查询 → 出库状态更新 | 5 对象/4 关系;轻量仓储场景(库存预警+出入库闭环) |
 
 ## 一键导入
 
@@ -51,6 +52,7 @@ python3 import_dataset.py exchange-recovery --reset
 | exchange-recovery | `UPDATE demo_drcase.recovery_task SET task_status='Pending', completed_at=NULL WHERE id IN (10,11);` |
 | supplychain-hd | `UPDATE demo_scm.mps SET plan_status='未下达' WHERE seq_no=1; UPDATE demo_scm.pr SET bill_status='草稿' WHERE entry_id LIKE 'PR-2026-001-E%';` |
 | mock_system | `UPDATE demo_hr.employee SET status=0, hire_date='2026-10-20' WHERE id='E-004'; UPDATE demo_hr.department SET approve_status='正常' WHERE department_id='D-001';` |
+| warehouse-inventory | `UPDATE demo_warehouse.outbound_order SET status='pending' WHERE order_id='OB001'; UPDATE demo_warehouse.inbound_order SET status='pending', actual_date=NULL WHERE order_id='IB002';` |
 
 ## 新增一个数据集
 

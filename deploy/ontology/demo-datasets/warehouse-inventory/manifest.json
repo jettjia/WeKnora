@@ -1,0 +1,266 @@
+{
+  "id": "warehouse-inventory",
+  "title": "智能仓储库存管理系统",
+  "mysql_schema": "demo_warehouse",
+  "connection": {
+    "name": "仓储管理演示库",
+    "dbType": "mysql",
+    "host": "127.0.0.1",
+    "port": 13306,
+    "database": "demo_warehouse",
+    "username": "root"
+  },
+  "domain": {
+    "name": "仓储管理域",
+    "description": "仓库→库位→库存→出入库单全链路管理；智能补货预警与库存优化",
+    "ownerName": "admin"
+  },
+  "tables": {
+    "warehouse": {
+      "csv": "warehouse.csv",
+      "pk": "warehouse_id",
+      "columns": [
+        {"name": "warehouse_id", "type": "VARCHAR(50)"},
+        {"name": "warehouse_name", "type": "VARCHAR(255)"},
+        {"name": "location", "type": "VARCHAR(255)"},
+        {"name": "manager", "type": "VARCHAR(100)"},
+        {"name": "capacity", "type": "BIGINT"},
+        {"name": "status", "type": "VARCHAR(50)"}
+      ]
+    },
+    "storage_zone": {
+      "csv": "storage_zone.csv",
+      "pk": "zone_id",
+      "columns": [
+        {"name": "zone_id", "type": "VARCHAR(50)"},
+        {"name": "warehouse_id", "type": "VARCHAR(50)"},
+        {"name": "zone_name", "type": "VARCHAR(100)"},
+        {"name": "zone_type", "type": "VARCHAR(50)"},
+        {"name": "capacity", "type": "BIGINT"},
+        {"name": "used_capacity", "type": "BIGINT"}
+      ]
+    },
+    "inventory": {
+      "csv": "inventory.csv",
+      "pk": "inventory_id",
+      "columns": [
+        {"name": "inventory_id", "type": "VARCHAR(50)"},
+        {"name": "zone_id", "type": "VARCHAR(50)"},
+        {"name": "sku", "type": "VARCHAR(100)"},
+        {"name": "product_name", "type": "VARCHAR(255)"},
+        {"name": "quantity", "type": "BIGINT"},
+        {"name": "unit", "type": "VARCHAR(50)"},
+        {"name": "min_stock", "type": "BIGINT"},
+        {"name": "max_stock", "type": "BIGINT"},
+        {"name": "last_updated", "type": "DATETIME"}
+      ]
+    },
+    "inbound_order": {
+      "csv": "inbound_order.csv",
+      "pk": "order_id",
+      "columns": [
+        {"name": "order_id", "type": "VARCHAR(50)"},
+        {"name": "warehouse_id", "type": "VARCHAR(50)"},
+        {"name": "sku", "type": "VARCHAR(100)"},
+        {"name": "quantity", "type": "BIGINT"},
+        {"name": "supplier", "type": "VARCHAR(255)"},
+        {"name": "expected_date", "type": "DATE"},
+        {"name": "actual_date", "type": "DATE"},
+        {"name": "status", "type": "VARCHAR(50)"}
+      ]
+    },
+    "outbound_order": {
+      "csv": "outbound_order.csv",
+      "pk": "order_id",
+      "columns": [
+        {"name": "order_id", "type": "VARCHAR(50)"},
+        {"name": "warehouse_id", "type": "VARCHAR(50)"},
+        {"name": "sku", "type": "VARCHAR(100)"},
+        {"name": "quantity", "type": "BIGINT"},
+        {"name": "customer", "type": "VARCHAR(255)"},
+        {"name": "order_date", "type": "DATE"},
+        {"name": "ship_date", "type": "DATE"},
+        {"name": "status", "type": "VARCHAR(50)"}
+      ]
+    }
+  },
+  "objects": [
+    {
+      "name": "仓库",
+      "description": "物理仓库实体，包含位置和容量信息",
+      "table": "warehouse",
+      "attributes": [
+        {"name": "仓库ID", "bind": "warehouse.warehouse_id", "type": "string"},
+        {"name": "仓库名称", "bind": "warehouse.warehouse_name", "type": "string"},
+        {"name": "位置", "bind": "warehouse.location", "type": "string"},
+        {"name": "负责人", "bind": "warehouse.manager", "type": "string"},
+        {"name": "容量", "bind": "warehouse.capacity", "type": "integer"},
+        {"name": "状态", "bind": "warehouse.status", "type": "string"}
+      ]
+    },
+    {
+      "name": "库区",
+      "description": "仓库内的存储区域",
+      "table": "storage_zone",
+      "attributes": [
+        {"name": "库区ID", "bind": "storage_zone.zone_id", "type": "string"},
+        {"name": "库区名称", "bind": "storage_zone.zone_name", "type": "string"},
+        {"name": "库区类型", "bind": "storage_zone.zone_type", "type": "string"},
+        {"name": "容量", "bind": "storage_zone.capacity", "type": "integer"},
+        {"name": "已用容量", "bind": "storage_zone.used_capacity", "type": "integer"}
+      ]
+    },
+    {
+      "name": "库存",
+      "description": "库区中的商品库存记录",
+      "table": "inventory",
+      "attributes": [
+        {"name": "库存ID", "bind": "inventory.inventory_id", "type": "string"},
+        {"name": "SKU", "bind": "inventory.sku", "type": "string"},
+        {"name": "商品名称", "bind": "inventory.product_name", "type": "string"},
+        {"name": "数量", "bind": "inventory.quantity", "type": "integer"},
+        {"name": "单位", "bind": "inventory.unit", "type": "string"},
+        {"name": "最低库存", "bind": "inventory.min_stock", "type": "integer"},
+        {"name": "最高库存", "bind": "inventory.max_stock", "type": "integer"}
+      ]
+    },
+    {
+      "name": "入库单",
+      "description": "商品入库订单",
+      "table": "inbound_order",
+      "attributes": [
+        {"name": "订单ID", "bind": "inbound_order.order_id", "type": "string"},
+        {"name": "SKU", "bind": "inbound_order.sku", "type": "string"},
+        {"name": "数量", "bind": "inbound_order.quantity", "type": "integer"},
+        {"name": "供应商", "bind": "inbound_order.supplier", "type": "string"},
+        {"name": "预期日期", "bind": "inbound_order.expected_date", "type": "date"},
+        {"name": "状态", "bind": "inbound_order.status", "type": "string"}
+      ]
+    },
+    {
+      "name": "出库单",
+      "description": "商品出库订单",
+      "table": "outbound_order",
+      "attributes": [
+        {"name": "订单ID", "bind": "outbound_order.order_id", "type": "string"},
+        {"name": "SKU", "bind": "outbound_order.sku", "type": "string"},
+        {"name": "数量", "bind": "outbound_order.quantity", "type": "integer"},
+        {"name": "客户", "bind": "outbound_order.customer", "type": "string"},
+        {"name": "订单日期", "bind": "outbound_order.order_date", "type": "date"},
+        {"name": "状态", "bind": "outbound_order.status", "type": "string"}
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "name": "包含库区",
+      "from": "仓库",
+      "to": "库区",
+      "cardinality": "1:N",
+      "viaType": "foreign_key",
+      "viaNote": "warehouse_id"
+    },
+    {
+      "name": "存放库存",
+      "from": "库区",
+      "to": "库存",
+      "cardinality": "1:N",
+      "viaType": "foreign_key",
+      "viaNote": "zone_id"
+    },
+    {
+      "name": "入库",
+      "from": "仓库",
+      "to": "入库单",
+      "cardinality": "1:N",
+      "viaType": "foreign_key",
+      "viaNote": "warehouse_id"
+    },
+    {
+      "name": "出库",
+      "from": "仓库",
+      "to": "出库单",
+      "cardinality": "1:N",
+      "viaType": "foreign_key",
+      "viaNote": "warehouse_id"
+    }
+  ],
+  "metrics": [
+    {
+      "name": "仓库利用率",
+      "object": "仓库",
+      "expr": "avg(used_capacity / capacity) * 100",
+      "ownerName": "仓储管理演示"
+    },
+    {
+      "name": "低库存商品数",
+      "object": "库存",
+      "expr": "count(*) where quantity <= min_stock",
+      "ownerName": "仓储管理演示"
+    },
+    {
+      "name": "待处理入库单",
+      "object": "入库单",
+      "expr": "count(*) where status = 'pending'",
+      "ownerName": "仓储管理演示"
+    },
+    {
+      "name": "今日出库量",
+      "object": "出库单",
+      "expr": "sum(quantity) where order_date = today()",
+      "ownerName": "仓储管理演示"
+    }
+  ],
+  "vocabularies": [
+    {
+      "name": "仓储管理术语",
+      "purpose": "仓储库存管理核心术语",
+      "terms": [
+        {"name": "SKU", "parent": ""},
+        {"name": "安全库存", "parent": ""},
+        {"name": "补货点", "parent": ""},
+        {"name": "先进先出(FIFO)", "parent": ""},
+        {"name": "库位优化", "parent": ""},
+        {"name": "盘点", "parent": ""},
+        {"name": "拣货", "parent": ""},
+        {"name": "入库验收", "parent": ""}
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "name": "更新出库单状态",
+      "object": "出库单",
+      "binding": "rules",
+      "risk": "low",
+      "approvalRequired": false,
+      "description": "更新出库单的发货状态",
+      "bindingConfig": {
+        "table": "outbound_order",
+        "connectionId": "@self",
+        "where": [
+          {"param": "order_id", "column": "order_id"}
+        ],
+        "effects": [
+          {"param": "new_status", "column": "status"}
+        ]
+      },
+      "params": [
+        {"name": "order_id", "type": "string", "label": "订单编号", "required": true},
+        {"name": "new_status", "type": "enum", "label": "新状态", "required": true, "enumValues": ["pending", "picking", "shipped", "completed"]}
+      ]
+    }
+  ],
+  "kb": {
+    "name": "仓储操作规范",
+    "file": "policies/仓储操作规范.md",
+    "description": "仓库管理、库存控制、出入库流程、安全规范"
+  },
+  "agent": {
+    "name": "仓储管理助手",
+    "description": "智能仓储管理助手，提供库存查询、补货预警、出入库分析",
+    "systemPrompt": "你是仓储管理助手，专门帮助用户进行仓储库存管理。\n\n你可以：\n1. 查询仓库、库区、库存信息\n2. 查询出入库订单状态\n3. 分析库存水平和补货需求\n4. 参考《仓储操作规范》进行决策\n5. 更新出库单状态\n\n回答要准确，数据必须来自实际查询结果。",
+    "chatModelHint": "qwen",
+    "rerankModelHint": "rerank"
+  }
+}

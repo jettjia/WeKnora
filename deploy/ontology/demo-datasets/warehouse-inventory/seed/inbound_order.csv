@@ -1,0 +1,5 @@
+order_id,warehouse_id,sku,quantity,supplier,expected_date,actual_date,status
+IB001,W001,SKU-E001,100,苹果供应链,2026-10-22,,pending
+IB002,W001,SKU-D002,200,维达纸业,2026-10-21,,in_transit
+IB003,W002,SKU-F001,150,康师傅,2026-10-20,2026-10-20,completed
+IB004,W003,SKU-A001,20,格力电器,2026-10-23,,pending
