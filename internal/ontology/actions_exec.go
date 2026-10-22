@@ -14,6 +14,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"os"
 	"net/http"
 	"strings"
 	"time"
@@ -587,5 +588,8 @@ func (e *Engine) RetryRun(ctx context.Context, tenantID uint64, userID, callerNa
 
 // insecureTLS 内网自签容忍(行动 api/mcp 绑定与连接探测一致)。
 func insecureTLS() *tls.Config {
+	if os.Getenv("ONTOLOGY_STRICT_TLS") == "true" {
+		return &tls.Config{InsecureSkipVerify: false, MinVersion: tls.VersionTLS12}
+	}
 	return &tls.Config{InsecureSkipVerify: true}
 }

@@ -362,6 +362,9 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 	}
 	sqlDB, _ := db.DB()
 	if sqlDB != nil {
+		sqlDB.SetMaxOpenConns(100)
+		sqlDB.SetMaxIdleConns(10)
+		sqlDB.SetConnMaxLifetime(time.Hour)
 		defer sqlDB.Close()
 	}
 	start := time.Now()

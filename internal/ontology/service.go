@@ -1711,10 +1711,37 @@ func auditToRecent(a AuditLog) (RecentRow, bool) {
 	return RecentRow{}, false
 }
 
+// CheckDomainPermission 检查用户在指定域的角色是否满足要求。
+// role 层级: viewer(1) < editor(2) < owner(3)。
+func (e *Engine) CheckDomainPermission(ctx context.Context, tenantID uint64, userID, domainID, requiredRole string) (bool, error) {
+	grants, err := e.repo.ListGrants(ctx, tenantID, domainID)
+	if err != nil {
+		return false, err
+	}
+	levels := map[string]int{"viewer": 1, "editor": 2, "owner": 3}
+	required := levels[requiredRole]
+	if required == 0 {
+		return false, fmt.Errorf("未知角色: %s", requiredRole)
+	}
+	for _, g := range grants {
+		if g.SubjectType == SubjectUser && g.SubjectID == userID {
+			if levels[g.Role] >= required {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
 // RecordKGQuery 写一条问数审计(近 7 日问数/时间线/决策链回放的来源)。
 // detail 记录工具、结果行数与 SQL(决策回放六段 + PROV-O 投影取材于此)。
 func (e *Engine) RecordKGQuery(ctx context.Context, tenantID uint64, userID, tool string, extra map[string]any) {
-	detail := map[string]any{"tool": tool}
+	detail := map[string]any{
+		"tool":      tool,
+		"user_id":   userID,
+		"tenant_id": tenantID,
+		"timestamp": time.Now().Format(time.RFC3339),
+	}
 	for k, v := range extra {
 		detail[k] = v
 	}

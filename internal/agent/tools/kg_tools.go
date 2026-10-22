@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/ontology"
@@ -66,6 +67,9 @@ func (t *KgSearchTool) Execute(ctx context.Context, args json.RawMessage) (*type
 	if err := json.Unmarshal(args, &input); err != nil {
 		return &types.ToolResult{Success: false, Error: fmt.Sprintf("parse args: %v", err)}, nil
 	}
+	if len(input.Query) > 8192 {
+		return &types.ToolResult{Success: false, Error: "查询文本过长,最大允许8192字符"}, nil
+	}
 	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
 	hits, err := eng.SearchPublishedScoped(ctx, tenantID, input.Query, t.domainScope)
 	if err != nil {
@@ -118,13 +122,19 @@ func (t *KgQuerySQLTool) Execute(ctx context.Context, args json.RawMessage) (*ty
 	}
 	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
 	userID, _ := ctx.Value(types.UserIDContextKey).(string)
+	start := time.Now()
 	result, err := eng.ExecuteObjectQueryScoped(ctx, tenantID, input.Object, input.Filters, input.Limit, t.domainScope)
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}
 	// 问数审计(近 7 日问数 + 决策链回放取材,§5.1/§5.6)
 	eng.RecordKGQuery(ctx, tenantID, userID, "kg_query_sql", map[string]any{
-		"summary": "对象=" + input.Object, "rows": len(result.Rows), "sql": result.SQL,
+		"summary":     "对象=" + input.Object,
+		"rows":        len(result.Rows),
+		"sql":         result.SQL,
+		"object":      input.Object,
+		"source":      result.Source,
+		"duration_ms": time.Since(start).Milliseconds(),
 	})
 	raw, _ := json.Marshal(result)
 	return &types.ToolResult{Success: true, Output: string(raw), Data: map[string]any{"json": string(raw)}}, nil

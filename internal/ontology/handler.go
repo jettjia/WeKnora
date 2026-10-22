@@ -214,10 +214,20 @@ func (h *Handler) UpdateDomain(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
-	old, err := h.engine.repo.GetDomain(ctx, tenantID, pathID(c))
+	domainID := pathID(c)
+	old, err := h.engine.repo.GetDomain(ctx, tenantID, domainID)
 	if err != nil {
 		h.fail(c, err)
 		return
+	}
+	// 域级权限检查(如有 Grant 则生效,无 Grant 则向后兼容放行)
+	grants, _ := h.engine.Repo().ListGrants(ctx, tenantID, domainID)
+	if len(grants) > 0 {
+		permitted, perr := h.engine.CheckDomainPermission(ctx, tenantID, userID, domainID, "editor")
+		if perr != nil || !permitted {
+			c.JSON(http.StatusForbidden, gin.H{"error": "需要域的 editor 或 owner 权限"})
+			return
+		}
 	}
 	old.Name = req.Name
 	old.Description = req.Description
@@ -238,7 +248,17 @@ func (h *Handler) DeleteDomain(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	if err := h.engine.DeleteDomain(c.Request.Context(), tenantID, userID, pathID(c)); err != nil {
+	domainID := pathID(c)
+	// 域级权限检查
+	grants, _ := h.engine.Repo().ListGrants(c.Request.Context(), tenantID, domainID)
+	if len(grants) > 0 {
+		permitted, perr := h.engine.CheckDomainPermission(c.Request.Context(), tenantID, userID, domainID, "owner")
+		if perr != nil || !permitted {
+			c.JSON(http.StatusForbidden, gin.H{"error": "需要域的 owner 权限"})
+			return
+		}
+	}
+	if err := h.engine.DeleteDomain(c.Request.Context(), tenantID, userID, domainID); err != nil {
 		h.fail(c, err)
 		return
 	}
