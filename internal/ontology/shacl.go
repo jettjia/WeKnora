@@ -341,11 +341,26 @@ func matchKeyword(q, name, alias string) bool {
 	if strings.Contains(q, name) {
 		return true
 	}
-	alias = strings.TrimSpace(strings.ToLower(alias))
-	if len([]rune(alias)) >= 2 && strings.Contains(q, alias) {
-		return true
+	// 别名约定为逗号/顿号分隔列表(与 kg_search 的包含式匹配对齐),逐个匹配
+	for _, part := range splitAlias(alias) {
+		if len([]rune(part)) >= 2 && strings.Contains(q, part) {
+			return true
+		}
 	}
 	return false
+}
+
+// splitAlias 把别名串按中英文逗号/顿号/分号/斜杠拆分为规范化别名列表。
+func splitAlias(alias string) []string {
+	var out []string
+	for _, part := range strings.FieldsFunc(alias, func(r rune) bool {
+		return r == ',' || r == '，' || r == '、' || r == ';' || r == '；' || r == '/'
+	}) {
+		if p := strings.TrimSpace(strings.ToLower(part)); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // ContentHash is a short FNV-1a hash of the snapshot bytes (快照哈希,类似 snap_xxxxxxxx).

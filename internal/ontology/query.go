@@ -40,6 +40,16 @@ type SearchHit struct {
 	Keywords   []string  `json:"keywords,omitempty"`
 }
 
+// aliasEquals reports whether objectName equals any comma-separated alias part.
+func aliasEquals(alias, objectName string) bool {
+	for _, part := range strings.Split(alias, ",") {
+		if strings.EqualFold(strings.TrimSpace(part), objectName) {
+			return true
+		}
+	}
+	return false
+}
+
 // SearchPublished searches published ontology elements by keyword (全域).
 func (e *Engine) SearchPublished(ctx context.Context, tenantID uint64, keyword string) ([]SearchHit, error) {
 	return e.SearchPublishedScoped(ctx, tenantID, keyword, nil)
@@ -248,7 +258,7 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 		objs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
 		for i := range objs {
 			o := &objs[i]
-			if o.Status == ObjectPublished && (strings.EqualFold(o.Name, objectName) || strings.EqualFold(o.Alias, objectName)) {
+			if o.Status == ObjectPublished && (strings.EqualFold(o.Name, objectName) || aliasEquals(o.Alias, objectName)) {
 				target = o
 				attrs, _ = e.repo.ListAttributes(ctx, tenantID, o.ID)
 				break

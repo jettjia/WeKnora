@@ -330,3 +330,25 @@ func TestEnhanceRAG(t *testing.T) {
 		t.Fatalf("无匹配时 MentionedObjects 应为空: %v", enh2.MentionedObjects)
 	}
 }
+
+func TestAliasEquals(t *testing.T) {
+	// ExecuteObjectQueryScoped 的对象解析: 逗号分隔别名逐个精确比对(忽略大小写)
+	cases := []struct {
+		alias      string
+		objectName string
+		want       bool
+	}{
+		{"销售订单,签约订单", "签约订单", true},
+		{"销售订单,签约订单", "销售订单", true},
+		{"销售订单,签约订单", "采购订单", false},
+		{"销售订单, 签约订单", "签约订单", true}, // 带空格
+		{"PO,Purchase Order", "purchase order", true},
+		{"", "任意", false},
+		{"销售订单,签约订单", "", false},
+	}
+	for _, c := range cases {
+		if got := aliasEquals(c.alias, c.objectName); got != c.want {
+			t.Errorf("aliasEquals(%q, %q) = %v, want %v", c.alias, c.objectName, got, c.want)
+		}
+	}
+}
