@@ -1,19 +1,24 @@
-# AI 辅助建模指南
+# 建模中心指南合集
 
-使用 AI（Codex/Claude/ChatGPT 等）辅助 WeKnora 本体建模的最佳实践。
+WeKnora 本体建模中心的集成与使用指南。
 
 ## 文档列表
 
-- `ai-modeling-guide.md` — 通用 AI 辅助建模指南（prompt 模板 + few-shot 示例）
+| 指南 | 读者 | 内容 |
+|---|---|---|
+| `ai-modeling-guide.md` | 建模者 | 用 AI 辅助建模:prompt 模板 + 常用操作模板 + few-shot 示例 |
+| `api-integration-guide.md` | 集成开发者 | REST API 接入:鉴权、元数据同步、代答集成流、安全边界 |
+| `agent-tools-guide.md` | 智能体配置者 | kg_* 工具族:7 个工具的输入输出、域绑定注入机制、编排模式 |
 
 ## 快速使用
 
-1. 复制 `ai-modeling-guide.md` 中的系统 prompt 到你的 AI 工具
-2. 根据业务需求，使用操作模板生成建模 JSON
-3. 参考 few-shot 示例理解复杂场景
-4. 使用验证清单检查建模完整性
+**建模者**:复制 `ai-modeling-guide.md` 的系统 prompt 到 AI 工具 → 按操作模板生成建模 JSON → 验证清单检查。
+
+**集成方**:按 `api-integration-guide.md` §2 选鉴权方式 → §3 同步元数据或 §4 嵌入问数 → §5 了解安全边界。
+
+**智能体配置者**:按 `agent-tools-guide.md` §2 绑定知识图谱域(唯一的工具注入开关)→ §3 参考编排模式写系统提示词。
 
 ## 相关资源
 
-- JSON Schema: `../../schemas/`
-- 示例数据集: `../demo-datasets/`
+- JSON Schema: `../../schemas/`(可校验建模 JSON / 生成 TS 类型)
+- 示例数据集: `../demo-datasets/`(供应链决策、仓储管理两个可跑通的场景)
