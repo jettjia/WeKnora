@@ -67,18 +67,22 @@ func TestSkillPythonVerifier(t *testing.T) {
 		// package it can install would only delay a failure it cannot.
 		name: "a syntax error alongside a missing requirement",
 		files: map[string]string{
-			"requirements.txt": "pandas==3.0.1\n",
+			"requirements.txt": "totally_absent_package==3.0.1\n",
 			"scripts/bad.py":   "def broken(:\n",
 		},
 		wantProblem: "scripts/bad.py has a syntax error",
 		wantExit:    1,
 	}, {
+		// The missing distribution must be one no environment can plausibly
+		// carry: a real name (pandas) fails the case on any dev machine that
+		// happens to have it installed, which is an environment property the
+		// verifier's verdict must not depend on.
 		name: "a requirement the venv does not carry",
 		files: map[string]string{
-			"requirements.txt": "# pinned\npandas==3.0.1\n-r other.txt\n",
+			"requirements.txt": "# pinned\ntotally_absent_package==3.0.1\n-r other.txt\n",
 			"scripts/run.py":   "x = 1\n",
 		},
-		wantProblem: "requirements.txt declares pandas but it is not installed",
+		wantProblem: "requirements.txt declares totally_absent_package but it is not installed",
 		wantExit:    2,
 	}, {
 		// pip skips a line whose marker is false here, so refusing the install
