@@ -376,6 +376,28 @@ func (e *Engine) mergeSemanticHits(ctx context.Context, tenantID uint64, out []S
 	for _, d := range domains {
 		domName[d.ID] = d.Name
 	}
+	// 对象语义命中补绑定属性(kg_query_sql 依赖知道可过滤字段;惰性构建,纯属性/关系命中不查库)
+	needAttrs := false
+	for _, s := range sem {
+		if s.Type == "object" && len(domainIDs) == 0 || allow[s.DomainID] {
+			needAttrs = true
+			break
+		}
+	}
+	attrsByObj := map[string][]HitAttr{}
+	if needAttrs {
+		for _, d := range domains {
+			objs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
+			for _, o := range objs {
+				attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
+				hitAttrs := make([]HitAttr, 0, len(attrs))
+				for _, a := range attrs {
+					hitAttrs = append(hitAttrs, HitAttr{Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask})
+				}
+				attrsByObj[o.ID] = hitAttrs
+			}
+		}
+	}
 	seen := map[string]bool{}
 	for _, h := range out {
 		seen[h.Kind+"|"+h.Name+"|"+h.DomainID] = true
@@ -397,10 +419,72 @@ func (e *Engine) mergeSemanticHits(ctx context.Context, tenantID uint64, out []S
 			Detail: fmt.Sprintf("%s（语义相似度 %.2f）", truncRunes(s.Text, 80), s.Score)}
 		if s.Type == "object" {
 			hit.Object = s.Name
+			hit.Attributes = attrsByObj[s.ID]
 		} else if s.Type == "attribute" {
 			hit.Object = strings.SplitN(s.Name, ".", 2)[0]
 		}
 		out = append(out, hit)
 	}
 	return out
+}
+
+// SearchPublishedVector 纯语义检索(向量模式):按相似度返回已发布要素,域裁剪与关键词路径
+// 同规则(域 ID 或名称均可)。对象命中补齐绑定属性——kg_query_sql 需要知道可过滤字段。
+// 需要嵌入模型,未注入/索引不可用时返回错误,由调用方(kg_search 工具)回退关键词并附 note。
+func (e *Engine) SearchPublishedVector(ctx context.Context, tenantID uint64, query string, topK int, domainIDs []string) ([]SearchHit, error) {
+	sem, err := e.SemanticSearch(ctx, tenantID, query, topK)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]SearchHit, 0, len(sem))
+	if len(sem) == 0 {
+		return out, nil
+	}
+	domains, err := e.repo.ListDomains(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	// filterDomainsByNameOrID 在 want 为空时返回空切片,与关键词路径一致:仅在显式给定域时裁剪
+	scoped := domains
+	if len(domainIDs) > 0 {
+		scoped = filterDomainsByNameOrID(domains, domainIDs)
+	}
+	allow := map[string]bool{}
+	domName := map[string]string{}
+	for _, d := range scoped {
+		allow[d.ID] = true
+		domName[d.ID] = d.Name
+	}
+	attrsByObj := map[string][]HitAttr{}
+	for _, d := range scoped {
+		objs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
+		for _, o := range objs {
+			attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
+			hitAttrs := make([]HitAttr, 0, len(attrs))
+			for _, a := range attrs {
+				hitAttrs = append(hitAttrs, HitAttr{Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask})
+			}
+			attrsByObj[o.ID] = hitAttrs
+		}
+	}
+	for _, s := range sem {
+		if len(domainIDs) > 0 && !allow[s.DomainID] {
+			continue
+		}
+		kind := semanticKindLabels[s.Type]
+		if kind == "" {
+			continue
+		}
+		hit := SearchHit{Kind: kind, DomainID: s.DomainID, DomainName: domName[s.DomainID], Name: s.Name,
+			Detail: fmt.Sprintf("%s（语义相似度 %.2f）", truncRunes(s.Text, 80), s.Score)}
+		switch s.Type {
+		case "object":
+			hit.Object = s.Name
+			hit.Attributes = attrsByObj[s.ID]
+		case "attribute":
+			hit.Object = strings.SplitN(s.Name, ".", 2)[0]
+		}
+		out = append(out, hit)
+	}
+	return out, nil
 }

@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -37,12 +38,17 @@ var kgSearchTool = BaseTool{
 	name: ToolKgSearch,
 	description: `Search the knowledge-graph ontology (published business objects, attributes and relations).
 - Use before kg_query_sql / kg_trace_path to discover what the ontology can answer.
-- Returns matching objects (with their domain), bound attributes and relations.`,
+- Returns matching objects (with their domain), bound attributes and relations.
+- mode="keyword" (default) matches names/aliases and merges semantic recall;
+  mode="vector" ranks by semantic similarity — use it when the keyword phrasing may not
+  appear verbatim in object names (colloquial questions, synonyms).`,
 	schema: utils.GenerateSchema[KgSearchInput](),
 }
 
 type KgSearchInput struct {
-	Query string `json:"query" jsonschema:"Keyword to search in object/attribute/relation names"`
+	Query string `json:"query" jsonschema:"Keyword or natural-language phrase to search in the ontology"`
+	Mode  string `json:"mode,omitempty" jsonschema:"keyword (default) or vector (pure semantic similarity ranking)"`
+	TopK  int    `json:"topk,omitempty" jsonschema:"Max hits in vector mode (1-50, default 8)"`
 }
 
 type KgSearchTool struct {
@@ -71,12 +77,35 @@ func (t *KgSearchTool) Execute(ctx context.Context, args json.RawMessage) (*type
 		return &types.ToolResult{Success: false, Error: "查询文本过长,最大允许8192字符"}, nil
 	}
 	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
+	mode := strings.ToLower(strings.TrimSpace(input.Mode))
+
+	// 向量模式:纯语义相似度排序;嵌入模型未注入/索引不可用时回退关键词并附 note,
+	// 让模型知道结果口径变了而不是静默换路。
+	if mode == "vector" {
+		hits, err := eng.SearchPublishedVector(ctx, tenantID, input.Query, input.TopK, t.domainScope)
+		if err != nil {
+			hits, kwErr := eng.SearchPublishedScoped(ctx, tenantID, input.Query, t.domainScope)
+			if kwErr != nil {
+				return &types.ToolResult{Success: false, Error: kwErr.Error()}, nil
+			}
+			logger.Infof(ctx, "[Tool][KgSearch] vector unavailable, fallback keyword: %v", err)
+			raw, _ := json.Marshal(map[string]any{"hits": hits, "count": len(hits), "mode": "keyword",
+				"note": "语义检索不可用(" + err.Error() + "),已回退关键词匹配"})
+			return &types.ToolResult{Success: true, Output: string(raw), Data: map[string]any{"json": string(raw)}}, nil
+		}
+		logger.Infof(ctx, "[Tool][KgSearch] mode=vector query=%q hits=%d", input.Query, len(hits))
+		raw, _ := json.Marshal(map[string]any{"hits": hits, "count": len(hits), "mode": "vector"})
+		return &types.ToolResult{Success: true, Output: string(raw), Data: map[string]any{"json": string(raw)}}, nil
+	}
+	if mode != "" && mode != "keyword" {
+		return &types.ToolResult{Success: false, Error: fmt.Sprintf("mode 仅支持 keyword|vector,收到 %q", input.Mode)}, nil
+	}
 	hits, err := eng.SearchPublishedScoped(ctx, tenantID, input.Query, t.domainScope)
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}
 	logger.Infof(ctx, "[Tool][KgSearch] query=%q hits=%d", input.Query, len(hits))
-	raw, _ := json.Marshal(map[string]any{"hits": hits, "count": len(hits)})
+	raw, _ := json.Marshal(map[string]any{"hits": hits, "count": len(hits), "mode": "keyword"})
 	return &types.ToolResult{Success: true, Output: string(raw), Data: map[string]any{"json": string(raw)}}, nil
 }
 

@@ -137,3 +137,84 @@ func TestSemanticIndexLifecycle(t *testing.T) {
 		t.Fatalf("无嵌入模型时关键词检索不应受影响")
 	}
 }
+
+// TestSearchPublishedVector 向量模式:纯语义检索,域裁剪同关键词路径,对象命中补绑定属性。
+func TestSearchPublishedVector(t *testing.T) {
+	ctx := context.Background()
+	eng, _ := newTestEngine(t)
+	SetEmbedderResolver(func(context.Context, uint64) (TextEmbedder, error) { return fakeEmbedder{512}, nil })
+	t.Cleanup(func() { SetEmbedderResolver(nil) })
+
+	const tenant = uint64(73)
+	dom, err := eng.CreateDomain(ctx, tenant, "tester", &Domain{Name: "向量域", Status: StatusActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	domB, err := eng.CreateDomain(ctx, tenant, "tester", &Domain{Name: "别的域", Status: StatusActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cust, err := eng.CreateObject(ctx, tenant, "tester", &Object{DomainID: dom.ID, Name: "客户", Status: ObjectPublished, Description: "销售客户主数据"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.CreateAttribute(ctx, tenant, "tester", &Attribute{ObjectID: cust.ID, Name: "客户名称", Type: AttrString, Bind: "主库.customer.cust_name"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.CreateObject(ctx, tenant, "tester", &Object{DomainID: domB.ID, Name: "发货单", Status: ObjectPublished}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.CreateObject(ctx, tenant, "tester", &Object{DomainID: dom.ID, Name: "草稿对象"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// ① 纯向量检索:命中已发布对象,绑定属性随行,草稿不出现
+	hits, err := eng.SearchPublishedVector(ctx, tenant, "客户信息", 10, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, h := range hits {
+		if h.Kind == "对象" && h.Object == "客户" {
+			found = true
+			if len(h.Attributes) == 0 || h.Attributes[0].Bind != "主库.customer.cust_name" {
+				t.Fatalf("对象命中应携带绑定属性: %+v", h)
+			}
+			if h.DomainName != "向量域" {
+				t.Fatalf("应带域名: %+v", h)
+			}
+		}
+		if strings.Contains(h.Name, "草稿") {
+			t.Fatalf("草稿不应出现在向量命中: %+v", hits)
+		}
+	}
+	if !found {
+		t.Fatalf("向量模式应命中 客户: %+v", hits)
+	}
+
+	// ② 域裁剪:限定「别的域」→ 客户不可见
+	scoped, err := eng.SearchPublishedVector(ctx, tenant, "客户信息", 10, []string{"别的域"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range scoped {
+		if h.Object == "客户" {
+			t.Fatalf("域裁剪后不应命中绑定域外的对象: %+v", scoped)
+		}
+	}
+
+	// ③ topK 生效
+	limited, err := eng.SearchPublishedVector(ctx, tenant, "客户信息", 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(limited) > 1 {
+		t.Fatalf("topK=1 应最多 1 条: %+v", limited)
+	}
+
+	// ④ 无嵌入模型 → 报错(工具层负责回退)
+	SetEmbedderResolver(nil)
+	if _, err := eng.SearchPublishedVector(ctx, tenant, "客户", 5, nil); err == nil {
+		t.Fatalf("无嵌入模型时应报错而不是静默返回空")
+	}
+}
