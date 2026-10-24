@@ -35,6 +35,7 @@ func ModuleModels() []any {
 		&Connection{}, &Proposal{}, &ProposalComment{}, &ActionRun{}, &OntologyEmbedding{},
 		&SimulationWorld{}, &SimulationEntity{}, &SimulationEvent{}, &SimulationEffect{},
 		&SimulationCheckpoint{}, &SimulationRule{}, &SimulationKpiHist{},
+		&TwinBoard{},
 	}
 }
 
@@ -270,6 +271,17 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/domains/:id/sim-rules", contributor, h.SaveSimRule)
 	og.PUT("/sim-rules/:rid", contributor, h.SaveSimRule)
 	og.DELETE("/sim-rules/:rid", contributor, h.DeleteSimRule)
+	// 孪生应用(参照 OntoFlow 孪生大屏):构建器+运行页;数据运行时按 binding 掩码下推
+	og.GET("/twin/boards", h.ListTwinBoards)
+	og.GET("/twin/templates", h.ListTwinTemplates)
+	og.POST("/twin/boards", contributor, h.SaveTwinBoard)
+	og.POST("/twin/boards/from-template", contributor, h.CreateTwinFromTemplate)
+	og.GET("/twin/boards/:id", h.GetTwinBoard)
+	og.PUT("/twin/boards/:id", contributor, h.SaveTwinBoard)
+	og.POST("/twin/boards/:id/publish", admin, h.PublishTwinBoard)
+	og.POST("/twin/boards/:id/revoke", admin, h.RevokeTwinBoard)
+	og.DELETE("/twin/boards/:id", admin, h.DeleteTwinBoard)
+	og.POST("/twin/boards/:id/data", h.TwinBoardData)
 	// 审计（admin）
 	og.GET("/audit", admin, h.ListAudits)
 }

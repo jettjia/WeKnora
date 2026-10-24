@@ -794,3 +794,76 @@ type RuleViolation struct {
 	Thresh string `json:"thresh"`
 	Tick   int64  `json:"tick"`
 }
+
+// ---- 孪生应用(参照 OntoFlow 孪生大屏) ----
+// 大屏=文档式 pages/widgets;组件数据运行时按 binding 解析(掩码下推),不缓存业务数据。
+
+// TwinBoardStatus 大屏状态。
+const (
+	TwinDraft     = "draft"
+	TwinPublished = "published"
+)
+
+// TwinWidgetBinding 组件数据绑定(运行时解析)。
+type TwinWidgetBinding struct {
+	Kind    string            `json:"kind"`             // stat|chart|alarm|graph|scene|table
+	Object  string            `json:"object,omitempty"` // 对象名(已发布)
+	Filters map[string]string `json:"filters,omitempty"`
+	Limit   int               `json:"limit,omitempty"`
+	// stat/chart 聚合口径:对 attr 做 agg;留空则返回原始行由前端渲染
+	Attr   string   `json:"attr,omitempty"`
+	Agg    string   `json:"agg,omitempty"` // sum|count|avg|none
+	Series []string `json:"series,omitempty"` // chart 多序列(多属性)
+	// alarm 告警判定
+	AlarmAttr  string `json:"alarmAttr,omitempty"`
+	AlarmOp    string `json:"alarmOp,omitempty"`
+	AlarmValue string `json:"alarmValue,omitempty"`
+}
+
+// TwinWidget 大屏组件:布局 + 绑定 + 样式选项。
+type TwinWidget struct {
+	I        string             `json:"i"` // 稳定 id
+	Type     string             `json:"type"`
+	Title    string             `json:"title"`
+	X        int                `json:"x"`
+	Y        int                `json:"y"`
+	W        int                `json:"w"`
+	H        int                `json:"h"`
+	Binding  TwinWidgetBinding  `json:"binding"`
+	Options  map[string]any     `json:"options,omitempty"` // 类型特定选项(3D 布局/阈值配色等)
+	Static   bool               `json:"static,omitempty"`  // 静态数据(不参与刷新)
+}
+
+// TwinPage 大屏页(多页签)。
+type TwinPage struct {
+	Key     string       `json:"key"`
+	Title   string       `json:"title"`
+	Widgets []TwinWidget `json:"widgets"`
+}
+
+// TwinBoard 孪生大屏。
+type TwinBoard struct {
+	ID          string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID    uint64     `gorm:"index" json:"tenantId"`
+	DomainID    string     `gorm:"type:varchar(36);index" json:"domainId"`
+	Title       string     `gorm:"type:varchar(128)" json:"title"`
+	Description string     `gorm:"type:text" json:"description"`
+	Pages       types.JSON `gorm:"type:jsonb" json:"pages"`
+	RefreshSec  int        `json:"refreshSec"`
+	Status      string     `gorm:"type:varchar(16);default:draft" json:"status"`
+	PublishedAt *time.Time `json:"publishedAt"`
+	CreatedBy   string     `gorm:"type:varchar(64)" json:"createdBy"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	UpdatedAt   time.Time  `json:"updatedAt"`
+	DeletedAt   *time.Time `json:"-"`
+}
+
+func (TwinBoard) TableName() string { return "twin_boards" }
+
+// 审计常量。
+const (
+	AuditTwinSave     = "twin.save"
+	AuditTwinPublish  = "twin.publish"
+	AuditTwinRevoke   = "twin.revoke"
+	AuditTwinDelete   = "twin.delete"
+)
