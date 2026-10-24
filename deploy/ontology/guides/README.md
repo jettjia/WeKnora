@@ -9,6 +9,7 @@ WeKnora 本体建模中心的集成与使用指南。
 | `ai-modeling-guide.md` | 建模者 | 用 AI 辅助建模:prompt 模板 + 常用操作模板 + few-shot 示例 |
 | `api-integration-guide.md` | 集成开发者 | REST API 接入:鉴权、元数据同步、代答集成流、安全边界 |
 | `agent-tools-guide.md` | 智能体配置者 | kg_* 工具族:7 个工具的输入输出、域绑定注入机制、编排模式 |
+| `sandbox-guide.md` | 推演者 | 推演沙盘:隔离世界构建/施加行动/传播规则/检查点对比/AI 指挥 |
 
 ## 快速使用
 

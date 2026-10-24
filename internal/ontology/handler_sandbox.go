@@ -406,7 +406,8 @@ func (h *Handler) DeleteSimRule(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	if err := h.engine.DeleteSimRule(c.Request.Context(), tenantID, pathID(c)); err != nil {
+	// 路由参数是 :rid(pathID 读的是 :id,会静默匹配 0 行)
+	if err := h.engine.DeleteSimRule(c.Request.Context(), tenantID, c.Param("rid")); err != nil {
 		h.fail(c, err)
 		return
 	}

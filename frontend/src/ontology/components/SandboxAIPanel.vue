@@ -1,5 +1,5 @@
 <template>
-  <div class="sbai">
+  <div class="sbai" :class="{ 'is-collapsed': collapsed }">
     <div class="sbai__head">
       <span class="sbai__title">{{ t('kg.sb.aiTitle') }}</span>
       <t-button size="small" variant="text" @click="collapsed = !collapsed">
@@ -237,7 +237,10 @@ defineExpose({ appendNote, loadEffects })
   height: 100%;
   background: var(--td-bg-color-container);
   border-left: 1px solid var(--td-component-stroke);
-  min-width: 340px;
+  flex: 0 0 350px;
+  width: 350px;
+  min-width: 0;
+  &.is-collapsed { flex-basis: 46px; width: 46px; }
 
   &__head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; }
   &__title { font-weight: 600; font-size: 13px; }

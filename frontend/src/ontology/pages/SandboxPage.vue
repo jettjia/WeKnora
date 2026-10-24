@@ -986,7 +986,7 @@ defineExpose({ openActions })
   &__body { flex: 1; display: flex; min-height: 0; }
 
   &__left {
-    width: 280px; flex-shrink: 0; overflow-y: auto; padding: 10px;
+    width: 280px; flex: 0 0 280px; overflow-y: auto; padding: 10px;
     border-right: 1px solid var(--td-component-stroke); background: var(--td-bg-color-container);
     display: flex; flex-direction: column; gap: 10px;
   }
@@ -1017,7 +1017,7 @@ defineExpose({ openActions })
   &__tl-evt { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 3px; }
   &__tl-desc { font-size: 11px; line-height: 1.4; color: var(--td-text-color-primary); }
 
-  &__center { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--td-bg-color-container); }
+  &__center { flex: 1 1 360px; min-width: 360px; display: flex; flex-direction: column; background: var(--td-bg-color-container); }
   &__modes {
     display: flex; align-items: center; gap: 6px; padding: 8px 12px;
     border-bottom: 1px solid var(--td-component-stroke);
@@ -1036,7 +1036,7 @@ defineExpose({ openActions })
   }
 
   &__mid {
-    width: 330px; flex-shrink: 0; display: flex; flex-direction: column; overflow: hidden;
+    width: 330px; flex: 0 0 330px; display: flex; flex-direction: column; overflow: hidden;
     border-left: 1px solid var(--td-component-stroke); background: var(--td-bg-color-container);
   }
   &__mid-tabs { display: flex; border-bottom: 1px solid var(--td-component-stroke); }

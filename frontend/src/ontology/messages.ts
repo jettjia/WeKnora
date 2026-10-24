@@ -286,7 +286,7 @@ const zhCN = {
     },
     sb: {
       worlds: '推演世界', newWorld: '新建世界', newWorldTitle: '新建推演世界',
-      worldName: '世界名称', worldNamePh: '默认:沙盘-{域名}-{时间}',
+      worldName: '世界名称', worldNamePh: '留空自动生成:沙盘-域名-时间',
       samplePerObject: '每对象抽样上限', tickMinutes: 'Tick 粒度(分钟)',
       create: '构建世界', createOK: '世界已构建(隔离克隆,不回写源库)',
       cloneNote: '沙盘样本世界:每对象抽样 ≤{n} 实体,全部变更留在隔离世界,源库零写入',
@@ -661,7 +661,7 @@ const enUS: typeof zhCN = {
     },
     sb: {
       worlds: 'Sandbox worlds', newWorld: 'New world', newWorldTitle: 'New simulation world',
-      worldName: 'World name', worldNamePh: 'Default: sandbox-{domain}-{time}',
+      worldName: 'World name', worldNamePh: 'Auto-generated when empty: sandbox-domain-time',
       samplePerObject: 'Sample cap per object', tickMinutes: 'Tick size (minutes)',
       create: 'Build world', createOK: 'World built (isolated clone, no writes to source)',
       cloneNote: 'Sample sandbox: clones ≤{n} entities per object; all changes stay in the isolated world — zero writes to the source',
