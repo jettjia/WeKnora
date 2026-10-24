@@ -24,7 +24,7 @@ const (
 )
 
 var twinWidgetTypes = map[string]bool{
-	"stat": true, "chart": true, "alarm": true, "graph": true, "scene": true, "table": true,
+	"stat": true, "chart": true, "alarm": true, "graph": true, "scene": true, "table": true, "ring": true,
 }
 
 // ---- 校验 ----
@@ -176,36 +176,72 @@ func (e *Engine) DeleteTwinBoard(ctx context.Context, tenantID uint64, userID, i
 	return nil
 }
 
-// ---- 模板(一键建屏,对照蓝本的行业卡片) ----
+// ---- 模板(一键建屏,对照蓝本 12_twin.png 的行业卡片) ----
+
+// tplWidget 模板组件:Hint 为对象名提示(正则子串,依次匹配;都不中走数值/序号回退)。
+type tplWidget struct {
+	W    TwinWidget
+	Hint string
+}
 
 var twinTemplates = []struct {
 	ID, Title, Desc string
-	Widgets         []TwinWidget
+	Pages           []struct {
+		Key, Title string
+		Widgets    []tplWidget
+	}
 }{
 	{
-		ID: "smart-factory", Title: "智慧工厂产线", Desc: "产线场景 + 设备状态 + 产量/能耗 + 告警 + 设备关系图谱",
-		Widgets: []TwinWidget{
-			{I: "scene", Type: "scene", Title: "产线场景", X: 0, Y: 0, W: 12, H: 5},
-			{I: "stat", Type: "stat", Title: "设备状态监控", X: 0, Y: 5, W: 6, H: 4},
-			{I: "chart-out", Type: "chart", Title: "产量统计", X: 6, Y: 5, W: 6, H: 4},
-			{I: "alarm", Type: "alarm", Title: "告警列表", X: 0, Y: 9, W: 6, H: 4},
-			{I: "graph", Type: "graph", Title: "设备关系图谱", X: 6, Y: 9, W: 6, H: 4},
+		ID: "smart-factory", Title: "智慧工厂产线", Desc: "产线3D场景 + 设备状态 + 产量/能耗 + OEE + 告警 + 关系图谱",
+		Pages: []struct {
+			Key, Title string
+			Widgets    []tplWidget
+		}{
+			{Key: "home", Title: "首页", Widgets: []tplWidget{
+				{W: TwinWidget{I: "scene", Type: "scene", Title: "产线3D场景", X: 0, Y: 0, W: 12, H: 6}, Hint: "设备|equipment"},
+				{W: TwinWidget{I: "stat", Type: "stat", Title: "设备状态监控", X: 0, Y: 7, W: 3, H: 4}, Hint: "设备|equipment"},
+				{W: TwinWidget{I: "chart-out", Type: "chart", Title: "产量统计", X: 3, Y: 7, W: 3, H: 4, Options: map[string]any{"chartType": "bar", "seriesHint": []any{"产量", "目标"}}}, Hint: "指标|产量|metric"},
+				{W: TwinWidget{I: "chart-power", Type: "chart", Title: "能耗分析", X: 6, Y: 7, W: 3, H: 4, Options: map[string]any{"chartType": "line", "seriesHint": []any{"功率", "电耗"}}}, Hint: "指标|能耗|metric"},
+				{W: TwinWidget{I: "alarm", Type: "alarm", Title: "告警列表", X: 9, Y: 7, W: 3, H: 4}, Hint: "设备|equipment"},
+				{W: TwinWidget{I: "graph", Type: "graph", Title: "设备关系图谱", X: 0, Y: 11, W: 6, H: 4}, Hint: "设备|equipment"},
+				{W: TwinWidget{I: "ring", Type: "ring", Title: "设备OEE分析", X: 6, Y: 11, W: 3, H: 4}, Hint: "指标|产量|metric"},
+				{W: TwinWidget{I: "table", Type: "table", Title: "设备台账", X: 9, Y: 11, W: 3, H: 4}, Hint: "设备|equipment"},
+			}},
+			{Key: "analysis", Title: "生产分析", Widgets: []tplWidget{
+				{W: TwinWidget{I: "a-chart-out", Type: "chart", Title: "逐时产量达成", X: 0, Y: 0, W: 6, H: 5, Options: map[string]any{"chartType": "bar", "seriesHint": []any{"产量", "目标"}}}, Hint: "指标|产量|metric"},
+				{W: TwinWidget{I: "a-chart-power", Type: "chart", Title: "功率与电耗", X: 6, Y: 0, W: 6, H: 5, Options: map[string]any{"chartType": "line", "seriesHint": []any{"功率", "电耗"}}}, Hint: "指标|能耗|metric"},
+				{W: TwinWidget{I: "a-ring", Type: "ring", Title: "综合OEE", X: 0, Y: 5, W: 4, H: 4}, Hint: "指标|产量|metric"},
+				{W: TwinWidget{I: "a-table", Type: "table", Title: "逐时运行指标", X: 4, Y: 5, W: 8, H: 4}, Hint: "指标|产量|metric"},
+			}},
 		},
 	},
 	{
-		ID: "smart-park", Title: "智慧园区物流中心", Desc: "园区场景 + 出入库 + 库容告警",
-		Widgets: []TwinWidget{
-			{I: "scene", Type: "scene", Title: "园区场景", X: 0, Y: 0, W: 12, H: 5},
-			{I: "stat", Type: "stat", Title: "库容概览", X: 0, Y: 5, W: 6, H: 4},
-			{I: "alarm", Type: "alarm", Title: "库容告警", X: 6, Y: 5, W: 6, H: 4},
+		ID: "smart-park", Title: "智慧园区物流中心", Desc: "园区场景 + 库容概览 + 库容告警 + 关系图谱",
+		Pages: []struct {
+			Key, Title string
+			Widgets    []tplWidget
+		}{
+			{Key: "home", Title: "首页", Widgets: []tplWidget{
+				{W: TwinWidget{I: "scene", Type: "scene", Title: "园区场景", X: 0, Y: 0, W: 12, H: 6}, Hint: "库存|物料"},
+				{W: TwinWidget{I: "stat", Type: "stat", Title: "库容概览", X: 0, Y: 7, W: 4, H: 4}, Hint: "库存|物料"},
+				{W: TwinWidget{I: "alarm", Type: "alarm", Title: "库容告警", X: 4, Y: 7, W: 4, H: 4}, Hint: "库存|物料"},
+				{W: TwinWidget{I: "graph", Type: "graph", Title: "库位关系图谱", X: 8, Y: 7, W: 4, H: 4}, Hint: "库存|物料"},
+			}},
 		},
 	},
 	{
-		ID: "smart-warehouse", Title: "智慧仓储系统", Desc: "库存水位 + 出入库趋势 + 告警",
-		Widgets: []TwinWidget{
-			{I: "stat", Type: "stat", Title: "库存水位", X: 0, Y: 0, W: 6, H: 4},
-			{I: "chart", Type: "chart", Title: "出入库趋势", X: 6, Y: 0, W: 6, H: 4},
-			{I: "table", Type: "table", Title: "物料明细", X: 0, Y: 4, W: 12, H: 4},
+		ID: "smart-warehouse", Title: "智慧仓储系统", Desc: "仓储场景 + 库存水位 + 出入库趋势 + 物料明细",
+		Pages: []struct {
+			Key, Title string
+			Widgets    []tplWidget
+		}{
+			{Key: "home", Title: "首页", Widgets: []tplWidget{
+				{W: TwinWidget{I: "scene", Type: "scene", Title: "仓储场景", X: 0, Y: 0, W: 12, H: 6}, Hint: "库存|物料"},
+				{W: TwinWidget{I: "stat", Type: "stat", Title: "库存水位", X: 0, Y: 7, W: 3, H: 4}, Hint: "库存|物料"},
+				{W: TwinWidget{I: "chart", Type: "chart", Title: "出入库趋势", X: 3, Y: 7, W: 3, H: 4, Options: map[string]any{"chartType": "bar"}}, Hint: "库存|物料"},
+				{W: TwinWidget{I: "alarm", Type: "alarm", Title: "安全库存告警", X: 6, Y: 7, W: 3, H: 4}, Hint: "库存|物料"},
+				{W: TwinWidget{I: "table", Type: "table", Title: "物料明细", X: 9, Y: 7, W: 3, H: 4}, Hint: "物料|库存"},
+			}},
 		},
 	},
 }
@@ -214,16 +250,25 @@ var twinTemplates = []struct {
 func ListTwinTemplates() []map[string]any {
 	out := []map[string]any{}
 	for _, tpl := range twinTemplates {
-		out = append(out, map[string]any{"id": tpl.ID, "title": tpl.Title, "description": tpl.Desc, "widgets": len(tpl.Widgets)})
+		n := 0
+		for _, p := range tpl.Pages {
+			n += len(p.Widgets)
+		}
+		out = append(out, map[string]any{"id": tpl.ID, "title": tpl.Title, "description": tpl.Desc, "widgets": n})
 	}
 	return out
 }
 
-// CreateTwinBoardFromTemplate 从模板一键建屏:组件绑定解析到域内已发布对象(按序取用)。
+// CreateTwinBoardFromTemplate 从模板一键建屏:组件绑定按对象名提示解析到域内已发布
+// 对象(不中提示则按数值属性优先/序号回退),属性列按业务名关键词择优,保证模板
+// 建出的屏开箱即是参考蓝本的形态。
 func (e *Engine) CreateTwinBoardFromTemplate(ctx context.Context, tenantID uint64, userID, templateID, domainID, title string) (*TwinBoard, error) {
 	var tpl *struct {
 		ID, Title, Desc string
-		Widgets         []TwinWidget
+		Pages           []struct {
+			Key, Title string
+			Widgets    []tplWidget
+		}
 	}
 	for i := range twinTemplates {
 		if twinTemplates[i].ID == templateID {
@@ -244,19 +289,34 @@ func (e *Engine) CreateTwinBoardFromTemplate(ctx context.Context, tenantID uint6
 	if len(pub) == 0 {
 		return nil, fmt.Errorf("域内没有已发布对象,无法应用模板")
 	}
-	// 角色化分配:scene/stat→第一个对象;chart→第二个(若有);graph→第一个
-	pick := func(i int) string { return pub[i%len(pub)].Name }
-	// 第 n 个「有数值属性」的已发布对象(没有则回退第 n 个已发布对象)
-	objWithNumeric := []string{}
-	for _, o := range pub {
-		nums := 0
-		attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
-		for _, a := range attrs {
-			if isNumericAttrType(a.Type) {
-				nums++
+	// 对象属性缓存
+	attrsCache := map[string][]Attribute{}
+	attrsOf := func(objName string) []Attribute {
+		if v, ok := attrsCache[objName]; ok {
+			return v
+		}
+		for i := range pub {
+			if pub[i].Name == objName {
+				attrs, _ := e.repo.ListAttributes(ctx, tenantID, pub[i].ID)
+				attrsCache[objName] = attrs
+				return attrs
 			}
 		}
-		if nums > 0 {
+		return nil
+	}
+	hasNumeric := func(objName string) bool {
+		for _, a := range attrsOf(objName) {
+			if isNumericAttrType(a.Type) {
+				return true
+			}
+		}
+		return false
+	}
+	// pick:第 i 个已发布对象;pickNum:第 i 个有数值属性的对象(无则回退 pick)
+	pick := func(i int) string { return pub[i%len(pub)].Name }
+	objWithNumeric := []string{}
+	for _, o := range pub {
+		if hasNumeric(o.Name) {
 			objWithNumeric = append(objWithNumeric, o.Name)
 		}
 	}
@@ -266,15 +326,32 @@ func (e *Engine) CreateTwinBoardFromTemplate(ctx context.Context, tenantID uint6
 		}
 		return pick(i)
 	}
-	// 对象的属性清单(业务名/类型),供模板自动挑数值/文本列
-	attrsOf := func(objName string) []Attribute {
-		for i := range pub {
-			if pub[i].Name == objName {
-				attrs, _ := e.repo.ListAttributes(ctx, tenantID, pub[i].ID)
-				return attrs
+	// hintPick:按提示子串(半角|分隔)依次匹配对象名,不中回退 pickNum(i)
+	hintPick := func(hint string, i int) string {
+		for _, pat := range strings.Split(hint, "|") {
+			pat = strings.TrimSpace(pat)
+			if pat == "" {
+				continue
+			}
+			for _, o := range pub {
+				if strings.Contains(o.Name, pat) {
+					return o.Name
+				}
 			}
 		}
-		return nil
+		return pickNum(i)
+	}
+	// attrPick:按业务名关键词择优(contains,大小写不敏感),不中返回空
+	attrPick := func(objName string, pats ...string) string {
+		low := func(s string) string { return strings.ToLower(s) }
+		for _, p := range pats {
+			for _, a := range attrsOf(objName) {
+				if strings.Contains(low(a.Name), low(p)) {
+					return a.Name
+				}
+			}
+		}
+		return ""
 	}
 	numericOf := func(objName string) []string {
 		out := []string{}
@@ -295,66 +372,156 @@ func (e *Engine) CreateTwinBoardFromTemplate(ctx context.Context, tenantID uint6
 		return out
 	}
 
-	widgets := make([]TwinWidget, 0, len(tpl.Widgets))
-	for _, w := range tpl.Widgets {
-		var objName string
-		var b TwinWidgetBinding
-		switch w.Type {
-		case "scene":
-			objName = pick(0)
-			b = TwinWidgetBinding{Kind: "scene", Object: objName, Limit: 30}
-			// 场景状态列:第一个文本属性;告警阈值取第一个数值属性中位数示意
-			if txt := textOf(objName); len(txt) > 0 {
-				w.Options = map[string]any{"labelAttr": txt[0], "statusAttr": txt[0]}
+	pages := make([]TwinPage, 0, len(tpl.Pages))
+	hintUse := map[string]int{} // 仅空提示(全回退)时顺延取用,避免回退域全部压到同一对象
+	for _, pg := range tpl.Pages {
+		widgets := make([]TwinWidget, 0, len(pg.Widgets))
+		for _, tw := range pg.Widgets {
+			w := tw.W
+			hintN := tw.Hint
+			use := 0
+			if strings.TrimSpace(hintN) == "" {
+				use = hintUse[""]
+				hintUse[""] = use + 1
 			}
-		case "stat":
-			objName = pickNum(0)
-			b = TwinWidgetBinding{Kind: "stat", Object: objName, Limit: 100, Agg: "count"}
-			// 主数值=sum(第一个数值属性);分档=第一个文本属性(状态列)
-			if nums := numericOf(objName); len(nums) > 0 {
-				b.Attr = nums[0]
-				b.Agg = "sum"
+			objName := hintPick(hintN, use)
+			if w.Options == nil {
+				w.Options = map[string]any{}
 			}
-			if txts := textOf(objName); len(txts) > 0 {
-				b.BreakdownAttr = txts[0]
+			var b TwinWidgetBinding
+			switch w.Type {
+			case "scene":
+				b = TwinWidgetBinding{Kind: "scene", Object: objName, Limit: 30}
+				opts := map[string]any{}
+				if la := attrPick(objName, "设备名称", "名称", "编号"); la != "" {
+					opts["labelAttr"] = la
+				} else if txt := textOf(objName); len(txt) > 0 {
+					opts["labelAttr"] = txt[0]
+				}
+				if sa := attrPick(objName, "运行状态", "状态", "设备状态"); sa != "" {
+					opts["statusAttr"] = sa
+				} else if txt := textOf(objName); len(txt) > 1 {
+					opts["statusAttr"] = txt[len(txt)-1]
+				}
+				w.Options = opts
+			case "stat":
+				// 有状态/类别列 → count 台数 + 分档;否则 sum 第一个数值属性
+				ba := attrPick(objName, "运行状态", "状态", "类别", "类型")
+				b = TwinWidgetBinding{Kind: "stat", Object: objName, Limit: 100, Agg: "count"}
+				if ba == "" {
+					if txts := textOf(objName); len(txts) > 0 {
+						ba = txts[0]
+					}
+				}
+				if ba != "" {
+					b.BreakdownAttr = ba
+				} else if nums := numericOf(objName); len(nums) > 0 {
+					b.Attr = nums[0]
+					b.Agg = "sum"
+				}
+			case "chart":
+				b = TwinWidgetBinding{Kind: "chart", Object: objName, Limit: 100, Agg: "sum"}
+				// 序列:优先组件自带 seriesHint 关键词,再退化产量/功率电耗,最后前两个数值属性
+				series := []string{}
+				hints := []string{"产量", "功率", "电耗", "能耗"}
+				if sh, ok := w.Options["seriesHint"].([]any); ok && len(sh) > 0 {
+					hints = hints[:0]
+					for _, v := range sh {
+						if sv, ok := v.(string); ok {
+							hints = append(hints, sv)
+						}
+					}
+				}
+				for _, p := range hints {
+					if a := attrPick(objName, p); a != "" && !containsStr(series, a) {
+						series = append(series, a)
+					}
+				}
+				if len(series) > 3 {
+					series = series[:3]
+				}
+				if len(series) < 2 {
+					for _, n := range numericOf(objName) {
+						if !containsStr(series, n) {
+							series = append(series, n)
+						}
+						if len(series) >= 2 {
+							break
+						}
+					}
+				}
+				b.Series = series
+				// x 轴:时段/小时/时间类文本属性
+				if la := attrPick(objName, "时段", "小时", "时间", "日期"); la != "" {
+					w.Options["labelAttr"] = la
+				} else if txts := textOf(objName); len(txts) > 0 {
+					if w.Options == nil {
+						w.Options = map[string]any{}
+					}
+					w.Options["labelAttr"] = txts[0]
+				}
+			case "alarm":
+				b = TwinWidgetBinding{Kind: "alarm", Object: objName, Limit: 50,
+					AlarmOp: "gt", AlarmValue: "65"}
+				if aa := attrPick(objName, "温度", "温度"); aa != "" {
+					b.AlarmAttr = aa
+				} else if nums := numericOf(objName); len(nums) > 0 {
+					b.AlarmAttr = nums[0]
+				}
+			case "ring":
+				b = TwinWidgetBinding{Kind: "ring", Object: objName, Limit: 100, Agg: "avg"}
+				if ma := attrPick(objName, "oee"); ma != "" {
+					b.Attr = ma
+				} else if nums := numericOf(objName); len(nums) > 0 {
+					b.Attr = nums[0]
+				}
+				series := []string{}
+				for _, p := range []string{"可用率", "性能率", "良品率"} {
+					if a := attrPick(objName, p); a != "" {
+						series = append(series, a)
+					}
+				}
+				if len(series) < 2 {
+					series = nil
+					for _, n := range numericOf(objName) {
+						if n != b.Attr {
+							series = append(series, n)
+						}
+						if len(series) >= 3 {
+							break
+						}
+					}
+				}
+				b.Series = series
+			case "graph":
+				b = TwinWidgetBinding{Kind: "graph", Object: objName, Limit: 12}
+			default:
+				b = TwinWidgetBinding{Kind: "table", Object: objName, Limit: 20}
 			}
-		case "chart":
-			objName = pickNum(1)
-			b = TwinWidgetBinding{Kind: "chart", Object: objName, Limit: 100, Agg: "sum"}
-			// 序列=前两个数值属性(有则出折线,无则空轴)
-			b.Series = numericOf(objName)
-			if len(b.Series) > 2 {
-				b.Series = b.Series[:2]
+			w.Binding = b
+			if w.Options == nil {
+				w.Options = map[string]any{}
 			}
-		case "alarm":
-			objName = pickNum(0)
-			b = TwinWidgetBinding{Kind: "alarm", Object: objName, Limit: 50,
-				AlarmOp: "lt", AlarmValue: "0"}
-			// 告警属性自动挑第一个数值型业务属性(无则留空,组件渲染为空表)
-			if nums := numericOf(objName); len(nums) > 0 {
-				b.AlarmAttr = nums[0]
-			}
-		case "graph":
-			objName = pick(0)
-			b = TwinWidgetBinding{Kind: "graph", Object: objName, Limit: 12}
-		default:
-			objName = pick(0)
-			b = TwinWidgetBinding{Kind: "table", Object: objName, Limit: 20}
+			widgets = append(widgets, w)
 		}
-		w.Binding = b
-		if w.Options == nil {
-			w.Options = map[string]any{}
-		}
-		widgets = append(widgets, w)
+		pages = append(pages, TwinPage{Key: pg.Key, Title: pg.Title, Widgets: widgets})
 	}
 	board := &TwinBoard{
 		DomainID: domainID, Title: title, Description: tpl.Desc,
 		RefreshSec: 10, Status: TwinDraft,
 	}
-	pages := []TwinPage{{Key: "home", Title: "首页", Widgets: widgets}}
 	pJ, _ := json.Marshal(pages)
 	board.Pages = types.JSON(pJ)
 	return e.SaveTwinBoard(ctx, tenantID, userID, board)
+}
+
+func containsStr(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- 数据端点(组件数据运行时解析) ----
@@ -365,23 +532,23 @@ type TwinDataRequest struct {
 }
 
 type TwinDataReq struct {
-	WidgetID string             `json:"widgetId"`
-	Binding  TwinWidgetBinding  `json:"binding"`
+	WidgetID string            `json:"widgetId"`
+	Binding  TwinWidgetBinding `json:"binding"`
 }
 
 // TwinDataItem 单组件数据(按 kind 不同形态)。
 type TwinDataItem struct {
-	WidgetID string           `json:"widgetId"`
-	Kind     string           `json:"kind"`
-	Source   string           `json:"source,omitempty"`
-	Value    any              `json:"value,omitempty"` // stat
-	Breakdown map[string]any  `json:"breakdown,omitempty"`
-	Rows     []map[string]any `json:"rows,omitempty"` // chart/alarm/table/scene(掩码后)
-	Columns  []string         `json:"columns,omitempty"`
-	Total    int64            `json:"total,omitempty"`
-	Alerts   int              `json:"alerts"`
-	Graph    any              `json:"graph,omitempty"`
-	Error    string           `json:"error,omitempty"`
+	WidgetID  string           `json:"widgetId"`
+	Kind      string           `json:"kind"`
+	Source    string           `json:"source,omitempty"`
+	Value     any              `json:"value,omitempty"` // stat
+	Breakdown map[string]any   `json:"breakdown,omitempty"`
+	Rows      []map[string]any `json:"rows,omitempty"` // chart/alarm/table/scene(掩码后)
+	Columns   []string         `json:"columns,omitempty"`
+	Total     int64            `json:"total,omitempty"`
+	Alerts    int              `json:"alerts"`
+	Graph     any              `json:"graph,omitempty"`
+	Error     string           `json:"error,omitempty"`
 }
 
 // TwinBoardData 批量解析组件数据。
@@ -512,7 +679,7 @@ func (e *Engine) twinResolveOne(ctx context.Context, tenantID uint64, board *Twi
 		item.Alerts = len(alerts)
 		item.Rows = alerts
 		item.Columns = twinColNames(page)
-	case "chart", "table", "scene":
+	case "chart", "table", "scene", "ring":
 		item.Rows = rows
 		item.Columns = twinColNames(page)
 	}

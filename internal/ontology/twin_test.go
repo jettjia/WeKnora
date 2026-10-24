@@ -108,11 +108,20 @@ func TestTwinTemplate(t *testing.T) {
 	require.Equal(t, TwinDraft, b.Status)
 	var pages []TwinPage
 	require.NoError(t, json.Unmarshal(b.Pages, &pages))
-	require.Len(t, pages[0].Widgets, 5)
-	// 绑定解析到已发布对象
+	require.Len(t, pages, 2)                 // 首页 + 生产分析
+	require.Len(t, pages[0].Widgets, 8)      // 场景+统计+双图表+告警+图谱+OEE环形+台账
+	// 绑定解析到已发布对象;ring 已是合法组件类型
 	for _, w := range pages[0].Widgets {
 		require.NotEmpty(t, w.Binding.Object, w.I)
 	}
+	// 同提示组件绑定同一对象(场景/统计/告警/图谱/台账→设备;图表/环形→产量)
+	byID := map[string]TwinWidget{}
+	for _, w := range pages[0].Widgets {
+		byID[w.I] = w
+	}
+	require.Equal(t, byID["scene"].Binding.Object, byID["stat"].Binding.Object)
+	require.Equal(t, byID["chart-out"].Binding.Object, byID["ring"].Binding.Object)
+	require.NotEqual(t, byID["scene"].Binding.Object, byID["chart-out"].Binding.Object)
 	// 模板列表
 	tpl := ListTwinTemplates()
 	require.GreaterOrEqual(t, len(tpl), 3)

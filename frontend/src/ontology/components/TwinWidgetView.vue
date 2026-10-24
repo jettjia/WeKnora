@@ -4,40 +4,56 @@
       <div class="twv__err">{{ item.error }}</div>
     </template>
 
-    <!-- stat: KPI 大数 + 分档统计 -->
+    <!-- stat: KPI 大数 + 分档小卡 -->
     <template v-else-if="widget.type === 'stat'">
       <div class="twv__stat">
         <div class="twv__stat-main">
-          <span class="twv__stat-val">{{ statMain }}</span>
-          <span class="twv__stat-unit">{{ widget.options?.unit || '' }}</span>
+          <span class="twv__stat-val">{{ statAnimated }}</span>
+          <span class="twv__stat-unit">{{ widget.options?.unit || statUnit }}</span>
         </div>
         <div v-if="alarmCount > 0" class="twv__stat-alarm">
-          <span class="twv__alarm-dot" /> {{ t('kg.tw.wAlarm') }} {{ alarmCount }}
+          <span class="twv__alarm-dot" /> {{ t('kg.tw.wAlarm') }} {{ alarmCount }} {{ t('kg.tw.unitTai') }}
         </div>
         <div v-if="statBreakdown.length" class="twv__stat-kpis">
-          <div v-for="b in statBreakdown" :key="b.label" class="twv__stat-kpi">
-            <div class="twv__stat-kpi-v">{{ b.value }}<small>{{ b.unit }}</small></div>
+          <div v-for="b in statBreakdown" :key="b.label" class="twv__stat-kpi" :class="kpiTone(b.label)">
+            <div class="twv__stat-kpi-v">{{ b.value }}<small>{{ t('kg.tw.unitTai') }}</small></div>
             <div class="twv__stat-kpi-l">{{ b.label }}</div>
           </div>
         </div>
       </div>
     </template>
 
-    <!-- chart: echarts 折线/柱状 -->
+    <!-- chart: echarts 柱状/折线(目标虚线) -->
     <template v-else-if="widget.type === 'chart'">
       <div ref="chartEl" class="twv__chart" />
     </template>
 
-    <!-- alarm: 阈值告警行 -->
-    <template v-else-if="widget.type === 'alarm'">
-      <div class="twv__alarms">
-        <div v-if="!alarmRows.length" class="twv__empty">{{ t('kg.common.empty') }}</div>
-        <div v-for="(r, i) in alarmRows" :key="i" class="twv__alarm-row">
-          <t-tag size="small" :theme="alarmTheme(r)" variant="light">{{ alarmLevel(r) }}</t-tag>
-          <span class="twv__alarm-label">{{ rowLabel(r) }}</span>
-          <span class="twv__alarm-val">{{ fmtRow(alarmAttrKey, r) }}</span>
+    <!-- ring: OEE 环形占比 -->
+    <template v-else-if="widget.type === 'ring'">
+      <div class="twv__ring">
+        <div ref="ringEl" class="twv__ring-chart" />
+        <div class="twv__ring-legend">
+          <div v-for="r in ringRates" :key="r.name" class="twv__ring-rate">
+            <span class="twv__ring-dot" :style="{ background: r.color, boxShadow: `0 0 6px ${r.color}` }" />
+            <span class="twv__ring-name">{{ r.name }}</span>
+            <span class="twv__ring-val">{{ r.value }}%</span>
+          </div>
         </div>
       </div>
+    </template>
+
+    <!-- alarm: 阈值告警行 + 共 N 条 -->
+    <template v-else-if="widget.type === 'alarm'">
+      <div class="twv__alarms">
+        <div v-if="!alarmRows.length" class="twv__empty">{{ t('kg.tw.noAlarm') }}</div>
+        <div v-for="(r, i) in alarmRows" :key="i" class="twv__alarm-row" :class="`is-${alarmTone(r)}`"
+          @click="emit('entitySelect', r)">
+          <span class="twv__alarm-sev">{{ alarmLevel(r) }}</span>
+          <span class="twv__alarm-label">{{ alarmMsg(r) }}</span>
+          <span class="twv__alarm-time">{{ alarmTime(r) }}</span>
+        </div>
+      </div>
+      <div v-if="alarmRows.length" class="twv__alarms-foot">{{ t('kg.tw.totalN', { n: item?.alerts ?? alarmRows.length }) }}</div>
     </template>
 
     <!-- table: 数据表格(掩码行) -->
@@ -57,7 +73,7 @@
     <template v-else-if="widget.type === 'scene'">
       <div v-if="view3d" class="twv__scene3d">
         <TwinScene3D :rows="item?.rows || []" :label-attr="sceneLabelAttr" :status-attr="sceneStatusAttr"
-          :warn-below="widget.options?.warnBelow" @select="(r: any) => emit('entitySelect', r)" />
+          :warn-below="widget.options?.warnBelow" :view-mode="viewMode" @select="(r: any) => emit('entitySelect', r)" />
       </div>
       <div v-else class="twv__scene2d">
         <button v-for="(r, i) in item?.rows || []" :key="i" class="twv__scene2d-card"
@@ -80,6 +96,7 @@ const props = defineProps<{
   widget: TwinWidget
   item?: TwinDataItem
   view3d?: boolean
+  viewMode?: '3d' | '2d'
   refreshTick?: number
 }>()
 const emit = defineEmits<{ (e: 'entitySelect', row: Record<string, any>): void }>()
@@ -108,6 +125,10 @@ function fmtRow(k: string, r: Record<string, any>): string {
   const v = kk ? r[kk] : undefined
   return v === undefined || v === null ? '-' : String(v)
 }
+function numRow(k: string, r: Record<string, any>): number {
+  const v = Number(fmtRow(k, r))
+  return Number.isNaN(v) ? 0 : v
+}
 function isRowAlert(r: Record<string, any>): boolean {
   const sa = keyOf(props.widget.options?.statusAttr as string)
   if (!sa) return false
@@ -119,12 +140,6 @@ function isRowAlert(r: Record<string, any>): boolean {
 }
 
 // ---- stat ----
-const statMain = computed(() => {
-  const v = props.item?.value
-  if (v === undefined || v === null) return '-'
-  return typeof v === 'number' ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : String(v)
-})
-// 数字滚动动画:目标值变化时从当前显示值平滑滚动
 const statAnimated = ref('-')
 let animRaf = 0
 function animateStat(target: number) {
@@ -146,28 +161,90 @@ watch(() => props.item?.value, (v) => {
   else statAnimated.value = v === undefined || v === null ? '-' : String(v)
 }, { immediate: true })
 onBeforeUnmount(() => cancelAnimationFrame(animRaf))
+const statUnit = computed(() => {
+  const agg = props.widget.binding.agg
+  return agg === 'count' ? t('kg.tw.unitTai') : ''
+})
 const alarmCount = computed(() => props.item?.alerts ?? 0)
 const statBreakdown = computed(() => {
   const bd = props.item?.breakdown
   if (!bd || !Object.keys(bd).length) return []
-  return Object.entries(bd).map(([label, value]) => ({ label, value: String(value), unit: '' }))
+  return Object.entries(bd).map(([label, value]) => ({ label, value: Number(value) || 0 }))
 })
+// 分档配色:运行/正常=绿,告警/预警=琥珀,故障/停机/离线=红/灰,其余=蓝
+function kpiTone(label: string): string {
+  if (/故障|急停|error|fail/i.test(label)) return 'is-danger'
+  if (/告警|预警|超|warn/i.test(label)) return 'is-warn'
+  if (/离线|停机|维保|检修|offline/i.test(label)) return 'is-muted'
+  if (/运行|正常|在线|run|normal|ok/i.test(label)) return 'is-good'
+  return 'is-info'
+}
+
+// ---- alarm ----
 const alarmAttrKey = computed(() => keyOf(props.widget.binding.alarmAttr || props.widget.binding.attr || ''))
 const alarmRows = computed(() => props.item?.rows || [])
 function alarmLevel(r: Record<string, any>): string {
-  const v = Number(fmtRow(alarmAttrKey.value, r))
-  const warn = Number(props.widget.binding.alarmValue ?? 0)
-  if (Number.isNaN(v)) return t('kg.gov.sevMid')
-  if (v < warn * 0.5) return t('kg.gov.sevHigh')
-  if (v < warn) return t('kg.gov.sevMid')
+  const v = numRow(alarmAttrKey.value, r)
+  const warn = Number(props.widget.binding.alarmValue ?? 0) || 1
+  if (v >= warn * 1.15) return t('kg.gov.sevHigh')
+  if (v >= warn) return t('kg.gov.sevMid')
   return t('kg.gov.sevLow')
 }
-function alarmTheme(r: Record<string, any>): string {
+function alarmTone(r: Record<string, any>): string {
   const lv = alarmLevel(r)
-  return lv === t('kg.gov.sevHigh') ? 'danger' : lv === t('kg.gov.sevMid') ? 'warning' : 'default'
+  return lv === t('kg.gov.sevHigh') ? 'high' : lv === t('kg.gov.sevMid') ? 'mid' : 'low'
 }
-const sceneStatusAttr = computed(() => (props.widget.options?.statusAttr as string) || props.widget.binding.alarmAttr || '')
-const sceneLabelAttr = computed(() => (props.widget.options?.labelAttr as string) || '')
+function alarmMsg(r: Record<string, any>): string {
+  let label = ''
+  const la = keyOf(props.widget.options?.labelAttr as string)
+  if (la && r[la]) label = String(r[la])
+  if (!label) {
+    for (const k of Object.keys(r)) {
+      if (/名称|编号|name|code|id/i.test(k) && typeof r[k] === 'string' && r[k] && !/^\d+$/.test(r[k])) { label = r[k]; break }
+    }
+  }
+  if (!label) label = rowLabel(r)
+  const attr = props.widget.binding.alarmAttr || props.widget.binding.attr || ''
+  const v = fmtRow(alarmAttrKey.value, r)
+  return attr ? `${label} ${attr} ${v}` : label
+}
+function alarmTime(r: Record<string, any>): string {
+  for (const k of Object.keys(r)) {
+    if (/购入|维保|创建|更新|date/i.test(k)) continue
+    if (/时间|timestamp|time/i.test(k)) {
+      const v = String(r[k] ?? '')
+      const m = v.match(/(\d{2}:\d{2}(:\d{2})?)/)
+      if (m) return m[1]
+      return v.slice(5, 16).replace('T', ' ')
+    }
+  }
+  return ''
+}
+
+// ---- ring(OEE) ----
+const RING_COLORS = ['#38bdf8', '#22d3ee', '#a78bfa']
+function avgOf(attr: string): number {
+  const kk = keyOf(attr)
+  const rows = props.item?.rows || []
+  if (!kk || !rows.length) return 0
+  let sum = 0
+  let n = 0
+  for (const r of rows) {
+    const v = Number(r[kk])
+    if (!Number.isNaN(v)) { sum += v; n++ }
+  }
+  return n ? Math.round((sum / n) * 10) / 10 : 0
+}
+const ringMain = computed(() => {
+  const v = props.item?.value
+  if (typeof v === 'number') return Math.round(v * 10) / 10
+  if (props.widget.binding.attr) return avgOf(props.widget.binding.attr)
+  return 0
+})
+const ringRates = computed(() => {
+  const s = props.widget.binding.series || []
+  return s.map((a, i) => ({ name: a, value: avgOf(a), color: RING_COLORS[i % 3] }))
+})
 
 // ---- table 列 ----
 const tableCols = computed(() => {
@@ -175,11 +252,17 @@ const tableCols = computed(() => {
   return cols.slice(0, 6).map((c: any) => ({
     colKey: c.name ?? c,
     title: c.name ?? c,
-    cell: (_: any, { row }: any) => String(row[c.name ?? c] ?? '-'),
+    cell: (_: any, { row }: any) => {
+      const v = row[c.name ?? c]
+      if (v === null || v === undefined) return '-'
+      // ISO 日期时间截到日(表格窄列)
+      const str = String(v)
+      return /^\d{4}-\d{2}-\d{2}T/.test(str) ? str.slice(0, 10) : str
+    },
   }))
 })
 
-// ---- echarts ----
+// ---- echarts(chart) ----
 const chartEl = ref<HTMLElement>()
 let chart: any = null
 let echartsMod: any = null
@@ -187,20 +270,15 @@ let roChart: ResizeObserver | null = null
 
 function chartPalette() {
   return {
-    brand: '#38bdf8',
-    teal: '#22d3ee',
-    blue: '#a78bfa',
     text: '#7d93b8',
     stroke: 'rgba(72, 140, 255, .25)',
   }
 }
-
 function chartSeriesAttrs(): string[] {
   const b = props.widget.binding
   if (b.series?.length) return b.series
-  const numeric = (props.item?.columns || []).filter((c: any) => c.type === 'decimal' || c.type === 'integer' || c.type === 'number')
-  const names = numeric.map((c: any) => c.name ?? c)
-  // 排除告警/状态属性,避免串图
+  const cols = (props.item?.columns || []) as any[]
+  const names = cols.map((c) => c.name ?? c)
   return names.filter((n: string) => n !== keyOf(b.alarmAttr)).slice(0, 3)
 }
 
@@ -213,31 +291,67 @@ async function renderChart() {
   const attrs = chartSeriesAttrs()
   const labelKey = keyOf((props.widget.options?.labelAttr as string) || '') || attrs[0] || ''
   const xAxis = rows.map((r, i) => String(labelKey ? (r[labelKey] ?? i + 1) : i + 1))
-  const lineColors = ['#38bdf8', '#22d3ee', '#a78bfa']
-  const series = attrs.map((a, i) => {
-    const c = lineColors[i % 3]
-    const isBar = (props.widget.options?.chartType as string) === 'bar'
+  const isBar = (props.widget.options?.chartType as string) === 'bar'
+  // 目标类序列(名称含 目标/target)→ 虚线参考线,不作面积
+  const isTarget = (a: string) => /目标|target|plan/i.test(a)
+  const series: any[] = attrs.map((a, i) => {
+    const color = isTarget(a) ? '#f59e0b' : ['#38bdf8', '#34d399', '#a78bfa'][i % 3]
+    if (isTarget(a) && !isBar) {
+      return {
+        name: a, type: 'line', smooth: false, symbol: 'none',
+        data: rows.map((r) => Number(r[a]) || 0),
+        lineStyle: { type: 'dashed', width: 1.6, color },
+        itemStyle: { color },
+      }
+    }
+    if (isTarget(a) && isBar) {
+      return {
+        name: a, type: 'line', smooth: false, symbol: 'none',
+        data: rows.map((r) => Number(r[a]) || 0),
+        lineStyle: { type: 'dashed', width: 1.6, color: '#fbbf24' },
+        itemStyle: { color: '#fbbf24' },
+      }
+    }
     return {
       name: a,
       type: isBar ? 'bar' : 'line',
       smooth: true,
       data: rows.map((r) => Number(r[a]) || 0),
-      itemStyle: { color: c, shadowBlur: 8, shadowColor: c },
-      lineStyle: { width: 2, shadowBlur: 10, shadowColor: c },
-      ...(isBar ? {} : { areaStyle: { color: {
+      itemStyle: { color, borderRadius: isBar ? [3, 3, 0, 0] : 0 },
+      lineStyle: { width: 2, shadowBlur: 10, shadowColor: color },
+      ...(isBar ? {
+        barMaxWidth: 14,
+        // 渐变柱
+      } : { areaStyle: { color: {
         type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
-        colorStops: [{ offset: 0, color: c + '55' }, { offset: 1, color: c + '05' }],
+        colorStops: [{ offset: 0, color: color + '55' }, { offset: 1, color: color + '05' }],
       } } }),
-      barMaxWidth: 26,
     }
   })
+  if (isBar) {
+    // 柱状渐变(echarts 5: 用 zr color 或 gradient 对象)
+    for (let i = 0; i < series.length; i++) {
+      const a = attrs[i]
+      if (isTarget(a)) continue
+      const c = ['#38bdf8', '#34d399', '#a78bfa'][i % 3]
+      series[i].itemStyle = {
+        borderRadius: [3, 3, 0, 0],
+        color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+          colorStops: [{ offset: 0, color: c }, { offset: 1, color: c + '22' }] },
+      }
+    }
+  }
   chart.setOption({
     backgroundColor: 'transparent',
-    grid: { left: 42, right: 16, top: 30, bottom: 26 },
-    tooltip: { trigger: 'axis' },
-    legend: attrs.length > 1 ? { top: 0, textStyle: { color: p.text, fontSize: 10 }, itemWidth: 12, itemHeight: 8 } : undefined,
-    xAxis: { type: 'category', data: xAxis, axisLabel: { color: p.text, fontSize: 10 }, axisLine: { lineStyle: { color: p.stroke } } },
-    yAxis: { type: 'value', axisLabel: { color: p.text, fontSize: 10 }, splitLine: { lineStyle: { color: p.stroke, opacity: 0.4 } } },
+    grid: { left: 44, right: 14, top: 26, bottom: 40 },
+    tooltip: { trigger: 'axis',
+      backgroundColor: 'rgba(10, 20, 40, .92)', borderColor: 'rgba(72,140,255,.4)',
+      textStyle: { color: '#dce8fb', fontSize: 11 } },
+    legend: attrs.length > 1 ? { bottom: 2, textStyle: { color: p.text, fontSize: 10 }, itemWidth: 12, itemHeight: 8, icon: 'roundRect' } : undefined,
+    xAxis: { type: 'category', data: xAxis, boundaryGap: isBar,
+      axisLabel: { color: p.text, fontSize: 9, interval: Math.max(0, Math.floor(xAxis.length / 8)) },
+      axisLine: { lineStyle: { color: p.stroke } } },
+    yAxis: { type: 'value', axisLabel: { color: p.text, fontSize: 9 }, splitLine: { lineStyle: { color: p.stroke, opacity: 0.4 } } },
     series,
   }, true)
 }
@@ -246,6 +360,37 @@ roChart = new ResizeObserver(() => { chart?.resize() })
 onMounted(() => { if (chartEl.value) roChart!.observe(chartEl.value) })
 watch(() => [props.item, props.refreshTick], () => renderChart(), { deep: false })
 onBeforeUnmount(() => { roChart?.disconnect(); chart?.dispose?.(); chart = null })
+
+// ---- echarts(ring) ----
+const ringEl = ref<HTMLElement>()
+let ringChart: any = null
+let roRing: ResizeObserver | null = null
+async function renderRing() {
+  if (props.widget.type !== 'ring' || !ringEl.value) return
+  if (!echartsMod) echartsMod = await import('echarts')
+  if (!ringChart) ringChart = echartsMod.init(ringEl.value)
+  const rates = ringRates.value
+  const main = ringMain.value
+  ringChart.setOption({
+    backgroundColor: 'transparent',
+    tooltip: { backgroundColor: 'rgba(10, 20, 40, .92)', borderColor: 'rgba(72,140,255,.4)', textStyle: { color: '#dce8fb', fontSize: 11 } },
+    title: {
+      text: `${main}%`, subtext: props.widget.binding.attr || 'OEE', left: 'center', top: '38%',
+      textStyle: { color: '#eaf6ff', fontSize: 22, fontWeight: 700 },
+      subtextStyle: { color: '#7d93b8', fontSize: 10 },
+    },
+    series: [{
+      type: 'pie', radius: ['62%', '82%'], center: ['50%', '50%'],
+      label: { show: false }, silent: true,
+      data: rates.map((r) => ({ value: r.value, name: r.name, itemStyle: { color: r.color } })),
+      itemStyle: { borderColor: 'rgba(10, 20, 40, .9)', borderWidth: 2 },
+    }],
+  }, true)
+}
+roRing = new ResizeObserver(() => { ringChart?.resize() })
+onMounted(() => { if (ringEl.value) roRing!.observe(ringEl.value) })
+watch(() => [props.item, props.refreshTick], () => renderRing(), { deep: false })
+onBeforeUnmount(() => { roRing?.disconnect(); ringChart?.dispose?.(); ringChart = null })
 
 // ---- G6 实例图 ----
 const graphEl = ref<HTMLElement>()
@@ -260,15 +405,27 @@ async function renderGraph() {
   if (!g6Lib) g6Lib = await import('@antv/g6')
   if (g6) { try { g6.destroy() } catch { /* noop */ } g6 = null }
   const p = chartPalette()
+  const deg: Record<string, number> = {}
+  for (const e of g.edges || []) {
+    deg[String(e.from ?? e.source)] = (deg[String(e.from ?? e.source)] || 0) + 1
+    deg[String(e.to ?? e.target)] = (deg[String(e.to ?? e.target)] || 0) + 1
+  }
+  const maxDeg = Math.max(1, ...Object.values(deg))
   g6 = new g6Lib.Graph({
     container: graphEl.value,
     autoFit: 'view',
     animation: false,
-    layout: { type: 'force', linkDistance: 70, nodeStrength: 300, preventOverlap: true },
+    layout: { type: 'force', linkDistance: 78, nodeStrength: 260, preventOverlap: true },
     behaviors: ['zoom-canvas', 'drag-canvas', 'drag-element'],
-    node: { style: { size: 18, fill: p.brand, fillOpacity: 0.18, stroke: p.brand, lineWidth: 1.2,
-      labelText: (d: any) => d.data?.label || d.id, labelPlacement: 'bottom', labelFontSize: 10, labelFill: p.text } },
-    edge: { style: { stroke: p.stroke, endArrow: true, labelText: (d: any) => d.data?.label || '', labelFontSize: 9 } },
+    node: { style: {
+      size: (d: any) => 14 + 12 * ((deg[String(d.id)] || 0) / maxDeg),
+      fill: (d: any) => ((deg[String(d.id)] || 0) / maxDeg > 0.66 ? 'rgba(56, 189, 248, .34)' : 'rgba(56, 189, 248, .16)'),
+      stroke: '#38bdf8', lineWidth: 1.2,
+      labelText: (d: any) => d.data?.label || d.id, labelPlacement: 'bottom', labelFontSize: 10, labelFill: '#9fc3f2',
+    } },
+    edge: { style: { stroke: p.stroke, endArrow: true,
+      labelText: (d: any) => d.data?.label || '', labelFontSize: 9, labelFill: '#7d93b8',
+      labelBackground: { fill: 'rgba(10, 20, 40, .85)', stroke: 'rgba(72,140,255,.25)', lineWidth: 1, padding: [1, 3] } } },
   })
   g6.setData({
     nodes: (g.nodes || []).map((n: any) => ({ id: String(n.id), data: { label: n.label || n.name || String(n.id) } })),
@@ -281,7 +438,11 @@ onMounted(() => { if (graphEl.value) roGraph!.observe(graphEl.value) })
 watch(() => [props.item, props.refreshTick], () => renderGraph())
 onBeforeUnmount(() => { roGraph?.disconnect(); try { g6?.destroy() } catch { /* noop */ } g6 = null })
 
+const sceneStatusAttr = computed(() => (props.widget.options?.statusAttr as string) || props.widget.binding.alarmAttr || '')
+const sceneLabelAttr = computed(() => (props.widget.options?.labelAttr as string) || '')
+
 onMounted(renderChart)
+onMounted(renderRing)
 onMounted(renderGraph)
 </script>
 
@@ -291,10 +452,10 @@ onMounted(renderGraph)
   width: 100%; height: 100%; overflow: hidden; display: flex; flex-direction: column;
   &__err, &__empty { display: flex; align-items: center; justify-content: center; height: 100%;
     color: #55688a; font-size: 12px; padding: 8px; text-align: center; }
-  &__stat { padding: 10px 16px; display: flex; flex-direction: column; gap: 8px; height: 100%; justify-content: center; }
+  &__stat { padding: 8px 14px; display: flex; flex-direction: column; gap: 6px; height: 100%; justify-content: center; }
   &__stat-main { display: flex; align-items: baseline; gap: 8px; }
   &__stat-val {
-    font-size: 38px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums;
+    font-size: 34px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums;
     color: #e8f3ff; text-shadow: 0 0 18px rgba(56, 189, 248, .55);
     background: linear-gradient(180deg, #eaf6ff 20%, #38bdf8 90%);
     -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
@@ -303,19 +464,46 @@ onMounted(renderGraph)
   &__stat-alarm { font-size: 12px; color: #f87171; display: flex; align-items: center; gap: 6px;
     animation: twv-pulse 1.2s infinite; }
   &__alarm-dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 8px #ef4444; }
-  &__stat-kpis { display: flex; gap: 20px; margin-top: 4px; flex-wrap: wrap; }
-  &__stat-kpi-v { font-size: 20px; font-weight: 700; color: #dce8fb; font-variant-numeric: tabular-nums;
-    small { font-size: 11px; margin-left: 2px; color: #7d93b8; } }
-  &__stat-kpi-l { font-size: 11px; color: #7d93b8; }
-  &__chart { flex: 1; min-height: 0; }
-  &__alarms { flex: 1; overflow-y: auto; padding: 4px 8px; display: flex; flex-direction: column; gap: 4px; }
-  &__alarm-row {
-    display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 5px 8px; color: #dce8fb;
-    border-radius: 6px; background: rgba(17, 32, 58, .65); border-left: 2px solid rgba(56, 160, 255, .5);
-    animation: twv-in .4s ease both;
+  &__stat-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; margin-top: 2px; }
+  &__stat-kpi {
+    border: 1px solid rgba(72, 140, 255, .22); border-radius: 7px; padding: 5px 8px;
+    background: rgba(17, 32, 58, .55); text-align: left;
+    &.is-good { border-color: rgba(16, 185, 129, .4); .twv__stat-kpi-v { color: #34d399; } }
+    &.is-warn { border-color: rgba(245, 158, 11, .45); .twv__stat-kpi-v { color: #fbbf24; } }
+    &.is-danger { border-color: rgba(239, 68, 68, .45); .twv__stat-kpi-v { color: #f87171; } }
+    &.is-muted { border-color: rgba(100, 116, 139, .4); .twv__stat-kpi-v { color: #94a3b8; } }
+    &.is-info { border-color: rgba(56, 189, 248, .4); .twv__stat-kpi-v { color: #38bdf8; } }
   }
+  &__stat-kpi-v { font-size: 18px; font-weight: 700; color: #dce8fb; font-variant-numeric: tabular-nums;
+    small { font-size: 10px; margin-left: 2px; color: #7d93b8; } }
+  &__stat-kpi-l { font-size: 10px; color: #7d93b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__chart { flex: 1; min-height: 0; }
+
+  // ring
+  &__ring { flex: 1; display: flex; align-items: center; min-height: 0; }
+  &__ring-chart { flex: 1 1 55%; height: 100%; min-width: 0; }
+  &__ring-legend { flex: 1 1 45%; display: flex; flex-direction: column; gap: 8px; padding: 0 10px 0 0; }
+  &__ring-rate { display: flex; align-items: center; gap: 7px; font-size: 11px; }
+  &__ring-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+  &__ring-name { flex: 1; color: #9fb4d8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__ring-val { color: #eaf6ff; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  // alarm
+  &__alarms { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 8px 2px; display: flex; flex-direction: column; gap: 4px; }
+  &__alarms-foot { flex: 0 0 auto; text-align: right; font-size: 10px; color: #55688a; padding: 2px 10px 6px; border-top: 1px dashed rgba(72, 140, 255, .18); }
+  &__alarm-row {
+    display: flex; align-items: center; gap: 8px; font-size: 11px; padding: 6px 8px; color: #dce8fb;
+    border-radius: 6px; background: rgba(17, 32, 58, .65); border-left: 2px solid rgba(56, 160, 255, .5);
+    cursor: pointer; animation: twv-in .4s ease both;
+    &:hover { background: rgba(24, 44, 82, .8); }
+    &.is-high { border-left-color: #ef4444; .twv__alarm-sev { background: rgba(239, 68, 68, .2); color: #f87171; } }
+    &.is-mid { border-left-color: #f59e0b; .twv__alarm-sev { background: rgba(245, 158, 11, .18); color: #fbbf24; } }
+    &.is-low { border-left-color: #38bdf8; .twv__alarm-sev { background: rgba(56, 189, 248, .16); color: #7dd3fc; } }
+  }
+  &__alarm-sev { flex: 0 0 auto; font-size: 10px; font-weight: 700; padding: 1px 7px; border-radius: 3px;
+    background: rgba(125, 147, 184, .18); color: #9fb4d8; }
   &__alarm-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  &__alarm-val { color: #7d93b8; }
+  &__alarm-time { color: #55688a; font-size: 10px; flex: 0 0 auto; font-variant-numeric: tabular-nums; }
   &__graph { flex: 1; min-height: 0; }
   &__scene3d { width: 100%; height: 100%; }
   &__scene2d {
@@ -335,11 +523,14 @@ onMounted(renderGraph)
 
   // 表格暗色(t-table 透传)
   :deep(.t-table) { background: transparent; color: #dce8fb; }
-  :deep(.t-table th) { background: rgba(17, 32, 58, .8) !important; color: #7d93b8 !important;
-    border-bottom: 1px solid rgba(72, 140, 255, .25) !important; }
-  :deep(.t-table td) { border-bottom: 1px solid rgba(72, 140, 255, .12) !important; color: #dce8fb; }
-  :deep(.t-table__row:hover > td) { background: rgba(56, 160, 255, .08) !important; }
   :deep(.t-table__content) { background: transparent; }
+  :deep(.t-table th) { background: rgba(17, 32, 58, .85) !important; color: #7d93b8 !important;
+    border-bottom: 1px solid rgba(72, 140, 255, .25) !important; }
+  :deep(.t-table td) { background: transparent !important; border-bottom: 1px solid rgba(72, 140, 255, .12) !important; color: #dce8fb; }
+  :deep(.t-table__row:hover > td) { background: rgba(56, 160, 255, .08) !important; }
+  :deep(.t-table__stripe .t-table__row--stripe > td) { background: rgba(17, 32, 58, .4) !important; }
+  :deep(.t-table__empty) { background: rgba(13, 24, 44, .6) !important; color: #55688a; }
+  :deep(.t-table__empty-body) { background: transparent !important; }
 }
 @keyframes twv-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
 @keyframes twv-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }

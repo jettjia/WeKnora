@@ -86,6 +86,7 @@ const moduleButtons: Array<{ type: TwinWidgetType; label: string }> = [
   { type: 'scene', label: t('kg.tw.wScene') },
   { type: 'stat', label: t('kg.tw.wStat') },
   { type: 'chart', label: t('kg.tw.wChart') },
+  { type: 'ring', label: t('kg.tw.wRing') },
   { type: 'alarm', label: t('kg.tw.wAlarm') },
   { type: 'graph', label: t('kg.tw.wGraph') },
   { type: 'table', label: t('kg.tw.wTable') },
@@ -97,6 +98,7 @@ const typeKeywords: Array<{ type: TwinWidget['type'], words: RegExp }> = [
   { type: 'stat', words: /统计|指标|kpi|概览|stat/i },
   { type: 'chart', words: /图表|趋势|折线|柱状|chart|产量|能耗/i },
   { type: 'alarm', words: /告警|报警|alarm|异常列表/i },
+  { type: 'ring', words: /环形|占比|oee|圆环|ring|donut/i },
   { type: 'graph', words: /图谱|关系图|graph|拓扑/i },
   { type: 'table', words: /表格|明细|列表|table/i },
 ]

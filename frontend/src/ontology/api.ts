@@ -1147,7 +1147,7 @@ export const deleteSimRule = (id: string) => del(`${BASE}/sim-rules/${id}`)
 // ---- 孪生应用(参照 OntoFlow 孪生大屏) ----
 
 export interface TwinWidgetBinding {
-  kind: 'stat' | 'chart' | 'alarm' | 'graph' | 'scene' | 'table'
+  kind: 'stat' | 'chart' | 'alarm' | 'graph' | 'scene' | 'table' | 'ring'
   object?: string
   filters?: Record<string, string>
   limit?: number
@@ -1162,7 +1162,7 @@ export interface TwinWidgetBinding {
 
 export interface TwinWidget {
   i: string
-  type: 'stat' | 'chart' | 'alarm' | 'graph' | 'scene' | 'table'
+  type: 'stat' | 'chart' | 'alarm' | 'graph' | 'scene' | 'table' | 'ring'
   title: string
   x: number
   y: number

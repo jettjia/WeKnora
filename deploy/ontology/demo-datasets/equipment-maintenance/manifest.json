@@ -63,6 +63,18 @@
         {
           "name": "criticality",
           "type": "VARCHAR(50)"
+        },
+        {
+          "name": "temperature",
+          "type": "DECIMAL(5,1)"
+        },
+        {
+          "name": "vibration",
+          "type": "DECIMAL(4,2)"
+        },
+        {
+          "name": "oee",
+          "type": "DECIMAL(5,1)"
         }
       ]
     },
@@ -227,6 +239,64 @@
           "type": "DECIMAL(10,2)"
         }
       ]
+    },
+    "equipment_metric_hour": {
+      "csv": "equipment_metric_hour.csv",
+      "pk": "id",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INT"
+        },
+        {
+          "name": "stat_date",
+          "type": "DATE"
+        },
+        {
+          "name": "stat_hour",
+          "type": "VARCHAR(5)"
+        },
+        {
+          "name": "hour_seq",
+          "type": "INT"
+        },
+        {
+          "name": "output_qty",
+          "type": "INT"
+        },
+        {
+          "name": "target_qty",
+          "type": "INT"
+        },
+        {
+          "name": "power_kw",
+          "type": "DECIMAL(10,1)"
+        },
+        {
+          "name": "energy_kwh",
+          "type": "DECIMAL(10,1)"
+        },
+        {
+          "name": "oee",
+          "type": "DECIMAL(5,1)"
+        },
+        {
+          "name": "availability",
+          "type": "DECIMAL(5,1)"
+        },
+        {
+          "name": "performance",
+          "type": "DECIMAL(5,1)"
+        },
+        {
+          "name": "quality_rate",
+          "type": "DECIMAL(5,1)"
+        },
+        {
+          "name": "alarm_count",
+          "type": "INT"
+        }
+      ]
     }
   },
   "objects": [
@@ -312,6 +382,27 @@
           "type": "string",
           "required": 0,
           "note": "critical/high/medium/low"
+        },
+        {
+          "name": "温度",
+          "column": "temperature",
+          "type": "number",
+          "required": 0,
+          "note": "°C"
+        },
+        {
+          "name": "振动值",
+          "column": "vibration",
+          "type": "number",
+          "required": 0,
+          "note": "mm/s"
+        },
+        {
+          "name": "设备OEE",
+          "column": "oee",
+          "type": "number",
+          "required": 0,
+          "note": "%"
         }
       ]
     },
@@ -660,6 +751,98 @@
           "type": "string",
           "required": 0,
           "note": "normal/warning/alarm"
+        }
+      ]
+    },
+    {
+      "name": "设备运行指标",
+      "description": "产线逐小时运行指标：产量/目标、功率/电耗、OEE 与三率（可用率/性能率/良品率），用于生产大屏与能耗分析。",
+      "table": "equipment_metric_hour",
+      "displayKey": "stat_hour",
+      "attributes": [
+        {
+          "name": "统计日期",
+          "column": "stat_date",
+          "type": "date",
+          "required": 0,
+          "note": ""
+        },
+        {
+          "name": "时段",
+          "column": "stat_hour",
+          "type": "string",
+          "required": 1,
+          "note": "00:00~23:00"
+        },
+        {
+          "name": "小时序",
+          "column": "hour_seq",
+          "type": "integer",
+          "required": 0,
+          "note": "0~23"
+        },
+        {
+          "name": "产量",
+          "column": "output_qty",
+          "type": "number",
+          "required": 0,
+          "note": "件"
+        },
+        {
+          "name": "目标产量",
+          "column": "target_qty",
+          "type": "number",
+          "required": 0,
+          "note": "件"
+        },
+        {
+          "name": "实时功率",
+          "column": "power_kw",
+          "type": "number",
+          "required": 0,
+          "note": "kW"
+        },
+        {
+          "name": "累计电耗",
+          "column": "energy_kwh",
+          "type": "number",
+          "required": 0,
+          "note": "kWh"
+        },
+        {
+          "name": "综合OEE",
+          "column": "oee",
+          "type": "number",
+          "required": 0,
+          "note": "%"
+        },
+        {
+          "name": "可用率",
+          "column": "availability",
+          "type": "number",
+          "required": 0,
+          "note": "%"
+        },
+        {
+          "name": "性能率",
+          "column": "performance",
+          "type": "number",
+          "required": 0,
+          "note": "%"
+        },
+        {
+          "name": "良品率",
+          "column": "quality_rate",
+          "type": "number",
+          "required": 0,
+          "note": "%"
+        },
+        {
+          "name": "告警次数",
+          "column": "alarm_count",
+          "type": "integer",
+          "required": 0,
+          "note": ""
         }
       ]
     }
