@@ -60,9 +60,9 @@ import type { TwinWidget } from '../api'
 
 type TwinWidgetType = TwinWidget['type']
 
-const props = defineProps<{ domainId: string; domainName: string; collapsed?: boolean }>()
+const props = defineProps<{ domainId: string; domainName: string; collapsed?: boolean; objects?: string[] }>()
 const emit = defineEmits<{
-  (e: 'addModule', type: TwinWidgetType, hint?: string): void
+  (e: 'addModule', type: TwinWidgetType, objectName?: string): void
   (e: 'undo'): void
   (e: 'redo'): void
   (e: 'toggle'): void
@@ -100,12 +100,20 @@ const typeKeywords: Array<{ type: TwinWidget['type'], words: RegExp }> = [
   { type: 'graph', words: /图谱|关系图|graph|拓扑/i },
   { type: 'table', words: /表格|明细|列表|table/i },
 ]
-function parseAddCommand(text: string): TwinWidgetType | null {
+function parseAddCommand(text: string): { type: TwinWidgetType; object?: string } | null {
   if (!/添加|新增|加一?个|加上|add/i.test(text)) return null
+  let type: TwinWidgetType | null = null
   for (const kw of typeKeywords) {
-    if (kw.words.test(text)) return kw.type
+    if (kw.words.test(text)) { type = kw.type; break }
   }
-  return null
+  if (!type) return null
+  // 对象名:文本中出现的已发布对象名(长名优先防前缀误配)
+  let object: string | undefined
+  const objs = (props.objects || []).filter(Boolean).sort((a, b) => b.length - a.length)
+  for (const name of objs) {
+    if (text.includes(name)) { object = name; break }
+  }
+  return { type, object }
 }
 
 const agentsError = ref(false)
@@ -154,11 +162,12 @@ async function send() {
   const q = draft.value.trim()
   if (!q) return
   // 快捷指令:添加模块(组件类型封闭集,词面匹配,无需 LLM)
-  const addType = parseAddCommand(q)
-  if (addType) {
+  const parsed = parseAddCommand(q)
+  if (parsed) {
     draft.value = ''
-    emit('addModule', addType, q)
-    appendNote(`[助手] ${t('kg.tw.aiApplied', { n: typeLabel(addType) })}`)
+    emit('addModule', parsed.type, parsed.object)
+    const tail = parsed.object ? ` · ${parsed.object}` : ''
+    appendNote(`[助手] ${t('kg.tw.aiApplied', { n: typeLabel(parsed.type) })}${tail}`)
     return
   }
   if (!agentId.value) { MessagePlugin.warning(t('kg.tw.aiAgentNone')); return }

@@ -814,6 +814,7 @@ type TwinWidgetBinding struct {
 	Attr   string   `json:"attr,omitempty"`
 	Agg    string   `json:"agg,omitempty"` // sum|count|avg|none
 	Series []string `json:"series,omitempty"` // chart 多序列(多属性)
+	BreakdownAttr string `json:"breakdownAttr,omitempty"` // stat 分档统计(按属性值分组计数)
 	// alarm 告警判定
 	AlarmAttr  string `json:"alarmAttr,omitempty"`
 	AlarmOp    string `json:"alarmOp,omitempty"`

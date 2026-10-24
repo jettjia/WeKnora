@@ -1154,6 +1154,7 @@ export interface TwinWidgetBinding {
   attr?: string
   agg?: string // sum|count|avg|none
   series?: string[]
+  breakdownAttr?: string // stat 分档统计(按该属性值分组计数)
   alarmAttr?: string
   alarmOp?: string
   alarmValue?: string

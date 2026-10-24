@@ -246,6 +246,55 @@ func (e *Engine) CreateTwinBoardFromTemplate(ctx context.Context, tenantID uint6
 	}
 	// 角色化分配:scene/stat→第一个对象;chart→第二个(若有);graph→第一个
 	pick := func(i int) string { return pub[i%len(pub)].Name }
+	// 第 n 个「有数值属性」的已发布对象(没有则回退第 n 个已发布对象)
+	objWithNumeric := []string{}
+	for _, o := range pub {
+		nums := 0
+		attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
+		for _, a := range attrs {
+			if isNumericAttrType(a.Type) {
+				nums++
+			}
+		}
+		if nums > 0 {
+			objWithNumeric = append(objWithNumeric, o.Name)
+		}
+	}
+	pickNum := func(i int) string {
+		if i < len(objWithNumeric) {
+			return objWithNumeric[i]
+		}
+		return pick(i)
+	}
+	// 对象的属性清单(业务名/类型),供模板自动挑数值/文本列
+	attrsOf := func(objName string) []Attribute {
+		for i := range pub {
+			if pub[i].Name == objName {
+				attrs, _ := e.repo.ListAttributes(ctx, tenantID, pub[i].ID)
+				return attrs
+			}
+		}
+		return nil
+	}
+	numericOf := func(objName string) []string {
+		out := []string{}
+		for _, a := range attrsOf(objName) {
+			if isNumericAttrType(a.Type) {
+				out = append(out, a.Name)
+			}
+		}
+		return out
+	}
+	textOf := func(objName string) []string {
+		out := []string{}
+		for _, a := range attrsOf(objName) {
+			if a.Type == AttrString {
+				out = append(out, a.Name)
+			}
+		}
+		return out
+	}
+
 	widgets := make([]TwinWidget, 0, len(tpl.Widgets))
 	for _, w := range tpl.Widgets {
 		var objName string
@@ -254,32 +303,36 @@ func (e *Engine) CreateTwinBoardFromTemplate(ctx context.Context, tenantID uint6
 		case "scene":
 			objName = pick(0)
 			b = TwinWidgetBinding{Kind: "scene", Object: objName, Limit: 30}
+			// 场景状态列:第一个文本属性;告警阈值取第一个数值属性中位数示意
+			if txt := textOf(objName); len(txt) > 0 {
+				w.Options = map[string]any{"labelAttr": txt[0], "statusAttr": txt[0]}
+			}
 		case "stat":
-			objName = pick(0)
-			b = TwinWidgetBinding{Kind: "stat", Object: objName, Limit: 100}
+			objName = pickNum(0)
+			b = TwinWidgetBinding{Kind: "stat", Object: objName, Limit: 100, Agg: "count"}
+			// 主数值=sum(第一个数值属性);分档=第一个文本属性(状态列)
+			if nums := numericOf(objName); len(nums) > 0 {
+				b.Attr = nums[0]
+				b.Agg = "sum"
+			}
+			if txts := textOf(objName); len(txts) > 0 {
+				b.BreakdownAttr = txts[0]
+			}
 		case "chart":
-			objName = pick(1)
+			objName = pickNum(1)
 			b = TwinWidgetBinding{Kind: "chart", Object: objName, Limit: 100, Agg: "sum"}
+			// 序列=前两个数值属性(有则出折线,无则空轴)
+			b.Series = numericOf(objName)
+			if len(b.Series) > 2 {
+				b.Series = b.Series[:2]
+			}
 		case "alarm":
-			objName = pick(0)
+			objName = pickNum(0)
 			b = TwinWidgetBinding{Kind: "alarm", Object: objName, Limit: 50,
 				AlarmOp: "lt", AlarmValue: "0"}
 			// 告警属性自动挑第一个数值型业务属性(无则留空,组件渲染为空表)
-			var alarmObj *Object
-			for i := range pub {
-				if pub[i].Name == objName {
-					alarmObj = &pub[i]
-					break
-				}
-			}
-			if alarmObj != nil {
-				attrs, _ := e.repo.ListAttributes(ctx, tenantID, alarmObj.ID)
-				for _, a := range attrs {
-					if a.Type == AttrDecimal || a.Type == AttrInteger {
-						b.AlarmAttr = a.Name
-						break
-					}
-				}
+			if nums := numericOf(objName); len(nums) > 0 {
+				b.AlarmAttr = nums[0]
 			}
 		case "graph":
 			objName = pick(0)
@@ -289,7 +342,9 @@ func (e *Engine) CreateTwinBoardFromTemplate(ctx context.Context, tenantID uint6
 			b = TwinWidgetBinding{Kind: "table", Object: objName, Limit: 20}
 		}
 		w.Binding = b
-		w.Options = map[string]any{}
+		if w.Options == nil {
+			w.Options = map[string]any{}
+		}
 		widgets = append(widgets, w)
 	}
 	board := &TwinBoard{
@@ -397,6 +452,11 @@ func (e *Engine) twinResolveOne(ctx context.Context, tenantID uint64, board *Twi
 	switch b.Kind {
 	case "stat":
 		var sum, cnt, num float64
+		bdKey := ""
+		if b.BreakdownAttr != "" {
+			bdKey = keyOf(b.BreakdownAttr)
+		}
+		breakdown := map[string]any{}
 		for _, row := range rows {
 			cnt++
 			if attrKey != "" {
@@ -405,6 +465,20 @@ func (e *Engine) twinResolveOne(ctx context.Context, tenantID uint64, board *Twi
 					num++
 				}
 			}
+			if bdKey != "" {
+				bv := fmtVal(row[bdKey])
+				if bv == "" {
+					bv = "(空)"
+				}
+				if prev, ok := breakdown[bv].(float64); ok {
+					breakdown[bv] = prev + 1
+				} else {
+					breakdown[bv] = float64(1)
+				}
+			}
+		}
+		if bdKey != "" {
+			item.Breakdown = breakdown
 		}
 		switch b.Agg {
 		case "count":
@@ -499,3 +573,8 @@ func sortTwinWidgets(ws []TwinWidget) {
 }
 
 var _ = strconv.Itoa // 保留 import 占位
+
+// isNumericAttrType 数值属性类型(演示数据用 number,历史数据用 decimal/integer)。
+func isNumericAttrType(t string) bool {
+	return t == AttrDecimal || t == AttrInteger || t == "number" || t == "float" || t == "double" || t == "int"
+}

@@ -135,7 +135,7 @@
       <PanelSplitter v-if="!aiCollapsed" :width="colAi" :min="260" :max="500" side="r" @resize="(w: number) => setCol('ai', w)" />
       <!-- AI 助手 -->
       <TwinAIPanel ref="aiPanel" :domain-id="board?.domainId || ''" :domain-name="domainName"
-        :collapsed="aiCollapsed" @toggle="toggleAi"
+        :collapsed="aiCollapsed" :objects="domainObjects.map((d) => d.name)" @toggle="toggleAi"
         :style="aiCollapsed ? { flex: '0 0 46px', width: '46px' } : { flex: `0 0 ${colAi}px`, width: colAi + 'px' }"
         @add-module="addModule" @undo="undo" @redo="redo" @can-undo-redo="(_p: any) => syncUndoFlags()" />
 
@@ -501,14 +501,15 @@ function widgetStyle(w: TwinWidget) {
 function findWidget(id: string): TwinWidget | undefined {
   return curPage.value?.widgets.find((w) => w.i === id)
 }
-function newWidget(type: TwinWidget['type'], hint?: string): TwinWidget {
+function newWidget(type: TwinWidget['type'], objectName?: string): TwinWidget {
   const maxY = curWidgets.value.reduce((m, w) => Math.max(m, w.y + w.h), 0)
   const titles: Record<string, string> = {
     scene: t('kg.tw.wScene'), stat: t('kg.tw.wStat'), chart: t('kg.tw.wChart'),
     alarm: t('kg.tw.wAlarm'), graph: t('kg.tw.wGraph'), table: t('kg.tw.wTable'),
   }
   const firstObj = domainObjects.value[0]?.name || ''
-  const binding: TwinWidgetBinding = { kind: type, object: firstObj, limit: type === 'graph' ? 12 : 100 }
+  const obj = objectName && domainObjects.value.some((d) => d.name === objectName) ? objectName : firstObj
+  const binding: TwinWidgetBinding = { kind: type, object: obj, limit: type === 'graph' ? 12 : 100 }
   if (type === 'stat') { binding.agg = 'count' }
   if (type === 'alarm') { binding.alarmOp = 'lt'; binding.alarmValue = '100' }
   const sizes: Record<string, { w: number; h: number }> = {
@@ -516,13 +517,13 @@ function newWidget(type: TwinWidget['type'], hint?: string): TwinWidget {
     alarm: { w: 6, h: 4 }, graph: { w: 6, h: 4 }, table: { w: 12, h: 4 },
   }
   return { i: `w-${Date.now()}-${Math.floor(Math.random() * 999)}`, type,
-    title: hint ? `${titles[type]}` : titles[type], x: 0, y: maxY,
+    title: objectName ? `${titles[type]} · ${objectName}` : titles[type], x: 0, y: maxY,
     w: sizes[type].w, h: sizes[type].h, binding, options: {}, static: false }
 }
-function addModule(type: TwinWidget['type'], hint?: string) {
+function addModule(type: TwinWidget['type'], objectName?: string) {
   if (!board.value || !editing.value) return
   snapshot()
-  curPage.value!.widgets.push(newWidget(type, hint))
+  curPage.value!.widgets.push(newWidget(type, objectName))
   scheduleAutosave()
   fetchData()
 }
