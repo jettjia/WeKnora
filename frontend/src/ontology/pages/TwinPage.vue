@@ -35,21 +35,10 @@
       </div>
     </div>
 
-    <!-- 无大屏:管理面板引导 -->
-    <div v-if="!board" class="twp__empty">
-      <div class="twp__empty-card">
-        <div class="twp__empty-title">{{ t('kg.tw.newBoard') }}</div>
-        <p class="twp__empty-sub">{{ t('kg.tw.dragHint') }}</p>
-        <div class="twp__empty-ops">
-          <t-button theme="primary" @click="leftOpen = true">{{ t('kg.tw.boards') }}</t-button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ② 主体 -->
-    <div v-else class="twp__body">
+    <!-- ② 主体(无大屏时画布区显示引导) -->
+    <div class="twp__body">
       <!-- 左栏:孪生管理 -->
-      <div v-if="leftOpen && editing" class="twp__left">
+      <div v-if="leftOpen" class="twp__left">
         <div class="twp__left-h">
           <span>{{ t('kg.tw.boards') }}</span>
           <t-button size="small" variant="text" @click="leftOpen = false"><t-icon name="close" /></t-button>
@@ -123,7 +112,14 @@
                 @pointerdown.stop.prevent="startResize($event, w)" />
               <div v-if="editing && !preview && selId === w.i" class="twp__dragbar" @pointerdown.stop.prevent="startDrag($event, w)" />
             </div>
-            <div v-if="!curWidgets.length" class="twp__grid-empty">{{ t('kg.tw.emptyCanvas') }}</div>
+            <div v-if="!board" class="twp__grid-empty">
+              <div class="twp__empty-card">
+                <div class="twp__empty-title">{{ t('kg.tw.newBoard') }}</div>
+                <p class="twp__empty-sub">{{ t('kg.tw.dragHint') }}</p>
+                <t-button theme="primary" @click="openNewBoard">{{ t('kg.tw.newBoard') }}</t-button>
+              </div>
+            </div>
+            <div v-else-if="!curWidgets.length" class="twp__grid-empty">{{ t('kg.tw.emptyCanvas') }}</div>
           </div>
         </div>
       </div>
@@ -331,6 +327,7 @@ async function loadAll(keepSelection = true) {
     const first = boards.value[0]
     if (first) await openBoard(first.id)
   }
+  if (!domains.value.length) domains.value = (await listDomains()) || []
 }
 async function openBoard(id: string) {
   preview.value = false

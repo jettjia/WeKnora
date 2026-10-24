@@ -263,7 +263,24 @@ func (e *Engine) CreateTwinBoardFromTemplate(ctx context.Context, tenantID uint6
 		case "alarm":
 			objName = pick(0)
 			b = TwinWidgetBinding{Kind: "alarm", Object: objName, Limit: 50,
-				AlarmOp: "lt", AlarmValue: "9999999"}
+				AlarmOp: "lt", AlarmValue: "0"}
+			// 告警属性自动挑第一个数值型业务属性(无则留空,组件渲染为空表)
+			var alarmObj *Object
+			for i := range pub {
+				if pub[i].Name == objName {
+					alarmObj = &pub[i]
+					break
+				}
+			}
+			if alarmObj != nil {
+				attrs, _ := e.repo.ListAttributes(ctx, tenantID, alarmObj.ID)
+				for _, a := range attrs {
+					if a.Type == AttrDecimal || a.Type == AttrInteger {
+						b.AlarmAttr = a.Name
+						break
+					}
+				}
+			}
 		case "graph":
 			objName = pick(0)
 			b = TwinWidgetBinding{Kind: "graph", Object: objName, Limit: 12}
@@ -307,7 +324,7 @@ type TwinDataItem struct {
 	Rows     []map[string]any `json:"rows,omitempty"` // chart/alarm/table/scene(掩码后)
 	Columns  []string         `json:"columns,omitempty"`
 	Total    int64            `json:"total,omitempty"`
-	Alerts   int              `json:"alerts,omitempty"`
+	Alerts   int              `json:"alerts"`
 	Graph    any              `json:"graph,omitempty"`
 	Error    string           `json:"error,omitempty"`
 }
