@@ -1,16 +1,24 @@
 <template>
-  <div class="sbai" :class="{ 'is-collapsed': collapsed }">
-    <div class="sbai__head">
+  <div class="sbai" :class="{ 'is-collapsed': props.collapsed }">
+    <div class="sbai__head" :class="{ 'is-collapsible': props.collapsed }" @click="props.collapsed && emit('toggle')"
+      :title="collapsed ? t('kg.sb.aiTitle') : ''">
+      <t-button v-if="props.collapsed" size="small" variant="text" @click.stop="emit('toggle')">
+        <t-icon name="chevron-left" />
+      </t-button>
       <span class="sbai__title">{{ t('kg.sb.aiTitle') }}</span>
-      <t-button size="small" variant="text" @click="collapsed = !collapsed">
-        <t-icon :name="collapsed ? 'chevron-left' : 'chevron-right'" />
+      <t-button v-if="!props.collapsed" size="small" variant="text" @click="emit('toggle')">
+        <t-icon name="chevron-right" />
       </t-button>
     </div>
-    <template v-if="!collapsed">
+    <template v-if="!props.collapsed">
       <div class="sbai__agent">
         <t-select v-model="agentId" size="small" clearable :placeholder="t('kg.sb.aiAgentPick')" @change="onAgentChange">
-          <t-option v-for="a in agents" :key="a.id" :value="a.id" :label="a.name" />
+          <t-option v-for="a in agentPool" :key="a.id" :value="a.id" :label="a.name" />
         </t-select>
+        <div v-if="agentsError" class="sbai__agent-err">
+          {{ t('kg.sb.aiAgentsError') }}
+          <t-button size="small" variant="text" theme="primary" @click="loadAgents">{{ t('kg.sb.aiRetry') }}</t-button>
+        </div>
       </div>
       <div class="sbai__tabs">
         <button v-for="tb in tabs" :key="tb.key" class="sbai__tab" :class="{ 'is-on': tab === tb.key }" @click="tab = tb.key">
@@ -25,13 +33,27 @@
             <div class="sbai__hint">{{ t('kg.sb.aiAgentNone') }}</div>
           </template>
           <template v-else>
+            <div class="sbai__msg is-note">
+              <div class="sbai__bubble">{{ t('kg.sb.aiGreet') }}</div>
+            </div>
             <div v-for="(m, i) in msgs" :key="i" class="sbai__msg" :class="`is-${m.role}`">
               <div class="sbai__bubble">{{ m.text }}</div>
+            </div>
+            <div v-if="isStreaming" class="sbai__msg is-note">
+              <div class="sbai__bubble">{{ toolHint ? `⚙ ${toolHint}` : '思考中…' }}</div>
+            </div>
+            <div v-if="chatError" class="sbai__msg is-note">
+              <div class="sbai__bubble">⚠ {{ chatError }}</div>
+            </div>
+            <div v-if="isStreaming" class="sbai__msg is-note">
+              <div class="sbai__bubble">{{ toolHint ? `⚙ ${toolHint}` : '思考中…' }}</div>
+            </div>
+            <div v-if="chatError" class="sbai__msg is-note">
+              <div class="sbai__bubble">⚠ {{ chatError }}</div>
             </div>
             <div v-if="streamingText" class="sbai__msg is-assistant">
               <div class="sbai__bubble is-streaming">{{ streamingText }}</div>
             </div>
-            <div v-if="!msgs.length" class="sbai__hint">{{ t('kg.sb.obsEmpty') }}</div>
           </template>
         </div>
         <div class="sbai__quick">
@@ -85,21 +107,22 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
 import { createSessions } from '@/api/chat'
 import { listAgents } from '@/api/agent'
 import { listCQs } from '../api'
-import { useStream } from '@/api/chat/streame'
+import { useAgentPanelChat } from '../agent-panel-chat'
 import { listWorlds, stepWorld, type SimEffect } from '../api'
 
-const props = withDefaults(defineProps<{ domainId: string; domainName: string; worldId: string; collapsedIn?: boolean }>(), { collapsedIn: undefined })
+const props = defineProps<{ domainId: string; domainName: string; worldId: string; collapsed?: boolean }>()
+const emit = defineEmits<{
+  (e: 'toggle'): void
+}>()
 const { t } = useI18n()
 
-const collapsed = ref(props.collapsedIn ?? (typeof window !== 'undefined' && window.innerWidth < 1500))
-watch(() => props.collapsedIn, (v) => { if (v !== undefined) collapsed.value = v })
-function toggleCollapsed() { collapsed.value = !collapsed.value }
+
 
 const tab = ref<'chat' | 'audit' | 'ask'>('chat')
 const tabs = [
@@ -115,18 +138,27 @@ const sessionId = ref(localStorage.getItem(sessionKey) || '')
 const msgs = ref<Array<{ role: 'user' | 'assistant' | 'note'; text: string }>>([])
 const draft = ref('')
 const chatBox = ref<HTMLElement>()
-const { startStream, stopStream, output: streamingText, isStreaming } = useStream() as any
+const { streaming: isStreaming, streamingText, error: chatError, send: sendChat } = useAgentPanelChat()
+const toolHint = ref('')
 
 const effects = ref<SimEffect[]>([])
 const cqs = ref<Array<{ id: string; question: string; status: string }>>([])
 
-onMounted(async () => {
+const agentsError = ref(false)
+
+async function loadAgents() {
+  agentsError.value = false
   try {
     const res: any = await listAgents({ creator: 'all' })
     agents.value = (res?.data || res || []).filter((a: any) => !a.is_builtin)
-  } catch { agents.value = [] }
-  loadCQs()
-})
+    autoPickAgent()
+  } catch {
+    agents.value = []
+    agentsError.value = true
+  }
+}
+
+onMounted(() => { loadAgents(); loadCQs() })
 
 watch(() => props.worldId, () => { tab.value === 'audit' && loadEffects() })
 watch(tab, (v) => { if (v === 'audit') loadEffects(); if (v === 'ask') loadCQs() })
@@ -161,6 +193,20 @@ function appendNote(text: string) {
   scrollBottom()
 }
 
+// 自动绑定:仅选智能体模式(agent_mode)的智能体;优先 kg_domains 绑定当前域者。
+// 域名未就绪(世界未加载)时不选,等 watch 触发。
+const agentPool = computed(() => agents.value.filter((a: any) => a.config?.agent_mode))
+function autoPickAgent() {
+  if (!agentPool.value.length || !props.domainName) return
+  const saved = agentId.value
+  if (saved && agentPool.value.some((a: any) => a.id === saved)) return
+  const bound = agentPool.value.find((a: any) => (a.config?.kg_domains || []).includes(props.domainName))
+  agentId.value = (bound || agentPool.value[0]).id
+  localStorage.setItem(`weknora.sb.agent.${props.domainId}`, agentId.value)
+  appendNote(`[指挥] ${t('kg.sb.aiPicked')} ${(bound || agentPool.value[0]).name}`)
+}
+watch(() => props.domainName, () => autoPickAgent())
+
 async function ensureSession() {
   if (sessionId.value) return sessionId.value
   const res: any = await createSessions({ title: `沙盘指挥-${props.domainName}` })
@@ -188,26 +234,13 @@ async function askCQ(cq: { question: string }) {
 async function runChat(q: string) {
   const sid = await ensureSession()
   if (!sid) { MessagePlugin.error('session 创建失败'); return }
-  const answer = await new Promise<string>((resolve) => {
-    let last = ''
-    startStream({
-      session_id: sid,
-      query: q,
-      agent_enabled: true,
-      agent_id: agentId.value,
-      kg_domains: [props.domainName],
-      method: 'POST',
-      url: '/api/v1/agent-chat',
-    })
-    // 轮询流式输出直至结束(useStream 无完成回调,以 isStreaming 翻转为准)
-    const timer = setInterval(() => {
-      last = String(streamingText.value || '')
-      if (!isStreaming.value) { clearInterval(timer); resolve(last) }
-    }, 200)
-    setTimeout(() => { clearInterval(timer); resolve(String(streamingText.value || last)) }, 300000)
+  toolHint.value = ''
+  const answer = await sendChat(sid, q, agentId.value, [props.domainName], {
+    onToolCall: (tool) => { toolHint.value = tool; scrollBottom() },
   })
-  msgs.value.push({ role: 'assistant', text: answer || '(空回复)' })
+  msgs.value.push({ role: 'assistant', text: answer || '(未收到回复)' })
   streamingText.value = ''
+  toolHint.value = ''
   scrollBottom()
 }
 
@@ -243,7 +276,12 @@ defineExpose({ appendNote, loadEffects })
   flex: 0 0 350px;
   min-width: 0;
   overflow: hidden;
-  &.is-collapsed { flex-basis: 46px; width: 46px; }
+  &.is-collapsed {
+    flex-basis: 46px; width: 46px; cursor: pointer;
+    .sbai__head { flex-direction: column; gap: 6px; padding: 10px 0; align-items: center; height: 100%; }
+    .sbai__title { writing-mode: vertical-rl; letter-spacing: 4px; font-size: 12px; }
+  }
+  &.is-collapsed:hover { background: var(--td-bg-color-secondarycontainer, var(--td-bg-color-page)); }
 
   &__head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; }
   &__title { font-weight: 600; font-size: 13px; }
@@ -269,6 +307,7 @@ defineExpose({ appendNote, loadEffects })
     &.is-streaming { opacity: .75; }
   }
   &__hint { font-size: 12px; color: var(--td-text-color-placeholder); padding: 12px; line-height: 1.7; }
+  &__agent-err { font-size: 11px; color: var(--td-error-color, #d54941); margin-top: 4px; display: flex; align-items: center; gap: 4px; }
   &__quick { display: flex; gap: 6px; padding: 6px 10px; flex-wrap: wrap; border-top: 1px solid var(--td-component-stroke); }
   &__input { display: flex; gap: 6px; align-items: flex-end; padding: 8px 10px 10px; }
   &__list { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }

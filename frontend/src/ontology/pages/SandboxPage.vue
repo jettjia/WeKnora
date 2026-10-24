@@ -237,7 +237,8 @@
       <PanelSplitter v-if="!aiCollapsed" :width="colAi" :min="260" :max="520" side="r" @resize="(w: number) => setCol('ai', w)" />
       <!-- AI 推演指挥 -->
       <SandboxAIPanel ref="aiPanel" :domain-id="curWorld?.domainId || ''" :domain-name="domainNameOf(curWorld)" :world-id="worldId"
-        :collapsed-in="aiCollapsed" :style="aiCollapsed ? { flex: '0 0 46px', width: '46px' } : { flex: `0 0 ${colAi}px`, width: colAi + 'px' }" />
+        :collapsed="aiCollapsed" @toggle="toggleAi"
+        :style="aiCollapsed ? { flex: '0 0 46px', width: '46px' } : { flex: `0 0 ${colAi}px`, width: colAi + 'px' }" />
     </div>
 
     <!-- 新建世界 -->
@@ -467,7 +468,9 @@ const { t } = useI18n()
 const rootEl = ref<HTMLElement>()
 const COL_KEY = 'weknora.sb.cols'
 const savedCols = (() => { try { return JSON.parse(localStorage.getItem(COL_KEY) || '{}') } catch { return {} } })()
+// aiOff=用户手动折叠(持久);自动折叠(放不下)仅会话级,大屏自动展开
 const aiCollapsed = ref(savedCols.aiOff === true || (typeof window !== 'undefined' && window.innerWidth < 1500))
+const aiCollapsedByUser = ref(savedCols.aiOff === true)
 const colLeft = ref(Math.max(savedCols.left || 280, 180))
 const colMid = ref(Math.max(savedCols.mid || 330, 240))
 const colAi = ref(Math.max(savedCols.ai || 350, 260))
@@ -507,8 +510,10 @@ function setCol(k: 'left' | 'mid' | 'ai', w: number) {
   if (k === 'ai') colAi.value = w
   localStorage.setItem(COL_KEY, JSON.stringify({ left: colLeft.value, mid: colMid.value, ai: colAi.value, leftOff: !leftOpen.value }))
 }
+function toggleAi() { setAiCollapsed(!aiCollapsed.value) }
 function setAiCollapsed(v: boolean) {
   aiCollapsed.value = v
+  aiCollapsedByUser.value = v
   localStorage.setItem(COL_KEY, JSON.stringify({ left: colLeft.value, mid: colMid.value, ai: colAi.value, leftOff: !leftOpen.value, aiOff: v }))
 }
 // 窗口变化/初始:超宽时按 ai→mid→left 顺序收缩,保证 AI 面板始终可见
@@ -516,31 +521,37 @@ function fitCols() {
   const body = rootEl.value?.querySelector('.sbx__body') as HTMLElement | null
   // 守卫:布局未就绪(body 过窄,如引导弹层/首帧)时不误判溢出
   if (!body || body.clientWidth < 500) return
-  let guard = 60
-  while (body.scrollWidth > body.clientWidth + 2 && guard-- > 0) {
+  // 纯算术判定(Vue 异步渲染下量 scrollWidth 是陈旧值):列宽+手柄+画布保底 ≤ 可用
+  const avail = body.clientWidth
+  const SPL = 15 // 三个分栏手柄
+  const centerMin = 280
+  const fixedW = () => (aiCollapsed.value ? colLeft.value + colMid.value + 46 : colLeft.value + colMid.value + colAi.value) + SPL + centerMin
+  let guard = 40
+  while (fixedW() > avail && guard-- > 0) {
     if (aiCollapsed.value) {
       if (colMid.value > 240) colMid.value -= 20
       else if (colLeft.value > 180) colLeft.value -= 20
       else break
-    } else {
-      if (colAi.value > 260) colAi.value -= 20
-      else if (colMid.value > 240) colMid.value -= 20
-      else if (colLeft.value > 180) colLeft.value -= 20
-      else if (!aiCollapsed.value) { aiCollapsed.value = true; break }
-      else break
-    }
+    } else if (colAi.value > 260) colAi.value -= 20
+    else if (colMid.value > 240) colMid.value -= 20
+    else if (colLeft.value > 180) colLeft.value -= 20
+    else { aiCollapsed.value = true; break }
   }
-  // 地板仍放不下 → 折叠 AI 面板(笔记本自适应)
-  if (body.scrollWidth > body.clientWidth + 2 && !aiCollapsed.value) {
+  // 地板仍放不下 → 自动折叠 AI 面板(会话级;用户手动折叠过的保持折叠)
+  if (fixedW() > avail && !aiCollapsed.value) {
     aiCollapsed.value = true
     return
+  }
+  // 空间充裕且非用户折叠 → 自动展开
+  if (aiCollapsed.value && !aiCollapsedByUser.value && fixedW() + 300 <= avail) {
+    aiCollapsed.value = false
   }
   localStorage.setItem(COL_KEY, JSON.stringify({ left: colLeft.value, mid: colMid.value, ai: colAi.value, leftOff: !leftOpen.value }))
 }
 let resizeTimer: number | null = null
 function onWinResize() {
   if (resizeTimer) clearTimeout(resizeTimer)
-  resizeTimer = window.setTimeout(fitCols, 200)
+  resizeTimer = window.setTimeout(() => { fitCols() }, 200)
 }
 if (typeof window !== 'undefined') window.addEventListener('resize', onWinResize)
 onBeforeUnmount(() => { if (resizeTimer) clearTimeout(resizeTimer); window.removeEventListener('resize', onWinResize) })
@@ -1055,9 +1066,11 @@ async function onNodeClick(id: string) {
 
 // ---- 挂载 ----
 onMounted(async () => {
+  domains.value = (await listDomains()) || []
   await loadWorlds()
   await nextTick()
-  fitCols()
+  // 挂载时字体/引导层会扰动布局,延迟到稳定后再判定溢出
+  window.setTimeout(() => fitCols(), 1200)
   await redrawCurrent(true)
 })
 defineExpose({ openActions })

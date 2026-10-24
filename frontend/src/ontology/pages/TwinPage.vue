@@ -133,7 +133,8 @@
       <PanelSplitter v-if="!aiCollapsed" :width="colAi" :min="260" :max="500" side="r" @resize="(w: number) => setCol('ai', w)" />
       <!-- AI 助手 -->
       <TwinAIPanel ref="aiPanel" :domain-id="board?.domainId || ''" :domain-name="domainName"
-        :collapsed-in="aiCollapsed" :style="aiCollapsed ? { flex: '0 0 46px', width: '46px' } : { flex: `0 0 ${colAi}px`, width: colAi + 'px' }"
+        :collapsed="aiCollapsed" @toggle="toggleAi"
+        :style="aiCollapsed ? { flex: '0 0 46px', width: '46px' } : { flex: `0 0 ${colAi}px`, width: colAi + 'px' }"
         @add-module="addModule" @undo="undo" @redo="redo" @can-undo-redo="(_p: any) => syncUndoFlags()" />
 
       <!-- 设备详情弹窗 -->
@@ -263,6 +264,7 @@ const rootEl = ref<HTMLElement>()
 const COL_KEY = 'weknora.tw.cols'
 const savedCols = (() => { try { return JSON.parse(localStorage.getItem(COL_KEY) || '{}') } catch { return {} } })()
 const aiCollapsed = ref(savedCols.aiOff === true || (typeof window !== 'undefined' && window.innerWidth < 1500))
+const aiCollapsedByUser = ref(savedCols.aiOff === true)
 const colLeft = ref(Math.max(savedCols.left || 280, 200))
 const colAi = ref(Math.max(savedCols.ai || 330, 260))
 const leftOpen = ref(savedCols.leftOff !== true)
@@ -295,28 +297,35 @@ function setCol(k: 'left' | 'ai', w: number) {
   if (k === 'ai') colAi.value = w
   localStorage.setItem(COL_KEY, JSON.stringify({ left: colLeft.value, ai: colAi.value, leftOff: !leftOpen.value }))
 }
+function toggleAi() { setAiCollapsed(!aiCollapsed.value) }
 function setAiCollapsed(v: boolean) {
   aiCollapsed.value = v
+  aiCollapsedByUser.value = v
   localStorage.setItem(COL_KEY, JSON.stringify({ left: colLeft.value, ai: colAi.value, leftOff: !leftOpen.value, aiOff: v }))
 }
 function fitCols() {
   const body = rootEl.value?.querySelector('.twp__body') as HTMLElement | null
   if (!body || body.clientWidth < 500) return
-  let guard = 60
-  while (body.scrollWidth > body.clientWidth + 2 && guard-- > 0) {
+  // 纯算术判定(Vue 异步渲染下量 scrollWidth 是陈旧值)
+  const avail = body.clientWidth
+  const SPL = 10
+  const canvasMin = 340
+  const fixedW = () => (aiCollapsed.value ? colLeft.value + 46 : colLeft.value + colAi.value) + SPL + canvasMin
+  let guard = 40
+  while (fixedW() > avail && guard-- > 0) {
     if (aiCollapsed.value) {
       if (colLeft.value > 200) colLeft.value -= 20
       else break
-    } else {
-      if (colAi.value > 260) colAi.value -= 20
-      else if (colLeft.value > 200) colLeft.value -= 20
-      else if (!aiCollapsed.value) { aiCollapsed.value = true; break }
-      else break
-    }
+    } else if (colAi.value > 260) colAi.value -= 20
+    else if (colLeft.value > 200) colLeft.value -= 20
+    else { aiCollapsed.value = true; break }
   }
-  if (body.scrollWidth > body.clientWidth + 2 && !aiCollapsed.value) {
+  if (fixedW() > avail && !aiCollapsed.value) {
     aiCollapsed.value = true
     return
+  }
+  if (aiCollapsed.value && !aiCollapsedByUser.value && fixedW() + 300 <= avail) {
+    aiCollapsed.value = false
   }
   localStorage.setItem(COL_KEY, JSON.stringify({ left: colLeft.value, ai: colAi.value, leftOff: !leftOpen.value }))
 }
@@ -718,9 +727,10 @@ async function doDelete(b: TwinBoard) {
 // ---- 挂载 ----
 onMounted(async () => {
   templates.value = (await listTwinTemplates()) || []
+  domains.value = (await listDomains()) || []
   await loadAll()
   await nextTick()
-  fitCols()
+  window.setTimeout(() => fitCols(), 1200)
   restartTimer()
 })
 onBeforeUnmount(() => { if (timer) clearInterval(timer) })

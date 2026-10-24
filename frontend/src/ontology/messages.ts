@@ -328,6 +328,9 @@ const zhCN = {
       aiAgentPick: '选择智能体(绑定该域的 kg 工具)', aiAgentNone: '未绑定智能体:对话不可用,可仍用左侧快捷操作;到「智能体」页为该域配置一个绑定知识图谱的助手',
       aiInputPh: '向推演指挥提问…(Enter 发送)', aiSend: '发送', aiStop: '终止',
       aiQuick1: '推进 5 个 Tick', aiQuick2: '查看风险最高实体', aiQuick3: '解释当前态势',
+      aiGreet: '我是本域的推演指挥。可以问我世界态势、风险实体、行动建议,或让我解读最新一次传播。左下快捷指令可直接驱动沙盘。',
+      aiAgentsError: '智能体列表加载失败', aiRetry: '重试',
+      aiPicked: '已自动绑定智能体:',
       aiAuditEmpty: '暂无行动记录', aiAskEmpty: '该域还没有能力问题,去工作台登记 CQ 后可一键提问',
     },
     tw: {
@@ -727,6 +730,9 @@ const enUS: typeof zhCN = {
       aiAgentPick: 'Pick an agent (with kg tools bound to this domain)', aiAgentNone: 'No agent bound: chat unavailable — quick actions still work; configure a KG-bound agent for this domain first',
       aiInputPh: 'Ask the commander… (Enter to send)', aiSend: 'Send', aiStop: 'Stop',
       aiQuick1: 'Advance 5 ticks', aiQuick2: 'Show top risk entity', aiQuick3: 'Explain the posture',
+      aiGreet: 'I am the sandbox commander for this domain. Ask about world posture, risk entities or action advice, or have me explain the latest propagation. Quick commands below drive the sandbox directly.',
+      aiAgentsError: 'Failed to load agents', aiRetry: 'Retry',
+      aiPicked: 'Agent auto-bound:',
       aiAuditEmpty: 'No action records yet', aiAskEmpty: 'No competency questions in this domain yet — register CQs in the workbench first',
     },
     tw: {

@@ -1,20 +1,24 @@
 <template>
-  <div class="twai" :class="{ 'is-collapsed': collapsed }">
+  <div class="twai" :class="{ 'is-collapsed': props.collapsed }" @click="props.collapsed && emit('toggle')">
     <div class="twai__head">
       <span class="twai__title">{{ t('kg.tw.aiTitle') }}</span>
       <div class="twai__head-ops">
         <t-button size="small" variant="text" :disabled="!canUndo" @click="emit('undo')">{{ t('kg.tw.undo') }}</t-button>
         <t-button size="small" variant="text" :disabled="!canRedo" @click="emit('redo')">{{ t('kg.tw.redo') }}</t-button>
-        <t-button size="small" variant="text" @click="collapsed = !collapsed">
-          <t-icon :name="collapsed ? 'chevron-left' : 'chevron-right'" />
+        <t-button size="small" variant="text" @click="emit('toggle')">
+          <t-icon name="chevron-right" />
         </t-button>
       </div>
     </div>
-    <template v-if="!collapsed">
+    <template v-if="!props.collapsed">
       <div class="twai__agent">
-        <t-select v-model="agentId" size="small" clearable :placeholder="t('kg.tw.aiTitle')" @change="onAgentChange">
-          <t-option v-for="a in agents" :key="a.id" :value="a.id" :label="a.name" />
+        <t-select v-model="agentId" size="small" clearable :placeholder="t('kg.sb.aiAgentPick')" @change="onAgentChange">
+          <t-option v-for="a in agentPool" :key="a.id" :value="a.id" :label="a.name" />
         </t-select>
+        <div v-if="agentsError" class="twai__agent-err">
+          {{ t('kg.sb.aiAgentsError') }}
+          <t-button size="small" variant="text" theme="primary" @click="loadAgents">{{ t('kg.sb.aiRetry') }}</t-button>
+        </div>
       </div>
       <div ref="chatBox" class="twai__msgs">
         <template v-if="!agentId">
@@ -46,28 +50,27 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
 import { createSessions } from '@/api/chat'
 import { listAgents } from '@/api/agent'
-import { useStream } from '@/api/chat/streame'
+import { useAgentPanelChat } from '../agent-panel-chat'
 import type { TwinWidget } from '../api'
 
 type TwinWidgetType = TwinWidget['type']
 
-const props = withDefaults(defineProps<{ domainId: string; domainName: string; collapsedIn?: boolean }>(), { collapsedIn: undefined })
+const props = defineProps<{ domainId: string; domainName: string; collapsed?: boolean }>()
 const emit = defineEmits<{
   (e: 'addModule', type: TwinWidgetType, hint?: string): void
   (e: 'undo'): void
   (e: 'redo'): void
+  (e: 'toggle'): void
   (e: 'canUndoRedo', payload: { undo: boolean; redo: boolean }): void
 }>()
 const { t } = useI18n()
 
-const collapsed = ref(props.collapsedIn ?? (typeof window !== 'undefined' && window.innerWidth < 1500))
-watch(() => props.collapsedIn, (v) => { if (v !== undefined) collapsed.value = v })
-function toggleCollapsed() { collapsed.value = !collapsed.value }
+
 const agents = ref<Array<{ id: string; name: string }>>([])
 const agentId = ref(localStorage.getItem(`weknora.tw.agent.${props.domainId}`) || '')
 const sessionKey = `weknora.tw.session.${props.domainId}`
@@ -75,7 +78,7 @@ const sessionId = ref(localStorage.getItem(sessionKey) || '')
 const msgs = ref<Array<{ role: 'user' | 'assistant' | 'note'; text: string }>>([])
 const draft = ref('')
 const chatBox = ref<HTMLElement>()
-const { startStream, output: streamingText, isStreaming } = useStream() as any
+const { streaming: isStreaming, streamingText, error: chatError, send: sendChat } = useAgentPanelChat()
 const canUndo = ref(false)
 const canRedo = ref(false)
 
@@ -105,13 +108,33 @@ function parseAddCommand(text: string): TwinWidgetType | null {
   return null
 }
 
-onMounted(async () => {
+const agentsError = ref(false)
+
+async function loadAgents() {
+  agentsError.value = false
   try {
     const res: any = await listAgents({ creator: 'all' })
     agents.value = (res?.data || res || []).filter((a: any) => !a.is_builtin)
-  } catch { agents.value = [] }
+    // 自动绑定:仅智能体模式;kg_domains 含当前域优先;域名未就绪等 watch
+    autoPickAgent()
+  } catch {
+    agents.value = []
+    agentsError.value = true
+  }
   emit('canUndoRedo', { undo: canUndo.value, redo: canRedo.value })
-})
+}
+
+onMounted(() => { loadAgents() })
+
+const agentPool = computed(() => agents.value.filter((a: any) => a.config?.agent_mode))
+function autoPickAgent() {
+  if (!agentPool.value.length || !props.domainName) return
+  if (agentId.value && agentPool.value.some((a: any) => a.id === agentId.value)) return
+  const bound = agentPool.value.find((a: any) => (a.config?.kg_domains || []).includes(props.domainName))
+  agentId.value = (bound || agentPool.value[0]).id
+  localStorage.setItem(`weknora.tw.agent.${props.domainId}`, agentId.value)
+}
+watch(() => props.domainName, () => autoPickAgent())
 
 function onAgentChange(v: string) {
   if (v) localStorage.setItem(`weknora.tw.agent.${props.domainId}`, v)
@@ -157,17 +180,11 @@ async function runChat(q: string) {
     if (sid) { sessionId.value = sid; localStorage.setItem(sessionKey, sid) }
   }
   if (!sid) { MessagePlugin.error('session 创建失败'); return }
-  const answer = await new Promise<string>((resolve) => {
-    startStream({
-      session_id: sid, query: q, agent_enabled: true, agent_id: agentId.value,
-      kg_domains: [props.domainName], method: 'POST', url: '/api/v1/agent-chat',
-    })
-    const timer = setInterval(() => {
-      if (!isStreaming.value) { clearInterval(timer); resolve(String(streamingText.value || '')) }
-    }, 200)
-    setTimeout(() => { clearInterval(timer); resolve(String(streamingText.value || '')) }, 300000)
-  })
-  msgs.value.push({ role: 'assistant', text: answer || '(空回复)' })
+  const answer = await sendChat(sid, q, agentId.value, [props.domainName])
+  if (!answer) {
+    msgs.value.push({ role: 'note', text: `⚠ ${chatError.value || '未收到回复'}` })
+  }
+  msgs.value.push({ role: 'assistant', text: answer || '(未收到回复)' })
   streamingText.value = ''
   scrollBottom()
 }
@@ -181,7 +198,13 @@ defineExpose({ appendNote, setUndoRedo })
   display: flex; flex-direction: column; height: 100%;
   background: var(--td-bg-color-container); border-left: 1px solid var(--td-component-stroke);
   flex: 0 0 330px; width: 330px; min-width: 0;
-  &.is-collapsed { flex-basis: 46px; width: 46px; }
+  &.is-collapsed {
+    flex-basis: 46px; width: 46px; cursor: pointer;
+    .twai__head { flex-direction: column; gap: 6px; padding: 10px 0; height: 100%; }
+    .twai__title { writing-mode: vertical-rl; letter-spacing: 4px; font-size: 12px; }
+    .twai__head-ops { display: none; }
+  }
+  &.is-collapsed:hover { background: var(--td-bg-color-secondarycontainer, var(--td-bg-color-page)); }
   &__head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; }
   &__title { font-weight: 600; font-size: 13px; }
   &__head-ops { display: flex; gap: 2px; }
@@ -201,6 +224,7 @@ defineExpose({ appendNote, setUndoRedo })
     &.is-streaming { opacity: .75; }
   }
   &__hint { font-size: 12px; color: var(--td-text-color-placeholder); padding: 12px; line-height: 1.7; }
+  &__agent-err { font-size: 11px; color: var(--td-error-color, #d54941); margin-top: 4px; display: flex; align-items: center; gap: 4px; }
   &__quick { display: flex; gap: 6px; padding: 6px 10px; flex-wrap: wrap; border-top: 1px solid var(--td-component-stroke); }
   &__input { display: flex; gap: 6px; align-items: flex-end; padding: 8px 10px 10px; }
 }
