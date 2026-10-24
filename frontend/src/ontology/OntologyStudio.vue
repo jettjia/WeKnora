@@ -47,7 +47,8 @@
             <DomainsPage v-else-if="activeView === 'domains'" :key="jumpKey" :initial-domain-id="jumpDomain"
                 :initial-tab="jumpTab" />
             <ConnectionsPage v-else-if="activeView === 'connections'" @mapped="switchView('domains')" />
-            <GovernancePage v-else @jump="onGovernanceJump" />
+            <GovernancePage v-else-if="activeView === 'governance'" @jump="onGovernanceJump" />
+            <SandboxPage v-else />
         </section>
     </div>
 </template>
@@ -60,6 +61,7 @@ import OverviewPage from './pages/OverviewPage.vue'
 import DomainsPage from './pages/DomainsPage.vue'
 import ConnectionsPage from './pages/ConnectionsPage.vue'
 import GovernancePage from './pages/GovernancePage.vue'
+import SandboxPage from './pages/SandboxPage.vue'
 import * as api from './api'
 
 const { t } = useI18n()
@@ -78,7 +80,7 @@ onMounted(() => {
     approvalsTimer = window.setInterval(pollPendingApprovals, 60_000)
 })
 onUnmounted(() => { if (approvalsTimer) window.clearInterval(approvalsTimer) })
-const activeView = ref<'overview' | 'domains' | 'connections' | 'governance'>('domains')
+const activeView = ref<'overview' | 'domains' | 'connections' | 'governance' | 'sandbox'>('domains')
 const navCollapsed = ref(localStorage.getItem('kg_nav_collapsed') === '1')
 const engineInfo = ref<ModuleInfo | null>(null)
 const engineOnline = ref(false)
@@ -88,6 +90,7 @@ const ICONS: Record<string, string> = {
     domains: '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><circle cx="9" cy="4" r="2" stroke="currentColor" stroke-width="1.3"/><circle cx="4" cy="13" r="2" stroke="currentColor" stroke-width="1.3"/><circle cx="14" cy="13" r="2" stroke="currentColor" stroke-width="1.3"/><path d="M8 5.8 5 11.2M10 5.8l3 5.4M6 13h6" stroke="currentColor" stroke-width="1.3"/></svg>',
     connections: '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><path d="M7.5 10.5 10.5 7.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><rect x="2" y="8" width="5.5" height="4" rx="1.5" transform="rotate(-45 2 8)" stroke="currentColor" stroke-width="1.3"/><rect x="10.5" y="6" width="5.5" height="4" rx="1.5" transform="rotate(-45 10.5 6)" stroke="currentColor" stroke-width="1.3"/></svg>',
     governance: '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><path d="M9 2 3.5 4v4.2c0 3.4 2.3 6.4 5.5 7.3 3.2-.9 5.5-3.9 5.5-7.3V4L9 2Z" stroke="currentColor" stroke-width="1.3"/><path d="m6.5 9 1.8 1.8 3.2-3.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+    sandbox: '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><circle cx="9" cy="9" r="7" stroke="currentColor" stroke-width="1.3"/><path d="M9 2v14M2 9h14" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="11.5" cy="6.5" r="2" fill="currentColor" opacity=".85"/></svg>',
 }
 
 const navItems = [
@@ -95,6 +98,7 @@ const navItems = [
     { key: 'domains', label: 'kg.nav.domains', icon: ICONS.domains },
     { key: 'connections', label: 'kg.nav.connections', icon: ICONS.connections },
     { key: 'governance', label: 'kg.nav.governance', icon: ICONS.governance },
+    { key: 'sandbox', label: 'kg.nav.sandbox', icon: ICONS.sandbox },
 ] as const
 
 function switchView(key: string) {

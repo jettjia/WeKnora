@@ -970,3 +970,176 @@ export const saveDomainSkill = (domainId: string, content: string) =>
   put<{ saved: boolean }>(`${BASE}/domains/${domainId}/skill`, { content })
 export const exportDomainOntology = (domainId: string) =>
   getDown(`${BASE}/domains/${domainId}/export-ontology`)
+
+// ---- 推演沙盘(参照 OntoFlow 沙盘推演模块) ----
+
+export interface WorldKpi {
+  name: string
+  object: string
+  attr: string
+  agg: string // sum|count|avg
+  unit?: string
+}
+
+export interface WorldConfig {
+  tickMinutes: number
+  samplePerObject: number
+  kpis: WorldKpi[]
+}
+
+export interface EntityRisk {
+  objectName: string
+  entityKey: string
+  label: string
+  score: number
+  reasons: string[]
+}
+
+export interface WorldPosture {
+  status: 'normal' | 'watch' | 'alert'
+  controllability: string
+  health: string
+  alerts: number
+  summary: string
+  risks: EntityRisk[]
+}
+
+export interface SimWorld {
+  id: string
+  domainId: string
+  name: string
+  status: 'active' | 'archived'
+  tick: number
+  simTime: string
+  posture?: WorldPosture
+  config?: WorldConfig
+  retentionHours: number
+  createdBy?: string
+  updatedAt?: string
+}
+
+export interface RuleViolation {
+  rule: string
+  attr: string
+  value: string
+  op: string
+  thresh: string
+  tick: number
+}
+
+export interface SandboxEntity {
+  id: string
+  objectName: string
+  entityKey: string
+  label: string
+  attrs: Record<string, any>
+  violations: RuleViolation[]
+}
+
+export interface SimEvent {
+  id: string
+  tickDue: number
+  kind: 'action' | 'rule'
+  deadline: boolean
+  payload: { actionId?: string; params?: Record<string, any>; entityKey?: string; summary?: string; hits?: number }
+  status: 'pending' | 'executed' | 'cancelled'
+  createdBy?: string
+}
+
+export interface SimEffect {
+  id: string
+  tick: number
+  level: 'L1' | 'L2'
+  actionId: string
+  ruleId: string
+  entityRefs: { object?: string; entityKey?: string; via?: string; delta?: string }
+  before?: Record<string, any>
+  after?: Record<string, any>
+  detail?: { action?: string; rule?: string; desc?: string; error?: string; summary?: string }
+}
+
+export interface SimRule {
+  id?: string
+  domainId?: string
+  name: string
+  enabled: boolean
+  priority?: number
+  cooldownTicks?: number
+  whenObject: string
+  whenAttr: string
+  whenOp: string
+  whenValue: string
+  thenObject: string
+  thenAttr: string
+  thenEffect: string
+  thenValue: string
+  viaRelation?: string
+  delayTicks: number
+  note?: string
+}
+
+export interface SimCheckpoint {
+  id: string
+  name: string
+  tick: number
+  createdAt: string
+}
+
+export interface KpiHistRow {
+  tick: number
+  values: Record<string, number>
+}
+
+export interface WorldState {
+  world: SimWorld
+  entities: SandboxEntity[]
+  posture: WorldPosture
+  pendingEvents: SimEvent[]
+  recentEffects: SimEffect[]
+  config: WorldConfig
+  kpiHist: KpiHistRow[]
+  tickMinutes: number
+}
+
+export interface SimApplyResult {
+  actionId: string
+  tick: number
+  effects: Array<{ entityId?: string; refs: { object?: string; entityKey?: string }; before?: Record<string, any>; after?: Record<string, any>; detail?: Record<string, any> }>
+  observation: string[]
+  propagated: number
+}
+
+const SB = `${BASE}/sandbox`
+
+export const listWorlds = () => get<SimWorld[]>(`${SB}/worlds`)
+export const createWorld = (b: { domainId: string; name?: string; config?: Partial<WorldConfig> }) => post<SimWorld>(`${SB}/worlds`, b)
+export const getWorldState = (id: string) => get<WorldState>(`${SB}/worlds/${id}`)
+export const stepWorld = (id: string, n: number) => post<SimWorld>(`${SB}/worlds/${id}/step`, { n })
+export const worldEntities = (id: string, object?: string) =>
+  get<SandboxEntity[]>(`${SB}/worlds/${id}/entities${object ? `?object=${encodeURIComponent(object)}` : ''}`)
+export const previewSimAction = (id: string, actionId: string, b: { params: Record<string, any>; entityKey?: string }) =>
+  post<SimApplyResult>(`${SB}/worlds/${id}/preview/${actionId}`, b)
+export const applySimAction = (id: string, actionId: string, b: { params: Record<string, any>; entityKey?: string }) =>
+  post<SimApplyResult>(`${SB}/worlds/${id}/apply/${actionId}`, b)
+export const listSimEvents = (id: string) => get<SimEvent[]>(`${SB}/worlds/${id}/events`)
+export const scheduleSimEvent = (id: string, b: { actionId: string; params?: Record<string, any>; entityKey?: string; tickDue: number; deadline?: boolean }) =>
+  post<SimEvent>(`${SB}/worlds/${id}/events`, b)
+export const cancelSimEvent = (worldId: string, eventId: string) => del(`${SB}/events/${eventId}?worldId=${worldId}`)
+export const listCheckpoints = (id: string) => get<SimCheckpoint[]>(`${SB}/worlds/${id}/checkpoints`)
+export const saveCheckpoint = (id: string, name?: string) => post<SimCheckpoint>(`${SB}/worlds/${id}/checkpoints`, { name })
+export const restoreCheckpoint = (id: string, cid: string) => post<SimWorld>(`${SB}/worlds/${id}/checkpoints/${cid}/restore`, {})
+export const compareCheckpoints = (id: string, a: string, b: string) =>
+  post<{ a: { name: string; tick: number; posture: WorldPosture }; b: { name: string; tick: number; posture: WorldPosture }; diffs: Array<Record<string, any>> }>(
+    `${SB}/worlds/${id}/compare`, { a, b })
+export const worldGraph = (id: string) => get<{ nodes: Array<{ id: string; name: string; entities: number; violate: number }>; edges: Array<{ id: string; name: string; from: string; to: string }>; tick: number }>(`${SB}/worlds/${id}/graph`)
+export const worldPropagation = (id: string, from = 0, to = 0) =>
+  get<{ nodes: Array<{ id: string; kind: string; label: string; tick?: number; change?: string }>; edges: Array<{ id: string; from: string; to: string; name: string; tick: number; level: string; desc?: string }>; fromTick: number; toTick: number }>(
+    `${SB}/worlds/${id}/propagation?from=${from}&to=${to}`)
+export const updateWorldKpis = (id: string, kpis: WorldKpi[]) => put<SimWorld>(`${SB}/worlds/${id}/kpis`, { kpis })
+export const archiveWorld = (id: string) => post(`${SB}/worlds/${id}/archive`, {})
+
+export const listSimRules = (domainId: string) => get<SimRule[]>(`${BASE}/domains/${domainId}/sim-rules`)
+export const suggestSimRules = (domainId: string) => get<SimRule[]>(`${BASE}/domains/${domainId}/sim-rules/suggest`)
+export const saveSimRule = (domainId: string, r: SimRule) => post<SimRule>(`${BASE}/domains/${domainId}/sim-rules`, r)
+export const updateSimRule = (id: string, r: SimRule) => put<SimRule>(`${BASE}/sim-rules/${id}`, r)
+export const deleteSimRule = (id: string) => del(`${BASE}/sim-rules/${id}`)
