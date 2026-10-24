@@ -20,6 +20,8 @@ type Engine struct {
 	cfg  Config
 	repo *Repository
 	ec   *EngineClient
+	// sandboxSampleFn 沙盘世界克隆抽样钩子(nil=默认白名单下推);仅供测试注入。
+	sandboxSampleFn func(ctx context.Context, tenantID uint64, objectName, domainID string, limit int) (*QueryResult, error)
 }
 
 // NewEngine wires the module service.

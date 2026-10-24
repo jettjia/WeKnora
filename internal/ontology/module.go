@@ -33,6 +33,8 @@ func ModuleModels() []any {
 		&Vocabulary{}, &VocabularyTerm{}, &Shape{}, &CompetencyQuestion{},
 		&Grant{}, &Change{}, &Version{}, &AuditLog{}, &RiskType{},
 		&Connection{}, &Proposal{}, &ProposalComment{}, &ActionRun{}, &OntologyEmbedding{},
+		&SimulationWorld{}, &SimulationEntity{}, &SimulationEvent{}, &SimulationEffect{},
+		&SimulationCheckpoint{}, &SimulationRule{}, &SimulationKpiHist{},
 	}
 }
 
@@ -242,6 +244,32 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	// 语义问数(§5.5 语义召回):语义搜索 + 能力问题语义追溯建议(读 viewer)
 	og.GET("/search/semantic", h.SemanticSearch)
 	og.GET("/cq-suggest", h.CQSuggest)
+	// 推演沙盘(参照 OntoFlow 沙盘推演):隔离世界克隆/推进/施加行动/检查点/规则系统。
+	// 读=viewer,推演操作=contributor,归档=admin;全部操作落审计,源库零写入。
+	og.GET("/sandbox/worlds", h.ListSandboxWorlds)
+	og.POST("/sandbox/worlds", contributor, h.CreateSandboxWorld)
+	og.GET("/sandbox/worlds/:id", h.GetSandboxWorld)
+	og.POST("/sandbox/worlds/:id/step", contributor, h.StepSandboxWorld)
+	og.GET("/sandbox/worlds/:id/entities", h.SandboxWorldEntities)
+	og.POST("/sandbox/worlds/:id/preview/:aid", contributor, h.PreviewSandboxAction)
+	og.POST("/sandbox/worlds/:id/apply/:aid", contributor, h.ApplySandboxAction)
+	og.GET("/sandbox/worlds/:id/events", h.ListSandboxEvents)
+	og.POST("/sandbox/worlds/:id/events", contributor, h.ScheduleSandboxEvent)
+	og.DELETE("/sandbox/events/:eid", contributor, h.CancelSandboxEvent)
+	og.GET("/sandbox/worlds/:id/checkpoints", h.ListSandboxCheckpoints)
+	og.POST("/sandbox/worlds/:id/checkpoints", contributor, h.SaveSandboxCheckpoint)
+	og.POST("/sandbox/worlds/:id/checkpoints/:cid/restore", contributor, h.RestoreSandboxCheckpoint)
+	og.POST("/sandbox/worlds/:id/compare", h.CompareSandboxCheckpoints)
+	og.GET("/sandbox/worlds/:id/graph", h.SandboxWorldGraph)
+	og.GET("/sandbox/worlds/:id/propagation", h.SandboxPropagation)
+	og.PUT("/sandbox/worlds/:id/kpis", contributor, h.UpdateSandboxKpis)
+	og.POST("/sandbox/worlds/:id/archive", admin, h.ArchiveSandboxWorld)
+	// 沙盘 L2 传播规则(域级)
+	og.GET("/domains/:id/sim-rules", h.ListSimRules)
+	og.GET("/domains/:id/sim-rules/suggest", h.SuggestSimRules)
+	og.POST("/domains/:id/sim-rules", contributor, h.SaveSimRule)
+	og.PUT("/sim-rules/:rid", contributor, h.SaveSimRule)
+	og.DELETE("/sim-rules/:rid", contributor, h.DeleteSimRule)
 	// 审计（admin）
 	og.GET("/audit", admin, h.ListAudits)
 }

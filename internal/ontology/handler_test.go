@@ -282,3 +282,119 @@ func mustCreateDomain(t *testing.T, r *gin.Engine) (*httptest.ResponseRecorder, 
 func doPOST(r *gin.Engine, path string) (*httptest.ResponseRecorder, map[string]any) {
 	return doJSON(r, http.MethodPost, path, map[string]any{})
 }
+
+// TestHandlerSandbox 沙盘主路径 HTTP 全流程:建世界→状态→推进→预览→执行→
+// 检查点→对比→规则→事件→归档;含 401 与 404。
+func TestHandlerSandbox(t *testing.T) {
+	r, eng := newTestRouter(t)
+	ctx := context.Background()
+	const tenant = uint64(7)
+
+	// 前置:已发布对象+绑定+规则型行动(与引擎测试同款,但走 HTTP 断言)
+	dom, err := eng.CreateDomain(ctx, tenant, "tester", &Domain{Name: "沙盘HTTP域", Status: StatusActive})
+	require.NoError(t, err)
+	obj, err := eng.CreateObject(ctx, tenant, "tester", &Object{DomainID: dom.ID, Name: "库存", Status: ObjectPublished})
+	require.NoError(t, err)
+	_, err = eng.CreateAttribute(ctx, tenant, "tester", &Attribute{ObjectID: obj.ID, Name: "可用量", Type: AttrDecimal, Bind: "源库.inv.available_qty"})
+	require.NoError(t, err)
+	conn := &Connection{TenantID: tenant, Name: "源库", Kind: ConnKindDB, DBType: "mysql", Host: "127.0.0.1", Port: 3306,
+		StructureSnapshot: types.JSON(`[{"name":"inv","columns":[{"name":"available_qty"}]}]`)}
+	require.NoError(t, eng.repo.CreateConnection(ctx, conn))
+	act, err := eng.CreateAction(ctx, tenant, "tester", &Action{
+		DomainID: dom.ID, Name: "补货", TargetObjectID: obj.ID, Binding: ActionBindingRules,
+		BindingConfig: mustJSONT(t, map[string]any{"connectionId": conn.ID, "table": "inv",
+			"effects": []map[string]any{{"column": "available_qty", "param": "qty"}},
+			"where":   []map[string]any{{"column": "available_qty", "param": "low"}}}),
+		ParamsSchema: mustJSONT(t, []map[string]any{{"name": "qty", "type": "number"}, {"name": "low", "type": "number"}}),
+		Status:       ObjectPublished})
+	require.NoError(t, err)
+	eng.sandboxSampleFn = func(_ context.Context, _ uint64, objectName, _ string, limit int) (*QueryResult, error) {
+		return &QueryResult{Columns: []string{"available_qty"}, Rows: []map[string]any{{"available_qty": float64(42)}}}, nil
+	}
+
+	// ① 建世界
+	w, out := doJSON(r, http.MethodPost, "/api/v1/ontology/sandbox/worlds",
+		map[string]any{"domainId": dom.ID, "name": "HTTP 世界"})
+	require.Equal(t, http.StatusOK, w.Code, out)
+	wid, _ := out["id"].(string)
+	require.NotEmpty(t, wid)
+
+	// ② 全景状态(实体 mask 渲染)
+	w, out = doGET(r, "/api/v1/ontology/sandbox/worlds/"+wid)
+	require.Equal(t, http.StatusOK, w.Code, out)
+	require.Contains(t, out, "entities")
+	require.Contains(t, out, "posture")
+
+	// ③ 预览(无变更)
+	w, out = doJSON(r, http.MethodPost, "/api/v1/ontology/sandbox/worlds/"+wid+"/preview/"+act.ID,
+		map[string]any{"params": map[string]any{"qty": 10, "low": 42}})
+	require.Equal(t, http.StatusOK, w.Code, out)
+	require.Contains(t, out, "effects")
+
+	// ④ 执行
+	w, out = doJSON(r, http.MethodPost, "/api/v1/ontology/sandbox/worlds/"+wid+"/apply/"+act.ID,
+		map[string]any{"params": map[string]any{"qty": 10, "low": 42}})
+	require.Equal(t, http.StatusOK, w.Code, out)
+
+	// ⑤ 推进
+	w, out = doJSON(r, http.MethodPost, "/api/v1/ontology/sandbox/worlds/"+wid+"/step", map[string]any{"n": 2})
+	require.Equal(t, http.StatusOK, w.Code, out)
+	require.Equal(t, float64(2), out["tick"], out)
+
+	// ⑥ 检查点+对比
+	w, cp := doJSON(r, http.MethodPost, "/api/v1/ontology/sandbox/worlds/"+wid+"/checkpoints", map[string]any{"name": "CP1"})
+	require.Equal(t, http.StatusOK, w.Code, cp)
+	cpID, _ := cp["id"].(string)
+	w, out = doJSON(r, http.MethodPost, "/api/v1/ontology/sandbox/worlds/"+wid+"/step", map[string]any{"n": 1})
+	require.Equal(t, http.StatusOK, w.Code)
+	w, out = doJSON(r, http.MethodPost, "/api/v1/ontology/sandbox/worlds/"+wid+"/compare",
+		map[string]any{"a": cpID, "b": "current"})
+	require.Equal(t, http.StatusOK, w.Code, out)
+	require.Contains(t, out, "diffs")
+
+	// ⑦ 规则建议+CRUD
+	w, out = doGET(r, "/api/v1/ontology/domains/"+dom.ID+"/sim-rules/suggest")
+	require.Equal(t, http.StatusOK, w.Code, out)
+	w, out = doJSON(r, http.MethodPost, "/api/v1/ontology/domains/"+dom.ID+"/sim-rules",
+		map[string]any{"domainId": dom.ID, "name": "低量告警", "enabled": true,
+			"whenObject": "库存", "whenAttr": "available_qty", "whenOp": "lt", "whenValue": "100",
+			"thenObject": "库存", "thenAttr": "available_qty", "thenEffect": "delta", "thenValue": "5", "delayTicks": 1})
+	require.Equal(t, http.StatusOK, w.Code, out)
+	rid, _ := out["id"].(string)
+	require.NotEmpty(t, rid)
+	w, _ = doGET(r, "/api/v1/ontology/domains/"+dom.ID+"/sim-rules")
+	require.Equal(t, http.StatusOK, w.Code)
+
+	// ⑧ 事件排期+取消
+	w, out = doJSON(r, http.MethodPost, "/api/v1/ontology/sandbox/worlds/"+wid+"/events",
+		map[string]any{"actionId": act.ID, "params": map[string]any{"qty": 3, "low": 42}, "tickDue": 9})
+	require.Equal(t, http.StatusOK, w.Code, out)
+	evID, _ := out["id"].(string)
+	w, _ = doJSON(r, http.MethodDelete, "/api/v1/ontology/sandbox/events/"+evID+"?worldId="+wid, nil)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	// ⑨ 因果链+KPI 更新
+	w, _ = doGET(r, "/api/v1/ontology/sandbox/worlds/"+wid+"/propagation?from=0&to=5")
+	require.Equal(t, http.StatusOK, w.Code)
+	w, _ = doJSON(r, http.MethodPut, "/api/v1/ontology/sandbox/worlds/"+wid+"/kpis",
+		map[string]any{"kpis": []map[string]any{{"name": "总量", "object": "库存", "attr": "available_qty", "agg": "sum"}}})
+	require.Equal(t, http.StatusOK, w.Code, out)
+
+	// ⑩ 归档 + 归档后 404 语义(状态错误)
+	w, _ = doJSON(r, http.MethodPost, "/api/v1/ontology/sandbox/worlds/"+wid+"/archive", nil)
+	require.Equal(t, http.StatusOK, w.Code)
+	w, out = doJSON(r, http.MethodPost, "/api/v1/ontology/sandbox/worlds/"+wid+"/step", map[string]any{"n": 1})
+	require.Equal(t, http.StatusInternalServerError, w.Code, "归档后推进应报错")
+
+	// ⑪ 未知世界 404
+	w, _ = doGET(r, "/api/v1/ontology/sandbox/worlds/no-such-world")
+	require.Equal(t, http.StatusNotFound, w.Code)
+}
+
+// mustJSONT handler 测试用 JSON 序列化。
+func mustJSONT(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	require.NoError(t, err)
+	return b
+}

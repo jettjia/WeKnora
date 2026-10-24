@@ -129,6 +129,15 @@ const (
 	AuditVersionPublish  = "version.publish"
 	AuditVersionRollback = "version.rollback"
 	AuditPublishBlocked  = "version.publish_blocked"
+	// 推演沙盘(参照 OntoFlow 沙盘推演):隔离世界内的全部操作留痕。
+	AuditSandboxCreate     = "sandbox.create"
+	AuditSandboxStep       = "sandbox.step"
+	AuditSandboxApply      = "sandbox.apply"
+	AuditSandboxSchedule   = "sandbox.schedule"
+	AuditSandboxCheckpoint = "sandbox.checkpoint"
+	AuditSandboxRestore    = "sandbox.restore"
+	AuditSandboxArchive    = "sandbox.archive"
+	AuditSandboxRuleUpdate = "sandbox.rule_update"
 )
 
 // Domain 业务域：本体组织单元 + 交付单元（§5.3.0）。
@@ -589,3 +598,199 @@ const AuditProposalSubmit = "proposal.submit"
 const AuditProposalApprove = "proposal.approve"
 const AuditProposalReject = "proposal.reject"
 const AuditProposalPublish = "proposal.publish"
+
+// ---- 推演沙盘(参照 OntoFlow 沙盘推演模块) ----
+// 世界=抽样克隆的隔离状态:变更只落在 simulation_* 表,引擎代码路径不调用
+// runAction*,源库零写入;出 API 的属性值按属性 mask 设置渲染(计算用原值)。
+
+// 沙盘世界状态。
+const (
+	WorldActive   = "active"
+	WorldArchived = "archived"
+	// 事件/效果。
+	EventPending    = "pending"
+	EventExecuted   = "executed"
+	EventCancelled  = "cancelled"
+	EventKindAction = "action"
+	EventKindRule   = "rule"
+	EffectL1        = "L1"
+	EffectL2        = "L2"
+	// 态势三态(世界状态卡)。
+	PostureNormal = "normal"
+	PostureWatch  = "watch"
+	PostureAlert  = "alert"
+	// 规则效果算子。
+	RuleEffectDelta = "delta"
+	RuleEffectSet   = "set"
+	RuleEffectPct   = "pct"
+)
+
+// SimulationWorld 推演世界:一次按业务范围抽样克隆出的隔离世界。
+type SimulationWorld struct {
+	ID             string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID       uint64     `gorm:"index" json:"tenantId"`
+	DomainID       string     `gorm:"type:varchar(36);index" json:"domainId"`
+	Name           string     `gorm:"type:varchar(128)" json:"name"`
+	Status         string     `gorm:"type:varchar(16);default:active" json:"status"`
+	BaseVersionID  string     `gorm:"type:varchar(36)" json:"baseVersionId"`
+	Tick           int64      `json:"tick"`
+	SimTime        time.Time  `json:"simTime"`
+	Posture        types.JSON `gorm:"type:jsonb" json:"posture"`
+	Config         types.JSON `gorm:"type:jsonb" json:"config"`
+	RetentionHours int        `json:"retentionHours"`
+	CreatedBy      string     `gorm:"type:varchar(64)" json:"createdBy"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	UpdatedAt      time.Time  `json:"updatedAt"`
+	DeletedAt      *time.Time `json:"-"`
+}
+
+func (SimulationWorld) TableName() string { return "simulation_worlds" }
+
+// WorldConfig 世界配置(克隆样本量/tick 粒度/KPI 定义)。
+type WorldConfig struct {
+	TickMinutes     int        `json:"tickMinutes"`     // 1 tick = 多少分钟模拟时间
+	SamplePerObject int        `json:"samplePerObject"` // 每对象克隆实体上限(≤50)
+	Kpis            []WorldKpi `json:"kpis"`            // 场景 KPI 定义
+}
+
+// WorldKpi 场景 KPI:对世界内某对象某属性做聚合。
+type WorldKpi struct {
+	Name   string `json:"name"`
+	Object string `json:"object"`
+	Attr   string `json:"attr"`
+	Agg    string `json:"agg"` // sum|count|avg
+	Unit   string `json:"unit"`
+}
+
+// WorldPosture 态势(世界状态卡 + 风险 TOP)。
+type WorldPosture struct {
+	Status          string       `json:"status"` // normal|watch|alert
+	Controllability string       `json:"controllability"`
+	Health          string       `json:"health"` // A|B|C
+	Alerts          int          `json:"alerts"`
+	Summary         string       `json:"summary"`
+	Risks           []EntityRisk `json:"risks"`
+}
+
+// EntityRisk 风险条目(严重度×关系度中心性×时近性)。
+type EntityRisk struct {
+	ObjectName string   `json:"objectName"`
+	EntityKey  string   `json:"entityKey"`
+	Label      string   `json:"label"`
+	Score      float64  `json:"score"`
+	Reasons    []string `json:"reasons"`
+}
+
+// SimulationEntity 世界实体:克隆对象主绑定组的一行可变状态。
+type SimulationEntity struct {
+	ID         string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID   uint64     `gorm:"index" json:"tenantId"`
+	WorldID    string     `gorm:"type:varchar(36);index" json:"worldId"`
+	ObjectName string     `gorm:"type:varchar(128);index" json:"objectName"`
+	EntityKey  string     `gorm:"type:varchar(256)" json:"entityKey"`
+	Label      string     `gorm:"type:varchar(256)" json:"label"`
+	Attrs      types.JSON `gorm:"type:jsonb" json:"attrs"`
+	Violations types.JSON `gorm:"type:jsonb" json:"violations"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	UpdatedAt  time.Time  `json:"updatedAt"`
+}
+
+func (SimulationEntity) TableName() string { return "simulation_entities" }
+
+// SimulationEvent 排期事件:行动/规则后果在 tick_due 执行(未来事件页签)。
+type SimulationEvent struct {
+	ID        string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID  uint64     `gorm:"index" json:"tenantId"`
+	WorldID   string     `gorm:"type:varchar(36);index" json:"worldId"`
+	TickDue   int64      `json:"tickDue"`
+	Kind      string     `gorm:"type:varchar(32)" json:"kind"` // action|rule
+	Deadline  bool       `json:"deadline"`
+	Payload   types.JSON `gorm:"type:jsonb" json:"payload"`
+	Status    string     `gorm:"type:varchar(16);default:pending" json:"status"`
+	CreatedBy string     `gorm:"type:varchar(64)" json:"createdBy"`
+	CreatedAt time.Time  `json:"createdAt"`
+	UpdatedAt time.Time  `json:"updatedAt"`
+}
+
+func (SimulationEvent) TableName() string { return "simulation_events" }
+
+// SimulationEffect 传播效果:L1=行动直接效果,L2=规则传播(传播过程/因果链数据)。
+type SimulationEffect struct {
+	ID         string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID   uint64     `gorm:"index" json:"tenantId"`
+	WorldID    string     `gorm:"type:varchar(36);index" json:"worldId"`
+	Tick       int64      `json:"tick"`
+	Level      string     `gorm:"type:varchar(8)" json:"level"` // L1|L2
+	ActionID   string     `gorm:"type:varchar(36)" json:"actionId"`
+	RuleID     string     `gorm:"type:varchar(36)" json:"ruleId"`
+	EntityRefs types.JSON `gorm:"type:jsonb" json:"entityRefs"`
+	Before     types.JSON `gorm:"type:jsonb" json:"before"`
+	After      types.JSON `gorm:"type:jsonb" json:"after"`
+	Detail     types.JSON `gorm:"type:jsonb" json:"detail"`
+	CreatedAt  time.Time  `json:"createdAt"`
+}
+
+func (SimulationEffect) TableName() string { return "simulation_effects" }
+
+// SimulationCheckpoint 检查点快照(分支对比=两快照 diff)。
+type SimulationCheckpoint struct {
+	ID        string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID  uint64     `gorm:"index" json:"tenantId"`
+	WorldID   string     `gorm:"type:varchar(36);index" json:"worldId"`
+	Name      string     `gorm:"type:varchar(128)" json:"name"`
+	Tick      int64      `json:"tick"`
+	Snapshot  types.JSON `gorm:"type:jsonb" json:"snapshot"`
+	CreatedAt time.Time  `json:"createdAt"`
+}
+
+func (SimulationCheckpoint) TableName() string { return "simulation_checkpoints" }
+
+// SimulationRule 域级 L2 传播规则:when 命中 → 经 via_relation 传播到 then 目标。
+type SimulationRule struct {
+	ID            string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID      uint64     `gorm:"index" json:"tenantId"`
+	DomainID      string     `gorm:"type:varchar(36);index" json:"domainId"`
+	Name          string     `gorm:"type:varchar(128)" json:"name"`
+	Enabled       bool       `json:"enabled"`
+	Priority      int        `json:"priority"`
+	CooldownTicks int        `json:"cooldownTicks"`
+	WhenObject    string     `gorm:"type:varchar(128)" json:"whenObject"`
+	WhenAttr      string     `gorm:"type:varchar(128)" json:"whenAttr"`
+	WhenOp        string     `gorm:"type:varchar(8)" json:"whenOp"` // lt|lte|gt|gte|eq|ne
+	WhenValue     string     `gorm:"type:text" json:"whenValue"`
+	ThenObject    string     `gorm:"type:varchar(128)" json:"thenObject"`
+	ThenAttr      string     `gorm:"type:varchar(128)" json:"thenAttr"`
+	ThenEffect    string     `gorm:"type:varchar(8)" json:"thenEffect"` // delta|set|pct
+	ThenValue     string     `gorm:"type:text" json:"thenValue"`
+	ViaRelation   string     `gorm:"type:varchar(128)" json:"viaRelation"`
+	DelayTicks    int        `json:"delayTicks"`
+	Note          string     `gorm:"type:text" json:"note"`
+	CreatedBy     string     `gorm:"type:varchar(64)" json:"createdBy"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
+	DeletedAt     *time.Time `json:"-"`
+}
+
+func (SimulationRule) TableName() string { return "simulation_rules" }
+
+// SimulationKpiHist 逐 tick KPI 历史(场景 KPI 趋势)。
+type SimulationKpiHist struct {
+	ID        string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID  uint64     `gorm:"index" json:"tenantId"`
+	WorldID   string     `gorm:"type:varchar(36);index" json:"worldId"`
+	Tick      int64      `json:"tick"`
+	Values    types.JSON `gorm:"column:values_json;type:jsonb" json:"values"`
+	CreatedAt time.Time  `json:"createdAt"`
+}
+
+func (SimulationKpiHist) TableName() string { return "simulation_kpi_hist" }
+
+// RuleViolation 实体上的条件/规则违反记录(观察卡数据源)。
+type RuleViolation struct {
+	Rule   string `json:"rule"`
+	Attr   string `json:"attr"`
+	Value  string `json:"value"`
+	Op     string `json:"op"`
+	Thresh string `json:"thresh"`
+	Tick   int64  `json:"tick"`
+}
