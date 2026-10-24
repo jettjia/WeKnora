@@ -124,6 +124,28 @@ const statMain = computed(() => {
   if (v === undefined || v === null) return '-'
   return typeof v === 'number' ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : String(v)
 })
+// 数字滚动动画:目标值变化时从当前显示值平滑滚动
+const statAnimated = ref('-')
+let animRaf = 0
+function animateStat(target: number) {
+  const start = Number((statAnimated.value || '0').replace(/,/g, '')) || 0
+  const t0 = performance.now()
+  const dur = 700
+  cancelAnimationFrame(animRaf)
+  const step = (t: number) => {
+    const k = Math.min(1, (t - t0) / dur)
+    const eased = 1 - Math.pow(1 - k, 3)
+    const v = start + (target - start) * eased
+    statAnimated.value = v.toLocaleString(undefined, { maximumFractionDigits: 2 })
+    if (k < 1) animRaf = requestAnimationFrame(step)
+  }
+  animRaf = requestAnimationFrame(step)
+}
+watch(() => props.item?.value, (v) => {
+  if (typeof v === 'number') animateStat(v)
+  else statAnimated.value = v === undefined || v === null ? '-' : String(v)
+}, { immediate: true })
+onBeforeUnmount(() => cancelAnimationFrame(animRaf))
 const alarmCount = computed(() => props.item?.alerts ?? 0)
 const statBreakdown = computed(() => {
   const bd = props.item?.breakdown
@@ -164,14 +186,12 @@ let echartsMod: any = null
 let roChart: ResizeObserver | null = null
 
 function chartPalette() {
-  const css = getComputedStyle(document.documentElement)
-  const get = (n: string, fb: string) => css.getPropertyValue(n).trim() || fb
   return {
-    brand: get('--app-accent-purple', '#7c4dff'),
-    teal: get('--app-accent-teal', '#0f8f83'),
-    blue: get('--app-accent-blue', '#2f6bff'),
-    text: get('--td-text-color-secondary', '#666'),
-    stroke: get('--td-component-stroke', '#e7e7e7'),
+    brand: '#38bdf8',
+    teal: '#22d3ee',
+    blue: '#a78bfa',
+    text: '#7d93b8',
+    stroke: 'rgba(72, 140, 255, .25)',
   }
 }
 
@@ -193,14 +213,24 @@ async function renderChart() {
   const attrs = chartSeriesAttrs()
   const labelKey = keyOf((props.widget.options?.labelAttr as string) || '') || attrs[0] || ''
   const xAxis = rows.map((r, i) => String(labelKey ? (r[labelKey] ?? i + 1) : i + 1))
-  const series = attrs.map((a, i) => ({
-    name: a,
-    type: (props.widget.options?.chartType as string) || (attrs.length > 1 ? 'line' : 'bar'),
-    smooth: true,
-    data: rows.map((r) => Number(r[a]) || 0),
-    itemStyle: { color: [p.brand, p.teal, p.blue][i % 3] },
-    barMaxWidth: 26,
-  }))
+  const lineColors = ['#38bdf8', '#22d3ee', '#a78bfa']
+  const series = attrs.map((a, i) => {
+    const c = lineColors[i % 3]
+    const isBar = (props.widget.options?.chartType as string) === 'bar'
+    return {
+      name: a,
+      type: isBar ? 'bar' : 'line',
+      smooth: true,
+      data: rows.map((r) => Number(r[a]) || 0),
+      itemStyle: { color: c, shadowBlur: 8, shadowColor: c },
+      lineStyle: { width: 2, shadowBlur: 10, shadowColor: c },
+      ...(isBar ? {} : { areaStyle: { color: {
+        type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+        colorStops: [{ offset: 0, color: c + '55' }, { offset: 1, color: c + '05' }],
+      } } }),
+      barMaxWidth: 26,
+    }
+  })
   chart.setOption({
     backgroundColor: 'transparent',
     grid: { left: 42, right: 16, top: 30, bottom: 26 },
@@ -256,29 +286,36 @@ onMounted(renderGraph)
 </script>
 
 <style lang="less" scoped>
+// 组件内容暗色大屏风(宿主 .twp 已强制暗色)
 .twv {
   width: 100%; height: 100%; overflow: hidden; display: flex; flex-direction: column;
   &__err, &__empty { display: flex; align-items: center; justify-content: center; height: 100%;
-    color: var(--td-text-color-placeholder); font-size: 12px; padding: 8px; text-align: center; }
-  &__stat { padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; height: 100%; justify-content: center; }
-  &__stat-main { display: flex; align-items: baseline; gap: 6px; }
-  &__stat-val { font-size: 34px; font-weight: 700; color: var(--td-text-color-primary); line-height: 1; }
-  &__stat-unit { color: var(--td-text-color-secondary); font-size: 12px; }
-  &__stat-alarm { font-size: 12px; color: var(--td-error-color, #d54941); display: flex; align-items: center; gap: 6px; }
-  &__alarm-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--td-error-color, #d54941);
+    color: #55688a; font-size: 12px; padding: 8px; text-align: center; }
+  &__stat { padding: 10px 16px; display: flex; flex-direction: column; gap: 8px; height: 100%; justify-content: center; }
+  &__stat-main { display: flex; align-items: baseline; gap: 8px; }
+  &__stat-val {
+    font-size: 38px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums;
+    color: #e8f3ff; text-shadow: 0 0 18px rgba(56, 189, 248, .55);
+    background: linear-gradient(180deg, #eaf6ff 20%, #38bdf8 90%);
+    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  &__stat-unit { color: #7d93b8; font-size: 12px; }
+  &__stat-alarm { font-size: 12px; color: #f87171; display: flex; align-items: center; gap: 6px;
     animation: twv-pulse 1.2s infinite; }
-  &__stat-kpis { display: flex; gap: 18px; margin-top: 4px; flex-wrap: wrap; }
-  &__stat-kpi-v { font-size: 20px; font-weight: 700; color: var(--td-text-color-primary);
-    small { font-size: 11px; margin-left: 2px; color: var(--td-text-color-secondary); } }
-  &__stat-kpi-l { font-size: 11px; color: var(--td-text-color-secondary); }
+  &__alarm-dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 8px #ef4444; }
+  &__stat-kpis { display: flex; gap: 20px; margin-top: 4px; flex-wrap: wrap; }
+  &__stat-kpi-v { font-size: 20px; font-weight: 700; color: #dce8fb; font-variant-numeric: tabular-nums;
+    small { font-size: 11px; margin-left: 2px; color: #7d93b8; } }
+  &__stat-kpi-l { font-size: 11px; color: #7d93b8; }
   &__chart { flex: 1; min-height: 0; }
   &__alarms { flex: 1; overflow-y: auto; padding: 4px 8px; display: flex; flex-direction: column; gap: 4px; }
   &__alarm-row {
-    display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 5px 8px;
-    border-radius: 6px; background: var(--td-bg-color-secondarycontainer, var(--td-bg-color-page));
+    display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 5px 8px; color: #dce8fb;
+    border-radius: 6px; background: rgba(17, 32, 58, .65); border-left: 2px solid rgba(56, 160, 255, .5);
+    animation: twv-in .4s ease both;
   }
   &__alarm-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  &__alarm-val { color: var(--td-text-color-secondary); }
+  &__alarm-val { color: #7d93b8; }
   &__graph { flex: 1; min-height: 0; }
   &__scene3d { width: 100%; height: 100%; }
   &__scene2d {
@@ -286,14 +323,24 @@ onMounted(renderGraph)
     gap: 8px; padding: 10px; overflow-y: auto; align-content: start;
   }
   &__scene2d-card {
-    border: 1px solid var(--td-component-stroke); border-radius: 8px; padding: 10px; cursor: pointer;
-    background: var(--td-bg-color-secondarycontainer, var(--td-bg-color-page)); text-align: left;
+    border: 1px solid rgba(72, 140, 255, .3); border-radius: 8px; padding: 10px; cursor: pointer;
+    background: rgba(17, 32, 58, .65); text-align: left; color: #dce8fb;
     display: flex; flex-direction: column; gap: 4px;
-    &.is-alert { border-color: var(--td-error-color, #d54941); box-shadow: 0 0 0 1px var(--td-error-color, #d54941) inset; }
+    transition: border-color .2s, box-shadow .2s;
+    &.is-alert { border-color: rgba(239, 68, 68, .65); box-shadow: 0 0 12px rgba(239, 68, 68, .2), inset 0 0 8px rgba(239, 68, 68, .08); }
+    &:hover { border-color: #38bdf8; box-shadow: 0 0 10px rgba(56, 189, 248, .25); }
   }
-  &__scene2d-name { font-size: 12px; font-weight: 600; color: var(--td-text-color-primary);
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  &__scene2d-status { font-size: 11px; color: var(--td-text-color-secondary); }
+  &__scene2d-name { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__scene2d-status { font-size: 11px; color: #7d93b8; }
+
+  // 表格暗色(t-table 透传)
+  :deep(.t-table) { background: transparent; color: #dce8fb; }
+  :deep(.t-table th) { background: rgba(17, 32, 58, .8) !important; color: #7d93b8 !important;
+    border-bottom: 1px solid rgba(72, 140, 255, .25) !important; }
+  :deep(.t-table td) { border-bottom: 1px solid rgba(72, 140, 255, .12) !important; color: #dce8fb; }
+  :deep(.t-table__row:hover > td) { background: rgba(56, 160, 255, .08) !important; }
+  :deep(.t-table__content) { background: transparent; }
 }
-@keyframes twv-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes twv-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .4; } }
+@keyframes twv-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
 </style>

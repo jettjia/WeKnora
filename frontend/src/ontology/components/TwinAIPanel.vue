@@ -196,7 +196,8 @@ defineExpose({ appendNote, setUndoRedo })
 <style lang="less" scoped>
 .twai {
   display: flex; flex-direction: column; height: 100%;
-  background: var(--td-bg-color-container); border-left: 1px solid var(--td-component-stroke);
+  background: linear-gradient(180deg, rgba(17, 32, 58, .92), rgba(14, 26, 48, .95));
+  border-left: 1px solid rgba(72, 140, 255, .25);
   flex: 0 0 330px; width: 330px; min-width: 0;
   &.is-collapsed {
     flex-basis: 46px; width: 46px; cursor: pointer;
@@ -206,7 +207,9 @@ defineExpose({ appendNote, setUndoRedo })
   }
   &.is-collapsed:hover { background: var(--td-bg-color-secondarycontainer, var(--td-bg-color-page)); }
   &__head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; }
-  &__title { font-weight: 600; font-size: 13px; }
+  &__title { font-weight: 600; font-size: 13px; color: #dce8fb;
+    background: linear-gradient(90deg, #7dd3fc, #22d3ee);
+    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
   &__head-ops { display: flex; gap: 2px; }
   &__agent { padding: 0 10px 8px; }
   &__msgs { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 120px; }
@@ -217,15 +220,15 @@ defineExpose({ appendNote, setUndoRedo })
   }
   &__bubble {
     max-width: 88%; padding: 8px 10px; border-radius: 10px; font-size: 12px; line-height: 1.6;
-    white-space: pre-wrap; word-break: break-word;
-    background: var(--td-bg-color-secondarycontainer, var(--td-bg-color-page));
-    .is-user & { background: var(--app-accent-blue, #2f6bff); color: #fff; }
-    .is-note & { font-size: 11px; color: var(--td-text-color-secondary); background: transparent; border: 1px dashed var(--td-component-stroke); }
-    &.is-streaming { opacity: .75; }
+    white-space: pre-wrap; word-break: break-word; color: #dce8fb;
+    background: rgba(17, 32, 58, .7); border: 1px solid rgba(72, 140, 255, .2);
+    .is-user & { background: linear-gradient(135deg, rgba(56, 189, 248, .25), rgba(34, 211, 238, .18)); border-color: rgba(56, 189, 248, .45); color: #e8f6ff; }
+    .is-note & { font-size: 11px; color: #7d93b8; background: transparent; border: 1px dashed rgba(72, 140, 255, .3); }
+    &.is-streaming { opacity: .8; }
   }
-  &__hint { font-size: 12px; color: var(--td-text-color-placeholder); padding: 12px; line-height: 1.7; }
+  &__hint { font-size: 12px; color: #55688a; padding: 12px; line-height: 1.7; }
   &__agent-err { font-size: 11px; color: var(--td-error-color, #d54941); margin-top: 4px; display: flex; align-items: center; gap: 4px; }
-  &__quick { display: flex; gap: 6px; padding: 6px 10px; flex-wrap: wrap; border-top: 1px solid var(--td-component-stroke); }
+  &__quick { display: flex; gap: 6px; padding: 6px 10px; flex-wrap: wrap; border-top: 1px solid rgba(72, 140, 255, .2); }
   &__input { display: flex; gap: 6px; align-items: flex-end; padding: 8px 10px 10px; }
 }
 </style>

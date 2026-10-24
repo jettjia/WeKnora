@@ -10,13 +10,14 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   rows: Array<Record<string, any>>
   labelAttr?: string
   statusAttr?: string
   warnBelow?: number
   viewMode?: '3d' | '2d'
-}>()
+  autoRotate?: boolean
+}>(), { autoRotate: true })
 const emit = defineEmits<{ (e: 'select', row: Record<string, any>): void }>()
 const { t } = useI18n()
 
@@ -165,6 +166,15 @@ async function build() {
   })
   ro.observe(host.value)
 
+  // 扫描环:雷达式扩散圆环
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(1, 1.06, 64),
+    new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.5, side: THREE.DoubleSide }),
+  )
+  ring.rotation.x = -Math.PI / 2
+  ring.position.y = 0.05
+  scene.add(ring)
+
   const clock = new THREE.Clock()
   const animate = () => {
     if (disposed) return
@@ -176,6 +186,12 @@ async function build() {
         m.position.y = m.userData.baseY + 0.12 * Math.sin(t * 2 + m.userData.phase)
       }
     }
+    // 扫描环扩散:半径 2→34 循环,透明度随半径衰减
+    const scanR = 2 + ((t * 6) % 32)
+    ring.scale.set(scanR, scanR, 1)
+    ;(ring.material as any).opacity = Math.max(0, 0.5 * (1 - scanR / 34))
+    if (props.autoRotate) controls.autoRotate = true
+    controls.autoRotateSpeed = 0.8
     controls.update()
     renderer.render(scene, camera)
   }

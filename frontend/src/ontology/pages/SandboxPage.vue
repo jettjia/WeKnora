@@ -242,7 +242,7 @@
     </div>
 
     <!-- 新建世界 -->
-    <t-dialog v-model:visible="newDlg" :header="t('kg.sb.newWorldTitle')" width="520px" :confirm-btn="{ content: t('kg.sb.create'), loading: creating }" @confirm="doCreateWorld">
+    <t-dialog attach="body" v-model:visible="newDlg" :header="t('kg.sb.newWorldTitle')" width="520px" :confirm-btn="{ content: t('kg.sb.create'), loading: creating }" @confirm="doCreateWorld">
       <t-form label-align="top">
         <t-form-item :label="t('kg.sb.domainPick')">
           <t-select v-model="newForm.domainId" :placeholder="t('kg.sb.domainPickPh')" filterable>
@@ -261,7 +261,7 @@
     </t-dialog>
 
     <!-- 施加行动(参数→预览→执行/排期) -->
-    <t-drawer v-model:visible="actDrawer" :header="t('kg.sb.actDrawer')" size="460px" :footer="false">
+    <t-drawer attach="body" v-model:visible="actDrawer" :header="t('kg.sb.actDrawer')" size="460px" :footer="false">
       <div v-if="!actForm.actionId">
         <div class="sbx__sect-h">{{ t('kg.sb.actPick') }}</div>
         <button v-for="a in actions" :key="a.id" class="sbx__act" @click="pickAction(a)">
@@ -316,7 +316,7 @@
     </t-drawer>
 
     <!-- 检查点抽屉(保存+列表+恢复+对比入口) -->
-    <t-drawer v-model:visible="cpDrawer" :header="t('kg.sb.checkpoints')" size="420px" :footer="false">
+    <t-drawer attach="body" v-model:visible="cpDrawer" :header="t('kg.sb.checkpoints')" size="420px" :footer="false">
       <div class="sbx__btnrow">
         <t-input v-model="cpName" size="small" :placeholder="t('kg.sb.cpNamePh', { tick: state?.world?.tick ?? 0 })" style="flex: 1" />
         <t-button size="small" theme="primary" :disabled="archived" @click="doSaveCp">{{ t('kg.sb.saveCp') }}</t-button>
@@ -341,7 +341,7 @@
     </t-drawer>
 
     <!-- 对比结果 -->
-    <t-dialog v-model:visible="cmpDlg" :header="t('kg.sb.compareTitle')" width="760px" :footer="false">
+    <t-dialog attach="body" v-model:visible="cmpDlg" :header="t('kg.sb.compareTitle')" width="760px" :footer="false">
       <div v-if="cmpResult" class="sbx__cmp">
         <div class="sbx__cmp-heads">
           <div class="sbx__cmp-side">
@@ -361,7 +361,7 @@
     </t-dialog>
 
     <!-- KPI 抽屉 -->
-    <t-drawer v-model:visible="kpiDrawer" :header="t('kg.sb.kpiTitle')" size="480px" :footer="false">
+    <t-drawer attach="body" v-model:visible="kpiDrawer" :header="t('kg.sb.kpiTitle')" size="480px" :footer="false">
       <div v-for="(k, i) in kpiDraft" :key="i" class="sbx__kpi">
         <t-input v-model="k.name" size="small" :placeholder="t('kg.sb.kpiName')" style="width: 110px" />
         <t-input v-model="k.object" size="small" :placeholder="t('kg.sb.kpiObject')" style="width: 110px" />
@@ -389,7 +389,7 @@
     </t-drawer>
 
     <!-- 规则编辑 -->
-    <t-dialog v-model:visible="ruleDlg" :header="ruleForm.id ? t('kg.sb.ruleEdit') : t('kg.sb.ruleAdd')" width="640px"
+    <t-dialog attach="body" v-model:visible="ruleDlg" :header="ruleForm.id ? t('kg.sb.ruleEdit') : t('kg.sb.ruleAdd')" width="640px"
       :confirm-btn="{ content: t('kg.common.save'), loading: ruleSaving }" @confirm="doSaveRule">
       <t-form label-align="top">
         <t-form-item :label="t('kg.sb.ruleName')"><t-input v-model="ruleForm.name" /></t-form-item>
@@ -426,7 +426,7 @@
     </t-dialog>
 
     <!-- 建议规则采纳 -->
-    <t-dialog v-model:visible="sugDlg" :header="t('kg.sb.ruleSuggest')" width="680px" :footer="false">
+    <t-dialog attach="body" v-model:visible="sugDlg" :header="t('kg.sb.ruleSuggest')" width="680px" :footer="false">
       <div v-if="!suggestions.length" class="sbx__card-sub">{{ t('kg.common.empty') }}</div>
       <div v-for="(s, i) in suggestions" :key="i" class="sbx__sug">
         <div class="sbx__rule-desc">{{ s.name }}</div>
@@ -439,7 +439,7 @@
     </t-dialog>
 
     <!-- 世界模型节点 → 实体钻取 -->
-    <t-drawer v-model:visible="entDrawer" :header="entDrawerTitle" size="520px" :footer="false">
+    <t-drawer attach="body" v-model:visible="entDrawer" :header="entDrawerTitle" size="520px" :footer="false">
       <t-table :data="drawerEnts" size="small" max-height="600" row-key="id" :columns="entCols">
         <template #empty><span class="sbx__card-sub">{{ t('kg.common.empty') }}</span></template>
       </t-table>
