@@ -1,0 +1,205 @@
+<template>
+  <div class="twai" :class="{ 'is-collapsed': collapsed }">
+    <div class="twai__head">
+      <span class="twai__title">{{ t('kg.tw.aiTitle') }}</span>
+      <div class="twai__head-ops">
+        <t-button size="small" variant="text" :disabled="!canUndo" @click="emit('undo')">{{ t('kg.tw.undo') }}</t-button>
+        <t-button size="small" variant="text" :disabled="!canRedo" @click="emit('redo')">{{ t('kg.tw.redo') }}</t-button>
+        <t-button size="small" variant="text" @click="collapsed = !collapsed">
+          <t-icon :name="collapsed ? 'chevron-left' : 'chevron-right'" />
+        </t-button>
+      </div>
+    </div>
+    <template v-if="!collapsed">
+      <div class="twai__agent">
+        <t-select v-model="agentId" size="small" clearable :placeholder="t('kg.tw.aiTitle')" @change="onAgentChange">
+          <t-option v-for="a in agents" :key="a.id" :value="a.id" :label="a.name" />
+        </t-select>
+      </div>
+      <div ref="chatBox" class="twai__msgs">
+        <template v-if="!agentId">
+          <div class="twai__hint">{{ t('kg.tw.aiAgentNone') }}</div>
+        </template>
+        <template v-else>
+          <div v-for="(m, i) in msgs" :key="i" class="twai__msg" :class="`is-${m.role}`">
+            <div class="twai__bubble">{{ m.text }}</div>
+          </div>
+          <div v-if="streamingText" class="twai__msg is-assistant">
+            <div class="twai__bubble is-streaming">{{ streamingText }}</div>
+          </div>
+          <div v-if="!msgs.length" class="twai__hint">{{ t('kg.tw.aiInputPh') }}</div>
+        </template>
+      </div>
+      <div class="twai__quick">
+        <t-button v-for="w in moduleButtons" :key="w.type" size="small" variant="outline"
+          @click="emit('addModule', w.type)">{{ w.label }}</t-button>
+      </div>
+      <div class="twai__input">
+        <t-textarea v-model="draft" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('kg.tw.aiInputPh')"
+          @keydown.enter.exact.prevent="send" />
+        <t-button size="small" theme="primary" :loading="isStreaming" :disabled="!draft.trim()" @click="send">
+          {{ t('kg.sb.aiSend') }}
+        </t-button>
+      </div>
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { nextTick, onMounted, ref } from 'vue'
+import { MessagePlugin } from 'tdesign-vue-next'
+import { useI18n } from 'vue-i18n'
+import { createSessions } from '@/api/chat'
+import { listAgents } from '@/api/agent'
+import { useStream } from '@/api/chat/streame'
+import type { TwinWidget } from '../api'
+
+type TwinWidgetType = TwinWidget['type']
+
+const props = defineProps<{ domainId: string; domainName: string }>()
+const emit = defineEmits<{
+  (e: 'addModule', type: TwinWidgetType, hint?: string): void
+  (e: 'undo'): void
+  (e: 'redo'): void
+  (e: 'canUndoRedo', payload: { undo: boolean; redo: boolean }): void
+}>()
+const { t } = useI18n()
+
+const collapsed = ref(false)
+const agents = ref<Array<{ id: string; name: string }>>([])
+const agentId = ref(localStorage.getItem(`weknora.tw.agent.${props.domainId}`) || '')
+const sessionKey = `weknora.tw.session.${props.domainId}`
+const sessionId = ref(localStorage.getItem(sessionKey) || '')
+const msgs = ref<Array<{ role: 'user' | 'assistant' | 'note'; text: string }>>([])
+const draft = ref('')
+const chatBox = ref<HTMLElement>()
+const { startStream, output: streamingText, isStreaming } = useStream() as any
+const canUndo = ref(false)
+const canRedo = ref(false)
+
+const moduleButtons: Array<{ type: TwinWidgetType; label: string }> = [
+  { type: 'scene', label: t('kg.tw.wScene') },
+  { type: 'stat', label: t('kg.tw.wStat') },
+  { type: 'chart', label: t('kg.tw.wChart') },
+  { type: 'alarm', label: t('kg.tw.wAlarm') },
+  { type: 'graph', label: t('kg.tw.wGraph') },
+  { type: 'table', label: t('kg.tw.wTable') },
+]
+
+// 轻量指令解析(组件类型封闭集):添加类指令 → 组件类型
+const typeKeywords: Array<{ type: TwinWidget['type'], words: RegExp }> = [
+  { type: 'scene', words: /3d|场景|三维|scene/i },
+  { type: 'stat', words: /统计|指标|kpi|概览|stat/i },
+  { type: 'chart', words: /图表|趋势|折线|柱状|chart|产量|能耗/i },
+  { type: 'alarm', words: /告警|报警|alarm|异常列表/i },
+  { type: 'graph', words: /图谱|关系图|graph|拓扑/i },
+  { type: 'table', words: /表格|明细|列表|table/i },
+]
+function parseAddCommand(text: string): TwinWidgetType | null {
+  if (!/添加|新增|加一?个|加上|add/i.test(text)) return null
+  for (const kw of typeKeywords) {
+    if (kw.words.test(text)) return kw.type
+  }
+  return null
+}
+
+onMounted(async () => {
+  try {
+    const res: any = await listAgents({ creator: 'all' })
+    agents.value = (res?.data || res || []).filter((a: any) => !a.is_builtin)
+  } catch { agents.value = [] }
+  emit('canUndoRedo', { undo: canUndo.value, redo: canRedo.value })
+})
+
+function onAgentChange(v: string) {
+  if (v) localStorage.setItem(`weknora.tw.agent.${props.domainId}`, v)
+  else localStorage.removeItem(`weknora.tw.agent.${props.domainId}`)
+}
+
+function scrollBottom() {
+  nextTick(() => { chatBox.value?.scrollTo({ top: chatBox.value.scrollHeight }) })
+}
+
+function appendNote(text: string) {
+  msgs.value.push({ role: 'note', text })
+  scrollBottom()
+}
+
+async function send() {
+  const q = draft.value.trim()
+  if (!q) return
+  // 快捷指令:添加模块(组件类型封闭集,词面匹配,无需 LLM)
+  const addType = parseAddCommand(q)
+  if (addType) {
+    draft.value = ''
+    emit('addModule', addType, q)
+    appendNote(`[助手] ${t('kg.tw.aiApplied', { n: typeLabel(addType) })}`)
+    return
+  }
+  if (!agentId.value) { MessagePlugin.warning(t('kg.tw.aiAgentNone')); return }
+  draft.value = ''
+  msgs.value.push({ role: 'user', text: q })
+  scrollBottom()
+  await runChat(q)
+}
+
+function typeLabel(type: TwinWidgetType): string {
+  return moduleButtons.find((m) => m.type === type)?.label || type
+}
+
+async function runChat(q: string) {
+  let sid = sessionId.value
+  if (!sid) {
+    const res: any = await createSessions({ title: `孪生助手-${props.domainName}` })
+    sid = res?.data?.id || res?.id
+    if (sid) { sessionId.value = sid; localStorage.setItem(sessionKey, sid) }
+  }
+  if (!sid) { MessagePlugin.error('session 创建失败'); return }
+  const answer = await new Promise<string>((resolve) => {
+    startStream({
+      session_id: sid, query: q, agent_enabled: true, agent_id: agentId.value,
+      kg_domains: [props.domainName], method: 'POST', url: '/api/v1/agent-chat',
+    })
+    const timer = setInterval(() => {
+      if (!isStreaming.value) { clearInterval(timer); resolve(String(streamingText.value || '')) }
+    }, 200)
+    setTimeout(() => { clearInterval(timer); resolve(String(streamingText.value || '')) }, 300000)
+  })
+  msgs.value.push({ role: 'assistant', text: answer || '(空回复)' })
+  streamingText.value = ''
+  scrollBottom()
+}
+
+function setUndoRedo(u: boolean, r: boolean) { canUndo.value = u; canRedo.value = r }
+defineExpose({ appendNote, setUndoRedo })
+</script>
+
+<style lang="less" scoped>
+.twai {
+  display: flex; flex-direction: column; height: 100%;
+  background: var(--td-bg-color-container); border-left: 1px solid var(--td-component-stroke);
+  flex: 0 0 330px; width: 330px; min-width: 0;
+  &.is-collapsed { flex-basis: 46px; width: 46px; }
+  &__head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; }
+  &__title { font-weight: 600; font-size: 13px; }
+  &__head-ops { display: flex; gap: 2px; }
+  &__agent { padding: 0 10px 8px; }
+  &__msgs { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 120px; }
+  &__msg {
+    display: flex;
+    &.is-user { justify-content: flex-end; }
+    &.is-note { justify-content: center; }
+  }
+  &__bubble {
+    max-width: 88%; padding: 8px 10px; border-radius: 10px; font-size: 12px; line-height: 1.6;
+    white-space: pre-wrap; word-break: break-word;
+    background: var(--td-bg-color-secondarycontainer, var(--td-bg-color-page));
+    .is-user & { background: var(--app-accent-blue, #2f6bff); color: #fff; }
+    .is-note & { font-size: 11px; color: var(--td-text-color-secondary); background: transparent; border: 1px dashed var(--td-component-stroke); }
+    &.is-streaming { opacity: .75; }
+  }
+  &__hint { font-size: 12px; color: var(--td-text-color-placeholder); padding: 12px; line-height: 1.7; }
+  &__quick { display: flex; gap: 6px; padding: 6px 10px; flex-wrap: wrap; border-top: 1px solid var(--td-component-stroke); }
+  &__input { display: flex; gap: 6px; align-items: flex-end; padding: 8px 10px 10px; }
+}
+</style>

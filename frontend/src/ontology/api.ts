@@ -1143,3 +1143,83 @@ export const suggestSimRules = (domainId: string) => get<SimRule[]>(`${BASE}/dom
 export const saveSimRule = (domainId: string, r: SimRule) => post<SimRule>(`${BASE}/domains/${domainId}/sim-rules`, r)
 export const updateSimRule = (id: string, r: SimRule) => put<SimRule>(`${BASE}/sim-rules/${id}`, r)
 export const deleteSimRule = (id: string) => del(`${BASE}/sim-rules/${id}`)
+
+// ---- 孪生应用(参照 OntoFlow 孪生大屏) ----
+
+export interface TwinWidgetBinding {
+  kind: 'stat' | 'chart' | 'alarm' | 'graph' | 'scene' | 'table'
+  object?: string
+  filters?: Record<string, string>
+  limit?: number
+  attr?: string
+  agg?: string // sum|count|avg|none
+  series?: string[]
+  alarmAttr?: string
+  alarmOp?: string
+  alarmValue?: string
+}
+
+export interface TwinWidget {
+  i: string
+  type: 'stat' | 'chart' | 'alarm' | 'graph' | 'scene' | 'table'
+  title: string
+  x: number
+  y: number
+  w: number
+  h: number
+  binding: TwinWidgetBinding
+  options?: Record<string, any>
+  static?: boolean
+}
+
+export interface TwinPageCfg {
+  key: string
+  title: string
+  widgets: TwinWidget[]
+}
+
+export interface TwinBoard {
+  id: string
+  domainId: string
+  title: string
+  description?: string
+  pages: TwinPageCfg[] | any
+  refreshSec: number
+  status: 'draft' | 'published'
+  publishedAt?: string
+  createdBy?: string
+  updatedAt?: string
+}
+
+export interface TwinDataReq { widgetId: string; binding: TwinWidgetBinding }
+export interface TwinDataItem {
+  widgetId: string
+  kind: string
+  source?: string
+  value?: any
+  breakdown?: Record<string, any>
+  rows?: Array<Record<string, any>>
+  columns?: string[]
+  total?: number
+  alerts?: number
+  graph?: any
+  error?: string
+}
+
+const TB = `${BASE}/twin`
+
+export const listTwinBoards = () => get<TwinBoard[]>(`${TB}/boards`)
+export const getTwinBoard = (id: string) => get<TwinBoard>(`${TB}/boards/${id}`)
+export const saveTwinBoard = (b: Partial<TwinBoard> & { pages: TwinPageCfg[] }) => {
+  const id = b.id ? `/${b.id}` : ''
+  const fn = b.id ? put<TwinBoard> : post<TwinBoard>
+  return fn(`${TB}/boards${id}`, { ...b, pages: JSON.parse(JSON.stringify(b.pages)) })
+}
+export const publishTwinBoard = (id: string) => post<TwinBoard>(`${TB}/boards/${id}/publish`, {})
+export const revokeTwinBoard = (id: string) => post(`${TB}/boards/${id}/revoke`, {})
+export const deleteTwinBoard = (id: string) => del(`${TB}/boards/${id}`)
+export const listTwinTemplates = () => get<Array<{ id: string; title: string; description: string; widgets: number }>>(`${TB}/templates`)
+export const createTwinFromTemplate = (b: { templateId: string; domainId: string; title: string }) =>
+  post<TwinBoard>(`${TB}/boards/from-template`, b)
+export const twinBoardData = (id: string, requests: TwinDataReq[]) =>
+  post<TwinDataItem[]>(`${TB}/boards/${id}/data`, { requests })
