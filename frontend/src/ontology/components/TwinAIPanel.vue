@@ -46,7 +46,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
 import { createSessions } from '@/api/chat'
@@ -56,7 +56,7 @@ import type { TwinWidget } from '../api'
 
 type TwinWidgetType = TwinWidget['type']
 
-const props = defineProps<{ domainId: string; domainName: string }>()
+const props = withDefaults(defineProps<{ domainId: string; domainName: string; collapsedIn?: boolean }>(), { collapsedIn: undefined })
 const emit = defineEmits<{
   (e: 'addModule', type: TwinWidgetType, hint?: string): void
   (e: 'undo'): void
@@ -65,7 +65,9 @@ const emit = defineEmits<{
 }>()
 const { t } = useI18n()
 
-const collapsed = ref(false)
+const collapsed = ref(props.collapsedIn ?? (typeof window !== 'undefined' && window.innerWidth < 1500))
+watch(() => props.collapsedIn, (v) => { if (v !== undefined) collapsed.value = v })
+function toggleCollapsed() { collapsed.value = !collapsed.value }
 const agents = ref<Array<{ id: string; name: string }>>([])
 const agentId = ref(localStorage.getItem(`weknora.tw.agent.${props.domainId}`) || '')
 const sessionKey = `weknora.tw.session.${props.domainId}`

@@ -94,10 +94,13 @@ import { listCQs } from '../api'
 import { useStream } from '@/api/chat/streame'
 import { listWorlds, stepWorld, type SimEffect } from '../api'
 
-const props = defineProps<{ domainId: string; domainName: string; worldId: string }>()
+const props = withDefaults(defineProps<{ domainId: string; domainName: string; worldId: string; collapsedIn?: boolean }>(), { collapsedIn: undefined })
 const { t } = useI18n()
 
-const collapsed = ref(false)
+const collapsed = ref(props.collapsedIn ?? (typeof window !== 'undefined' && window.innerWidth < 1500))
+watch(() => props.collapsedIn, (v) => { if (v !== undefined) collapsed.value = v })
+function toggleCollapsed() { collapsed.value = !collapsed.value }
+
 const tab = ref<'chat' | 'audit' | 'ask'>('chat')
 const tabs = [
   { key: 'chat' as const, label: t('kg.sb.aiChat') },
@@ -238,8 +241,8 @@ defineExpose({ appendNote, loadEffects })
   background: var(--td-bg-color-container);
   border-left: 1px solid var(--td-component-stroke);
   flex: 0 0 350px;
-  width: 350px;
   min-width: 0;
+  overflow: hidden;
   &.is-collapsed { flex-basis: 46px; width: 46px; }
 
   &__head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; }

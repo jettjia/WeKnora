@@ -1,8 +1,11 @@
 <template>
-  <div class="sbx">
+  <div ref="rootEl" class="sbx">
     <!-- ① 顶栏:世界页签 + 运行状态 + 操作簇 -->
     <div class="sbx__top">
       <div class="sbx__worlds">
+        <t-tooltip v-if="!leftOpen" :content="t('kg.sb.timeline')">
+          <t-button size="small" variant="text" @click="leftOpen = true"><t-icon name="chevron-right" /></t-button>
+        </t-tooltip>
         <t-tooltip :content="t('kg.sb.cloneNote', { n: state?.config?.samplePerObject ?? 20 })">
           <span class="sbx__brand">{{ t('kg.sb.worlds') }}</span>
         </t-tooltip>
@@ -41,6 +44,11 @@
         <t-popconfirm v-if="worldId && !archived" :content="t('kg.sb.archiveConfirm', { n: curWorld?.name || '' })" @confirm="doArchive">
           <t-button size="small" theme="danger" variant="outline">{{ t('kg.sb.archive') }}</t-button>
         </t-popconfirm>
+        <t-tooltip :content="isFull ? t('kg.sb.fullExit') : t('kg.sb.full')">
+          <t-button size="small" variant="outline" @click="toggleFull">
+            <t-icon :name="isFull ? 'fullscreen-exit' : 'fullscreen'" />
+          </t-button>
+        </t-tooltip>
       </div>
     </div>
 
@@ -56,7 +64,11 @@
     <!-- ② 五区主体 -->
     <div v-else class="sbx__body">
       <!-- 左栏:推进控制 + 态势卡组 + 场景探索 -->
-      <div class="sbx__left">
+      <div v-show="leftOpen" class="sbx__left" :style="{ width: colLeft + 'px', flexBasis: colLeft + 'px' }">
+        <div class="sbx__left-h">
+          <span>{{ t('kg.sb.timeline') }}</span>
+          <t-button size="small" variant="text" @click="leftOpen = false"><t-icon name="chevron-left" /></t-button>
+        </div>
         <div class="sbx__ctrl">
           <t-button size="small" theme="primary" block :disabled="archived" :loading="stepping" @click="doStep(1)">
             {{ t('kg.sb.step1') }}
@@ -120,6 +132,8 @@
         </div>
       </div>
 
+      <PanelSplitter v-if="leftOpen" :width="colLeft" :min="180" :max="420" side="l" @resize="(w: number) => setCol('left', w)" />
+
       <!-- 中央:四模式画布 -->
       <div class="sbx__center">
         <div class="sbx__modes">
@@ -143,8 +157,9 @@
         <div class="sbx__chain" v-else-if="mode === 'inst'">{{ instSource }}</div>
       </div>
 
+      <PanelSplitter :width="colMid" :min="240" :max="480" side="r" @resize="(w: number) => setCol('mid', w)" />
       <!-- 右中:传播过程 / 未来事件 / 规则系统 -->
-      <div class="sbx__mid">
+      <div class="sbx__mid" :style="{ width: colMid + 'px', flex: `0 0 ${colMid}px` }">
         <div class="sbx__mid-tabs">
           <button v-for="tb in midTabs" :key="tb.key" class="sbx__mid-tab" :class="{ 'is-on': midTab === tb.key }"
             @click="midTab = tb.key">{{ tb.label }}</button>
@@ -219,8 +234,10 @@
         </div>
       </div>
 
+      <PanelSplitter v-if="!aiCollapsed" :width="colAi" :min="260" :max="520" side="r" @resize="(w: number) => setCol('ai', w)" />
       <!-- AI 推演指挥 -->
-      <SandboxAIPanel ref="aiPanel" :domain-id="curWorld?.domainId || ''" :domain-name="domainNameOf(curWorld)" :world-id="worldId" />
+      <SandboxAIPanel ref="aiPanel" :domain-id="curWorld?.domainId || ''" :domain-name="domainNameOf(curWorld)" :world-id="worldId"
+        :collapsed-in="aiCollapsed" :style="aiCollapsed ? { flex: '0 0 46px', width: '46px' } : { flex: `0 0 ${colAi}px`, width: colAi + 'px' }" />
     </div>
 
     <!-- 新建世界 -->
@@ -434,6 +451,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
 import SandboxAIPanel from '../components/SandboxAIPanel.vue'
+import PanelSplitter from '../components/PanelSplitter.vue'
 import {
   archiveWorld, cancelSimEvent, compareCheckpoints, createWorld, deleteSimRule, domainGraph, getWorldState,
   listActions, listCheckpoints, listDomains, listObjects, listSimRules, listWorlds, objectInstanceGraph,
@@ -444,6 +462,97 @@ import {
 } from '../api'
 
 const { t } = useI18n()
+
+// ---- 布局:分栏宽度(持久化)+全屏 ----
+const rootEl = ref<HTMLElement>()
+const COL_KEY = 'weknora.sb.cols'
+const savedCols = (() => { try { return JSON.parse(localStorage.getItem(COL_KEY) || '{}') } catch { return {} } })()
+const aiCollapsed = ref(savedCols.aiOff === true || (typeof window !== 'undefined' && window.innerWidth < 1500))
+const colLeft = ref(Math.max(savedCols.left || 280, 180))
+const colMid = ref(Math.max(savedCols.mid || 330, 240))
+const colAi = ref(Math.max(savedCols.ai || 350, 260))
+const leftOpen = ref(savedCols.leftOff !== true)
+// 可用宽度 = 根容器 - 中央画布保底 - 手柄;单列拖宽不得把其他栏挤出屏幕
+function availFor(k: 'left' | 'mid' | 'ai'): number {
+  const total = rootEl.value?.clientWidth || 1280
+  const centerMin = 280
+  const splitters = 15
+  const others = (k === 'left' ? colMid.value + colAi.value : k === 'mid' ? colLeft.value + colAi.value : colLeft.value + colMid.value)
+  return Math.max(200, total - centerMin - splitters - others)
+}
+// 拖宽某栏时,不足的空间从其他侧栏匀出(各栏不低于自身下限;中央画布保持保底)
+function yieldSpace(k: 'left' | 'mid' | 'ai', deficit: number) {
+  const others: Array<{ name: 'left' | 'mid' | 'ai'; ref: { value: number }; min: number }> =
+    k === 'left' ? [{ name: 'mid', ref: colMid, min: 240 }, { name: 'ai', ref: colAi, min: 260 }]
+    : k === 'mid' ? [{ name: 'left', ref: colLeft, min: 180 }, { name: 'ai', ref: colAi, min: 260 }]
+    : [{ name: 'left', ref: colLeft, min: 180 }, { name: 'mid', ref: colMid, min: 240 }]
+  for (const o of others) {
+    if (deficit <= 0) break
+    const canGive = o.ref.value - o.min
+    if (canGive > 0) {
+      const give = Math.min(canGive, deficit)
+      o.ref.value -= give
+      deficit -= give
+    }
+  }
+}
+function setCol(k: 'left' | 'mid' | 'ai', w: number) {
+  w = Math.round(w)
+  // 拖拽只改宽度,不联动折叠(折叠走显式按钮)
+  const want = w - availFor(k)
+  if (want > 0) yieldSpace(k, want)
+  w = Math.min(w, availFor(k))
+  if (k === 'left') colLeft.value = w
+  if (k === 'mid') colMid.value = w
+  if (k === 'ai') colAi.value = w
+  localStorage.setItem(COL_KEY, JSON.stringify({ left: colLeft.value, mid: colMid.value, ai: colAi.value, leftOff: !leftOpen.value }))
+}
+function setAiCollapsed(v: boolean) {
+  aiCollapsed.value = v
+  localStorage.setItem(COL_KEY, JSON.stringify({ left: colLeft.value, mid: colMid.value, ai: colAi.value, leftOff: !leftOpen.value, aiOff: v }))
+}
+// 窗口变化/初始:超宽时按 ai→mid→left 顺序收缩,保证 AI 面板始终可见
+function fitCols() {
+  const body = rootEl.value?.querySelector('.sbx__body') as HTMLElement | null
+  // 守卫:布局未就绪(body 过窄,如引导弹层/首帧)时不误判溢出
+  if (!body || body.clientWidth < 500) return
+  let guard = 60
+  while (body.scrollWidth > body.clientWidth + 2 && guard-- > 0) {
+    if (aiCollapsed.value) {
+      if (colMid.value > 240) colMid.value -= 20
+      else if (colLeft.value > 180) colLeft.value -= 20
+      else break
+    } else {
+      if (colAi.value > 260) colAi.value -= 20
+      else if (colMid.value > 240) colMid.value -= 20
+      else if (colLeft.value > 180) colLeft.value -= 20
+      else if (!aiCollapsed.value) { aiCollapsed.value = true; break }
+      else break
+    }
+  }
+  // 地板仍放不下 → 折叠 AI 面板(笔记本自适应)
+  if (body.scrollWidth > body.clientWidth + 2 && !aiCollapsed.value) {
+    aiCollapsed.value = true
+    return
+  }
+  localStorage.setItem(COL_KEY, JSON.stringify({ left: colLeft.value, mid: colMid.value, ai: colAi.value, leftOff: !leftOpen.value }))
+}
+let resizeTimer: number | null = null
+function onWinResize() {
+  if (resizeTimer) clearTimeout(resizeTimer)
+  resizeTimer = window.setTimeout(fitCols, 200)
+}
+if (typeof window !== 'undefined') window.addEventListener('resize', onWinResize)
+onBeforeUnmount(() => { if (resizeTimer) clearTimeout(resizeTimer); window.removeEventListener('resize', onWinResize) })
+const isFull = ref(false)
+async function toggleFull() {
+  try {
+    if (!document.fullscreenElement) { await rootEl.value?.requestFullscreen(); } else { await document.exitFullscreen() }
+  } catch { /* 用户拒绝/不支持时静默 */ }
+}
+function onFullChange() { isFull.value = !!document.fullscreenElement }
+if (typeof document !== 'undefined') document.addEventListener('fullscreenchange', onFullChange)
+onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullChange))
 
 // ---- 基础状态 ----
 const worlds = ref<SimWorld[]>([])
@@ -948,6 +1057,7 @@ async function onNodeClick(id: string) {
 onMounted(async () => {
   await loadWorlds()
   await nextTick()
+  fitCols()
   await redrawCurrent(true)
 })
 defineExpose({ openActions })
@@ -986,7 +1096,7 @@ defineExpose({ openActions })
   &__body { flex: 1; display: flex; min-height: 0; }
 
   &__left {
-    width: 280px; flex: 0 0 280px; overflow-y: auto; padding: 10px;
+    flex: 0 0 auto; overflow-y: auto; padding: 10px;
     border-right: 1px solid var(--td-component-stroke); background: var(--td-bg-color-container);
     display: flex; flex-direction: column; gap: 10px;
   }
@@ -1017,15 +1127,17 @@ defineExpose({ openActions })
   &__tl-evt { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 3px; }
   &__tl-desc { font-size: 11px; line-height: 1.4; color: var(--td-text-color-primary); }
 
-  &__center { flex: 1 1 360px; min-width: 360px; display: flex; flex-direction: column; background: var(--td-bg-color-container); }
+  &__center { flex: 1 1 280px; min-width: 280px; display: flex; flex-direction: column; background: var(--td-bg-color-container); }
   &__modes {
-    display: flex; align-items: center; gap: 6px; padding: 8px 12px;
+    display: flex; align-items: center; gap: 6px; padding: 8px 12px; flex-wrap: nowrap;
+    overflow-x: auto; overflow-y: hidden;
     border-bottom: 1px solid var(--td-component-stroke);
+    &::-webkit-scrollbar { height: 0; }
   }
   &__modes-spacer { flex: 1; }
   &__mode {
     border: none; background: transparent; cursor: pointer; font-size: 12px; padding: 5px 12px;
-    border-radius: 14px; color: var(--td-text-color-secondary);
+    border-radius: 14px; color: var(--td-text-color-secondary); white-space: nowrap; flex-shrink: 0;
     &.is-on { background: var(--app-accent-purple, #7c4dff); color: #fff; font-weight: 600; }
   }
   &__search { width: 160px; }

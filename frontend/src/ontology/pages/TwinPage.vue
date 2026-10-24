@@ -1,5 +1,5 @@
 <template>
-  <div class="twp">
+  <div ref="rootEl" class="twp">
     <!-- ① 顶栏 -->
     <div class="twp__top">
       <div class="twp__top-l">
@@ -32,13 +32,18 @@
         <t-button v-if="editing" size="small" theme="primary" :loading="publishing" @click="doPublish">
           {{ t('kg.tw.publish') }}
         </t-button>
+        <t-tooltip :content="isFull ? t('kg.sb.fullExit') : t('kg.sb.full')">
+          <t-button size="small" variant="outline" @click="toggleFull">
+            <t-icon :name="isFull ? 'fullscreen-exit' : 'fullscreen'" />
+          </t-button>
+        </t-tooltip>
       </div>
     </div>
 
     <!-- ② 主体(无大屏时画布区显示引导) -->
     <div class="twp__body">
       <!-- 左栏:孪生管理 -->
-      <div v-if="leftOpen" class="twp__left">
+      <div v-show="leftOpen" class="twp__left" :style="{ width: colLeft + 'px', flexBasis: colLeft + 'px' }">
         <div class="twp__left-h">
           <span>{{ t('kg.tw.boards') }}</span>
           <t-button size="small" variant="text" @click="leftOpen = false"><t-icon name="close" /></t-button>
@@ -63,6 +68,7 @@
           <t-button size="small" variant="outline" block @click="applyTemplate(tpl.id, tpl.title)">{{ t('kg.tw.applyTpl') }}</t-button>
         </div>
       </div>
+      <PanelSplitter v-if="leftOpen" :width="colLeft" :min="200" :max="420" side="l" @resize="(w: number) => setCol('left', w)" />
 
       <!-- 中央:组件画布 -->
       <div class="twp__center" :class="{ 'is-preview': !editing || preview }">
@@ -124,8 +130,10 @@
         </div>
       </div>
 
+      <PanelSplitter v-if="!aiCollapsed" :width="colAi" :min="260" :max="500" side="r" @resize="(w: number) => setCol('ai', w)" />
       <!-- AI 助手 -->
       <TwinAIPanel ref="aiPanel" :domain-id="board?.domainId || ''" :domain-name="domainName"
+        :collapsed-in="aiCollapsed" :style="aiCollapsed ? { flex: '0 0 46px', width: '46px' } : { flex: `0 0 ${colAi}px`, width: colAi + 'px' }"
         @add-module="addModule" @undo="undo" @redo="redo" @can-undo-redo="(_p: any) => syncUndoFlags()" />
 
       <!-- 设备详情弹窗 -->
@@ -234,11 +242,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
 import TwinWidgetView from '../components/TwinWidgetView.vue'
 import TwinAIPanel from '../components/TwinAIPanel.vue'
+import PanelSplitter from '../components/PanelSplitter.vue'
 import {
   createTwinFromTemplate, getObject, getTwinBoard, listDomains, listObjects, listTwinBoards, listTwinTemplates,
   publishTwinBoard, deleteTwinBoard, revokeTwinBoard, saveTwinBoard, twinBoardData,
@@ -249,6 +258,85 @@ const { t } = useI18n()
 const COLS = 12
 const ROW_H = 72
 
+// ---- 布局:分栏宽度(持久化)+全屏 ----
+const rootEl = ref<HTMLElement>()
+const COL_KEY = 'weknora.tw.cols'
+const savedCols = (() => { try { return JSON.parse(localStorage.getItem(COL_KEY) || '{}') } catch { return {} } })()
+const aiCollapsed = ref(savedCols.aiOff === true || (typeof window !== 'undefined' && window.innerWidth < 1500))
+const colLeft = ref(Math.max(savedCols.left || 280, 200))
+const colAi = ref(Math.max(savedCols.ai || 330, 260))
+const leftOpen = ref(savedCols.leftOff !== true)
+function availFor(k: 'left' | 'ai'): number {
+  const total = rootEl.value?.clientWidth || 1280
+  const canvasMin = 340
+  const splitters = 10
+  const others = k === 'left' ? colAi.value : colLeft.value
+  return Math.max(220, total - canvasMin - splitters - others)
+}
+function yieldSpace(k: 'left' | 'ai', deficit: number) {
+  const others: Array<{ name: 'left' | 'ai'; ref: { value: number }; min: number }> =
+    k === 'left' ? [{ name: 'ai', ref: colAi, min: 260 }] : [{ name: 'left', ref: colLeft, min: 200 }]
+  for (const o of others) {
+    if (deficit <= 0) break
+    const canGive = o.ref.value - o.min
+    if (canGive > 0) {
+      const give = Math.min(canGive, deficit)
+      o.ref.value -= give
+      deficit -= give
+    }
+  }
+}
+function setCol(k: 'left' | 'ai', w: number) {
+  w = Math.round(w)
+  const want = w - availFor(k)
+  if (want > 0) yieldSpace(k, want)
+  w = Math.min(w, availFor(k))
+  if (k === 'left') colLeft.value = w
+  if (k === 'ai') colAi.value = w
+  localStorage.setItem(COL_KEY, JSON.stringify({ left: colLeft.value, ai: colAi.value, leftOff: !leftOpen.value }))
+}
+function setAiCollapsed(v: boolean) {
+  aiCollapsed.value = v
+  localStorage.setItem(COL_KEY, JSON.stringify({ left: colLeft.value, ai: colAi.value, leftOff: !leftOpen.value, aiOff: v }))
+}
+function fitCols() {
+  const body = rootEl.value?.querySelector('.twp__body') as HTMLElement | null
+  if (!body || body.clientWidth < 500) return
+  let guard = 60
+  while (body.scrollWidth > body.clientWidth + 2 && guard-- > 0) {
+    if (aiCollapsed.value) {
+      if (colLeft.value > 200) colLeft.value -= 20
+      else break
+    } else {
+      if (colAi.value > 260) colAi.value -= 20
+      else if (colLeft.value > 200) colLeft.value -= 20
+      else if (!aiCollapsed.value) { aiCollapsed.value = true; break }
+      else break
+    }
+  }
+  if (body.scrollWidth > body.clientWidth + 2 && !aiCollapsed.value) {
+    aiCollapsed.value = true
+    return
+  }
+  localStorage.setItem(COL_KEY, JSON.stringify({ left: colLeft.value, ai: colAi.value, leftOff: !leftOpen.value }))
+}
+let resizeTimer: number | null = null
+function onWinResize() {
+  if (resizeTimer) clearTimeout(resizeTimer)
+  resizeTimer = window.setTimeout(fitCols, 200)
+}
+if (typeof window !== 'undefined') window.addEventListener('resize', onWinResize)
+onBeforeUnmount(() => { if (resizeTimer) clearTimeout(resizeTimer); window.removeEventListener('resize', onWinResize) })
+const isFull = ref(false)
+async function toggleFull() {
+  try {
+    if (!document.fullscreenElement) { await rootEl.value?.requestFullscreen() } else { await document.exitFullscreen() }
+  } catch { /* 静默 */ }
+}
+function onFullChange() { isFull.value = !!document.fullscreenElement }
+if (typeof document !== 'undefined') document.addEventListener('fullscreenchange', onFullChange)
+onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullChange))
+
 // ---- 状态 ----
 const boards = ref<TwinBoard[]>([])
 const board = ref<TwinBoard | null>(null)
@@ -257,7 +345,6 @@ const domains = ref<Array<{ id: string; name: string }>>([])
 const domainObjects = ref<Array<{ id: string; name: string }>>([])
 const objectAttrs = ref<Array<{ name: string; type: string }>>([])
 const numericAttrs = computed(() => objectAttrs.value.filter((a) => ['decimal', 'integer', 'number'].includes(a.type)))
-const leftOpen = ref(false)
 const boardSearch = ref('')
 const pageKey = ref('home')
 const preview = ref(false)
@@ -632,6 +719,8 @@ async function doDelete(b: TwinBoard) {
 onMounted(async () => {
   templates.value = (await listTwinTemplates()) || []
   await loadAll()
+  await nextTick()
+  fitCols()
   restartTimer()
 })
 onBeforeUnmount(() => { if (timer) clearInterval(timer) })
@@ -663,7 +752,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 
   &__body { flex: 1; display: flex; min-height: 0; }
   &__left {
-    width: 280px; flex: 0 0 280px; overflow-y: auto; padding: 10px;
+    flex: 0 0 auto; overflow-y: auto; padding: 10px;
     border-right: 1px solid var(--td-component-stroke); background: var(--td-bg-color-container);
     display: flex; flex-direction: column; gap: 8px;
   }
@@ -684,7 +773,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
   &__tpl-title { font-size: 12px; font-weight: 600; }
   &__tpl-desc { font-size: 11px; color: var(--td-text-color-secondary); margin: 3px 0 6px; line-height: 1.5; }
 
-  &__center { flex: 1; min-width: 360px; display: flex; flex-direction: column; overflow: hidden;
+  &__center { flex: 1 1 320px; min-width: 320px; display: flex; flex-direction: column; overflow: hidden;
     &.is-preview .twp__widget { cursor: default; } }
   &__toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px;
     background: var(--td-bg-color-container); border-bottom: 1px solid var(--td-component-stroke); }
