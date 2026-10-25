@@ -161,6 +161,18 @@ function box(w: number, h: number, d: number, m: any, x = 0, y = 0, z = 0): any 
   mesh.position.set(x, y, z)
   return mesh
 }
+function makeAoTexture(): any {
+  const cv = document.createElement('canvas')
+  cv.width = cv.height = 128
+  const ctx = cv.getContext('2d')!
+  const g = ctx.createRadialGradient(64, 64, 18, 64, 64, 62)
+  g.addColorStop(0, 'rgba(10, 16, 28, 0.85)')
+  g.addColorStop(0.55, 'rgba(10, 16, 28, 0.38)')
+  g.addColorStop(1, 'rgba(10, 16, 28, 0)')
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, 128, 128)
+  return new THREE.CanvasTexture(cv)
+}
 function stripe(w: number, d: number, x: number, z: number): any {
   const s = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ color: 0xf5b800 }))
   s.rotation.x = -Math.PI / 2
@@ -332,13 +344,15 @@ async function build() {
   scene.fog = new THREE.Fog(0xaebccd, 62, 150)
 
   camera = new THREE.PerspectiveCamera(46, w / h, 0.1, 500)
-  homePos = new THREE.Vector3(0, 20, 33)
+  homePos = new THREE.Vector3(0, 17.5, 31)
   camera.position.copy(homePos)
   renderer = new THREE.WebGLRenderer({ antialias: true })
   renderer.setSize(w, h)
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   renderer.toneMapping = THREE.ACESFilmicToneMapping
   renderer.toneMappingExposure = 1.08
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap
   host.value.appendChild(renderer.domElement)
 
   controls = new OrbitControls(camera, renderer.domElement)
@@ -353,6 +367,16 @@ async function build() {
   scene.add(new THREE.HemisphereLight(0xe8f2ff, 0x77828e, 1.05))
   const dir = new THREE.DirectionalLight(0xfff2df, 1.5)
   dir.position.set(26, 36, 18)
+  dir.castShadow = true
+  dir.shadow.mapSize.set(2048, 2048)
+  dir.shadow.camera.left = -32
+  dir.shadow.camera.right = 32
+  dir.shadow.camera.top = 32
+  dir.shadow.camera.bottom = -32
+  dir.shadow.camera.near = 8
+  dir.shadow.camera.far = 90
+  dir.shadow.bias = -0.0006
+  dir.shadow.radius = 4
   scene.add(dir)
   const fill = new THREE.DirectionalLight(0xa8d4ff, 0.5)
   fill.position.set(-16, 22, -28)
@@ -364,6 +388,7 @@ async function build() {
     new THREE.MeshStandardMaterial({ color: 0x99a1ab, roughness: 0.92, metalness: 0.05 }),
   )
   ground.rotation.x = -Math.PI / 2
+  ground.receiveShadow = true
   scene.add(ground)
   const grid = new THREE.GridHelper(58, 29, 0x88919b, 0x8d96a0)
   ;(grid.material as any).transparent = true
@@ -386,13 +411,16 @@ async function build() {
   const steel = mat(0x5b6b7c, { rough: 0.55, metal: 0.55 })
   const ductM = mat(0x77848f, { rough: 0.5, metal: 0.45 })
   for (const zt of [-12, 0, 12]) {
-    scene.add(box(26, 0.22, 0.22, steel, 0, 8.6, zt))
+    const trussGrp = new THREE.Group()
+    trussGrp.add(box(26, 0.22, 0.22, steel, 0, 8.6, zt))
     scene.add(box(26, 0.22, 0.22, steel, 0, 9.8, zt))
     for (let i = -12; i <= 12; i += 2.4) {
       scene.add(box(0.14, 1.2, 0.14, steel, i, 9.2, zt))
       scene.add(box(0.1, 1.45, 0.1, steel, i + 1.2, 9.2, zt))
     }
-    for (const dx of [-12, 12]) scene.add(box(0.3, 9.8, 0.3, steel, dx, 4.9, zt))
+    for (const dx of [-12, 12]) trussGrp.add(box(0.3, 9.8, 0.3, steel, dx, 4.9, zt))
+    trussGrp.traverse((o: any) => { if (o.isMesh) o.castShadow = true })
+    scene.add(trussGrp)
   }
   for (const xOff of [-4.5, 4.5]) {
     const duct = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 44, 14), ductM)
@@ -416,7 +444,10 @@ async function build() {
   for (let i = 0; i < 5; i++) scene.add(stripe(1.2, 0.5, -5.4 + i * 2.7, 20.5))
 
   // 中央滚筒输送线:深色带体 + 流动料箱
-  scene.add(box(1.9, 0.3, 46, mat(0x2c3542, { rough: 0.8, metal: 0.25 }), 0, 0.55, 0))
+  const beltMesh = box(1.9, 0.3, 46, mat(0x2c3542, { rough: 0.8, metal: 0.25 }), 0, 0.55, 0)
+  beltMesh.castShadow = true
+  beltMesh.receiveShadow = true
+  scene.add(beltMesh)
   const legs = mat(0x39424d, { rough: 0.7 })
   for (let z = -21; z <= 21; z += 7) for (const dx of [-0.7, 0.7]) scene.add(box(0.4, 0.42, 0.4, legs, dx, 0.21, z))
   for (let z = -22; z <= 22; z += 1.3) {
@@ -439,15 +470,26 @@ async function build() {
     const st = classify(row)
     const side = i % 2
     const col = Math.floor(i / 2)
-    const x = side === 0 ? -7.0 : 7.0
-    const z = -17.6 + col * 5.0
+    const x = side === 0 ? -6.0 : 6.0
+    const z = -17.4 + col * 5.0
     const machine = buildMachine(row, st)
+    machine.scale.setScalar(1.22)
     machine.position.set(x, 0, z)
     machine.rotation.y = side === 0 ? Math.PI / 2 : -Math.PI / 2
     machine.userData = { row, st, phase: Math.random() * Math.PI * 2 }
+    machine.traverse((o: any) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true } })
     scene.add(machine)
     pickables.push(machine)
     machines.push({ mesh: machine, row, status: st, phase: Math.random() * Math.PI * 2 })
+    const aoTex = makeAoTexture()
+    const ao = new THREE.Mesh(
+      new THREE.PlaneGeometry(6.6, 5.6),
+      new THREE.MeshBasicMaterial({ map: aoTex, transparent: true, opacity: 0.5, depthWrite: false }),
+    )
+    ao.rotation.x = -Math.PI / 2
+    ao.position.set(x, 0.024, z)
+    ao.scale.setScalar(1.22)
+    scene.add(ao)
     const half = 2.6
     scene.add(stripe(5.2, 0.12, x, z - half))
     scene.add(stripe(5.2, 0.12, x, z + half))
@@ -455,7 +497,7 @@ async function build() {
     scene.add(stripe(0.12, 5.2, x + half, z))
     const badge = makeBadge(labelOf(row, i), st)
     badge.addEventListener('click', (ev) => { ev.stopPropagation(); openCard(row, machine) })
-    badges.push({ el: badge, pos: new THREE.Vector3(x, 4.4, z) })
+    badges.push({ el: badge, pos: new THREE.Vector3(x, 4.15, z) })
   })
   drawMinimap()
 
@@ -678,6 +720,11 @@ onBeforeUnmount(dispose)
   &__mini { border: 1px solid rgba(72, 140, 255, .45); border-radius: 6px; }
 
   &__overlay { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
+  // 暗角:径向压暗四周,明亮地坪柔和过渡到暗色 UI
+  &::after {
+    content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 3;
+    background: radial-gradient(ellipse 118% 96% at 50% 46%, transparent 55%, rgba(10, 16, 30, .34) 86%, rgba(8, 12, 24, .62) 100%);
+  }
   :deep(.tscene__badge) {
     position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer;
     display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
@@ -688,6 +735,10 @@ onBeforeUnmount(dispose)
     &:hover { border-color: #48b8f0; box-shadow: 0 0 12px rgba(56, 189, 248, .5); }
   }
   :deep(.tscene__badge-ic) { font-size: 12px; font-weight: 800; line-height: 1; }
+  :deep(.tscene__badge)::after {
+    content: ''; position: absolute; left: 50%; top: 100%; width: 1px; height: 12px;
+    background: linear-gradient(rgba(100, 160, 230, .75), transparent);
+  }
   :deep(.tscene__badge-tx) { font-size: 11px; font-weight: 600; color: #eaf2ff; }
 
   // 玻璃拟态详情卡(青色发光边)
