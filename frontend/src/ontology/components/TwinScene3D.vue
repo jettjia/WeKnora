@@ -268,7 +268,7 @@ function buildTower(st: string): any {
   return g
 }
 
-function buildMachine(row: Record<string, any>, st: string): any {
+function buildMachine(row: Record<string, any>, st: string, detail = true): any {
   const g = new THREE.Group()
   const ty = typeOf(row)
   const body = mat(0xe3e7ea, { rough: 0.5, metal: 0.2 })   // 白机身
@@ -355,14 +355,16 @@ function buildMachine(row: Record<string, any>, st: string): any {
     for (let i = -1; i <= 1; i++) g.add(box(0.7, 0.05, 2.2, dark, i * 1.1, 3.02, 0))
     g.add(box(0.55, 1.5, 1.4, mat(0xcdd5db, { rough: 0.55 }), 2.02, 1.35, 0.4))
     g.add(box(0.05, 0.55, 0.8, mat(0x0f2a44, { emissive: 0x1e88d1, ei: 0.5 }), 2.31, 1.7, 0.4))
-    // 顶罩(分级轮廓) + 双门把手 + 脚杯 + 顶部线槽
-    g.add(box(3.2, 0.5, 2.6, mat(0xd3d8dc, { rough: 0.5 }), 0, 3.25, 0))
-    g.add(box(0.7, 0.05, 0.07, mat(0x2a3340, { metal: 0.6 }), -0.62, 1.9, 1.56))
-    g.add(box(0.7, 0.05, 0.07, mat(0x2a3340, { metal: 0.6 }), 0.72, 1.9, 1.56))
-    for (const fx of [-1.5, 1.5]) for (const fz of [-1.4, 1.4]) {
-      g.add(box(0.34, 0.16, 0.34, mat(0x39424d, { rough: 0.6, metal: 0.4 }), fx, 0.08, fz))
+    // 顶罩(分级轮廓) + 双门把手 + 脚杯 + 顶部线槽(设备多时降级保帧率)
+    if (detail) {
+      g.add(box(3.2, 0.5, 2.6, mat(0xd3d8dc, { rough: 0.5 }), 0, 3.25, 0))
+      g.add(box(0.7, 0.05, 0.07, mat(0x2a3340, { metal: 0.6 }), -0.62, 1.9, 1.56))
+      g.add(box(0.7, 0.05, 0.07, mat(0x2a3340, { metal: 0.6 }), 0.72, 1.9, 1.56))
+      for (const fx of [-1.5, 1.5]) for (const fz of [-1.4, 1.4]) {
+        g.add(box(0.34, 0.16, 0.34, mat(0x39424d, { rough: 0.6, metal: 0.4 }), fx, 0.08, fz))
+      }
+      g.add(box(0.14, 0.14, 2.9, mat(0x2a3340, { rough: 0.5, metal: 0.5 }), -1.55, 3.05, 0))
     }
-    g.add(box(0.14, 0.14, 2.9, mat(0x2a3340, { rough: 0.5, metal: 0.5 }), -1.55, 3.05, 0))
     const tower = buildTower(st)
     tower.position.set(-1.45, 3.55, -1.1)
     g.add(tower)
@@ -637,15 +639,20 @@ async function build() {
   // 设备双列布置(面向中央走廊) + 机位黄色描边
   const n = props.rows.length
   const per = Math.ceil(n / 2)
+  // 密度自适应:≤16 台大间距大机型;>16 台收间距缩机型降细节(官方 128 台满排观感)
+  const dense = n > 16
+  const zStep = dense ? Math.min(2.62, 40 / per) : 5.0
+  const mScale = dense ? 1.02 : 1.32
+  const corridorX = dense ? 5.4 : 5.8
   props.rows.forEach((row, i) => {
     void per
     const st = classify(row)
     const side = i % 2
     const col = Math.floor(i / 2)
-    const x = side === 0 ? -5.8 : 5.8
-    const z = -17.4 + col * 5.0
-    const machine = buildMachine(row, st)
-    machine.scale.setScalar(1.32)
+    const x = side === 0 ? -corridorX : corridorX
+    const z = dense ? -19.2 + col * zStep : -17.4 + col * zStep
+    const machine = buildMachine(row, st, !dense)
+    machine.scale.setScalar(mScale)
     machine.position.set(x, 0, z)
     machine.rotation.y = side === 0 ? Math.PI / 2 : -Math.PI / 2
     machine.userData = { row, st, phase: Math.random() * Math.PI * 2 }
@@ -660,7 +667,7 @@ async function build() {
     )
     ao.rotation.x = -Math.PI / 2
     ao.position.set(x, 0.024, z)
-    ao.scale.setScalar(1.32)
+    ao.scale.setScalar(mScale)
     scene.add(ao)
     const half = 2.6
     scene.add(stripe(5.2, 0.12, x, z - half))
@@ -669,7 +676,7 @@ async function build() {
     scene.add(stripe(0.12, 5.2, x + half, z))
     const badge = makeBadge(labelOf(row, i), st)
     badge.addEventListener('click', (ev) => { ev.stopPropagation(); openCard(row, machine) })
-    badges.push({ el: badge, pos: new THREE.Vector3(x, 4.15, z) })
+    badges.push({ el: badge, pos: new THREE.Vector3(x, dense ? 3.4 : 4.15, z) })
   })
   drawMinimap()
 

@@ -655,11 +655,13 @@ type WorldConfig struct {
 
 // WorldKpi 场景 KPI:对世界内某对象某属性做聚合。
 type WorldKpi struct {
-	Name   string `json:"name"`
-	Object string `json:"object"`
-	Attr   string `json:"attr"`
-	Agg    string `json:"agg"` // sum|count|avg
-	Unit   string `json:"unit"`
+	Name   string  `json:"name"`
+	Object string  `json:"object"`
+	Attr   string  `json:"attr"`
+	Agg    string  `json:"agg"`    // sum|count|avg
+	Unit   string  `json:"unit"`
+	Target float64 `json:"target"` // 目标值(0=未设)
+	Op     string  `json:"op"`     // lte 越低越好 | gte 越高越好(默认)
 }
 
 // WorldPosture 态势(世界状态卡 + 风险 TOP)。

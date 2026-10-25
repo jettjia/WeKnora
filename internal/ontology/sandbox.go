@@ -958,8 +958,31 @@ func (e *Engine) sandboxRecompute(ctx context.Context, w *SimulationWorld) {
 	w.SimTime = simTime
 
 	if len(cfg.Kpis) > 0 {
+		// 业务属性名 → 物理列名映射(克隆 attrs 键=物理列,如 温度→temperature)
+		colMap := map[string]string{}
+		objs, _ := e.repo.ListObjects(ctx, w.TenantID, w.DomainID)
+		objIDs := map[string]string{}
+		for i := range objs {
+			objIDs[objs[i].Name] = objs[i].ID
+		}
+		for _, k := range cfg.Kpis {
+			oid, ok := objIDs[k.Object]
+			if !ok {
+				continue
+			}
+			atrs, _ := e.repo.ListAttributes(ctx, w.TenantID, oid)
+			for _, a := range atrs {
+				if a.Name == k.Attr && a.Bind != "" {
+					parts := strings.Split(a.Bind, ".")
+					if len(parts) == 3 {
+						colMap[k.Object+"."+k.Attr] = parts[2]
+					}
+				}
+			}
+		}
 		values := map[string]any{}
 		for _, k := range cfg.Kpis {
+			col := colMap[k.Object+"."+k.Attr]
 			var sum, cnt, num float64
 			for _, ent := range ents {
 				if !strings.EqualFold(ent.ObjectName, k.Object) {
@@ -968,7 +991,11 @@ func (e *Engine) sandboxRecompute(ctx context.Context, w *SimulationWorld) {
 				attrs := map[string]any{}
 				_ = json.Unmarshal(ent.Attrs, &attrs)
 				cnt++
-				if f, ok := toFloat(attrs[k.Attr]); ok {
+				// 双键兼容:生产克隆键=物理列名,测试/直查克隆键=业务属性名
+				if f, ok := toFloat(attrs[col]); ok {
+					sum += f
+					num++
+				} else if f, ok := toFloat(attrs[k.Attr]); ok {
 					sum += f
 					num++
 				}

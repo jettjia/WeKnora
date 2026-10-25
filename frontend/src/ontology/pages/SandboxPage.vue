@@ -102,6 +102,17 @@
           </div>
 
           <div class="sbx__card">
+            <div class="sbx__card-h">{{ t('kg.sb.goalCard') }}</div>
+            <div v-if="!goalRows.length" class="sbx__card-sub">{{ t('kg.sb.goalEmpty') }}</div>
+            <div v-for="g in goalRows" :key="g.name" class="sbx__goal" :class="{ 'is-ok': g.pass, 'is-bad': !g.pass }">
+              <div class="sbx__goal-row">
+                <span class="sbx__goal-name">{{ g.name }}</span>
+                <span class="sbx__goal-state">{{ g.pass ? '✓ ' + t('kg.sb.goalOk') : '✗ ' + t('kg.sb.goalBad') }}</span>
+              </div>
+              <div class="sbx__goal-bar"><i :style="{ width: g.pct + '%' }" /></div>
+              <div class="sbx__goal-sub">{{ t('kg.sb.goalCur') }} {{ g.cur }}{{ g.unit }} / {{ t('kg.sb.goalTarget') }} {{ g.target }}{{ g.unit }} · {{ g.pct }}%</div>
+            </div>
+
             <div class="sbx__card-h">{{ t('kg.sb.riskTop') }}</div>
             <template v-if="posture?.risks?.length">
               <div v-for="(rk, i) in posture.risks" :key="i" class="sbx__risk">
@@ -174,6 +185,10 @@
           <div class="sbx__statrow-sub">
             <t-tag size="small" variant="outline">{{ t('kg.sb.entAffected') }} {{ tickStats.entities }}</t-tag>
             <t-tag size="small" variant="outline">{{ t('kg.sb.ruleAffected') }} {{ tickStats.rules }}</t-tag>
+          </div>
+          <div v-if="deadlineEvent" class="sbx__obs is-timing">
+            <span class="sbx__obs-chip">{{ t('kg.sb.timingWindow') }}</span>
+            {{ t('kg.sb.tick') }} {{ state?.world?.tick }}~#{{ deadlineEvent.tickDue }} · {{ evtLabel(deadlineEvent) }}
           </div>
           <div class="sbx__sect-h">{{ t('kg.sb.observations') }}</div>
           <div v-if="!observations.length" class="sbx__obsempty">
@@ -369,8 +384,12 @@
         <t-input v-model="k.name" size="small" :placeholder="t('kg.sb.kpiName')" style="width: 110px" />
         <t-input v-model="k.object" size="small" :placeholder="t('kg.sb.kpiObject')" style="width: 110px" />
         <t-input v-model="k.attr" size="small" :placeholder="t('kg.sb.kpiAttr')" style="width: 110px" />
-        <t-select v-model="k.agg" size="small" style="width: 76px">
+        <t-select v-model="k.agg" size="small" style="width: 72px">
           <t-option value="sum" label="sum" /><t-option value="count" label="count" /><t-option value="avg" label="avg" />
+        </t-select>
+        <t-input-number v-model="k.target" size="small" :min="0" :placeholder="t('kg.sb.kpiTarget')" style="width: 88px" />
+        <t-select v-model="k.op" size="small" style="width: 64px">
+          <t-option value="gte" :label="t('kg.sb.kpiGte')" /><t-option value="lte" :label="t('kg.sb.kpiLte')" />
         </t-select>
         <t-button size="small" variant="text" theme="danger" @click="kpiDraft.splice(i, 1)"><t-icon name="delete" /></t-button>
       </div>
@@ -477,7 +496,8 @@ const aiCollapsedByUser = ref(savedCols.aiOff === true)
 const colLeft = ref(Math.max(savedCols.left || 280, 180))
 const colMid = ref(Math.max(savedCols.mid || 330, 240))
 const colAi = ref(Math.max(savedCols.ai || 350, 260))
-const leftOpen = ref(savedCols.leftOff !== true)
+// 画布优先:窄屏(<1500)首访默认收起左栏(与孪生页同策略;用户手动展开后记忆)
+const leftOpen = ref(savedCols.leftOff !== undefined ? savedCols.leftOff !== true : (typeof window !== 'undefined' && window.innerWidth >= 1800))
 // 可用宽度 = 根容器 - 中央画布保底 - 手柄;单列拖宽不得把其他栏挤出屏幕
 function availFor(k: 'left' | 'mid' | 'ai'): number {
   const total = rootEl.value?.clientWidth || 1280
@@ -839,6 +859,25 @@ const kpiTrendCols = computed(() => {
     return { name, points: pts, last: vals[vals.length - 1] }
   })
 })
+// 目标体系:KPI 当前值 vs 目标值(lte 越低越好 / gte 越高越好),进度=完成度
+const goalRows = computed(() => {
+  const kpis = (state.value?.config?.kpis || []).filter((k: WorldKpi) => k.name && (k.target ?? 0) > 0)
+  if (!kpis.length) return []
+  const hist = [...(state.value?.kpiHist || [])].sort((a, b) => a.tick - b.tick)
+  const last = hist[hist.length - 1]?.values || {}
+  return kpis.map((k: WorldKpi) => {
+    const target = k.target ?? 0
+    const cur = Number(last[k.name] ?? 0)
+    const lte = k.op === 'lte'
+    const pass = lte ? cur <= target : cur >= target
+    const pctRaw = lte
+      ? (target > 0 ? (1 - Math.max(0, cur - target) / target) * 100 : 0)
+      : (target > 0 ? (cur / target) * 100 : 0)
+    const pct = Math.max(0, Math.min(999, Math.round(pctRaw)))
+    const fmt = (v: number) => Math.round(v * 100) / 100
+    return { name: k.name, cur: fmt(cur), target: fmt(target), unit: k.unit || '', pass, pct: Math.min(pct, 100), pctRaw: pct }
+  }).sort((a: any, b: any) => (a.pass === b.pass ? b.pctRaw - a.pctRaw : a.pass ? -1 : 1))
+})
 watch(kpiDrawer, (v) => { if (v) kpiDraft.value = JSON.parse(JSON.stringify(state.value?.config?.kpis || [])) })
 async function doSaveKpis() {
   state.value = { ...(state.value as WorldState), world: await updateWorldKpis(worldId.value, kpiDraft.value) }
@@ -956,7 +995,13 @@ async function ensureGraph() {
       labelBackground: true, labelBackgroundFill: getComputedStyle(document.documentElement).getPropertyValue('--td-bg-color-container').trim() || '#fff' } },
   })
   g6.on('node:click', (e: any) => onNodeClick(String(e.target?.id || '')))
-  ro = new ResizeObserver(() => { if (canvasEl.value && g6) g6.setSize(canvasEl.value.offsetWidth, canvasEl.value.offsetHeight) })
+  let roFit = 0
+  ro = new ResizeObserver(() => {
+    if (!canvasEl.value || !g6) return
+    g6.setSize(canvasEl.value.offsetWidth, canvasEl.value.offsetHeight)
+    window.clearTimeout(roFit)
+    roFit = window.setTimeout(() => { try { g6.fitView({ padding: 24 }) } catch (err) { console.warn('[sbx] fitView(resize) fail', err) } }, 160)
+  })
   ro.observe(canvasEl.value)
 }
 function destroyGraph() {
@@ -965,7 +1010,7 @@ function destroyGraph() {
   ro?.disconnect()
   ro = null
 }
-function fitView() { try { g6?.fitView() } catch { /* noop */ } }
+function fitView() { try { g6?.fitView({ padding: 24 }) } catch (err) { console.warn('[sbx] fitView(btn) fail', err) } }
 
 async function redrawCurrent(rebuild = false) {
   if (!worldId.value) return
@@ -979,7 +1024,6 @@ async function redrawCurrent(rebuild = false) {
     else if (mode.value === 'model') await drawModelGraph()
     else if (mode.value === 'prop') await drawPropagation()
     applyFilter()
-    window.setTimeout(() => { try { g6?.fitView(20) } catch { /* noop */ } }, 120)
   } catch (e) {
     console.warn('[sandbox] draw failed', e)
   }
@@ -992,7 +1036,9 @@ function graphData(nodes: any[], edges: any[]) {
       style: nodeStyle(n, p) })),
     edges: edges.map((e) => ({ id: String(e.id), source: String(e.from), target: String(e.to), data: { label: e.label || e.name || '' } })),
   })
-  g6.render()
+  Promise.resolve(g6.render()).finally(() => {
+    window.setTimeout(() => { try { g6?.fitView({ padding: 24 }) } catch (err) { console.warn('[sbx] fitView(render) fail', err) } }, 80)
+  })
 }
 function nodeStyle(n: any, p: ReturnType<typeof palette>) {
   if (n.kind === 'SimAction') return { fill: p.blue, stroke: p.blue, size: 30 }
@@ -1158,6 +1204,19 @@ defineExpose({ openActions })
   &__card-h { font-size: 11px; color: var(--td-text-color-secondary); margin-bottom: 6px; }
   &__card-main { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }
   &__card-sub { font-size: 12px; color: var(--td-text-color-secondary); line-height: 1.5; }
+  &__goal { border-left: 3px solid rgba(124, 129, 255, .5); padding: 5px 8px 6px; margin-bottom: 6px;
+    border-radius: 6px; background: rgba(24, 30, 52, .55);
+    &.is-ok { border-left-color: #22c55e; }
+    &.is-bad { border-left-color: #ef4444; } }
+  &__goal-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
+  &__goal-name { font-weight: 600; color: var(--td-text-color-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__goal-state { font-size: 11px; font-weight: 700; flex: 0 0 auto; }
+  &__goal.is-ok &__goal-state { color: #4ade80; }
+  &__goal.is-bad &__goal-state { color: #f87171; }
+  &__goal-bar { height: 5px; border-radius: 3px; background: rgba(124, 129, 255, .16); margin: 5px 0 3px; overflow: hidden;
+    i { display: block; height: 100%; background: linear-gradient(90deg, #7c81ff, #22d3ee); transition: width .6s ease; } }
+  &__goal.is-bad &__goal-bar i { background: linear-gradient(90deg, #ef4444, #f59e0b); }
+  &__goal-sub { font-size: 10px; color: var(--td-text-color-secondary); }
   &__risk { display: flex; align-items: center; justify-content: space-between; font-size: 12px; padding: 2px 0; }
   &__risk-idx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   &__risk-reason { font-size: 11px; color: var(--td-text-color-secondary); margin-top: 4px; line-height: 1.5; }
@@ -1216,6 +1275,9 @@ defineExpose({ openActions })
     border-radius: 6px; padding: 7px 9px 7px 12px; font-size: 12px; line-height: 1.55;
     color: var(--td-text-color-primary); margin-bottom: 6px;
   }
+  &__obs.is-timing { border-left-color: rgba(34, 211, 238, .8);
+    background: linear-gradient(160deg, rgba(16, 42, 56, .55), rgba(12, 26, 38, .6)); }
+  &__obs.is-timing &__obs-chip { color: #67e8f9; border-color: rgba(34, 211, 238, .55); }
   &__obs-chip {
     display: inline-block; font-size: 10px; font-weight: 700; color: #f8b26a;
     border: 1px solid rgba(232, 115, 24, .55); border-radius: 4px; padding: 0 5px; margin-right: 6px;

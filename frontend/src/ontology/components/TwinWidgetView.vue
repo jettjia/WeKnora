@@ -28,9 +28,21 @@
       </div>
     </template>
 
-    <!-- chart: echarts 柱状/折线(目标虚线) -->
+    <!-- chart: echarts 柱状/折线(目标虚线) + 汇总叠层(累计/达成率) -->
     <template v-else-if="widget.type === 'chart'">
-      <div ref="chartEl" class="twv__chart" />
+      <div class="twv__chartwrap">
+        <div ref="chartEl" class="twv__chart" />
+        <div v-if="chartSummary" class="twv__chartsum">
+          <div class="twv__chartsum-item">
+            <span class="twv__chartsum-l">{{ chartSummary.totalLabel }}</span>
+            <span class="twv__chartsum-v">{{ chartSummary.total }}</span>
+          </div>
+          <div v-if="chartSummary.rate !== null" class="twv__chartsum-item">
+            <span class="twv__chartsum-l">{{ chartSummary.rateLabel }}</span>
+            <span class="twv__chartsum-v is-rate" :class="{ 'is-bad': chartSummary.rate < 100 }">{{ chartSummary.rate }}%</span>
+          </div>
+        </div>
+      </div>
     </template>
 
     <!-- ring: OEE 环形占比 -->
@@ -198,7 +210,14 @@ function sparkPoints(which: 0 | 1): string {
 const statBreakdown = computed(() => {
   const bd = props.item?.breakdown
   if (!bd || !Object.keys(bd).length) return []
-  return Object.entries(bd).map(([label, value]) => ({ label, value: Number(value) || 0 }))
+  const order = ['运行中', '告警', '故障', '维保中', '离线']
+  return Object.entries(bd)
+    .map(([label, value]) => ({ label, value: Number(value) || 0 }))
+    .sort((a, b) => {
+      const ia = order.findIndex((o) => a.label.includes(o))
+      const ib = order.findIndex((o) => b.label.includes(o))
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib)
+    })
 })
 // 分档配色:运行/正常=绿,告警/预警=琥珀,故障/停机/离线=红/灰,其余=蓝
 function kpiTone(label: string): string {
@@ -310,6 +329,26 @@ function chartSeriesAttrs(): string[] {
   const names = cols.map((c) => c.name ?? c)
   return names.filter((n: string) => n !== keyOf(b.alarmAttr)).slice(0, 3)
 }
+
+// 汇总叠层:首序列累计 + (有目标序列时)达成率 —— 对齐官方「今日产量 12,458 · 83.6%」
+const chartSummary = computed(() => {
+  const rows = props.item?.rows || []
+  if (!rows.length) return null
+  const attrs = chartSeriesAttrs()
+  if (!attrs.length) return null
+  const sumOf = (a: string) => rows.reduce((m, r) => m + (Number(r[a]) || 0), 0)
+  const total = sumOf(attrs[0])
+  const tgtAttr = attrs.find((a) => /目标|target|plan/i.test(a))
+  let rate: number | null = null
+  if (tgtAttr && tgtAttr !== attrs[0]) {
+    const tgt = sumOf(tgtAttr)
+    rate = tgt > 0 ? Math.round((total / tgt) * 1000) / 10 : null
+  }
+  return {
+    totalLabel: t('kg.tw.sumTotal'), total: total.toLocaleString(),
+    rateLabel: t('kg.tw.sumRate'), rate,
+  }
+})
 
 async function renderChart() {
   if (props.widget.type !== 'chart' || !chartEl.value) return
@@ -512,7 +551,15 @@ onMounted(renderGraph)
   &__stat-kpi-v { font-size: 18px; font-weight: 700; color: #dce8fb; font-variant-numeric: tabular-nums;
     small { font-size: 10px; margin-left: 2px; color: #7d93b8; } }
   &__stat-kpi-l { font-size: 10px; color: #7d93b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__chartwrap { position: relative; flex: 1; min-height: 0; display: flex; }
   &__chart { flex: 1; min-height: 0; }
+  &__chartsum { position: absolute; right: 12px; top: 2px; z-index: 3; display: flex; gap: 14px; }
+  &__chartsum-item { text-align: right; }
+  &__chartsum-l { display: block; font-size: 10px; color: #7d93b8; }
+  &__chartsum-v { display: block; font-size: 17px; font-weight: 800; color: #eaf6ff; font-variant-numeric: tabular-nums;
+    text-shadow: 0 0 10px rgba(56, 189, 248, .45); }
+  &__chartsum-v.is-rate { color: #34d399; }
+  &__chartsum-v.is-rate.is-bad { color: #fbbf24; }
 
   // ring
   &__ring { flex: 1; display: flex; align-items: center; min-height: 0; }

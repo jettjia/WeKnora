@@ -974,6 +974,8 @@ export const exportDomainOntology = (domainId: string) =>
 // ---- 推演沙盘(参照 OntoFlow 沙盘推演模块) ----
 
 export interface WorldKpi {
+  target?: number
+  op?: 'lte' | 'gte'
   name: string
   object: string
   attr: string
