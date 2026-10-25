@@ -27,6 +27,18 @@
         <template v-else>
           <div v-for="(m, i) in msgs" :key="i" class="twai__msg" :class="`is-${m.role}`">
             <div class="twai__bubble">{{ m.text }}</div>
+            <div v-if="m.preview" class="twai__pv">
+              <div class="twai__pv-h">
+                <t-icon :name="pvIcon(m.preview.type)" class="twai__pv-ic" />
+                <span class="twai__pv-name">{{ typeLabel(m.preview.type) }}{{ m.preview.object ? ` · ${m.preview.object}` : '' }}</span>
+                <t-tag size="small" theme="primary" variant="light">{{ t('kg.tw.tagRt') }}</t-tag>
+              </div>
+              <div class="twai__pv-body">{{ pvDesc(m.preview.type) }}</div>
+              <div class="twai__pv-f">
+                <t-button size="small" theme="primary" block @click="applyPreview(m)">{{ t('kg.tw.applyToPage') }}</t-button>
+                <t-button size="small" variant="text" @click="dismissPreview(i)">{{ t('kg.common.close') }}</t-button>
+              </div>
+            </div>
           </div>
           <div v-if="streamingText" class="twai__msg is-assistant">
             <div class="twai__bubble is-streaming">{{ streamingText }}</div>
@@ -38,7 +50,7 @@
         <t-button v-for="w in moduleButtons" :key="w.type" size="small" variant="outline"
           @click="emit('addModule', w.type)">{{ w.label }}</t-button>
       </div>
-      <div class="twai__input">
+      <div class="twai__input" @keydown.capture="onInputKey">
         <t-textarea v-model="draft" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('kg.tw.aiInputPh')"
           @keydown.enter.exact.prevent="send" />
         <t-button size="small" theme="primary" :loading="isStreaming" :disabled="!draft.trim()" @click="send">
@@ -75,7 +87,8 @@ const agents = ref<Array<{ id: string; name: string }>>([])
 const agentId = ref(localStorage.getItem(`weknora.tw.agent.${props.domainId}`) || '')
 const sessionKey = `weknora.tw.session.${props.domainId}`
 const sessionId = ref(localStorage.getItem(sessionKey) || '')
-const msgs = ref<Array<{ role: 'user' | 'assistant' | 'note'; text: string }>>([])
+type ChatMsg = { role: 'user' | 'assistant' | 'note'; text: string; preview?: { type: TwinWidgetType; object?: string } }
+const msgs = ref<ChatMsg[]>([])
 const draft = ref('')
 const chatBox = ref<HTMLElement>()
 const { streaming: isStreaming, streamingText, error: chatError, send: sendChat } = useAgentPanelChat()
@@ -151,6 +164,13 @@ function onAgentChange(v: string) {
   else localStorage.removeItem(`weknora.tw.agent.${props.domainId}`)
 }
 
+function onInputKey(e: KeyboardEvent) {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault()
+    e.stopPropagation()
+    send()
+  }
+}
 function scrollBottom() {
   nextTick(() => { chatBox.value?.scrollTo({ top: chatBox.value.scrollHeight }) })
 }
@@ -167,9 +187,10 @@ async function send() {
   const parsed = parseAddCommand(q)
   if (parsed) {
     draft.value = ''
-    emit('addModule', parsed.type, parsed.object)
-    const tail = parsed.object ? ` · ${parsed.object}` : ''
-    appendNote(`[助手] ${t('kg.tw.aiApplied', { n: typeLabel(parsed.type) })}${tail}`)
+    // 官方流:先出预览卡,用户点「应用到页面」才真正落组件
+    msgs.value.push({ role: 'assistant', text: t('kg.tw.aiPreview', { n: typeLabel(parsed.type) }),
+      preview: { type: parsed.type, object: parsed.object } })
+    scrollBottom()
     return
   }
   if (!agentId.value) { MessagePlugin.warning(t('kg.tw.aiAgentNone')); return }
@@ -181,6 +202,26 @@ async function send() {
 
 function typeLabel(type: TwinWidgetType): string {
   return moduleButtons.find((m) => m.type === type)?.label || type
+}
+function pvIcon(type: TwinWidgetType): string {
+  const map: Record<string, string> = { scene: 'video', stat: 'dashboard', chart: 'chart', ring: 'chart-pie', alarm: 'alert-circle', graph: 'share', table: 'table' }
+  return map[type] || 'view-module'
+}
+function pvDesc(type: TwinWidgetType): string {
+  const map: Record<string, string> = {
+    scene: t('kg.tw.wSceneDesc'), stat: t('kg.tw.wStatDesc'), chart: t('kg.tw.wChartDesc'),
+    ring: t('kg.tw.wRingDesc'), alarm: t('kg.tw.wAlarmDesc'), graph: t('kg.tw.wGraphDesc'), table: t('kg.tw.wTableDesc'),
+  }
+  return map[type] || ''
+}
+function applyPreview(m: ChatMsg) {
+  if (!m.preview) return
+  emit('addModule', m.preview.type, m.preview.object)
+  appendNote(t('kg.tw.aiApplied', { n: typeLabel(m.preview.type) }) + (m.preview.object ? ` · ${m.preview.object}` : ''))
+  m.preview = undefined
+}
+function dismissPreview(i: number) {
+  if (msgs.value[i]) msgs.value[i].preview = undefined
 }
 
 async function runChat(q: string) {
@@ -229,6 +270,13 @@ defineExpose({ appendNote, setUndoRedo })
     &.is-user { justify-content: flex-end; }
     &.is-note { justify-content: center; }
   }
+  &__pv { margin-top: 8px; border: 1px solid rgba(53, 211, 232, .45); border-radius: 8px;
+    background: linear-gradient(165deg, rgba(14, 26, 48, .92), rgba(10, 20, 38, .92)); padding: 8px 10px; width: 100%; }
+  &__pv-h { display: flex; align-items: center; gap: 6px; }
+  &__pv-ic { color: #22d3ee; font-size: 14px; }
+  &__pv-name { flex: 1; font-size: 12px; font-weight: 700; color: #e8f3ff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__pv-body { font-size: 11px; color: #7d93b8; margin: 5px 0 8px; line-height: 1.5; }
+  &__pv-f { display: flex; gap: 6px; align-items: center; }
   &__bubble {
     max-width: 88%; padding: 8px 10px; border-radius: 10px; font-size: 12px; line-height: 1.6;
     white-space: pre-wrap; word-break: break-word; color: #dce8fb;

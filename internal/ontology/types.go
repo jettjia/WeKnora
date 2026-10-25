@@ -867,4 +867,6 @@ const (
 	AuditTwinPublish  = "twin.publish"
 	AuditTwinRevoke   = "twin.revoke"
 	AuditTwinDelete   = "twin.delete"
+	AuditTwinRestore  = "twin.restore"
+	AuditTwinPurge    = "twin.purge"
 )

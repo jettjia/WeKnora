@@ -181,3 +181,47 @@ func (h *Handler) TwinBoardData(c *gin.Context) {
 	}
 	h.ok(c, items)
 }
+
+// ListTwinTrash GET /twin/trash(admin)
+func (h *Handler) ListTwinTrash(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	out, err := h.engine.ListTwinTrash(c.Request.Context(), tenantID)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, out)
+}
+
+// RestoreTwinBoard POST /twin/boards/:id/restore(admin)
+func (h *Handler) RestoreTwinBoard(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	b, err := h.engine.RestoreTwinBoard(c.Request.Context(), tenantID, userID, pathID(c))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, b)
+}
+
+// PurgeTwinBoard DELETE /twin/boards/:id/purge(admin)
+func (h *Handler) PurgeTwinBoard(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if err := h.engine.PurgeTwinBoard(c.Request.Context(), tenantID, userID, pathID(c)); err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, gin.H{"purged": true})
+}

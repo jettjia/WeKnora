@@ -165,6 +165,35 @@ func (e *Engine) RevokeTwinBoard(ctx context.Context, tenantID uint64, userID, i
 		Updates(map[string]any{"status": TwinDraft, "published_at": nil, "updated_at": time.Now()}).Error
 }
 
+// ListTwinTrash 回收站(软删大屏)。
+func (e *Engine) ListTwinTrash(ctx context.Context, tenantID uint64) ([]TwinBoard, error) {
+	out := []TwinBoard{}
+	err := e.repo.DB().WithContext(ctx).Where("tenant_id = ? AND deleted_at IS NOT NULL", tenantID).
+		Order("deleted_at DESC").Limit(100).Find(&out).Error
+	return out, err
+}
+
+// RestoreTwinBoard 从回收站恢复。
+func (e *Engine) RestoreTwinBoard(ctx context.Context, tenantID uint64, userID, id string) (*TwinBoard, error) {
+	if err := e.repo.DB().WithContext(ctx).Model(&TwinBoard{}).
+		Where("tenant_id = ? AND id = ? AND deleted_at IS NOT NULL", tenantID, id).
+		Update("deleted_at", nil).Error; err != nil {
+		return nil, err
+	}
+	e.audit(ctx, tenantID, userID, AuditTwinRestore, "twin:"+id, nil)
+	return e.GetTwinBoard(ctx, tenantID, id)
+}
+
+// PurgeTwinBoard 彻底删除(回收站内,不可恢复)。
+func (e *Engine) PurgeTwinBoard(ctx context.Context, tenantID uint64, userID, id string) error {
+	res := e.repo.DB().WithContext(ctx).Where("tenant_id = ? AND id = ? AND deleted_at IS NOT NULL", tenantID, id).
+		Delete(&TwinBoard{}).Error
+	if res == nil {
+		e.audit(ctx, tenantID, userID, AuditTwinPurge, "twin:"+id, nil)
+	}
+	return res
+}
+
 // DeleteTwinBoard 软删(进回收站)。
 func (e *Engine) DeleteTwinBoard(ctx context.Context, tenantID uint64, userID, id string) error {
 	now := time.Now()

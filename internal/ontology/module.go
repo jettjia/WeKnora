@@ -281,6 +281,9 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/twin/boards/:id/publish", admin, h.PublishTwinBoard)
 	og.POST("/twin/boards/:id/revoke", admin, h.RevokeTwinBoard)
 	og.DELETE("/twin/boards/:id", admin, h.DeleteTwinBoard)
+	og.GET("/twin/trash", admin, h.ListTwinTrash)
+	og.POST("/twin/boards/:id/restore", admin, h.RestoreTwinBoard)
+	og.DELETE("/twin/boards/:id/purge", admin, h.PurgeTwinBoard)
 	og.POST("/twin/boards/:id/data", h.TwinBoardData)
 	// 审计（admin）
 	og.GET("/audit", admin, h.ListAudits)

@@ -59,6 +59,10 @@
             </t-tag>
           </button>
         </div>
+        <button class="twp__trash-btn" @click="openTrash">
+          <t-icon name="delete" /> {{ trashOpen ? t('kg.tw.trashN', { n: trashBoards.length }) : t('kg.tw.trashTitle') }}
+          <t-icon name="chevron-right" class="twp__trash-arrow" />
+        </button>
         <div class="twp__left-sect">{{ t('kg.tw.templates') }}</div>
         <div v-for="tpl in templates" :key="tpl.id" class="twp__tpl">
           <div class="twp__tpl-title">{{ tpl.title }}</div>
@@ -213,6 +217,20 @@
       </t-form>
     </t-dialog>
 
+    <!-- 回收站 -->
+    <t-drawer attach="body" v-model:visible="trashOpen" :header="t('kg.tw.trashTitle')" size="360px" :footer="false">
+      <div v-if="!trashBoards.length" class="twp__trash-empty">{{ t('kg.tw.trashEmpty') }}</div>
+      <div v-for="b in trashBoards" :key="b.id" class="twp__trash-item">
+        <div class="twp__trash-name">{{ b.title }}</div>
+        <div class="twp__trash-ops">
+          <t-button size="small" variant="outline" @click="doRestore(b)">{{ t('kg.tw.restore') }}</t-button>
+          <t-popconfirm :content="t('kg.tw.purgeConfirm', { n: b.title })" @confirm="doPurge(b)">
+            <t-button size="small" variant="outline" theme="danger">{{ t('kg.tw.purge') }}</t-button>
+          </t-popconfirm>
+        </div>
+      </div>
+    </t-drawer>
+
     <!-- 组件配置 -->
     <t-drawer attach="body" v-model:visible="cfgDlg" :header="t('kg.tw.cfgTitle')" size="440px" :footer="false">
       <t-form v-if="cfgWidget" label-align="top">
@@ -303,6 +321,7 @@ import PanelSplitter from '../components/PanelSplitter.vue'
 import {
   createTwinFromTemplate, getObject, getTwinBoard, listDomains, listObjects, listTwinBoards, listTwinTemplates,
   publishTwinBoard, deleteTwinBoard, revokeTwinBoard, saveTwinBoard, twinBoardData,
+  listTwinTrash, restoreTwinBoard, purgeTwinBoard,
   type TwinBoard, type TwinDataItem, type TwinPageCfg, type TwinWidget, type TwinWidgetBinding,
 } from '../api'
 
@@ -751,6 +770,25 @@ function fmtDetail(v: unknown): string {
 const detailDlg = ref(false)
 const detailRow = ref<Record<string, any> | null>(null)
 const detailLabel = ref('')
+
+// ---- 回收站 ----
+const trashOpen = ref(false)
+const trashBoards = ref<TwinBoard[]>([])
+async function openTrash() {
+  trashOpen.value = true
+  trashBoards.value = (await listTwinTrash()) || []
+}
+async function doRestore(b: TwinBoard) {
+  await restoreTwinBoard(b.id)
+  MessagePlugin.success(t('kg.tw.restored'))
+  trashBoards.value = (await listTwinTrash()) || []
+  await loadAll(false)
+}
+async function doPurge(b: TwinBoard) {
+  await purgeTwinBoard(b.id)
+  MessagePlugin.success(t('kg.tw.purged'))
+  trashBoards.value = (await listTwinTrash()) || []
+}
 const analyzeMode = ref(false)
 const relatedRows = ref<Array<Record<string, any>>>([])
 
@@ -1002,6 +1040,16 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
   }
   &__board-ic { color: @cyan; font-size: 14px; flex: 0 0 auto; }
   &__board-name { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  &__trash-btn {
+    display: flex; align-items: center; gap: 6px; border: 1px dashed rgba(125, 147, 184, .5);
+    background: transparent; color: @text2; border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 12px;
+    &:hover { color: @blue; border-color: rgba(56, 160, 255, .5); }
+  }
+  &__trash-arrow { margin-left: auto; font-size: 12px; }
+  &__trash-empty { text-align: center; color: @text2; font-size: 12px; padding: 40px 0; }
+  &__trash-item { border: 1px solid @line; border-radius: 8px; padding: 10px; margin-bottom: 8px; background: rgba(17, 32, 58, .55); }
+  &__trash-name { font-size: 12px; font-weight: 600; color: @text; margin-bottom: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__trash-ops { display: flex; gap: 8px; }
   &__tpl { border: 1px solid @line; border-radius: 8px; padding: 8px; margin-bottom: 6px;
     width: 100%; background: rgba(17, 32, 58, .55); cursor: pointer; text-align: left; color: @text;
     &.is-on { border-color: @cyan; box-shadow: 0 0 12px rgba(34, 211, 238, .2); } }

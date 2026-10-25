@@ -335,6 +335,8 @@ const zhCN = {
     },
     tw: {
       boards: '孪生管理', newBoard: '新建孪生卡片', searchPh: '搜索孪生卡片…',
+      trashTitle: '回收站', trashEmpty: '回收站是空的', restore: '恢复', purge: '彻底删除',
+      purgeConfirm: '彻底删除「{n}」?不可恢复', restored: '已恢复', purged: '已彻底删除', trashedN: '回收站 ({n})',
       mine: '我的卡片', publishedTab: '已发布', templates: '模板中心', trash: '回收站',
       applyTpl: '应用模板', boardTitle: '卡片名称', boardTitlePh: '如:智慧工厂产线',
       created: '大屏已创建', saved: '已保存', autoSaved: '自动保存成功',
@@ -362,6 +364,7 @@ const zhCN = {
       pageInfo: '页面信息', autoSavedAt: '自动保存成功 {time}', autoSaveOn: '自动保存已开启',
       levelCol: '级别', msgCol: '告警信息', timeCol: '时间', totalDevices: '设备总数', relatedEq: '同类设备',
       viewAll: '全景', viewEast: '东列', viewWest: '西列', viewBelt: '输送线', hudOnline: '在线率',
+      aiPreview: '已为你生成「{n}」模块预览,点击下方按钮应用到页面', applyToPage: '应用到页面',
       refreshRate: '数据刷新', secN: '{n} 秒', themeDark: '主题：深色',
       detailTitle: '设备详情', relatedAnalysis: '关联分析', viewDetail: '查看详情',
       aiTitle: 'AI 助手', aiInputPh: '描述你的需求…(Enter 发送,如:添加一个告警列表模块)',
@@ -749,6 +752,8 @@ const enUS: typeof zhCN = {
     },
     tw: {
       boards: 'Twin boards', newBoard: 'New twin card', searchPh: 'Search boards…',
+      trashTitle: 'Trash', trashEmpty: 'Trash is empty', restore: 'Restore', purge: 'Delete forever',
+      purgeConfirm: 'Permanently delete "{n}"? Cannot be undone', restored: 'Restored', purged: 'Purged', trashedN: 'Trash ({n})',
       mine: 'My boards', publishedTab: 'Published', templates: 'Templates', trash: 'Trash',
       applyTpl: 'Apply template', boardTitle: 'Card name', boardTitlePh: 'e.g. Smart factory line',
       created: 'Board created', saved: 'Saved', autoSaved: 'Auto-saved',
@@ -776,6 +781,7 @@ const enUS: typeof zhCN = {
       pageInfo: 'Page', autoSavedAt: 'Auto-saved {time}', autoSaveOn: 'Auto-save on',
       levelCol: 'Level', msgCol: 'Message', timeCol: 'Time', totalDevices: 'Total devices', relatedEq: 'Related equipment',
       viewAll: 'Overview', viewEast: 'East row', viewWest: 'West row', viewBelt: 'Conveyor', hudOnline: 'Online',
+      aiPreview: 'Generated a "{n}" module preview — click below to apply it to the page', applyToPage: 'Apply to page',
       refreshRate: 'Refresh', secN: '{n}s', themeDark: 'Theme: Dark',
       detailTitle: 'Equipment detail', relatedAnalysis: 'Related analysis', viewDetail: 'View detail',
       aiTitle: 'AI assistant', aiInputPh: 'Describe what you need… (Enter to send, e.g. add an alarm list module)',
