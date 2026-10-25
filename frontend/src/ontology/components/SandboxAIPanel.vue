@@ -37,7 +37,12 @@
               <div class="sbai__bubble">{{ t('kg.sb.aiGreet') }}</div>
             </div>
             <div v-for="(m, i) in msgs" :key="i" class="sbai__msg" :class="`is-${m.role}`">
-              <div class="sbai__bubble">{{ m.text }}</div>
+              <span v-if="m.role !== 'user'" class="sbai__ava is-agent">✦</span>
+              <div class="sbai__col">
+                <span class="sbai__who">{{ m.role === 'user' ? t('kg.tw.aiYou') : t('kg.sb.aiAgent') }}</span>
+                <div class="sbai__bubble">{{ m.text }}</div>
+              </div>
+              <span v-if="m.role === 'user'" class="sbai__ava is-user">◉</span>
             </div>
             <div v-if="isStreaming" class="sbai__msg is-note">
               <div class="sbai__bubble">{{ toolHint ? `⚙ ${toolHint}` : '思考中…' }}</div>
@@ -294,9 +299,19 @@ defineExpose({ appendNote, loadEffects })
   }
   &__msgs { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
   &__msg {
-    display: flex;
+    display: flex; align-items: flex-start; gap: 7px;
     &.is-user { justify-content: flex-end; }
     &.is-note { justify-content: center; }
+  }
+  &__col { display: flex; flex-direction: column; gap: 3px; max-width: 86%; }
+  &__who { font-size: 10px; color: #55688a; }
+  &__ava {
+    flex: 0 0 26px; width: 26px; height: 26px; border-radius: 50%; display: inline-flex;
+    align-items: center; justify-content: center; font-size: 13px; font-weight: 700;
+    &.is-agent { background: linear-gradient(135deg, rgba(124, 77, 255, .28), rgba(56, 160, 255, .2));
+      border: 1px solid rgba(124, 129, 255, .55); color: #c4b5fd; box-shadow: 0 0 10px rgba(124, 77, 255, .25); }
+    &.is-user { background: linear-gradient(135deg, rgba(56, 189, 248, .25), rgba(34, 211, 238, .18));
+      border: 1px solid rgba(56, 189, 248, .5); color: #7de6f4; }
   }
   &__bubble {
     max-width: 88%; padding: 8px 10px; border-radius: 10px; font-size: 12px; line-height: 1.6;

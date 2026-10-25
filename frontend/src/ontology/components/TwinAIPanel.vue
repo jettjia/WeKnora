@@ -26,7 +26,10 @@
         </template>
         <template v-else>
           <div v-for="(m, i) in msgs" :key="i" class="twai__msg" :class="`is-${m.role}`">
-            <div class="twai__bubble">{{ m.text }}</div>
+            <span v-if="m.role !== 'user'" class="twai__ava is-agent">✦</span>
+            <div class="twai__col">
+              <span class="twai__who">{{ m.role === 'user' ? t('kg.tw.aiYou') : t('kg.sb.aiAgent') }}</span>
+              <div class="twai__bubble">{{ m.text }}</div>
             <div v-if="m.preview" class="twai__pv">
               <div class="twai__pv-h">
                 <t-icon :name="pvIcon(m.preview.type)" class="twai__pv-ic" />
@@ -39,9 +42,15 @@
                 <t-button size="small" variant="text" @click="dismissPreview(i)">{{ t('kg.common.close') }}</t-button>
               </div>
             </div>
+            </div>
+            <span v-if="m.role === 'user'" class="twai__ava is-user">◉</span>
           </div>
           <div v-if="streamingText" class="twai__msg is-assistant">
-            <div class="twai__bubble is-streaming">{{ streamingText }}</div>
+            <span class="twai__ava is-agent">✦</span>
+            <div class="twai__col">
+              <span class="twai__who">{{ t('kg.sb.aiAgent') }}</span>
+              <div class="twai__bubble is-streaming">{{ streamingText }}</div>
+            </div>
           </div>
           <div v-if="!msgs.length" class="twai__hint">{{ t('kg.tw.aiInputPh') }}</div>
         </template>
@@ -108,10 +117,10 @@ const moduleButtons: Array<{ type: TwinWidgetType; label: string }> = [
 // 轻量指令解析(组件类型封闭集):添加类指令 → 组件类型
 const typeKeywords: Array<{ type: TwinWidget['type'], words: RegExp }> = [
   { type: 'scene', words: /3d|场景|三维|scene/i },
+  { type: 'ring', words: /环形|占比|oee|圆环|ring|donut/i },
   { type: 'stat', words: /统计|指标|kpi|概览|stat/i },
   { type: 'chart', words: /图表|趋势|折线|柱状|chart|产量|能耗/i },
   { type: 'alarm', words: /告警|报警|alarm|异常列表/i },
-  { type: 'ring', words: /环形|占比|oee|圆环|ring|donut/i },
   { type: 'graph', words: /图谱|关系图|graph|拓扑/i },
   { type: 'table', words: /表格|明细|列表|table/i },
 ]
@@ -266,9 +275,19 @@ defineExpose({ appendNote, setUndoRedo })
   &__agent { padding: 0 10px 8px; }
   &__msgs { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 120px; }
   &__msg {
-    display: flex;
+    display: flex; align-items: flex-start; gap: 7px;
     &.is-user { justify-content: flex-end; }
     &.is-note { justify-content: center; }
+  }
+  &__col { display: flex; flex-direction: column; gap: 3px; max-width: 86%; }
+  &__who { font-size: 10px; color: #55688a; }
+  &__ava {
+    flex: 0 0 26px; width: 26px; height: 26px; border-radius: 50%; display: inline-flex;
+    align-items: center; justify-content: center; font-size: 13px; font-weight: 700;
+    &.is-agent { background: linear-gradient(135deg, rgba(34, 211, 238, .25), rgba(56, 160, 255, .2));
+      border: 1px solid rgba(34, 211, 238, .5); color: #7de6f4; box-shadow: 0 0 10px rgba(34, 211, 238, .25); }
+    &.is-user { background: linear-gradient(135deg, rgba(124, 77, 255, .3), rgba(56, 160, 255, .22));
+      border: 1px solid rgba(124, 129, 255, .55); color: #c4b5fd; }
   }
   &__pv { margin-top: 8px; border: 1px solid rgba(53, 211, 232, .45); border-radius: 8px;
     background: linear-gradient(165deg, rgba(14, 26, 48, .92), rgba(10, 20, 38, .92)); padding: 8px 10px; width: 100%; }

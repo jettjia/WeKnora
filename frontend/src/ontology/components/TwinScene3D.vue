@@ -879,11 +879,17 @@ function dispose() {
 }
 
 onMounted(build)
+// 数据刷新会换 rows 引用:去抖+序号守卫,避免高频重建竞态把场景撕成半截
+let buildSeq = 0
 watch(() => [props.rows, props.viewMode], () => {
-  dispose()
-  disposed = false
-  cardRow.value = null
-  build()
+  const seq = ++buildSeq
+  window.setTimeout(() => {
+    if (seq !== buildSeq || disposed) return
+    dispose()
+    disposed = false
+    cardRow.value = null
+    build()
+  }, 280)
 })
 onBeforeUnmount(dispose)
 </script>
