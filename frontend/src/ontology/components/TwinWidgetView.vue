@@ -4,21 +4,26 @@
       <div class="twv__err">{{ item.error }}</div>
     </template>
 
-    <!-- stat: KPI 大数 + 分档小卡 -->
+    <!-- stat: 四联 KPI(总量+分档着色) + 刷新历史走势 -->
     <template v-else-if="widget.type === 'stat'">
       <div class="twv__stat">
-        <div class="twv__stat-main">
-          <span class="twv__stat-val">{{ statAnimated }}</span>
-          <span class="twv__stat-unit">{{ widget.options?.unit || statUnit }}</span>
-        </div>
-        <div v-if="alarmCount > 0" class="twv__stat-alarm">
-          <span class="twv__alarm-dot" /> {{ t('kg.tw.wAlarm') }} {{ alarmCount }} {{ t('kg.tw.unitTai') }}
-        </div>
-        <div v-if="statBreakdown.length" class="twv__stat-kpis">
+        <div class="twv__stat-kpis">
+          <div class="twv__stat-kpi is-total">
+            <div class="twv__stat-kpi-v">{{ statAnimated }}<small>{{ t('kg.tw.unitTai') }}</small></div>
+            <div class="twv__stat-kpi-l">{{ t('kg.tw.totalDevices') }}</div>
+          </div>
           <div v-for="b in statBreakdown" :key="b.label" class="twv__stat-kpi" :class="kpiTone(b.label)">
             <div class="twv__stat-kpi-v">{{ b.value }}<small>{{ t('kg.tw.unitTai') }}</small></div>
             <div class="twv__stat-kpi-l">{{ b.label }}</div>
           </div>
+        </div>
+        <svg v-if="statHist.length >= 2" class="twv__stat-spark" :viewBox="`0 0 ${Math.max(statHist.length - 1, 2) * 10} 40`" preserveAspectRatio="none">
+          <polyline :points="sparkPoints(0)" fill="none" stroke="#38bdf8" stroke-width="1.6" />
+          <polyline :points="sparkPoints(1)" fill="none" stroke="#f59e0b" stroke-width="1.4" stroke-dasharray="3 2" />
+        </svg>
+        <div v-if="statHist.length >= 2" class="twv__stat-legend">
+          <span><i style="background:#38bdf8" />{{ t('kg.tw.stNormal') }}</span>
+          <span><i style="background:#f59e0b" />{{ t('kg.tw.stWarning') }}/{{ t('kg.tw.stAlert') }}</span>
         </div>
       </div>
     </template>
@@ -45,12 +50,15 @@
     <!-- alarm: 阈值告警行 + 共 N 条 -->
     <template v-else-if="widget.type === 'alarm'">
       <div class="twv__alarms">
+        <div v-if="alarmRows.length" class="twv__alarm-head">
+          <span>{{ t('kg.tw.levelCol') }}</span><span class="twv__alarm-msgcol">{{ t('kg.tw.msgCol') }}</span><span>{{ t('kg.tw.timeCol') }}</span>
+        </div>
         <div v-if="!alarmRows.length" class="twv__empty">{{ t('kg.tw.noAlarm') }}</div>
         <div v-for="(r, i) in alarmRows" :key="i" class="twv__alarm-row" :class="`is-${alarmTone(r)}`"
           @click="emit('entitySelect', r)">
           <span class="twv__alarm-sev">{{ alarmLevel(r) }}</span>
           <span class="twv__alarm-label">{{ alarmMsg(r) }}</span>
-          <span class="twv__alarm-time">{{ alarmTime(r) }}</span>
+          <span class="twv__alarm-time">{{ alarmTime(r) || '—' }}</span>
         </div>
       </div>
       <div v-if="alarmRows.length" class="twv__alarms-foot">{{ t('kg.tw.totalN', { n: item?.alerts ?? alarmRows.length }) }}</div>
@@ -73,7 +81,8 @@
     <template v-else-if="widget.type === 'scene'">
       <div v-if="view3d" class="twv__scene3d">
         <TwinScene3D :rows="item?.rows || []" :label-attr="sceneLabelAttr" :status-attr="sceneStatusAttr"
-          :warn-below="widget.options?.warnBelow" :view-mode="viewMode" @select="(r: any) => emit('entitySelect', r)" />
+          :warn-below="widget.options?.warnBelow" :view-mode="viewMode"
+          @select="(r: any) => emit('entitySelect', r)" @analyze="(r: any) => emit('entityAnalyze', r)" />
       </div>
       <div v-else class="twv__scene2d">
         <button v-for="(r, i) in item?.rows || []" :key="i" class="twv__scene2d-card"
@@ -99,7 +108,10 @@ const props = defineProps<{
   viewMode?: '3d' | '2d'
   refreshTick?: number
 }>()
-const emit = defineEmits<{ (e: 'entitySelect', row: Record<string, any>): void }>()
+const emit = defineEmits<{
+  (e: 'entitySelect', row: Record<string, any>): void
+  (e: 'entityAnalyze', row: Record<string, any>): void
+}>()
 const { t } = useI18n()
 
 // ---- 通用行工具(行键=业务属性名;binding 键可能是物理列 → 前端同样双形态解析) ----
@@ -166,6 +178,23 @@ const statUnit = computed(() => {
   return agg === 'count' ? t('kg.tw.unitTai') : ''
 })
 const alarmCount = computed(() => props.item?.alerts ?? 0)
+// 刷新历史(前端滚动窗口):total + 异常(告警/故障)两线
+const statHist = ref<Array<{ total: number; bad: number }>>([])
+watch(() => [props.item, props.refreshTick], ([it]) => {
+  if (!it || props.widget.type !== 'stat') return
+  const total = typeof (it as any).value === 'number' ? (it as any).value : Number((it as any).value) || 0
+  let bad = 0
+  for (const [label, v] of Object.entries((it as any).breakdown || {})) {
+    if (/告警|故障|报警|异常/.test(label)) bad += Number(v) || 0
+  }
+  statHist.value.push({ total, bad })
+  if (statHist.value.length > 30) statHist.value.shift()
+}, { immediate: true })
+function sparkPoints(which: 0 | 1): string {
+  const vals = statHist.value.map((h2) => (which === 0 ? h2.total : h2.bad))
+  const max = Math.max(1, ...vals)
+  return vals.map((v, i) => `${i * 10},${(38 - (v / max) * 34).toFixed(1)}`).join(' ')
+}
 const statBreakdown = computed(() => {
   const bd = props.item?.breakdown
   if (!bd || !Object.keys(bd).length) return []
@@ -464,7 +493,11 @@ onMounted(renderGraph)
   &__stat-alarm { font-size: 12px; color: #f87171; display: flex; align-items: center; gap: 6px;
     animation: twv-pulse 1.2s infinite; }
   &__alarm-dot { width: 8px; height: 8px; border-radius: 50%; background: #ef4444; box-shadow: 0 0 8px #ef4444; }
-  &__stat-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; margin-top: 2px; }
+  &__stat-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
+  &__stat-spark { width: 100%; height: 44px; margin-top: 8px; filter: drop-shadow(0 0 4px rgba(56, 189, 248, .35)); }
+  &__stat-legend { display: flex; gap: 12px; font-size: 10px; color: #7d93b8; margin-top: 2px;
+    span { display: inline-flex; align-items: center; gap: 4px; }
+    i { width: 10px; height: 3px; border-radius: 2px; display: inline-block; } }
   &__stat-kpi {
     border: 1px solid rgba(72, 140, 255, .22); border-radius: 7px; padding: 5px 8px;
     background: rgba(17, 32, 58, .55); text-align: left;
@@ -473,6 +506,8 @@ onMounted(renderGraph)
     &.is-danger { border-color: rgba(239, 68, 68, .45); .twv__stat-kpi-v { color: #f87171; } }
     &.is-muted { border-color: rgba(100, 116, 139, .4); .twv__stat-kpi-v { color: #94a3b8; } }
     &.is-info { border-color: rgba(56, 189, 248, .4); .twv__stat-kpi-v { color: #38bdf8; } }
+    &.is-total { border-color: rgba(120, 170, 255, .5); background: rgba(24, 44, 82, .7);
+      .twv__stat-kpi-v { color: #eaf6ff; text-shadow: 0 0 12px rgba(56, 189, 248, .5); } }
   }
   &__stat-kpi-v { font-size: 18px; font-weight: 700; color: #dce8fb; font-variant-numeric: tabular-nums;
     small { font-size: 10px; margin-left: 2px; color: #7d93b8; } }
@@ -489,7 +524,10 @@ onMounted(renderGraph)
   &__ring-val { color: #eaf6ff; font-weight: 700; font-variant-numeric: tabular-nums; }
 
   // alarm
-  &__alarms { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 8px 2px; display: flex; flex-direction: column; gap: 4px; }
+  &__alarms { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 2px; display: flex; flex-direction: column; gap: 4px; }
+  &__alarm-head { display: flex; gap: 8px; font-size: 10px; color: #55688a; padding: 2px 8px 4px; border-bottom: 1px solid rgba(72, 140, 255, .2);
+    span:first-child { flex: 0 0 34px; } span:last-child { flex: 0 0 auto; } }
+  &__alarm-msgcol { flex: 1 !important; }
   &__alarms-foot { flex: 0 0 auto; text-align: right; font-size: 10px; color: #55688a; padding: 2px 10px 6px; border-top: 1px dashed rgba(72, 140, 255, .18); }
   &__alarm-row {
     display: flex; align-items: center; gap: 8px; font-size: 11px; padding: 6px 8px; color: #dce8fb;
@@ -498,7 +536,7 @@ onMounted(renderGraph)
     &:hover { background: rgba(24, 44, 82, .8); }
     &.is-high { border-left-color: #ef4444; .twv__alarm-sev { background: rgba(239, 68, 68, .2); color: #f87171; } }
     &.is-mid { border-left-color: #f59e0b; .twv__alarm-sev { background: rgba(245, 158, 11, .18); color: #fbbf24; } }
-    &.is-low { border-left-color: #38bdf8; .twv__alarm-sev { background: rgba(56, 189, 248, .16); color: #7dd3fc; } }
+    &.is-low { border-left-color: #fadb14; .twv__alarm-sev { background: rgba(250, 219, 20, .14); color: #fce544; } }
   }
   &__alarm-sev { flex: 0 0 auto; font-size: 10px; font-weight: 700; padding: 1px 7px; border-radius: 3px;
     background: rgba(125, 147, 184, .18); color: #9fb4d8; }

@@ -122,7 +122,7 @@
               </div>
               <div class="twp__widget-body">
                 <TwinWidgetView :widget="w" :item="dataMap[w.i]" :view3d="w.type === 'scene'" :refresh-tick="refreshTick"
-                  @entity-select="(r: any) => onEntitySelect(w, r)" />
+                  @entity-select="(r: any) => onEntitySelect(w, r)" @entity-analyze="(r: any) => onEntityAnalyze(w, r)" />
               </div>
               <div v-if="editing && !preview && selId === w.i" class="twp__resize"
                 @pointerdown.stop.prevent="startResize($event, w)" />
@@ -148,11 +148,17 @@
         @add-module="addModule" @undo="undo" @redo="redo" @can-undo-redo="(_p: any) => syncUndoFlags()" />
 
       <!-- 设备详情弹窗 -->
-      <t-dialog attach="body" v-model:visible="detailDlg" :header="t('kg.tw.detailTitle')" width="460px" :footer="false">
+      <t-dialog attach="body" v-model:visible="detailDlg" :header="analyzeMode ? t('kg.tw.relatedAnalysis') : t('kg.tw.detailTitle')" width="460px" :footer="false">
         <div v-if="detailRow">
           <div class="twp__detail-name">{{ detailLabel }}</div>
           <div v-for="(v, k) in detailRow" :key="k" class="twp__detail-kv">
             <span>{{ k }}</span><span>{{ fmtDetail(v) }}</span>
+          </div>
+          <div v-if="analyzeMode && relatedRows.length" class="twp__related">
+            <div class="twp__related-h">{{ t('kg.tw.relatedEq') }} ({{ relatedRows.length }})</div>
+            <div class="twp__related-chips">
+              <span v-for="r in relatedRows" :key="String(r.__i ?? r)" class="twp__related-chip">{{ rowLabelOf(r) }}</span>
+            </div>
           </div>
           <t-button size="small" variant="outline" block style="margin-top: 10px" @click="detailDlg = false">
             {{ t('kg.tw.viewDetail') }}
@@ -586,7 +592,7 @@ function newWidget(type: TwinWidget['type'], objectName?: string): TwinWidget {
   if (type === 'ring') { binding.agg = 'avg' }
   if (type === 'alarm') { binding.alarmOp = 'gt'; binding.alarmValue = '65' }
   const sizes: Record<string, { w: number; h: number }> = {
-    scene: { w: 12, h: 6 }, stat: { w: 3, h: 4 }, chart: { w: 3, h: 4 },
+    scene: { w: 12, h: 7 }, stat: { w: 3, h: 4 }, chart: { w: 3, h: 4 },
     alarm: { w: 3, h: 4 }, graph: { w: 6, h: 4 }, table: { w: 3, h: 4 }, ring: { w: 3, h: 4 },
   }
   return { i: `w-${Date.now()}-${Math.floor(Math.random() * 999)}`, type,
@@ -708,8 +714,23 @@ async function applyCfg() {
   await fetchData()
 }
 function onEntitySelect(w: TwinWidget, row: Record<string, any>) {
+  void w
+  analyzeMode.value = false
+  relatedRows.value = []
   detailRow.value = row
   detailLabel.value = rowLabelOf(row)
+  detailDlg.value = true
+}
+// 关联分析:同类设备(同 设备类型)清单
+function onEntityAnalyze(w: TwinWidget, row: Record<string, any>) {
+  analyzeMode.value = true
+  detailRow.value = row
+  detailLabel.value = rowLabelOf(row)
+  const typeKey = Object.keys(row).find((k) => /类型|type/i.test(k))
+  const rows = (dataMap.value[w.i]?.rows || []).filter((r: Record<string, any>) => r !== row)
+  relatedRows.value = typeKey
+    ? rows.filter((r: Record<string, any>) => r[typeKey] === row[typeKey]).slice(0, 8)
+    : rows.slice(0, 8)
   detailDlg.value = true
 }
 function rowLabelOf(row: Record<string, any>): string {
@@ -729,6 +750,8 @@ function fmtDetail(v: unknown): string {
 const detailDlg = ref(false)
 const detailRow = ref<Record<string, any> | null>(null)
 const detailLabel = ref('')
+const analyzeMode = ref(false)
+const relatedRows = ref<Array<Record<string, any>>>([])
 
 // ---- 页面/新建/模板 ----
 const newDlg = ref(false)
@@ -1065,6 +1088,13 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
     filter: drop-shadow(0 0 4px rgba(34, 211, 238, .6));
   }
   &__formrow { display: flex; gap: 10px; & > * { flex: 1; } }
+  &__related { margin-top: 10px; border-top: 1px dashed @line; padding-top: 8px; }
+  &__related-h { font-size: 12px; color: @text2; margin-bottom: 6px; }
+  &__related-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  &__related-chip {
+    font-size: 11px; padding: 3px 10px; border-radius: 12px; color: #9fd4ff;
+    background: rgba(56, 160, 255, .1); border: 1px solid rgba(72, 140, 255, .4);
+  }
   &__detail-name { font-size: 14px; font-weight: 700; margin-bottom: 8px; color: @text; }
   &__detail-kv { display: flex; justify-content: space-between; font-size: 12px; padding: 5px 0;
     border-bottom: 1px dashed @line;

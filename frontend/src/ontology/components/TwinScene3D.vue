@@ -1,15 +1,16 @@
 <template>
-  <div ref="host" class="tscene" :class="{ 'is-2d': mode === '2d' }">
-    <!-- 左侧工具条 -->
+  <div ref="host" class="tscene">
+    <!-- 左侧工具条(参照官方:视角/缩放/巡航/全屏) -->
     <div class="tscene__tools">
       <button class="tscene__tool" :title="t('kg.tw.resetView')" @click="resetView"><t-icon name="refresh" /></button>
       <button class="tscene__tool" :title="t('kg.tw.zoomIn')" @click="dolly(-4)"><t-icon name="add" /></button>
       <button class="tscene__tool" :title="t('kg.tw.zoomOut')" @click="dolly(4)"><t-icon name="remove" /></button>
-      <button class="tscene__tool" :title="t('kg.tw.autoRotate')" :class="{ 'is-on': autoRotate }" @click="toggleRotate">
+      <button class="tscene__tool" :title="t('kg.tw.autoRotate')" :class="{ 'is-on': isRotating }" @click="toggleRotate">
         <t-icon name="play-circle" />
       </button>
+      <button class="tscene__tool" :title="t('kg.sb.full')" @click="sceneFull"><t-icon name="fullscreen" /></button>
     </div>
-    <!-- 右上:2D/3D 切换 + 小地图 -->
+    <!-- 右上:2D/3D + 小地图(暗色示意) -->
     <div class="tscene__corner">
       <div class="tscene__mode">
         <button :class="{ 'is-on': mode === '2d' }" @click="setMode('2d')">2D</button>
@@ -17,9 +18,9 @@
       </div>
       <canvas ref="miniEl" class="tscene__mini" width="118" height="68" />
     </div>
-    <!-- 浮动徽标层 + 设备详情卡(由 three 投影驱动) -->
+    <!-- 浮动徽标层 + 设备详情卡 -->
     <div ref="overlay" class="tscene__overlay">
-      <div v-if="cardRow" ref="cardEl" class="tscene__card" :style="cardStyle">
+      <div v-if="cardRow" class="tscene__card" :style="cardStyle">
         <div class="tscene__card-h">
           <span class="tscene__card-dot" :class="`is-${cardStatus}`" />
           <span class="tscene__card-name">{{ cardTitle }}</span>
@@ -32,8 +33,8 @@
           </div>
         </div>
         <div class="tscene__card-f">
-          <button @click="emit('select', cardRow)">{{ t('kg.tw.viewDetail') }}</button>
-          <button class="is-ghost" @click="closeCard">{{ t('kg.common.close') }}</button>
+          <button class="is-primary" @click="emit('select', cardRow)">{{ t('kg.tw.viewDetail') }}</button>
+          <button @click="emit('analyze', cardRow)">{{ t('kg.tw.relatedAnalysis') }}</button>
         </div>
       </div>
     </div>
@@ -42,9 +43,9 @@
 </template>
 
 <script setup lang="ts">
-// 3D 产线场景(three.js 程序化建模,免素材):车间地面+黄色车道线+中央传送带+
-// 设备形体按类型变体(CNC/冲压/机械臂/装配检测)+状态发光与告警脉冲+HTML 浮动徽标
-// (投影驱动)+点击详情卡+小地图+2D/3D 视角切换。卸载全量释放。
+// 3D 产线场景(参照官方工业孪生):明亮车间(浅灰地坪+分缝)+白色 CNC(深色观察窗/
+// 蓝色腰线/三色灯柱)+橙色机械臂(围栏+黄色警示条)+冲压/装配工位,中央走廊黄色
+// 实线+斑马线,顶部行车桁架+风管+吊灯;徽标带状态图标,详情卡玻璃拟态双按钮。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -55,8 +56,11 @@ const props = withDefaults(defineProps<{
   warnBelow?: number
   viewMode?: '3d' | '2d'
   autoRotate?: boolean
-}>(), { autoRotate: true })
-const emit = defineEmits<{ (e: 'select', row: Record<string, any>): void }>()
+}>(), { autoRotate: false })
+const emit = defineEmits<{
+  (e: 'select', row: Record<string, any>): void
+  (e: 'analyze', row: Record<string, any>): void
+}>()
 const { t } = useI18n()
 
 const host = ref<HTMLElement>()
@@ -65,8 +69,7 @@ const miniEl = ref<HTMLCanvasElement>()
 const mode = ref<'3d' | '2d'>('3d')
 const cardRow = ref<Record<string, any> | null>(null)
 const cardStyle = ref<Record<string, string>>({})
-const cardEl = ref<HTMLElement>()
-let cardMachine: any = null
+const isRotating = ref(false)
 
 let renderer: any = null
 let scene: any = null
@@ -79,15 +82,17 @@ let raycaster: any = null
 let pointer: any = null
 let homePos: any = null
 const pickables: any[] = []
-const machines: any[] = [] // {mesh(group), row, status, phase, baseY}
+const machines: any[] = []
 const badges: Array<{ el: HTMLElement; pos: any }> = []
-const movers: any[] = [] // 传送带上的动件
-const rams: any[] = [] // 冲压头
-const arms: any[] = [] // 机械臂
+const movers: any[] = []
+const rams: any[] = []
+const arms: any[] = []
+const towerLamps: any[] = []
 let disposed = false
+let cardMachine: any = null
 
-const STATUS_COLORS: Record<string, number> = { normal: 0x10b981, warning: 0xf59e0b, alert: 0xef4444, muted: 0x64748b }
-const STATUS_HEX: Record<string, string> = { normal: '#10b981', warning: '#f59e0b', alert: '#ef4444', muted: '#64748b' }
+const STATUS_COLORS: Record<string, string> = { normal: '#22c55e', warning: '#f59e0b', alert: '#ef4444', muted: '#94a3b8' }
+const STATUS_HEX: Record<string, number> = { normal: 0x22c55e, warning: 0xf59e0b, alert: 0xef4444, muted: 0x94a3b8 }
 
 function classify(row: Record<string, any>): string {
   const attr = props.statusAttr || ''
@@ -110,7 +115,7 @@ const cardKvs = computed(() => {
   if (!row) return []
   const pats: Array<[RegExp, boolean]> = [
     [/类型|type/i, false], [/位置|区域|location/i, false], [/状态|status/i, false],
-    [/oee/i, true], [/温度|temp/i, true], [/振动|vibration/i, true], [/编号|code|id$/i, false],
+    [/oee/i, true], [/温度|temp/i, true], [/振动|vibration/i, true],
   ]
   const out: Array<{ k: string; v: string; num: boolean }> = []
   const seen = new Set<string>()
@@ -124,14 +129,12 @@ const cardKvs = computed(() => {
       }
     }
   }
-  return out.slice(0, 5)
+  return out.slice(0, 6)
 })
-
 function statusText(st: string): string {
   const map: Record<string, string> = { normal: t('kg.tw.stNormal'), warning: t('kg.tw.stWarning'), alert: t('kg.tw.stAlert'), muted: t('kg.tw.stMuted') }
   return map[st] || st
 }
-
 function labelOf(row: Record<string, any>, i: number): string {
   const la = props.labelAttr
   if (la && row[la] !== undefined && row[la] !== null && row[la] !== '') return String(row[la])
@@ -141,7 +144,6 @@ function labelOf(row: Record<string, any>, i: number): string {
   }
   return `E${i + 1}`
 }
-
 function typeOf(row: Record<string, any>): string {
   for (const k of Object.keys(row)) {
     if (/类型|type/i.test(k) && row[k]) return String(row[k])
@@ -151,7 +153,7 @@ function typeOf(row: Record<string, any>): string {
 
 // ---- 建模原语 ----
 function mat(color: number, opts: any = {}): any {
-  return new THREE.MeshStandardMaterial({ color, roughness: opts.rough ?? 0.6, metalness: opts.metal ?? 0.35,
+  return new THREE.MeshStandardMaterial({ color, roughness: opts.rough ?? 0.6, metalness: opts.metal ?? 0.3,
     emissive: opts.emissive ?? 0x000000, emissiveIntensity: opts.ei ?? 0, transparent: !!opts.opacity, opacity: opts.opacity ?? 1 })
 }
 function box(w: number, h: number, d: number, m: any, x = 0, y = 0, z = 0): any {
@@ -159,103 +161,135 @@ function box(w: number, h: number, d: number, m: any, x = 0, y = 0, z = 0): any 
   mesh.position.set(x, y, z)
   return mesh
 }
+function stripe(w: number, d: number, x: number, z: number): any {
+  const s = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ color: 0xf5b800 }))
+  s.rotation.x = -Math.PI / 2
+  s.position.set(x, 0.015, z)
+  return s
+}
 
-// 设备形体:按类型关键字出不同机体,状态色以发光条带呈现
+// 三色状态灯柱(工业机床标配):底杆+三段灯,按状态点亮
+function buildTower(st: string): any {
+  const g = new THREE.Group()
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.55, 8), mat(0x2a3340, { rough: 0.5 }))
+  pole.position.y = 0.28
+  g.add(pole)
+  const mkLamp = (y: number, color: number, lit: boolean) => {
+    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.16, 12),
+      lit ? mat(color, { emissive: color, ei: 1.0, rough: 0.3 }) : mat(0x5b6470, { rough: 0.6 }))
+    lamp.position.y = y
+    lamp.userData.isTower = lit
+    g.add(lamp)
+    if (lit) towerLamps.push(lamp)
+    return lamp
+  }
+  mkLamp(0.62, STATUS_HEX.normal, st === 'normal')
+  mkLamp(0.79, STATUS_HEX.warning, st === 'warning' || st === 'alert')
+  mkLamp(0.96, STATUS_HEX.alert, st === 'alert')
+  if (st === 'muted') g.visible = false
+  return g
+}
+
 function buildMachine(row: Record<string, any>, st: string): any {
   const g = new THREE.Group()
   const ty = typeOf(row)
-  const accent = STATUS_COLORS[st]
-  const bodyC = 0x24344f
-  const dark = 0x182338
-  const accentMat = mat(accent, { emissive: accent, ei: st === 'muted' ? 0.08 : 0.85, rough: 0.4 })
-  const bodyMat = mat(bodyC, { rough: 0.55, metal: 0.45 })
-  const darkMat = mat(dark, { rough: 0.7, metal: 0.3 })
+  const body = mat(0xe3e7ea, { rough: 0.5, metal: 0.2 })   // 白机身
+  const dark = mat(0x1a222c, { rough: 0.35, metal: 0.4 })  // 深色窗/缝
+  const accent = mat(0x2f6fbf, { rough: 0.45, metal: 0.3 }) // 蓝色腰线
+  const plinthM = mat(0x8b949e, { rough: 0.85, metal: 0.1 })
 
   if (/机器人|机械臂|robot|arm/i.test(ty)) {
-    // 关节机械臂:基座+大臂+小臂+腕
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.1, 0.5, 24), darkMat)
-    base.position.y = 0.25
+    // 橙色关节机械臂 + 灰基座 + 黄色警示条 + 安全围栏
+    g.add(box(3.8, 0.42, 3.8, plinthM, 0, 0.21, 0))
+    for (const [dx, dz, w, d] of [[0, 1.88, 3.6, 0.12], [0, -1.88, 3.6, 0.12], [1.88, 0, 0.12, 3.6], [-1.88, 0, 0.12, 3.6]] as const) {
+      g.add(stripe(w, d, dx, dz))
+    }
+    const railM = mat(0x9fb0bf, { rough: 0.4, metal: 0.6, opacity: 0.3, emissive: 0x9fb0bf, ei: 0.05 })
+    for (const [dx, dz, w, d] of [[0, 1.9, 3.84, 0.04], [0, -1.9, 3.84, 0.04], [1.9, 0, 0.04, 3.84], [-1.9, 0, 0.04, 3.84]] as const) {
+      g.add(box(w, 1.7, d, railM, dx, 1.3, dz))
+    }
+    const postM = mat(0x7c8896, { rough: 0.5, metal: 0.5 })
+    for (const dx of [-1.9, 1.9]) for (const dz of [-1.9, 1.9]) g.add(box(0.07, 2.2, 0.07, postM, dx, 1.1, dz))
+    const orange = mat(0xe8862a, { rough: 0.45, metal: 0.25 })
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.7, 0.45, 20), mat(0x39424d, { rough: 0.6 }))
+    base.position.y = 0.65
     g.add(base)
-    const column = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.6, 1.1, 20), bodyMat)
-    column.position.y = 1.05
-    g.add(column)
-    const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.55, 18, 14), accentMat)
-    shoulder.position.y = 1.75
-    g.add(shoulder)
+    const pivot = new THREE.Group()
+    pivot.position.y = 0.9
+    const column = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.42, 0.95, 18), mat(0xe3e7ea, { rough: 0.5 }))
+    column.position.y = 0.45
+    pivot.add(column)
+    const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.32, 16, 12), orange)
+    shoulder.position.y = 1.0
+    pivot.add(shoulder)
     const upper = new THREE.Group()
-    const upperArm = box(0.5, 2.3, 0.5, bodyMat, 0, 1.15, 0)
-    upper.add(upperArm)
-    upper.position.y = 1.75
-    upper.rotation.z = -0.5
-    g.add(upper)
-    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.4, 16, 12), accentMat)
-    elbow.position.set(0, 2.25, 0)
+    upper.add(box(0.3, 1.9, 0.3, orange, 0, 0.95, 0))
+    const elbow = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 10), orange)
+    elbow.position.y = 1.9
     upper.add(elbow)
     const fore = new THREE.Group()
-    fore.add(box(0.36, 1.8, 0.36, bodyMat, 0, 0.9, 0))
-    const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.28, 0.5, 12), accentMat)
-    wrist.position.y = 1.95
+    fore.add(box(0.22, 1.5, 0.22, orange, 0, 0.75, 0))
+    const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.16, 0.4, 10), mat(0x2a3340))
+    wrist.position.y = 1.62
     fore.add(wrist)
-    fore.position.y = 2.25
-    fore.rotation.z = 0.9
+    fore.position.y = 1.9
+    fore.rotation.z = 0.75
     upper.add(fore)
-    arms.push({ pivot: upper, base: g, phase: Math.random() * Math.PI * 2, fore })
+    upper.position.y = 1.0
+    upper.rotation.z = -0.42
+    pivot.add(upper)
+    g.add(pivot)
+    arms.push({ pivot, phase: Math.random() * Math.PI * 2, fore })
+    const tower = buildTower(st)
+    tower.position.set(1.55, 0.42, 1.55)
+    g.add(tower)
   } else if (/冲压|press/i.test(ty)) {
-    // 框式冲压机:立柱+横梁+往复冲头
-    g.add(box(3.2, 0.4, 2.4, darkMat, 0, 0.2, 0))
-    for (const dz of [-0.95, 0.95]) {
-      g.add(box(0.45, 3.2, 0.45, bodyMat, -1.3, 1.8, dz))
-      g.add(box(0.45, 3.2, 0.45, bodyMat, 1.3, 1.8, dz))
-    }
-    g.add(box(3.2, 0.7, 2.4, bodyMat, 0, 3.55, 0))
-    const ram = box(1.8, 0.9, 1.6, mat(0x33455f, { metal: 0.6, rough: 0.4 }), 0, 2.5, 0)
+    g.add(box(4.4, 0.4, 3.4, plinthM, 0, 0.2, 0))
+    g.add(box(4.0, 3.0, 3.0, body, 0, 1.9, 0))
+    g.add(box(4.04, 0.18, 3.04, accent, 0, 1.15, 0))
+    g.add(box(2.2, 1.5, 0.1, dark, 0, 1.75, 1.53))
+    const ram = box(1.7, 0.8, 1.5, mat(0xcdd5db, { metal: 0.5, rough: 0.4 }), 0, 2.3, 0)
     g.add(ram)
-    rams.push({ mesh: ram, baseY: 2.5, phase: Math.random() * Math.PI * 2 })
-    const die = box(1.6, 0.5, 1.4, darkMat, 0, 0.65, 0)
-    g.add(die)
-    g.add(box(0.5, 0.12, 0.12, accentMat, -1.3, 3.3, 1.28))
-    g.add(box(0.5, 0.12, 0.12, accentMat, 0.8, 3.3, 1.28))
+    rams.push({ mesh: ram, baseY: 2.3, phase: Math.random() * Math.PI * 2 })
+    const tower = buildTower(st)
+    tower.position.set(1.75, 3.4, 1.2)
+    g.add(tower)
   } else if (/检测|测量|装配|视觉|assembly|inspect|vision/i.test(ty)) {
-    // 装配/检测工位:工作台+龙门+扫描灯
-    g.add(box(3.6, 0.9, 2, darkMat, 0, 0.45, 0))
-    g.add(box(3.2, 0.12, 1.7, mat(0x2c3e5c, { rough: 0.4, metal: 0.5 }), 0, 0.95, 0))
-    for (const dx of [-1.5, 1.5]) g.add(box(0.28, 2.4, 0.28, bodyMat, dx, 2.1, 0))
-    g.add(box(3.4, 0.3, 0.34, bodyMat, 0, 3.3, 0))
-    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 0.5, 14),
-      mat(accent, { emissive: accent, ei: 0.8 }))
-    lamp.position.set(0.6, 3.0, 0)
+    g.add(box(4.2, 0.75, 2.6, mat(0xcdd5db, { rough: 0.6 }), 0, 0.58, 0))
+    g.add(box(3.8, 0.1, 2.2, mat(0x39424d, { rough: 0.4, metal: 0.5 }), 0, 1.0, 0))
+    for (const dx of [-1.75, 1.75]) g.add(box(0.22, 2.6, 0.22, body, dx, 2.2, 0))
+    g.add(box(3.9, 0.26, 0.3, body, 0, 3.5, 0))
+    const lamp = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.26, 0.4, 12),
+      mat(0x22d3ee, { emissive: 0x22d3ee, ei: 0.9 }))
+    lamp.position.set(0.7, 3.2, 0)
     g.add(lamp)
-    const belt = box(3.0, 0.1, 0.8, mat(0x1b2740, { rough: 0.9 }), 0, 1.03, 0.3)
-    g.add(belt)
-    g.add(box(3.6, 0.1, 0.12, accentMat, 0, 0.94, -0.95))
+    const tower = buildTower(st)
+    tower.position.set(1.85, 0.75, 1.1)
+    g.add(tower)
   } else {
-    // CNC/机床:机身+主轴头+操作屏
-    g.add(box(0.4, 0.5, 3.4, darkMat, -1.2, 0.25, 0))
-    g.add(box(0.4, 0.5, 3.4, darkMat, 1.2, 0.25, 0))
-    g.add(box(3.0, 1.2, 3.6, bodyMat, 0, 0.9, 0))
-    g.add(box(2.4, 0.9, 1.6, darkMat, 0, 1.9, -0.4))
-    const spindle = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 1.1, 16), mat(0x33455f, { metal: 0.6 }))
-    spindle.position.set(0, 2.3, 0.35)
-    g.add(spindle)
-    const panel = box(0.14, 1.1, 0.9, mat(0x101b2e), 1.62, 2.0, 0.9)
-    g.add(panel)
-    const screen = box(0.05, 0.7, 0.6, mat(0x22d3ee, { emissive: 0x22d3ee, ei: 0.9 }), 1.71, 2.05, 0.9)
-    g.add(screen)
-    g.add(box(3.0, 0.14, 0.14, accentMat, 0, 1.56, 1.85))
+    // CNC 加工中心:基座+白机身+深色观察窗(内衬蓝光)+蓝腰线+侧面控制柜+灯柱
+    g.add(box(4.6, 0.3, 3.8, plinthM, 0, 0.15, 0))
+    g.add(box(3.6, 2.7, 3.0, body, 0, 1.75, 0))
+    g.add(box(3.64, 0.18, 3.04, accent, 0, 0.95, 0))
+    g.add(box(2.1, 1.25, 0.08, dark, 0, 1.9, 1.53))
+    g.add(box(1.9, 1.05, 0.02, mat(0x2b6cb0, { emissive: 0x2b6cb0, ei: 0.35 }), 0, 1.9, 1.58))
+    g.add(box(0.06, 2.4, 0.04, dark, 0, 1.6, 1.53))
+    for (let i = -1; i <= 1; i++) g.add(box(0.7, 0.05, 2.2, dark, i * 1.1, 3.02, 0))
+    g.add(box(0.55, 1.5, 1.4, mat(0xcdd5db, { rough: 0.55 }), 2.02, 1.35, 0.4))
+    g.add(box(0.05, 0.55, 0.8, mat(0x0f2a44, { emissive: 0x1e88d1, ei: 0.5 }), 2.31, 1.7, 0.4))
+    const tower = buildTower(st)
+    tower.position.set(-1.45, 3.1, -1.1)
+    g.add(tower)
   }
-  // 底座 + 状态光环
-  const baseRing = new THREE.Mesh(new THREE.RingGeometry(1.7, 1.95, 40),
-    new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: st === 'muted' ? 0.15 : 0.4, side: THREE.DoubleSide }))
-  baseRing.rotation.x = -Math.PI / 2
-  baseRing.position.y = 0.03
-  g.add(baseRing)
   return g
 }
 
 function makeBadge(text: string, st: string): HTMLElement {
   const el = document.createElement('div')
   el.className = 'tscene__badge'
-  el.innerHTML = `<span class="tscene__badge-dot" style="background:${STATUS_HEX[st]};box-shadow:0 0 8px ${STATUS_HEX[st]}"></span>${text}`
+  const icon = st === 'normal' ? '✓' : st === 'alert' ? '⚠' : st === 'warning' ? '!' : '○'
+  const iconColor = STATUS_COLORS[st]
+  el.innerHTML = `<span class="tscene__badge-ic" style="color:${iconColor}">${icon}</span><span class="tscene__badge-tx">${text}</span>`
   overlay.value?.appendChild(el)
   return el
 }
@@ -265,25 +299,23 @@ function drawMinimap() {
   if (!cv) return
   const ctx = cv.getContext('2d')!
   ctx.clearRect(0, 0, cv.width, cv.height)
-  ctx.fillStyle = 'rgba(8, 15, 30, 0.78)'
-  ctx.strokeStyle = 'rgba(72, 140, 255, 0.5)'
+  ctx.fillStyle = 'rgba(7, 13, 26, 0.82)'
+  ctx.fillRect(0, 0, cv.width, cv.height)
+  ctx.strokeStyle = 'rgba(72, 140, 255, 0.45)'
   ctx.lineWidth = 1
-  ctx.fillRect(0.5, 0.5, cv.width - 1, cv.height - 1)
   ctx.strokeRect(0.5, 0.5, cv.width - 1, cv.height - 1)
-  // 地图坐标:世界 x∈[-28,28] z∈[-16,16]
   const px = (x: number) => ((x + 26) / 52) * (cv.width - 12) + 6
   const pz = (z: number) => ((z + 20) / 40) * (cv.height - 12) + 6
-  ctx.strokeStyle = 'rgba(250, 204, 21, 0.5)'
-  ctx.setLineDash([3, 3])
+  ctx.strokeStyle = 'rgba(140, 160, 190, 0.5)'
+  ctx.strokeRect(px(-11), pz(-20), px(11) - px(-11), pz(20) - pz(-20))
+  ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)'
   ctx.beginPath()
-  ctx.moveTo(px(0), 6); ctx.lineTo(px(0), cv.height - 6)
+  ctx.moveTo(px(0), pz(-20)); ctx.lineTo(px(0), pz(20))
   ctx.stroke()
-  ctx.setLineDash([])
   for (const m of machines) {
-    const p = m.mesh.position
-    ctx.fillStyle = STATUS_HEX[m.status]
+    ctx.fillStyle = STATUS_COLORS[m.status]
     ctx.beginPath()
-    ctx.arc(px(p.x), pz(p.z), 2.4, 0, Math.PI * 2)
+    ctx.arc(px(m.mesh.position.x), pz(m.mesh.position.z), 2.2, 0, Math.PI * 2)
     ctx.fill()
   }
 }
@@ -296,118 +328,134 @@ async function build() {
   const h = host.value.clientHeight || 380
 
   scene = new THREE.Scene()
-  scene.background = new THREE.Color(0x070e1a)
-  scene.fog = new THREE.Fog(0x070e1a, 70, 150)
+  scene.background = new THREE.Color(0xaebccd)
+  scene.fog = new THREE.Fog(0xaebccd, 62, 150)
 
-  camera = new THREE.PerspectiveCamera(44, w / h, 0.1, 500)
-  homePos = new THREE.Vector3(0, 12, 27)
+  camera = new THREE.PerspectiveCamera(46, w / h, 0.1, 500)
+  homePos = new THREE.Vector3(0, 20, 33)
   camera.position.copy(homePos)
   renderer = new THREE.WebGLRenderer({ antialias: true })
   renderer.setSize(w, h)
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.toneMappingExposure = 1.08
   host.value.appendChild(renderer.domElement)
 
   controls = new OrbitControls(camera, renderer.domElement)
   controls.enableDamping = true
   controls.maxPolarAngle = Math.PI / 2.08
-  controls.minDistance = 12
+  controls.minDistance = 10
   controls.maxDistance = 90
-  controls.target.set(0, 1, -5)
-  controls.autoRotate = props.autoRotate && mode.value === '3d'
-  controls.autoRotateSpeed = 0.5
+  controls.target.set(0, 0.5, -4)
+  controls.autoRotate = false
 
-  // 灯光:冷色环境 + 主方向光 + 两盏蓝色点光
-  scene.add(new THREE.AmbientLight(0x9db3d6, 1.15))
-  scene.add(new THREE.HemisphereLight(0x4a6ea8, 0x0c1526, 0.7))
-  const dir = new THREE.DirectionalLight(0xfff4e0, 1.6)
-  dir.position.set(24, 34, 14)
+  // 明亮车间照明:天光半球 + 主日光 + 青色补光
+  scene.add(new THREE.HemisphereLight(0xe8f2ff, 0x77828e, 1.05))
+  const dir = new THREE.DirectionalLight(0xfff2df, 1.5)
+  dir.position.set(26, 36, 18)
   scene.add(dir)
-  const fill = new THREE.DirectionalLight(0x8ab6ff, 0.55)
-  fill.position.set(-14, 22, -26)
+  const fill = new THREE.DirectionalLight(0xa8d4ff, 0.5)
+  fill.position.set(-16, 22, -28)
   scene.add(fill)
-  for (const [x, z] of [[-6, -12], [6, 10]]) {
-    const pt = new THREE.PointLight(0x38bdf8, 0.9, 46)
-    pt.position.set(x, 9, z)
-    scene.add(pt)
-  }
 
-  // 地面 + 网格
+  // 地坪:浅灰水泥 + 分缝 + 深色区块
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(56, 36),
-    new THREE.MeshStandardMaterial({ color: 0x0c1526, roughness: 0.94, metalness: 0.1 }),
+    new THREE.PlaneGeometry(58, 44),
+    new THREE.MeshStandardMaterial({ color: 0x99a1ab, roughness: 0.92, metalness: 0.05 }),
   )
   ground.rotation.x = -Math.PI / 2
   scene.add(ground)
-  const grid = new THREE.GridHelper(56, 28, 0x1d3050, 0x131f36)
+  const grid = new THREE.GridHelper(58, 29, 0x88919b, 0x8d96a0)
   ;(grid.material as any).transparent = true
-  ;(grid.material as any).opacity = 0.5
+  ;(grid.material as any).opacity = 0.6
   scene.add(grid)
-
-  // 黄色车道线(中央通道两侧虚线) + 斑马线
-  const laneMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 })
-  for (const xOff of [-3.6, 3.6]) {
-    for (let z = -26; z <= 26; z += 4.4) {
-      const seg = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 2.4), laneMat)
-      seg.rotation.x = -Math.PI / 2
-      seg.position.set(xOff, 0.02, z)
-      scene.add(seg)
-    }
-  }
-  for (let i = 0; i < 5; i++) {
-    const zeb = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.5), laneMat)
-    zeb.rotation.x = -Math.PI / 2
-    zeb.position.set(-5.6 + i * 2.8, 0.02, 24)
-    scene.add(zeb)
-  }
-  // 车间立柱
-  const postMat = mat(0x1b2a45, { rough: 0.8 })
-  for (const x of [-11.5, 11.5]) {
-    for (const z of [-15, 15]) {
-      scene.add(box(0.8, 10, 0.8, postMat, x, 5, z))
-      scene.add(box(0.7, 0.3, 0.7, mat(0x1d5f7a, { emissive: 0x22d3ee, ei: 0.35 }), x, 9.2, z))
-    }
+  const patchM = new THREE.MeshStandardMaterial({ color: 0x8e97a2, roughness: 0.9 })
+  for (const [px2, pz2] of [[-14, -8], [14, 4], [-13, 12]] as const) {
+    const patch = new THREE.Mesh(new THREE.PlaneGeometry(8, 6), patchM)
+    patch.rotation.x = -Math.PI / 2
+    patch.position.set(px2, 0.008, pz2)
+    scene.add(patch)
   }
 
-  // 中央传送带:带体+支脚+滚筒+流动料箱
-  const beltLen = 52
-  const belt = box(2.2, 0.32, beltLen, mat(0x16233c, { rough: 0.85, metal: 0.2 }), 0, 0.62, 0)
-  scene.add(belt)
-  const beltTop = box(1.7, 0.06, beltLen - 0.6, mat(0x0e1930, { rough: 0.95 }), 0, 0.81, 0)
-  scene.add(beltTop)
-  for (const dz of [-23, -11.5, 0, 11.5, 23]) {
-    for (const dx of [-0.8, 0.8]) scene.add(box(0.5, 0.5, 0.5, postMat, dx, 0.25, dz))
+  // 车间边界矮墙
+  const wallM = mat(0x3d4c5e, { rough: 0.9, metal: 0.05 })
+  for (const [x, z, w2, d2] of [[0, -22, 56, 0.6], [-28.5, 0, 0.6, 44], [28.5, 0, 0.6, 44]] as const) {
+    scene.add(box(w2, 2.6, d2, wallM, x, 1.3, z))
   }
-  for (let z = -24; z <= 24; z += 1.4) {
-    const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 1.9, 10), mat(0x2b3d5e, { metal: 0.6, rough: 0.35 }))
+  // 顶部行车桁架(三榀) + 风管 + 吊灯
+  const steel = mat(0x5b6b7c, { rough: 0.55, metal: 0.55 })
+  const ductM = mat(0x77848f, { rough: 0.5, metal: 0.45 })
+  for (const zt of [-12, 0, 12]) {
+    scene.add(box(26, 0.22, 0.22, steel, 0, 8.6, zt))
+    scene.add(box(26, 0.22, 0.22, steel, 0, 9.8, zt))
+    for (let i = -12; i <= 12; i += 2.4) {
+      scene.add(box(0.14, 1.2, 0.14, steel, i, 9.2, zt))
+      scene.add(box(0.1, 1.45, 0.1, steel, i + 1.2, 9.2, zt))
+    }
+    for (const dx of [-12, 12]) scene.add(box(0.3, 9.8, 0.3, steel, dx, 4.9, zt))
+  }
+  for (const xOff of [-4.5, 4.5]) {
+    const duct = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 44, 14), ductM)
+    duct.rotation.x = Math.PI / 2
+    duct.position.set(xOff, 8.2, 0)
+    scene.add(duct)
+  }
+  const lampM = mat(0xf2f7ff, { emissive: 0xdfeaff, ei: 0.85, rough: 0.4 })
+  for (let z = -18; z <= 18; z += 7.2) {
+    scene.add(box(2.4, 0.12, 0.5, lampM, -6.6, 7.4, z))
+    scene.add(box(2.4, 0.12, 0.5, lampM, 6.6, 7.4, z))
+  }
+
+  // 黄色标线:走廊实线 + 斑马线
+  for (const xOff of [-3.4, 3.4]) {
+    const line = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 42), new THREE.MeshBasicMaterial({ color: 0xf5b800 }))
+    line.rotation.x = -Math.PI / 2
+    line.position.set(xOff, 0.02, 0)
+    scene.add(line)
+  }
+  for (let i = 0; i < 5; i++) scene.add(stripe(1.2, 0.5, -5.4 + i * 2.7, 20.5))
+
+  // 中央滚筒输送线:深色带体 + 流动料箱
+  scene.add(box(1.9, 0.3, 46, mat(0x2c3542, { rough: 0.8, metal: 0.25 }), 0, 0.55, 0))
+  const legs = mat(0x39424d, { rough: 0.7 })
+  for (let z = -21; z <= 21; z += 7) for (const dx of [-0.7, 0.7]) scene.add(box(0.4, 0.42, 0.4, legs, dx, 0.21, z))
+  for (let z = -22; z <= 22; z += 1.3) {
+    const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.7, 10), mat(0x74808c, { metal: 0.6, rough: 0.35 }))
     roller.rotation.x = Math.PI / 2
-    roller.position.set(0, 0.78, z)
+    roller.position.set(0, 0.72, z)
     scene.add(roller)
   }
   for (let i = 0; i < 6; i++) {
-    const crate = box(1.05, 0.7, 1.05, mat(0x2f4a6e, { emissive: 0x38bdf8, ei: 0.18, rough: 0.5 }), 0, 1.2, -21 + i * 8)
+    const crate = box(1.0, 0.66, 1.0, mat(0x35526e, { emissive: 0x2b6cb0, ei: 0.14, rough: 0.55 }), 0, 1.1, -19 + i * 7.5)
     scene.add(crate)
-    movers.push({ mesh: crate, speed: 1.6 + Math.random() * 0.8, from: -24, to: 24, axis: 'z' })
+    movers.push({ mesh: crate, speed: 1.5 + Math.random() * 0.7, from: -22, to: 22 })
   }
 
-  // 设备双排布置
+  // 设备双列布置(面向中央走廊) + 机位黄色描边
   const n = props.rows.length
   const per = Math.ceil(n / 2)
   props.rows.forEach((row, i) => {
+    void per
     const st = classify(row)
-    const side = i % 2 // 0 左列 1 右列
+    const side = i % 2
     const col = Math.floor(i / 2)
-    const x = side === 0 ? -6.4 : 6.4
-    const z = -18.2 + col * 5.2
+    const x = side === 0 ? -7.0 : 7.0
+    const z = -17.6 + col * 5.0
     const machine = buildMachine(row, st)
     machine.position.set(x, 0, z)
-    machine.rotation.y = side === 0 ? Math.PI / 2 : -Math.PI / 2 // 面向中央传送带
+    machine.rotation.y = side === 0 ? Math.PI / 2 : -Math.PI / 2
     machine.userData = { row, st, phase: Math.random() * Math.PI * 2 }
     scene.add(machine)
     pickables.push(machine)
     machines.push({ mesh: machine, row, status: st, phase: Math.random() * Math.PI * 2 })
+    const half = 2.6
+    scene.add(stripe(5.2, 0.12, x, z - half))
+    scene.add(stripe(5.2, 0.12, x, z + half))
+    scene.add(stripe(0.12, 5.2, x - half, z))
+    scene.add(stripe(0.12, 5.2, x + half, z))
     const badge = makeBadge(labelOf(row, i), st)
     badge.addEventListener('click', (ev) => { ev.stopPropagation(); openCard(row, machine) })
-    badges.push({ el: badge, pos: new THREE.Vector3(x, 5.6, z) })
+    badges.push({ el: badge, pos: new THREE.Vector3(x, 4.4, z) })
   })
   drawMinimap()
 
@@ -419,7 +467,7 @@ async function build() {
     if (!downXY) return
     const moved = Math.hypot(ev.clientX - downXY[0], ev.clientY - downXY[1])
     downXY = null
-    if (moved > 6) return // 拖拽视角,不算点击
+    if (moved > 6) return
     onPick(ev)
   })
 
@@ -435,10 +483,10 @@ async function build() {
   })
   ro.observe(host.value)
 
-  // 扫描环
+  // 扫描环(浅地坪上青色)
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(1, 1.05, 72),
-    new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.5, side: THREE.DoubleSide }),
+    new THREE.MeshBasicMaterial({ color: 0x0891b2, transparent: true, opacity: 0.45, side: THREE.DoubleSide }),
   )
   ring.rotation.x = -Math.PI / 2
   ring.position.y = 0.06
@@ -451,37 +499,40 @@ async function build() {
     raf = requestAnimationFrame(animate)
     const t2 = clock.getElapsedTime()
     for (const m of machines) {
-      if (m.status === 'alert') {
-        m.mesh.position.y = 0.06 * Math.sin(t2 * 2.4 + m.phase)
-      }
+      if (m.status === 'alert') m.mesh.position.y = 0.05 * Math.sin(t2 * 2.4 + m.phase)
     }
-    for (const r of rams) r.mesh.position.y = r.baseY + 0.55 * Math.abs(Math.sin(t2 * 2.1 + r.phase))
+    for (const r of rams) r.mesh.position.y = r.baseY + 0.5 * Math.abs(Math.sin(t2 * 2.0 + r.phase))
     for (const a of arms) {
-      a.base.rotation.y = t2 * 0.5 + a.phase
-      a.pivot.rotation.z = -0.5 + 0.22 * Math.sin(t2 * 1.4 + a.phase)
-      a.fore.rotation.z = 0.9 + 0.3 * Math.sin(t2 * 1.4 + a.phase + 1)
+      a.pivot.rotation.y = t2 * 0.5 + a.phase
+      a.fore.rotation.z = 0.75 + 0.28 * Math.sin(t2 * 1.4 + a.phase)
     }
+    for (const tl of towerLamps) tl.material.emissiveIntensity = 0.72 + 0.32 * Math.sin(t2 * 3)
     for (const c of movers) {
       c.mesh.position.z += c.speed * 0.016
       if (c.mesh.position.z > c.to) c.mesh.position.z = c.from
     }
     const scanR = 3 + ((t2 * 5) % 40)
     ring.scale.set(scanR, scanR, 1)
-    ;(ring.material as any).opacity = Math.max(0, 0.42 * (1 - scanR / 42))
+    ;(ring.material as any).opacity = Math.max(0, 0.4 * (1 - scanR / 42))
     controls.update()
     renderer.render(scene, camera)
-    // 徽标投影(每帧 15 台,代价可忽略)
-    const rect = renderer.domElement.getBoundingClientRect()
-    const cw = host.value?.clientWidth || rect.width
-    const ch = host.value?.clientHeight || rect.height
-    for (const b of badges) {
+    const cw = host.value?.clientWidth || 600
+    const ch = host.value?.clientHeight || 360
+    const pts = badges.map((b) => {
       v3.copy(b.pos).project(camera)
-      const x = (v3.x * 0.5 + 0.5) * cw
-      const y = (-v3.y * 0.5 + 0.5) * ch
-      const vis = v3.z < 1
-      b.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`
-      b.el.style.opacity = vis ? '1' : '0'
-      b.el.style.pointerEvents = vis ? 'auto' : 'none'
+      return { b, x: (v3.x * 0.5 + 0.5) * cw, y: (-v3.y * 0.5 + 0.5) * ch, vis: v3.z < 1 }
+    })
+    const kept: Array<{ x: number; y: number }> = []
+    for (const p of pts.sort((a, b) => b.y - a.y)) { // 近(屏幕下方)优先
+      const clash = kept.some((k) => Math.abs(k.x - p.x) < 110 && Math.abs(k.y - p.y) < 14)
+      ;(p as any).hide = clash
+      if (!clash) kept.push({ x: p.x, y: p.y })
+    }
+    for (const p of pts) {
+      const show = p.vis && !(p as any).hide
+      p.b.el.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) translate(-50%, -100%)`
+      p.b.el.style.opacity = show ? '1' : '0'
+      p.b.el.style.pointerEvents = show ? 'auto' : 'none'
     }
     if (cardRow.value) placeCard()
   }
@@ -497,13 +548,13 @@ function closeCard() { cardRow.value = null; cardMachine = null }
 function placeCard() {
   const machine = cardMachine
   if (!machine || !camera) return
-  const pv = new THREE.Vector3(machine.position.x, 5.2, machine.position.z).project(camera)
+  const pv = new THREE.Vector3(machine.position.x, 4.2, machine.position.z).project(camera)
   const cw = host.value?.clientWidth || 600
   const ch = host.value?.clientHeight || 360
   let x = (pv.x * 0.5 + 0.5) * cw
   let y = (-pv.y * 0.5 + 0.5) * ch
   x = Math.max(170, Math.min(cw - 170, x))
-  y = Math.max(120, Math.min(ch - 130, y))
+  y = Math.max(130, Math.min(ch - 140, y))
   cardStyle.value = { left: x + 'px', top: y + 'px' }
 }
 
@@ -525,19 +576,21 @@ function resetView() {
   if (!camera || !controls) return
   mode.value = '3d'
   camera.position.copy(homePos)
-  controls.target.set(0, 1, -5)
+  controls.target.set(0, 0.5, -4)
   controls.enableRotate = true
-  controls.autoRotate = props.autoRotate
+  controls.autoRotate = false
+  isRotating.value = false
   controls.update()
 }
 function setMode(m: '2d' | '3d') {
   mode.value = m
   if (!camera || !controls) return
   if (m === '2d') {
-    camera.position.set(0, 52, 0.01)
+    camera.position.set(0, 50, 0.01)
     controls.target.set(0, 0, 0)
     controls.enableRotate = false
     controls.autoRotate = false
+    isRotating.value = false
   } else {
     resetView()
   }
@@ -553,7 +606,11 @@ function dolly(d: number) {
 function toggleRotate() {
   if (!controls) return
   controls.autoRotate = !controls.autoRotate
+  isRotating.value = controls.autoRotate
   if (controls.autoRotate) mode.value = '3d'
+}
+function sceneFull() {
+  host.value?.requestFullscreen?.().catch(() => { /* 静默 */ })
 }
 
 function dispose() {
@@ -568,6 +625,7 @@ function dispose() {
   movers.length = 0
   rams.length = 0
   arms.length = 0
+  towerLamps.length = 0
   try { controls?.dispose() } catch { /* noop */ }
   scene?.traverse((obj: any) => {
     obj.geometry?.dispose?.()
@@ -591,85 +649,84 @@ watch(() => [props.rows, props.viewMode], () => {
   cardRow.value = null
   build()
 })
-watch(() => props.autoRotate, (v) => { if (controls && mode.value === '3d') controls.autoRotate = v })
 onBeforeUnmount(dispose)
 </script>
 
 <style lang="less" scoped>
 .tscene {
-  width: 100%; height: 100%; position: relative; background: #070e1a; overflow: hidden;
+  width: 100%; height: 100%; position: relative; background: #aebccd; overflow: hidden;
   :deep(canvas) { display: block; }
   &__empty { display: flex; align-items: center; justify-content: center; height: 100%; color: #55688a; font-size: 12px; }
 
-  &__tools {
-    position: absolute; left: 10px; top: 12px; z-index: 5; display: flex; flex-direction: column; gap: 4px;
-  }
+  &__tools { position: absolute; left: 10px; top: 12px; z-index: 5; display: flex; flex-direction: column; gap: 4px; }
   &__tool {
-    width: 30px; height: 30px; border-radius: 6px; border: 1px solid rgba(72, 140, 255, .35);
-    background: rgba(10, 20, 40, .78); color: #9fc3f2; cursor: pointer; display: flex; align-items: center; justify-content: center;
+    width: 30px; height: 30px; border-radius: 6px; border: 1px solid rgba(72, 140, 255, .45);
+    background: rgba(8, 16, 32, .82); color: #9fc3f2; cursor: pointer; display: flex; align-items: center; justify-content: center;
     font-size: 14px; transition: all .2s;
-    &:hover { border-color: #38bdf8; color: #38bdf8; box-shadow: 0 0 10px rgba(56, 189, 248, .3); }
+    &:hover { border-color: #38bdf8; color: #38bdf8; box-shadow: 0 0 10px rgba(56, 189, 248, .35); }
     &.is-on { color: #22d3ee; border-color: rgba(34, 211, 238, .6); }
   }
   &__corner { position: absolute; right: 10px; top: 12px; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
   &__mode {
-    display: flex; border: 1px solid rgba(72, 140, 255, .4); border-radius: 6px; overflow: hidden;
+    display: flex; border: 1px solid rgba(72, 140, 255, .5); border-radius: 6px; overflow: hidden;
     button {
-      border: none; background: rgba(10, 20, 40, .8); color: #7d93b8; font-size: 11px; font-weight: 700;
+      border: none; background: rgba(8, 16, 32, .85); color: #7d93b8; font-size: 11px; font-weight: 700;
       padding: 4px 12px; cursor: pointer; letter-spacing: 1px;
-      &.is-on { background: rgba(34, 211, 238, .16); color: #22d3ee; text-shadow: 0 0 8px rgba(34, 211, 238, .6); }
+      &.is-on { background: rgba(34, 211, 238, .18); color: #22d3ee; text-shadow: 0 0 8px rgba(34, 211, 238, .6); }
     }
   }
-  &__mini { border: 1px solid rgba(72, 140, 255, .4); border-radius: 6px; }
+  &__mini { border: 1px solid rgba(72, 140, 255, .45); border-radius: 6px; }
 
   &__overlay { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
   :deep(.tscene__badge) {
     position: absolute; left: 0; top: 0; pointer-events: auto; cursor: pointer;
-    display: inline-flex; align-items: center; gap: 5px; white-space: nowrap;
-    font-size: 11px; font-weight: 600; color: #dbe9ff;
-    background: rgba(9, 17, 34, .82); border: 1px solid rgba(72, 140, 255, .4);
-    border-radius: 20px; padding: 3px 9px 3px 7px;
-    box-shadow: 0 2px 10px rgba(3, 8, 20, .6);
+    display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+    background: rgba(8, 15, 28, .78); border: 1px solid rgba(82, 138, 214, .55);
+    border-radius: 20px; padding: 3px 10px 3px 8px;
+    box-shadow: 0 2px 10px rgba(3, 8, 20, .5);
     transition: opacity .2s, box-shadow .2s;
-    &:hover { border-color: #38bdf8; box-shadow: 0 0 12px rgba(56, 189, 248, .45); }
+    &:hover { border-color: #48b8f0; box-shadow: 0 0 12px rgba(56, 189, 248, .5); }
   }
-  :deep(.tscene__badge-dot) { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; }
+  :deep(.tscene__badge-ic) { font-size: 12px; font-weight: 800; line-height: 1; }
+  :deep(.tscene__badge-tx) { font-size: 11px; font-weight: 600; color: #eaf2ff; }
 
+  // 玻璃拟态详情卡(青色发光边)
   &__card {
     position: absolute; z-index: 6; width: 216px; pointer-events: auto;
-    background: linear-gradient(165deg, rgba(16, 30, 56, .97), rgba(11, 21, 42, .97));
-    border: 1px solid rgba(72, 140, 255, .55); border-radius: 10px;
-    box-shadow: 0 10px 34px rgba(2, 8, 22, .8), 0 0 18px rgba(34, 100, 200, .25);
+    background: rgba(10, 22, 40, .82);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    border: 1px solid rgba(53, 211, 232, .65); border-radius: 10px;
+    box-shadow: 0 10px 34px rgba(2, 10, 26, .55), 0 0 20px rgba(34, 180, 220, .28);
     transform: translate(-50%, -105%);
     animation: tsc-pop .18s ease both;
   }
-  &__card-h { display: flex; align-items: center; gap: 7px; padding: 9px 10px 7px; border-bottom: 1px solid rgba(72, 140, 255, .25); }
+  &__card-h { display: flex; align-items: center; gap: 7px; padding: 9px 10px 7px; border-bottom: 1px solid rgba(53, 211, 232, .25); }
   &__card-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto;
-    &.is-normal { background: #10b981; box-shadow: 0 0 8px #10b981; }
+    &.is-normal { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
     &.is-warning { background: #f59e0b; box-shadow: 0 0 8px #f59e0b; }
     &.is-alert { background: #ef4444; box-shadow: 0 0 8px #ef4444; animation: tsc-blink 1s infinite; }
-    &.is-muted { background: #64748b; } }
-  &__card-name { font-size: 13px; font-weight: 700; color: #e8f3ff; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  &__card-tag { font-size: 10px; padding: 1px 7px; border-radius: 9px;
-    &.is-normal { background: rgba(16, 185, 129, .16); color: #34d399; }
-    &.is-warning { background: rgba(245, 158, 11, .16); color: #fbbf24; }
-    &.is-alert { background: rgba(239, 68, 68, .18); color: #f87171; }
-    &.is-muted { background: rgba(100, 116, 139, .18); color: #94a3b8; } }
+    &.is-muted { background: #94a3b8; } }
+  &__card-name { font-size: 13px; font-weight: 700; color: #eef6ff; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__card-tag { font-size: 10px; padding: 1px 8px; border-radius: 9px; font-weight: 600;
+    &.is-normal { border: 1px solid rgba(34, 197, 94, .55); color: #4ade80; }
+    &.is-warning { border: 1px solid rgba(245, 158, 11, .6); color: #fbbf24; }
+    &.is-alert { border: 1px solid rgba(239, 68, 68, .65); color: #f87171; }
+    &.is-muted { border: 1px solid rgba(148, 163, 184, .6); color: #94a3b8; } }
   &__card-x { border: none; background: transparent; color: #7d93b8; cursor: pointer; padding: 0 2px; &:hover { color: #f87171; } }
   &__card-b { padding: 6px 10px; }
   &__card-kv {
     display: flex; justify-content: space-between; gap: 10px; font-size: 11px; padding: 4px 0;
-    border-bottom: 1px dashed rgba(72, 140, 255, .14);
+    border-bottom: 1px dashed rgba(53, 211, 232, .16);
     span:first-child { color: #7d93b8; flex: 0 0 auto; }
     span:last-child { color: #dce8fb; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    span.is-num { font-variant-numeric: tabular-nums; color: #7fe3ff; }
+    span.is-num { font-variant-numeric: tabular-nums; color: #67e8f9; }
   }
   &__card-f { display: flex; gap: 8px; padding: 8px 10px 10px;
     button {
-      flex: 1; border: 1px solid rgba(56, 160, 255, .5); background: rgba(56, 160, 255, .14); color: #9fd4ff;
+      flex: 1; border: 1px solid rgba(53, 211, 232, .55); background: rgba(34, 180, 220, .12); color: #7de6f4;
       font-size: 11px; padding: 5px 0; border-radius: 6px; cursor: pointer;
-      &:hover { background: rgba(56, 160, 255, .28); }
-      &.is-ghost { border-color: rgba(125, 147, 184, .4); background: transparent; color: #7d93b8; }
+      &:hover { background: rgba(34, 180, 220, .25); }
+      &.is-primary { border-color: rgba(56, 160, 255, .6); background: rgba(56, 160, 255, .14); color: #9fd4ff; }
     }
   }
 }

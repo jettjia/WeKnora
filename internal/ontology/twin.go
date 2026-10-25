@@ -198,7 +198,7 @@ var twinTemplates = []struct {
 			Widgets    []tplWidget
 		}{
 			{Key: "home", Title: "首页", Widgets: []tplWidget{
-				{W: TwinWidget{I: "scene", Type: "scene", Title: "产线3D场景", X: 0, Y: 0, W: 12, H: 6}, Hint: "设备|equipment"},
+				{W: TwinWidget{I: "scene", Type: "scene", Title: "产线3D场景", X: 0, Y: 0, W: 12, H: 7}, Hint: "设备|equipment"},
 				{W: TwinWidget{I: "stat", Type: "stat", Title: "设备状态监控", X: 0, Y: 7, W: 3, H: 4}, Hint: "设备|equipment"},
 				{W: TwinWidget{I: "chart-out", Type: "chart", Title: "产量统计", X: 3, Y: 7, W: 3, H: 4, Options: map[string]any{"chartType": "bar", "seriesHint": []any{"产量", "目标"}}}, Hint: "指标|产量|metric"},
 				{W: TwinWidget{I: "chart-power", Type: "chart", Title: "能耗分析", X: 6, Y: 7, W: 3, H: 4, Options: map[string]any{"chartType": "line", "seriesHint": []any{"功率", "电耗"}}}, Hint: "指标|能耗|metric"},
@@ -222,7 +222,7 @@ var twinTemplates = []struct {
 			Widgets    []tplWidget
 		}{
 			{Key: "home", Title: "首页", Widgets: []tplWidget{
-				{W: TwinWidget{I: "scene", Type: "scene", Title: "园区场景", X: 0, Y: 0, W: 12, H: 6}, Hint: "库存|物料"},
+				{W: TwinWidget{I: "scene", Type: "scene", Title: "园区场景", X: 0, Y: 0, W: 12, H: 7}, Hint: "库存|物料"},
 				{W: TwinWidget{I: "stat", Type: "stat", Title: "库容概览", X: 0, Y: 7, W: 4, H: 4}, Hint: "库存|物料"},
 				{W: TwinWidget{I: "alarm", Type: "alarm", Title: "库容告警", X: 4, Y: 7, W: 4, H: 4}, Hint: "库存|物料"},
 				{W: TwinWidget{I: "graph", Type: "graph", Title: "库位关系图谱", X: 8, Y: 7, W: 4, H: 4}, Hint: "库存|物料"},
@@ -236,7 +236,7 @@ var twinTemplates = []struct {
 			Widgets    []tplWidget
 		}{
 			{Key: "home", Title: "首页", Widgets: []tplWidget{
-				{W: TwinWidget{I: "scene", Type: "scene", Title: "仓储场景", X: 0, Y: 0, W: 12, H: 6}, Hint: "库存|物料"},
+				{W: TwinWidget{I: "scene", Type: "scene", Title: "仓储场景", X: 0, Y: 0, W: 12, H: 7}, Hint: "库存|物料"},
 				{W: TwinWidget{I: "stat", Type: "stat", Title: "库存水位", X: 0, Y: 7, W: 3, H: 4}, Hint: "库存|物料"},
 				{W: TwinWidget{I: "chart", Type: "chart", Title: "出入库趋势", X: 3, Y: 7, W: 3, H: 4, Options: map[string]any{"chartType": "bar"}}, Hint: "库存|物料"},
 				{W: TwinWidget{I: "alarm", Type: "alarm", Title: "安全库存告警", X: 6, Y: 7, W: 3, H: 4}, Hint: "库存|物料"},
