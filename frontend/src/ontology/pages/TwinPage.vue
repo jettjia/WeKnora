@@ -111,6 +111,7 @@
             <div v-for="w in curWidgets" :key="w.i" class="twp__widget" :class="{ 'is-sel': selId === w.i, 'is-static': w.static, 'is-narrow': w.w <= 3 }"
               :style="widgetStyle(w)" @pointerdown.stop="selId = w.i">
               <div class="twp__widget-head">
+                <t-icon :name="modIcon(w.type)" class="twp__widget-ic" />
                 <span class="twp__widget-title">{{ w.title }}</span>
                 <t-tag size="small" :theme="typeTagTheme(w)" variant="light">{{ typeTag(w) }}</t-tag>
                 <span class="twp__widget-spacer" />
@@ -1068,6 +1069,7 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
     border-bottom: 1px solid @line; user-select: none;
     background: linear-gradient(90deg, rgba(56, 160, 255, .1), transparent 70%);
   }
+  &__widget-ic { color: @cyan; font-size: 13px; flex: 0 0 auto; filter: drop-shadow(0 0 4px rgba(34, 211, 238, .4)); }
   &__widget-title {
     font-size: 11px; font-weight: 600; flex: 0 1 auto; min-width: 0; color: @text;
     padding-left: 7px; position: relative; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
