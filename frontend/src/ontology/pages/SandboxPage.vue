@@ -1,21 +1,71 @@
 <template>
   <div ref="rootEl" class="sbx">
-    <!-- ① 顶栏:世界页签 + 运行状态 + 操作簇 -->
+    <!-- ① 顶栏:品牌块 + 世界切换器 + 态势指标 + 操作簇 -->
     <div class="sbx__top">
-      <div class="sbx__worlds">
-        <t-tooltip v-if="!leftOpen" :content="t('kg.sb.timeline')">
-          <t-button size="small" variant="text" @click="leftOpen = true"><t-icon name="chevron-right" /></t-button>
-        </t-tooltip>
-        <t-tooltip :content="t('kg.sb.cloneNote', { n: state?.config?.samplePerObject ?? 20 })">
-          <span class="sbx__brand">{{ t('kg.sb.worlds') }}</span>
-        </t-tooltip>
-        <button v-for="wd in worlds" :key="wd.id" class="sbx__world" :class="{ 'is-on': wd.id === worldId }" @click="switchWorld(wd.id)">
-          {{ wd.name }}
-          <t-tag v-if="wd.status === 'archived'" size="small" theme="default" variant="light">{{ t('kg.sb.archivedTip') }}</t-tag>
-          <t-tag v-else size="small" theme="success" variant="light">{{ t('kg.sb.running') }}</t-tag>
-        </button>
-        <t-button size="small" variant="dashed" @click="openNewWorld">{{ t('kg.sb.newWorld') }}</t-button>
+      <div class="sbx__brandblk">
+        <span class="sbx__logo">
+          <svg viewBox="0 0 24 24" fill="none">
+            <path d="M12 2 3 7v10l9 5 9-5V7l-9-5Z" stroke="url(#sbg)" stroke-width="1.6" />
+            <path d="M12 2v20M3 7l9 5 9-5" stroke="url(#sbg)" stroke-width="1.1" opacity=".65" />
+            <defs><linearGradient id="sbg" x1="3" y1="2" x2="21" y2="22">
+              <stop stop-color="#b9c0ff" /><stop offset="1" stop-color="#7c4dff" />
+            </linearGradient></defs>
+          </svg>
+        </span>
+        <div class="sbx__brandtxt">
+          <b>{{ t('kg.sb.sbBrand') }}</b>
+          <small>{{ t('kg.sb.sbBrandSub') }}</small>
+        </div>
       </div>
+      <t-tooltip v-if="!leftOpen && worldId" :content="t('kg.sb.timeline')">
+        <t-button size="small" variant="text" @click="leftOpen = true"><t-icon name="chevron-right" /></t-button>
+      </t-tooltip>
+
+      <t-popup v-model="wpopVisible" trigger="click" placement="bottom-left" overlay-class-name="sbx-wpop" destroy-on-close>
+        <t-tooltip :content="t('kg.sb.cloneNote', { n: state?.config?.samplePerObject ?? 20 })">
+          <button class="sbx__wswitch" :class="{ 'is-arch': archived }">
+            <span class="sbx__wdot" :class="archived ? 'is-gray' : 'is-live'" />
+            <span class="sbx__wname">{{ curWorld?.name || t('kg.sb.worlds') }}</span>
+            <span v-if="curWorld" class="sbx__wmeta">T{{ state?.world?.tick ?? 0 }}</span>
+            <t-icon name="chevron-down" size="13px" />
+          </button>
+        </t-tooltip>
+        <template #content>
+          <div class="sbx__wpop">
+            <div class="sbx__wpop-h">{{ t('kg.sb.worlds') }}<span>{{ worlds.length }}</span></div>
+            <button v-for="wd in activeWorlds" :key="wd.id" class="sbx__wpop-row" :class="{ 'is-on': wd.id === worldId }" @click="pickWorld(wd.id)">
+              <span class="sbx__wdot is-live" />
+              <span class="sbx__wpop-name">{{ wd.name }}</span>
+              <span class="sbx__wpop-badge">{{ t('kg.sb.running') }}</span>
+            </button>
+            <div v-if="!activeWorlds.length" class="sbx__wpop-none">{{ t('kg.sb.worldsNone') }}</div>
+            <template v-if="archivedWorlds.length">
+              <button class="sbx__wpop-fold" @click="archOpen = !archOpen">
+                <t-icon :name="archOpen ? 'chevron-down' : 'chevron-right'" size="12px" />
+                {{ t('kg.sb.sbArchived') }} · {{ archivedWorlds.length }}
+              </button>
+              <template v-if="archOpen">
+                <button v-for="wd in archivedWorlds" :key="wd.id" class="sbx__wpop-row is-arch" @click="pickWorld(wd.id)">
+                  <span class="sbx__wdot is-gray" />
+                  <span class="sbx__wpop-name">{{ wd.name }}</span>
+                  <span class="sbx__wpop-ro">{{ t('kg.sb.ro') }}</span>
+                </button>
+              </template>
+            </template>
+            <button class="sbx__wpop-new" @click="createWorld"><t-icon name="add" size="14px" />{{ t('kg.sb.newWorld') }}</button>
+          </div>
+        </template>
+      </t-popup>
+
+      <div v-if="curWorld" class="sbx__chips">
+        <div class="sbx__chip"><small>{{ t('kg.sb.tick') }}</small><b>T{{ state?.world?.tick ?? 0 }}</b></div>
+        <div class="sbx__chip" :class="`is-${posture?.status || 'normal'}`">
+          <small>{{ t('kg.sb.posture') }}</small><b>{{ postureLabel }}</b>
+        </div>
+        <div class="sbx__chip sbx__chip-time"><small>{{ t('kg.sb.simTime') }}</small><b>{{ fmtTime(state?.world?.simTime) }}</b></div>
+      </div>
+
+      <div class="sbx__sp" />
       <div class="sbx__ops">
         <t-dropdown trigger="click" @click="onActionsMenu">
           <t-button size="small" variant="outline">
@@ -33,16 +83,33 @@
           <t-option value="2000" :label="t('kg.sb.auto2s')" />
           <t-option value="5000" :label="t('kg.sb.auto5s')" />
         </t-select>
-        <t-button size="small" variant="outline" :disabled="!worldId || archived" @click="cpDrawer = true">
-          {{ t('kg.sb.saveCp') }}
-        </t-button>
-        <t-button size="small" variant="outline" :disabled="!worldId" @click="openCps">
-          {{ t('kg.sb.checkpoints') }} <span class="sbx__count" v-if="checkpoints.length">{{ checkpoints.length }}</span>
-        </t-button>
-        <t-button size="small" variant="outline" :disabled="!worldId" @click="kpiDrawer = true">{{ t('kg.sb.kpiBtn') }}</t-button>
-        <t-button size="small" variant="outline" :disabled="!worldId" @click="refreshAll">{{ t('kg.sb.refresh') }}</t-button>
+        <t-tooltip :content="t('kg.sb.saveCp')">
+          <t-button size="small" variant="outline" :disabled="!worldId || archived" @click="cpDrawer = true">
+            <t-icon name="bookmark" />
+          </t-button>
+        </t-tooltip>
+        <t-tooltip :content="t('kg.sb.checkpoints')">
+          <t-button size="small" variant="outline" class="sbx__op-ic" :disabled="!worldId" @click="openCps">
+            <t-icon name="history" />
+            <span v-if="checkpoints.length" class="sbx__op-badge">{{ checkpoints.length }}</span>
+          </t-button>
+        </t-tooltip>
+        <t-tooltip :content="t('kg.sb.kpiBtn')">
+          <t-button size="small" variant="outline" :disabled="!worldId" @click="kpiDrawer = true">
+            <t-icon name="chart-bar" />
+          </t-button>
+        </t-tooltip>
+        <t-tooltip :content="t('kg.sb.refresh')">
+          <t-button size="small" variant="outline" :disabled="!worldId" @click="refreshAll">
+            <t-icon name="refresh" />
+          </t-button>
+        </t-tooltip>
         <t-popconfirm v-if="worldId && !archived" :content="t('kg.sb.archiveConfirm', { n: curWorld?.name || '' })" @confirm="doArchive">
-          <t-button size="small" theme="danger" variant="outline">{{ t('kg.sb.archive') }}</t-button>
+          <t-tooltip :content="t('kg.sb.archive')">
+            <t-button size="small" variant="outline" class="sbx__op-danger">
+              <t-icon name="archive" />
+            </t-button>
+          </t-tooltip>
         </t-popconfirm>
         <t-tooltip :content="isFull ? t('kg.sb.fullExit') : t('kg.sb.full')">
           <t-button size="small" variant="outline" @click="toggleFull">
@@ -610,6 +677,13 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', onFullCha
 const worlds = ref<SimWorld[]>([])
 const worldId = ref('')
 const state = ref<WorldState | null>(null)
+// 世界切换器:激活世界平铺,归档世界折叠进只读分组(不再铺满顶栏)
+const wpopVisible = ref(false)
+const archOpen = ref(false)
+const activeWorlds = computed(() => worlds.value.filter((w) => w.status !== 'archived'))
+const archivedWorlds = computed(() => worlds.value.filter((w) => w.status === 'archived'))
+function pickWorld(id: string) { wpopVisible.value = false; if (id !== worldId.value) switchWorld(id) }
+function createWorld() { wpopVisible.value = false; openNewWorld() }
 const actions = ref<Action[]>([])
 const rules = ref<SimRule[]>([])
 const checkpoints = ref<SimCheckpoint[]>([])
@@ -673,7 +747,12 @@ function evtLabel(ev: SimEvent): string {
   const act = actions.value.find((a) => a.id === ev.payload?.actionId)
   return act?.name || ev.payload?.actionId || '-'
 }
-function fmtTime(v?: string) { return v ? new Date(v).toLocaleString() : '-' }
+function fmtTime(v?: string) {
+  if (!v) return '-'
+  const d = new Date(v)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
 function fmtAny(v: any): string { return v === undefined || v === null ? '-' : String(v) }
 function opLabel(op: string) {
   return { lt: '<', lte: '≤', gt: '>', gte: '≥', eq: '=', ne: '≠', notEmpty: '非空' }[op] || op
@@ -1166,6 +1245,10 @@ defineExpose({ openActions })
 </script>
 
 <style lang="less" scoped>
+@keyframes sbx-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(0, 212, 160, .55); }
+  55% { box-shadow: 0 0 0 5px rgba(0, 212, 160, 0); }
+}
 .sbx {
   height: 100%; display: flex; flex-direction: column; overflow: hidden;
   // 深色作战台:深海军蓝底 + 顶部紫罗兰光晕 + 网格纹(参照官方 11_sandbox.png)
@@ -1188,24 +1271,91 @@ defineExpose({ openActions })
   > * { position: relative; z-index: 1; }
 
   &__top {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    padding: 8px 14px; background: linear-gradient(180deg, rgba(24, 30, 52, .96), rgba(17, 22, 40, .9));
-    border-bottom: 1px solid var(--sbx-line); flex-wrap: wrap;
+    display: flex; align-items: center; gap: 10px; flex: none;
+    height: 52px; padding: 0 14px;
+    background: linear-gradient(180deg, rgba(23, 29, 52, .97), rgba(15, 20, 38, .94));
+    border-bottom: 1px solid var(--sbx-line);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, .28);
+    overflow-x: auto; overflow-y: hidden;
+    &::-webkit-scrollbar { height: 0; }
   }
-  &__worlds { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  &__brand { font-weight: 700; font-size: 13px; margin-right: 4px; }
-  &__world {
-    display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--sbx-line, var(--td-component-stroke));
-    background: transparent; border-radius: 14px; padding: 3px 10px; cursor: pointer; font-size: 12px;
-    color: var(--td-text-color-primary);
-    &.is-on { border-color: var(--app-accent-purple, #7c4dff); color: var(--app-accent-purple, #7c4dff); font-weight: 600; }
+  &__brandblk { display: flex; align-items: center; gap: 9px; flex: none; margin-right: 2px; }
+  &__logo {
+    width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; flex: none;
+    background: linear-gradient(135deg, rgba(124, 77, 255, .3), rgba(34, 211, 238, .12));
+    border: 1px solid rgba(124, 129, 255, .42);
+    box-shadow: 0 0 14px rgba(124, 77, 255, .28), inset 0 0 8px rgba(124, 77, 255, .14);
+    svg { width: 17px; height: 17px; }
   }
-  &__ops { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  &__brandtxt {
+    display: flex; flex-direction: column; line-height: 1.2; white-space: nowrap;
+    b {
+      font-size: 13.5px; font-weight: 700; letter-spacing: .5px;
+      background: linear-gradient(90deg, #e2e6ff, #9aa2ff);
+      -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    small { font-size: 10px; color: var(--td-text-color-placeholder); letter-spacing: .7px; }
+  }
+  // —— 世界切换器:当前世界 + 下拉(激活平铺/归档折叠只读) ——
+  &__wswitch {
+    display: inline-flex; align-items: center; gap: 8px; flex: none; height: 32px;
+    padding: 0 9px; border-radius: 8px; cursor: pointer; max-width: 300px;
+    background: linear-gradient(160deg, rgba(38, 46, 80, .75), rgba(24, 30, 54, .85));
+    border: 1px solid rgba(124, 129, 255, .35);
+    transition: border-color .18s, box-shadow .18s;
+    &:hover { border-color: rgba(124, 129, 255, .62); box-shadow: 0 0 12px rgba(124, 77, 255, .2); }
+    &.is-arch { opacity: .72; }
+  }
+  &__wdot {
+    width: 7px; height: 7px; border-radius: 50%; flex: none;
+    &.is-live { background: #00d4a0; animation: sbx-pulse 2.2s infinite; }
+    &.is-gray { background: #5a6478; }
+  }
+  &__wname {
+    font-size: 12.5px; font-weight: 600; color: var(--td-text-color-primary);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  &__wmeta {
+    font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px; flex: none;
+    background: rgba(124, 77, 255, .18); border: 1px solid rgba(124, 77, 255, .42); color: #b9c0ff;
+  }
+  // —— 态势指标 chips ——
+  &__chips { display: flex; align-items: center; gap: 8px; flex: none; }
+  &__chip {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 1px; white-space: nowrap;
+    padding: 3px 10px; border-radius: 7px;
+    border: 1px solid rgba(124, 129, 255, .16); background: rgba(19, 25, 44, .6);
+    small { font-size: 9.5px; color: var(--td-text-color-placeholder); letter-spacing: .6px; }
+    b { font-size: 12px; font-weight: 700; color: var(--td-text-color-primary); }
+    &.is-normal b { color: #35d0b0; }
+    &.is-watch b { color: #e8a23c; }
+    &.is-alert b { color: #ff6b5e; }
+  }
+  &__chip-time b { font-size: 11px; font-variant-numeric: tabular-nums; }
+  &__sp { flex: 1 1 12px; min-width: 12px; }
+  // —— 操作簇:深色玻璃按钮 ——
+  &__ops {
+    display: flex; align-items: center; gap: 6px; flex: none;
+    :deep(.t-button) {
+      border-color: rgba(124, 129, 255, .28); background: rgba(26, 33, 58, .55);
+      color: var(--td-text-color-primary); transition: border-color .15s, box-shadow .15s, color .15s, background .15s;
+      &:hover:not(.t-is-disabled) { border-color: rgba(124, 129, 255, .62); color: #c3caff; background: rgba(38, 46, 80, .72); }
+    }
+  }
+  &__op-ic { position: relative; }
+  &__op-danger:hover:not(.t-is-disabled) { border-color: rgba(245, 90, 80, .6) !important; color: #ff8a7f !important; }
+  &__op-badge {
+    position: absolute; top: -5px; right: -5px; min-width: 14px; height: 14px; padding: 0 3px;
+    border-radius: 7px; background: var(--app-accent-purple, #7c4dff); color: #fff;
+    font-size: 9px; line-height: 14px; text-align: center; font-weight: 700;
+    box-shadow: 0 0 8px rgba(124, 77, 255, .55);
+  }
   &__count {
-    display: inline-block; min-width: 18px; text-align: center; border-radius: 9px; font-size: 11px;
+    display: inline-block; min-width: 16px; text-align: center; border-radius: 8px; font-size: 10px;
     background: var(--app-accent-purple, #7c4dff); color: #fff; padding: 0 4px; margin-left: 2px;
+    box-shadow: 0 0 8px rgba(124, 77, 255, .4);
   }
-  &__auto { width: 96px; }
+  &__auto { width: 92px; }
 
   &__empty { flex: 1; display: flex; align-items: center; justify-content: center; }
   &__empty-card { text-align: center; padding: 48px 64px; border: 1px dashed var(--sbx-line, var(--td-component-stroke)); border-radius: 12px; }
@@ -1375,4 +1525,51 @@ defineExpose({ openActions })
   &__cmp-side { display: flex; align-items: center; gap: 8px; }
 }
 :global(.sbx-inactive) { opacity: .25; }
+</style>
+
+<style lang="less">
+/* 世界切换器弹层(t-popup 传送至 body,需全局样式) */
+.sbx-wpop .t-popup__content {
+  padding: 0; border-radius: 10px;
+  border: 1px solid rgba(124, 129, 255, .3);
+  background: linear-gradient(175deg, #12182c, #0c1120);
+  box-shadow: 0 14px 44px rgba(0, 0, 0, .55);
+}
+.sbx__wpop { width: 272px; padding: 6px; display: flex; flex-direction: column; }
+.sbx__wpop-h {
+  font-size: 10.5px; color: #8b93b8; letter-spacing: 1px; padding: 6px 8px 7px;
+  display: flex; justify-content: space-between; align-items: center;
+  border-bottom: 1px solid rgba(124, 129, 255, .14); margin-bottom: 5px;
+  span { color: #565f80; font-weight: 700; }
+}
+.sbx__wpop-none { padding: 10px 9px; color: #565f80; font-size: 11.5px; text-align: center; }
+.sbx__wpop-row {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  padding: 7px 9px; border: 0; border-radius: 7px; background: transparent; cursor: pointer;
+  color: #ccd2ee; font-size: 12.5px; transition: background .12s;
+  &:hover { background: rgba(124, 129, 255, .1); }
+  &.is-on { background: rgba(124, 77, 255, .16); color: #fff; }
+  &.is-arch { color: #79819f; &:hover { background: rgba(124, 129, 255, .07); } }
+}
+.sbx__wpop-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.sbx__wpop-badge {
+  font-size: 9.5px; padding: 1px 6px; border-radius: 8px; flex: none;
+  color: #35d0b0; border: 1px solid rgba(53, 208, 176, .4); background: rgba(53, 208, 176, .1);
+}
+.sbx__wpop-ro {
+  font-size: 9.5px; padding: 1px 6px; border-radius: 8px; flex: none;
+  color: #79819f; border: 1px solid rgba(121, 129, 159, .35);
+}
+.sbx__wpop-fold {
+  display: flex; align-items: center; gap: 4px; width: 100%; padding: 6px 9px; margin-top: 2px;
+  background: transparent; border: 0; color: #79819f; font-size: 11px; cursor: pointer;
+  text-align: left; border-radius: 7px;
+  &:hover { color: #aab1d4; }
+}
+.sbx__wpop-new {
+  display: flex; align-items: center; justify-content: center; gap: 5px; margin-top: 5px;
+  padding: 7px; border-radius: 7px; border: 1px dashed rgba(124, 129, 255, .4);
+  background: transparent; color: #b9c0ff; font-size: 12px; cursor: pointer; transition: all .15s;
+  &:hover { border-color: rgba(124, 77, 255, .7); background: rgba(124, 77, 255, .12); }
+}
 </style>
