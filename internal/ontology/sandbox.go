@@ -461,7 +461,8 @@ func (e *Engine) sandboxExecuteEvent(ctx context.Context, w *SimulationWorld, ev
 		ruleID, _ := payload["ruleId"].(string)
 		rule := e.sandboxRuleByID(ctx, w.TenantID, ruleID)
 		if rule != nil && rule.Enabled {
-			e.sandboxApplyRuleConsequent(ctx, w, *rule, payload)
+			colMap := e.sandboxAttrColMap(ctx, w)
+			e.sandboxApplyRuleConsequent(ctx, w, *rule, payload, colMap[rule.ThenObject+"."+rule.ThenAttr])
 		}
 	}
 	e.repo.DB().WithContext(ctx).Model(&SimulationEvent{}).Where("id = ?", ev.ID).
@@ -469,7 +470,7 @@ func (e *Engine) sandboxExecuteEvent(ctx context.Context, w *SimulationWorld, ev
 }
 
 // sandboxApplyRuleConsequent 规则后果落地:对 then_object 实体施加效果并记录 L2。
-func (e *Engine) sandboxApplyRuleConsequent(ctx context.Context, w *SimulationWorld, rule SimulationRule, payload map[string]any) {
+func (e *Engine) sandboxApplyRuleConsequent(ctx context.Context, w *SimulationWorld, rule SimulationRule, payload map[string]any, col string) {
 	ents, _ := e.sandboxRawEntities(ctx, w)
 	targets := e.sandboxPickByObject(ents, rule.ThenObject)
 	if len(targets) == 0 {
@@ -482,10 +483,22 @@ func (e *Engine) sandboxApplyRuleConsequent(ctx context.Context, w *SimulationWo
 	for _, ent := range targets {
 		attrs := map[string]any{}
 		_ = json.Unmarshal(ent.Attrs, &attrs)
-		before := fmtVal(attrs[rule.ThenAttr])
+		before := fmtVal(attrs[col])
+		if before == "" || before == "null" {
+			before = fmtVal(attrs[rule.ThenAttr]) // 双键兼容
+		}
 		after, deltaDesc, ok := applyValueEffect(rule.ThenEffect, before, rule.ThenValue)
 		if !ok {
+			// 不可数值运算(文本列做 delta 等):记录 skipped 效果,让用户看到原因而非静默吞掉
+			detailJ, _ := json.Marshal(map[string]any{"rule": rule.Name,
+				"desc": fmt.Sprintf("规则「%s」命中,但目标属性「%s」不可数值运算(当前值: %s)", rule.Name, rule.ThenAttr, before),
+				"skipped": true, "summary": summary})
+			refsJ, _ := json.Marshal(map[string]any{"object": ent.ObjectName, "entityKey": ent.EntityKey, "via": rule.ViaRelation})
+			e.sandboxEffectRaw(ctx, w, w.Tick, EffectL2, "", rule.ID, refsJ, nil, nil, detailJ)
 			continue
+		}
+		if col != "" {
+			attrs[col] = numOrString(after)
 		}
 		attrs[rule.ThenAttr] = numOrString(after)
 		aJ, _ := json.Marshal(attrs)
@@ -507,6 +520,7 @@ func (e *Engine) sandboxEvaluateRules(ctx context.Context, w *SimulationWorld, r
 		return
 	}
 	ents, _ := e.sandboxRawEntities(ctx, w)
+	colMap := e.sandboxAttrColMap(ctx, w)
 	pending, _ := e.sandboxEvents(ctx, w, EventPending)
 	pendingRule := map[string]bool{}
 	for _, ev := range pending {
@@ -532,7 +546,7 @@ func (e *Engine) sandboxEvaluateRules(ctx context.Context, w *SimulationWorld, r
 		if rule.CooldownTicks > 0 && lastFire[rule.ID] > 0 && w.Tick-lastFire[rule.ID] < int64(rule.CooldownTicks) {
 			continue
 		}
-		hits := e.sandboxRuleHits(ctx, w, ents, rule)
+		hits := e.sandboxRuleHits(ctx, w, ents, rule, colMap[rule.WhenObject+"."+rule.WhenAttr])
 		if len(hits) == 0 {
 			continue
 		}
@@ -547,7 +561,7 @@ func (e *Engine) sandboxEvaluateRules(ctx context.Context, w *SimulationWorld, r
 }
 
 // sandboxRuleHits 求值规则前件:命中实体列表(同时把违反写入 violations,观察卡数据源)。
-func (e *Engine) sandboxRuleHits(ctx context.Context, w *SimulationWorld, ents []SimulationEntity, rule SimulationRule) []SimulationEntity {
+func (e *Engine) sandboxRuleHits(ctx context.Context, w *SimulationWorld, ents []SimulationEntity, rule SimulationRule, col string) []SimulationEntity {
 	hits := []SimulationEntity{}
 	for _, ent := range ents {
 		if ent.ObjectName != rule.WhenObject {
@@ -555,7 +569,10 @@ func (e *Engine) sandboxRuleHits(ctx context.Context, w *SimulationWorld, ents [
 		}
 		attrs := map[string]any{}
 		_ = json.Unmarshal(ent.Attrs, &attrs)
-		raw := fmtVal(attrs[rule.WhenAttr])
+		raw := fmtVal(attrs[col])
+		if raw == "" || raw == "null" {
+			raw = fmtVal(attrs[rule.WhenAttr]) // 双键兼容:物理列缺省回退业务名(测试克隆)
+		}
 		if evalMatch(rule.WhenOp, raw, rule.WhenValue) {
 			hits = append(hits, ent)
 			viol := []RuleViolation{}
@@ -891,12 +908,38 @@ func (e *Engine) sandboxObjectDegree(ctx context.Context, tenantID uint64, domai
 	return deg
 }
 
+// sandboxAttrColMap 业务属性名 → 物理列名(按域对象属性表;克隆 attrs 键=物理列)。
+func (e *Engine) sandboxAttrColMap(ctx context.Context, w *SimulationWorld) map[string]string {
+	colMap := map[string]string{}
+	objs, _ := e.repo.ListObjects(ctx, w.TenantID, w.DomainID)
+	objIDs := map[string]string{}
+	for i := range objs {
+		objIDs[objs[i].Name] = objs[i].ID
+	}
+	seen := map[string]bool{}
+	for i := range objs {
+		atrs, _ := e.repo.ListAttributes(ctx, w.TenantID, objs[i].ID)
+		for _, a := range atrs {
+			if a.Bind == "" || seen[objs[i].Name+"."+a.Name] {
+				continue
+			}
+			seen[objs[i].Name+"."+a.Name] = true
+			parts := strings.Split(a.Bind, ".")
+			if len(parts) == 3 {
+				colMap[objs[i].Name+"."+a.Name] = parts[2]
+			}
+		}
+	}
+	return colMap
+}
+
 // sandboxRecompute 态势/风险/KPI 全量重算并持久化(world.posture/sim_time + violations + kpi_hist)。
 func (e *Engine) sandboxRecompute(ctx context.Context, w *SimulationWorld) {
 	cfg := parseWorldConfig(w.Config)
 	rules, _ := e.sandboxActiveRules(ctx, w.TenantID, w.DomainID)
 	degree := e.sandboxObjectDegree(ctx, w.TenantID, w.DomainID)
 	ents, _ := e.sandboxRawEntities(ctx, w)
+	colMap := e.sandboxAttrColMap(ctx, w)
 
 	alerts := 0
 	risks := []EntityRisk{}
@@ -908,7 +951,10 @@ func (e *Engine) sandboxRecompute(ctx context.Context, w *SimulationWorld) {
 			if ent.ObjectName != rule.WhenObject {
 				continue
 			}
-			raw := fmtVal(attrs[rule.WhenAttr])
+			raw := fmtVal(attrs[colMap[rule.WhenObject+"."+rule.WhenAttr]])
+			if raw == "" || raw == "null" {
+				raw = fmtVal(attrs[rule.WhenAttr]) // 双键兼容
+			}
 			if evalMatch(rule.WhenOp, raw, rule.WhenValue) {
 				alerts++
 				viol = append(viol, RuleViolation{Rule: rule.Name, Attr: rule.WhenAttr, Value: raw,
@@ -959,27 +1005,7 @@ func (e *Engine) sandboxRecompute(ctx context.Context, w *SimulationWorld) {
 
 	if len(cfg.Kpis) > 0 {
 		// 业务属性名 → 物理列名映射(克隆 attrs 键=物理列,如 温度→temperature)
-		colMap := map[string]string{}
-		objs, _ := e.repo.ListObjects(ctx, w.TenantID, w.DomainID)
-		objIDs := map[string]string{}
-		for i := range objs {
-			objIDs[objs[i].Name] = objs[i].ID
-		}
-		for _, k := range cfg.Kpis {
-			oid, ok := objIDs[k.Object]
-			if !ok {
-				continue
-			}
-			atrs, _ := e.repo.ListAttributes(ctx, w.TenantID, oid)
-			for _, a := range atrs {
-				if a.Name == k.Attr && a.Bind != "" {
-					parts := strings.Split(a.Bind, ".")
-					if len(parts) == 3 {
-						colMap[k.Object+"."+k.Attr] = parts[2]
-					}
-				}
-			}
-		}
+		colMap := e.sandboxAttrColMap(ctx, w)
 		values := map[string]any{}
 		for _, k := range cfg.Kpis {
 			col := colMap[k.Object+"."+k.Attr]

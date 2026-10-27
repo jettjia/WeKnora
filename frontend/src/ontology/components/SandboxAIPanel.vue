@@ -268,7 +268,7 @@ async function quick(kind: 'step5' | 'risk' | 'explain') {
   appendNote(`[指挥] ${p?.summary || '-'}`)
 }
 
-defineExpose({ appendNote, loadEffects })
+defineExpose({ appendNote, loadEffects, ask: (text: string) => { draft.value = text; send() } })
 </script>
 
 <style lang="less" scoped>

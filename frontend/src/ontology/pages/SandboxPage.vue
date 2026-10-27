@@ -163,9 +163,26 @@
             <t-icon name="refresh" />
           </t-button>
         </div>
-        <div ref="canvasEl" class="sbx__canvas"></div>
-        <div class="sbx__chain" v-if="mode === 'prop'">{{ t('kg.sb.chainNote') }}</div>
-        <div class="sbx__chain" v-else-if="mode === 'inst'">{{ instSource }}</div>
+        <!-- 推演传播:真数据因果链播放器(参照官方) -->
+        <SandboxPropPlayer v-if="mode === 'prop'" class="sbx__player"
+          :effects="state?.recentEffects || []" :tick="state?.world?.tick ?? 0"
+          @step="doStep(1)" @replay="redrawCurrent(true)" @ask="onAiAsk" />
+        <template v-else>
+          <!-- 世界概览:KPI 卡条 -->
+          <div v-if="mode === 'world'" class="sbx__ovkpis">
+            <div class="sbx__ovkpi"><span>{{ t('kg.sb.ovEntities') }}</span>
+              <b>{{ state?.entities?.length || 0 }}</b><small>{{ t('kg.sb.ovEntitiesSub') }}</small></div>
+            <div class="sbx__ovkpi"><span>{{ t('kg.sb.ovEdges') }}</span>
+              <b class="is-purple">{{ ovEdgeCount }}</b><small>MODIFIES · CAUSES</small></div>
+            <div class="sbx__ovkpi"><span>{{ t('kg.sb.ovHealth') }}</span>
+              <b class="is-green">{{ healthScore }}%</b><small>{{ postureLabel }} · {{ t('kg.sb.health') }} {{ posture?.health || '-' }}</small></div>
+            <div class="sbx__ovkpi"><span>{{ t('kg.sb.ovGoals') }}</span>
+              <b :class="goalOkCount === goalRows.length ? 'is-green' : 'is-amber'">{{ goalOkCount }}/{{ goalRows.length }}</b>
+              <small>{{ t('kg.sb.ovGoalsSub') }}</small></div>
+          </div>
+          <div ref="canvasEl" class="sbx__canvas" :class="{ 'is-short': mode === 'world' }"></div>
+        </template>
+        <div class="sbx__chain" v-if="mode === 'inst'">{{ instSource }}</div>
       </div>
 
       <PanelSplitter :width="colMid" :min="240" :max="480" side="r" @resize="(w: number) => setCol('mid', w)" />
@@ -474,6 +491,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useI18n } from 'vue-i18n'
 import SandboxAIPanel from '../components/SandboxAIPanel.vue'
+import SandboxPropPlayer from '../components/SandboxPropPlayer.vue'
 import PanelSplitter from '../components/PanelSplitter.vue'
 import {
   archiveWorld, cancelSimEvent, compareCheckpoints, createWorld, deleteSimRule, domainGraph, getWorldState,
@@ -604,6 +622,17 @@ const archived = computed(() => curWorld.value?.status === 'archived')
 const posture = computed(() => state.value?.posture)
 const pendingEvents = computed(() => state.value?.pendingEvents || [])
 const deadlineEvent = computed(() => pendingEvents.value.find((e) => e.deadline) || null)
+// 世界概览 KPI 卡
+const ovEdgeCount = computed(() => (state.value?.recentEffects || []).length)
+const healthScore = computed(() => {
+  const h = (state.value?.posture && JSON.parse(JSON.stringify(state.value.posture)).health) || 'A'
+  return h === 'A' ? 92 : h === 'B' ? 78 : 65
+})
+const goalOkCount = computed(() => goalRows.value.filter((g: any) => g.pass).length)
+function onAiAsk(text: string) {
+  aiPanel.value?.ask?.(text)
+  if (aiCollapsed.value) aiCollapsed.value = false
+}
 
 const postureLabel = computed(() => {
   const s = posture.value?.status || 'normal'
@@ -1248,6 +1277,16 @@ defineExpose({ openActions })
     &.is-on { background: var(--app-accent-purple, #7c4dff); color: #fff; font-weight: 600; }
   }
   &__search { width: 160px; }
+  &__player { flex: 1; min-height: 0; }
+  &__ovkpis { flex: 0 0 auto; display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; padding: 12px 14px 4px; }
+  &__ovkpi {
+    border: 1px solid var(--sbx-line, var(--td-component-stroke)); border-radius: 10px; padding: 9px 12px;
+    background: linear-gradient(160deg, rgba(28, 35, 60, .85), rgba(19, 25, 44, .9));
+    span { display: block; font-size: 11px; color: var(--td-text-color-secondary); }
+    b { display: block; font-size: 22px; font-weight: 800; font-family: monospace; color: #22d3ee; margin: 2px 0;
+      &.is-purple { color: #c084fc; } &.is-green { color: #34d399; } &.is-amber { color: #fbbf24; } }
+    small { font-size: 10px; color: var(--td-text-color-secondary); }
+  }
   &__canvas { flex: 1; min-height: 0; position: relative; }
   &__chain {
     padding: 6px 12px; font-size: 11px; color: var(--td-text-color-placeholder);
