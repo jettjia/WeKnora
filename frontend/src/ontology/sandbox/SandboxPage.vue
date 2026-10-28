@@ -79,7 +79,8 @@
     <div v-if="wpop" class="fixed inset-0 z-40" @click="wpop = false" />
     <div v-if="wpop" class="absolute left-24 top-9 z-50 w-80 rounded-lg border border-slate-700 bg-[#0d1322] shadow-2xl p-2">
       <div class="flex items-center justify-between px-2 py-1.5 text-[10px] text-slate-500 tracking-widest border-b border-slate-800 mb-1">
-        <span>推演世界</span><span class="font-mono">{{ worlds.length }}</span>
+        <span>推演世界 · {{ filterDomainName || '—' }}</span>
+        <span class="font-mono">{{ activeWorlds.length + archivedWorlds.length }}</span>
       </div>
       <button v-for="wd in activeWorlds" :key="wd.id"
         class="w-full flex items-center gap-2 px-2 py-1.5 rounded text-left transition"
@@ -92,7 +93,7 @@
         </span>
         <span class="text-[9px] px-1.5 py-0.5 rounded border border-emerald-500/40 text-emerald-400 bg-emerald-950 shrink-0">运行中</span>
       </button>
-      <div v-if="!activeWorlds.length" class="px-2 py-3 text-[11px] text-slate-500 text-center">暂无运行中的世界</div>
+      <div v-if="!activeWorlds.length" class="px-2 py-3 text-[11px] text-slate-500 text-center">该业务域暂无运行中的世界</div>
 
       <template v-if="archivedWorlds.length">
         <button class="w-full flex items-center gap-1 px-2 py-1.5 mt-1 rounded text-left text-[11px] text-slate-500 hover:text-slate-300 transition"
@@ -238,8 +239,7 @@
             <div class="mt-2 shrink-0">
               <select v-model="domainFilter"
                 class="w-full bg-slate-900/80 border border-slate-800 rounded px-1.5 py-1 text-[11px] text-slate-300 focus:outline-none focus:border-cyan-500/50 cursor-pointer"
-                title="按业务域筛选推演世界">
-                <option value="">全部业务域</option>
+                title="业务域(沙盘按域隔离)">
                 <option v-for="d in domains" :key="d.id" :value="d.id">{{ d.name }}</option>
               </select>
             </div>

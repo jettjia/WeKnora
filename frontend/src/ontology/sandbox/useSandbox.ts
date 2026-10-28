@@ -51,7 +51,12 @@ export async function ensureWorldForDomain(domainId: string) {
       config: { tickMinutes: 30, samplePerObject: 20, kpis: [] },
     })
     await loadWorlds()
-    if (w?.id) { worldId.value = w.id; await refreshAll() }
+    if (w?.id) {
+      worldId.value = w.id
+      localStorage.setItem(WORLD_KEY, w.id)
+      localStorage.setItem(DOMAIN_KEY, domainId)
+      await refreshAll()
+    }
     MessagePlugin.success(`已为「${domains.value.find((d) => d.id === domainId)?.name || '该域'}」构建沙盘世界(隔离克隆,源库零写入)`)
   } catch (e: any) {
     autoBuildError.value = e?.message || String(e)
@@ -62,6 +67,7 @@ export async function ensureWorldForDomain(domainId: string) {
 }
 watch(domainFilter, (id) => {
   if (!id) return
+  localStorage.setItem(DOMAIN_KEY, id)
   const cur = curWorld.value
   if (cur && cur.domainId === id) return
   const firstActive = worlds.value.find((w) => w.domainId === id && w.status !== 'archived')
@@ -178,11 +184,11 @@ export async function loadWorlds() {
     const deepest = [...worlds.value].filter((w) => w.status === 'active').sort((a, b) => b.tick - a.tick)[0]
     worldId.value = saved?.id || deepest?.id || worlds.value[0]?.id || ''
   }
-  // 首屏:筛选跟随当前世界所属业务域,让沙盘天然按域联动(仍可切「全部业务域」)
-  if (!initialFilterApplied && domainFilter.value === '') {
+  // 首屏:业务域始终是单一明确域(当前世界域 → 上次选择的域 → 第一个域)
+  if (!initialFilterApplied && !domainFilter.value) {
     const savedDomain = localStorage.getItem(DOMAIN_KEY) || ''
     domainFilter.value = curWorld.value?.domainId
-      || (domains.value.some((d) => d.id === savedDomain) ? savedDomain : '')
+      || (domains.value.some((d) => d.id === savedDomain) ? savedDomain : domains.value[0]?.id || '')
   }
   initialFilterApplied = true
   if (worldId.value) await refreshAll()
