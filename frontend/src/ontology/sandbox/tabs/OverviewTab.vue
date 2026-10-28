@@ -32,9 +32,10 @@
         <span class="text-[10px] text-slate-500">MODIFIES · CAUSES (真实引擎效果)</span>
       </div>
       <div class="bg-slate-900/80 border border-slate-800 rounded-xl p-3.5 space-y-1">
-        <span class="text-slate-400 text-xs">当前健康指数</span>
-        <div class="text-2xl font-bold font-mono" :class="healthScore >= 85 ? 'text-emerald-400' : healthScore >= 70 ? 'text-amber-400' : 'text-rose-400'">
-          {{ healthScore }}%
+        <span class="text-slate-400 text-xs">当前健康等级</span>
+        <div class="text-2xl font-bold font-mono"
+          :class="healthGrade === 'A' ? 'text-emerald-400' : healthGrade === 'B' ? 'text-amber-400' : healthGrade === 'C' ? 'text-rose-400' : 'text-slate-400'">
+          {{ healthGrade }}
         </div>
         <span class="text-[10px]" :class="posture?.status === 'alert' ? 'text-rose-400/80' : posture?.status === 'watch' ? 'text-amber-300/80' : 'text-emerald-400/80'">
           态势{{ postureLabel }} · 可控性 {{ (posture as any)?.controllability || '-' }}
@@ -82,10 +83,11 @@
 import { computed } from 'vue'
 import { ArrowRight } from 'lucide-vue-next'
 import {
-  archived, domainName, doStep, entities, effects, healthScore,
+  archived, domainName, doStep, entities, effects,
   instFilter, posture, postureLabel, rules, actions, selectedSubTab, stepping, tick, deadlineEvent,
 } from '../useSandbox'
 
+const healthGrade = computed(() => ((posture.value as any)?.health || '-') as string)
 interface TopoItem { key: string; label: string }
 const objectGroups = computed(() => {
   const map = new Map<string, Array<{ key: string; label: string }>>()

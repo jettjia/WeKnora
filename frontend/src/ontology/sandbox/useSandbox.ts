@@ -28,8 +28,22 @@ export const instFilter = ref('')
 
 export const curWorld = computed(() => worlds.value.find((w) => w.id === worldId.value))
 export const archived = computed(() => curWorld.value?.status === 'archived')
-export const activeWorlds = computed(() => worlds.value.filter((w) => w.status !== 'archived'))
-export const archivedWorlds = computed(() => worlds.value.filter((w) => w.status === 'archived'))
+// 业务域筛选:左侧推演世界列表只显示选定域的世界(切换域会自动切到该域第一个世界)
+export const domainFilter = ref('')
+export const activeWorlds = computed(() => worlds.value.filter((w) =>
+  w.status !== 'archived' && (!domainFilter.value || w.domainId === domainFilter.value)))
+export const archivedWorlds = computed(() => worlds.value.filter((w) =>
+  w.status === 'archived' && (!domainFilter.value || w.domainId === domainFilter.value)))
+export function domainNameOf(w?: SimWorld) {
+  return domains.value.find((d) => d.id === w?.domainId)?.name || ''
+}
+watch(domainFilter, (id) => {
+  if (!id) return
+  const cur = curWorld.value
+  if (cur && cur.domainId === id) return
+  const first = worlds.value.find((w) => w.domainId === id && w.status !== 'archived') || worlds.value.find((w) => w.domainId === id)
+  if (first) void switchWorld(first.id)
+})
 export const tick = computed(() => st.value?.world?.tick ?? 0)
 export const posture = computed(() => st.value?.posture)
 export const entities = computed(() => st.value?.entities || [])
@@ -42,10 +56,6 @@ export const domainName = computed(() => domains.value.find((d) => d.id === curW
 export const postureLabel = computed(() => {
   const s = posture.value?.status
   return s === 'alert' ? '告警' : s === 'watch' ? '需关注' : '平稳'
-})
-export const healthScore = computed(() => {
-  const h = (posture.value as any)?.health || 'A'
-  return h === 'A' ? 92 : h === 'B' ? 78 : 65
 })
 // 规则违反实体数
 export const violatedCount = computed(() => entities.value.filter((e) => (e.violations || []).length > 0).length)
@@ -190,7 +200,11 @@ export const newForm = ref({ domainId: '', name: '', samplePerObject: 20, tickMi
 export async function openNewWorld() {
   newDlg.value = true
   if (!domains.value.length) domains.value = (await listDomains()) || []
-  if (!newForm.value.domainId && domains.value.length) newForm.value.domainId = domains.value[0].id
+  if (domainFilter.value && domains.value.some((d) => d.id === domainFilter.value)) {
+    newForm.value.domainId = domainFilter.value
+  } else if (!newForm.value.domainId && domains.value.length) {
+    newForm.value.domainId = domains.value[0].id
+  }
 }
 export async function doCreateWorld() {
   if (!newForm.value.domainId) return
@@ -203,7 +217,7 @@ export async function doCreateWorld() {
     MessagePlugin.success('世界已构建(隔离克隆,不回写源库)')
     newDlg.value = false
     await loadWorlds()
-    if (w?.id) { worldId.value = w.id; await refreshAll() }
+    if (w?.id) { domainFilter.value = w.domainId || ''; worldId.value = w.id; await refreshAll() }
   } catch (e: any) {
     MessagePlugin.error(e?.message || String(e))
   } finally {
