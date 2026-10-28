@@ -62,7 +62,7 @@ import OverviewPage from './pages/OverviewPage.vue'
 import DomainsPage from './pages/DomainsPage.vue'
 import ConnectionsPage from './pages/ConnectionsPage.vue'
 import GovernancePage from './pages/GovernancePage.vue'
-import SandboxPage from './pages/SandboxPage.vue'
+import SandboxPage from './sandbox/SandboxPage.vue'
 import TwinPage from './pages/TwinPage.vue'
 import * as api from './api'
 

@@ -1,0 +1,33 @@
+/* 沙盘推演页 —— Tailwind v4 按需编译。
+   刻意不引入 preflight:WeKnora 其余界面是 TDesign+Less,全局 reset 会破坏既有样式。
+   这里只生成 sandbox 源码中用到的 utilities + 主题变量。 */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+/* 无 preflight,原生控件仍是 UA 默认样式:在 base 层把按钮/输入归零,
+   utilities 层仍可覆盖(按钮统一由 Tailwind 类定义外观) */
+@layer base {
+  .sbx-root button {
+    background: transparent;
+    border: 0;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+  .sbx-root button:disabled { cursor: not-allowed; }
+  .sbx-root input, .sbx-root select, .sbx-root textarea { font: inherit; }
+}
+
+/* 参考项目同款:dash 边流动动画与深色滚动条 */
+@keyframes dash {
+  to { stroke-dashoffset: -20; }
+}
+
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: rgba(15, 23, 42, .6); }
+::-webkit-scrollbar-thumb { background: rgba(51, 65, 85, .8); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, .9); }
+
+canvas { touch-action: none; }

@@ -7,6 +7,7 @@ import { createRequire } from 'node:module'
 import { defineConfig, type Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vueJsx from '@vitejs/plugin-vue-jsx'
+import tailwindcss from '@tailwindcss/vite'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const require = createRequire(import.meta.url)
@@ -140,6 +141,8 @@ export default defineConfig({
   plugins: [
     vue(),
     vueJsx(),
+    // 沙盘页 1:1 复刻参考设计:仅编译 Tailwind utilities/theme,不引入 preflight(避免全局重置)
+    tailwindcss(),
     embedHtmlDevFallback(),
     pdfJsWasmAssets(),
   ],
