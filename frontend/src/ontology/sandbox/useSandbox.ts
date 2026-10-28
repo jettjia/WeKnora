@@ -37,12 +37,37 @@ export const archivedWorlds = computed(() => worlds.value.filter((w) =>
 export function domainNameOf(w?: SimWorld) {
   return domains.value.find((d) => d.id === w?.domainId)?.name || ''
 }
+export const filterDomainName = computed(() => domains.value.find((d) => d.id === domainFilter.value)?.name || '')
+// 进入即构建:选中业务域且该域没有可推演世界时,自动克隆一个沙盘世界(源库零写入)
+export const autoBuilding = ref(false)
+export const autoBuildError = ref('')
+export async function ensureWorldForDomain(domainId: string) {
+  if (!domainId || autoBuilding.value) return
+  autoBuilding.value = true
+  autoBuildError.value = ''
+  try {
+    const w = await createWorld({
+      domainId, name: '',
+      config: { tickMinutes: 30, samplePerObject: 20, kpis: [] },
+    })
+    await loadWorlds()
+    if (w?.id) { worldId.value = w.id; await refreshAll() }
+    MessagePlugin.success(`已为「${domains.value.find((d) => d.id === domainId)?.name || '该域'}」构建沙盘世界(隔离克隆,源库零写入)`)
+  } catch (e: any) {
+    autoBuildError.value = e?.message || String(e)
+    MessagePlugin.error(autoBuildError.value)
+  } finally {
+    autoBuilding.value = false
+  }
+}
 watch(domainFilter, (id) => {
   if (!id) return
   const cur = curWorld.value
   if (cur && cur.domainId === id) return
-  const first = worlds.value.find((w) => w.domainId === id && w.status !== 'archived') || worlds.value.find((w) => w.domainId === id)
-  if (first) void switchWorld(first.id)
+  const firstActive = worlds.value.find((w) => w.domainId === id && w.status !== 'archived')
+  if (firstActive) { void switchWorld(firstActive.id); return }
+  // 该域没有可推演世界:联动构建(归档世界只读,不足以推演)
+  void ensureWorldForDomain(id)
 })
 export const tick = computed(() => st.value?.world?.tick ?? 0)
 export const posture = computed(() => st.value?.posture)
@@ -142,17 +167,33 @@ watch(autoRun, (v) => {
 export function stopAuto() { autoRun.value = '' }
 
 // ---- 加载 ----
+const WORLD_KEY = 'weknora.sbx.lastWorld'
+const DOMAIN_KEY = 'weknora.sbx.lastDomain'
+let initialFilterApplied = false
 export async function loadWorlds() {
   worlds.value = (await listWorlds()) || []
   if (!worldId.value || !worlds.value.find((w) => w.id === worldId.value)) {
-    worldId.value = worlds.value.find((w) => w.status === 'active')?.id || worlds.value[0]?.id || ''
+    // 优先恢复上次打开的世界;否则打开推进最深的世界(通常是最有内容的一个)
+    const saved = worlds.value.find((w) => w.id === localStorage.getItem(WORLD_KEY))
+    const deepest = [...worlds.value].filter((w) => w.status === 'active').sort((a, b) => b.tick - a.tick)[0]
+    worldId.value = saved?.id || deepest?.id || worlds.value[0]?.id || ''
   }
+  // 首屏:筛选跟随当前世界所属业务域,让沙盘天然按域联动(仍可切「全部业务域」)
+  if (!initialFilterApplied && domainFilter.value === '') {
+    const savedDomain = localStorage.getItem(DOMAIN_KEY) || ''
+    domainFilter.value = curWorld.value?.domainId
+      || (domains.value.some((d) => d.id === savedDomain) ? savedDomain : '')
+  }
+  initialFilterApplied = true
   if (worldId.value) await refreshAll()
 }
 export async function switchWorld(id: string) {
   if (!id) return
   worldId.value = id
   instFilter.value = ''
+  localStorage.setItem(WORLD_KEY, id)
+  const w = worlds.value.find((x) => x.id === id)
+  if (w?.domainId) localStorage.setItem(DOMAIN_KEY, w.domainId)
   await refreshAll()
 }
 export async function refreshAll() {

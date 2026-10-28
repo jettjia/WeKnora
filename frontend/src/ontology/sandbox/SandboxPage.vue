@@ -1,5 +1,5 @@
 <template>
-  <div ref="rootEl" class="sbx-root flex-1 flex flex-col bg-[#070b13] text-slate-100 overflow-hidden select-none text-xs"
+  <div ref="rootEl" class="sbx-root h-full min-h-0 flex-1 flex flex-col bg-[#070b13] text-slate-100 overflow-hidden select-none text-xs"
     :class="{ 'fixed inset-0 z-[999]': pseudoFull }">
     <!-- 1. 子头部:面包屑 + 世界切换 + 操作簇 -->
     <div class="h-10 shrink-0 bg-[#090e1c] border-b border-slate-800 px-4 flex items-center justify-between relative z-30">
@@ -257,7 +257,18 @@
                 <div class="text-[9px] text-slate-500 mt-0.5 pl-3.5 truncate">{{ domainNameOf(wd) || '—' }} · T{{ wd.tick }}</div>
               </div>
               <div v-if="!activeWorlds.length" class="text-[11px] text-slate-600 p-2">
-                {{ domainFilter ? '该业务域暂无运行中的世界 —— 点「新建」构建一个' : '暂无运行中的世界' }}
+                <div v-if="autoBuilding" class="flex items-center gap-1.5 text-cyan-300">
+                  <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping shrink-0" />
+                  正在为「{{ filterDomainName || '该业务域' }}」构建推演世界(抽样克隆)…
+                </div>
+                <template v-else-if="autoBuildError">
+                  <div class="text-rose-400 leading-snug mb-1.5">{{ autoBuildError }}</div>
+                  <button class="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-slate-300 text-[10px] hover:bg-slate-700 transition"
+                    @click="ensureWorldForDomain(domainFilter)">重试构建</button>
+                </template>
+                <template v-else>
+                  {{ domainFilter ? '正在准备该业务域的推演世界…' : '暂无运行中的世界' }}
+                </template>
               </div>
 
               <button v-if="archivedWorlds.length" class="w-full flex items-center gap-1 pt-1.5 text-[10px] text-slate-500 hover:text-slate-300 transition"
@@ -766,7 +777,7 @@ import {
   archived, archivedWorlds, archOpen, autoRun, checkpoints, cmpA, cmpB, cmpDlg, cmpResult, cpDlg, cpName,
   creating, curStage, curWorld, currentTickEffects, deadlineEvent, doApply, doArchive, doCancelEvent,
   doCompare, doCreateWorld, doPreview, doRestore, doSaveCp, doSaveKpis, doSaveRule, doSchedule, doStep,
-  domainFilter, domainName, domainNameOf, domains, effectLabel, evtLabel, fmtTime, goalOkCount, goalRows, kpiDlg, kpiDraft, latestRule,
+  autoBuildError, autoBuilding, domainFilter, domainName, domainNameOf, domains, effectLabel, ensureWorldForDomain, evtLabel, filterDomainName, fmtTime, goalOkCount, goalRows, kpiDlg, kpiDraft, latestRule,
   loadWorlds, newDlg, newForm, observations, openCps, openNewWorld, openRule, openSuggest, opLabel, pendingEvents,
   pickAction, posture, postureLabel, propStages, refreshAll, removeKpiRow, removeRule, ruleDlg, ruleForm,
   ruleSaving, rules, selectedSubTab, st, stepping, stopAuto, sugDlg, suggestions, switchWorld, tick,
