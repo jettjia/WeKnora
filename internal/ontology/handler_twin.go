@@ -1,227 +1,97 @@
 package ontology
 
-// 孪生应用 REST 层(参照 OntoFlow 孪生大屏)。挂载点见 module.go;
-// 读/数据=viewer(域授权沿用模块矩阵),保存=contributor,发布/撤回/删除=admin。
+// AI 数字孪生 HTTP 层:场景库 CRUD / 生成 / 发布 / 删除 / Skill 目录。
+// 读=viewer;生成=contributor;发布/删除=admin;全部操作落审计。
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-
-	"github.com/Tencent/WeKnora/internal/types"
 )
 
-// SaveTwinBoardRequest 保存请求体。
-type SaveTwinBoardRequest struct {
-	ID          string `json:"id"`
-	DomainID    string `json:"domainId"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Pages       []byte `json:"pages"` // 前端传序列化后的 pages 数组
-	RefreshSec  int    `json:"refreshSec"`
+// ListTwinSkills 返回受控 Skill 目录(前端勾选用)。
+func (h *Handler) ListTwinSkills(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{
+		"skills": TwinSkillsCatalog(),
+		"base":   RecommendSkills(""),
+	})
 }
 
-// ListTwinBoards GET /twin/boards
-func (h *Handler) ListTwinBoards(c *gin.Context) {
+// ListTwinScenes 场景库列表(不含 HTML 正文)。
+func (h *Handler) ListTwinScenes(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	out, err := h.engine.ListTwinBoards(c.Request.Context(), tenantID)
+	scenes, err := h.engine.ListTwinScenes(c.Request.Context(), tenantID, c.Query("domainId"))
 	if err != nil {
 		h.fail(c, err)
 		return
 	}
-	h.ok(c, out)
+	c.JSON(http.StatusOK, scenes)
 }
 
-// GetTwinBoard GET /twin/boards/:id
-func (h *Handler) GetTwinBoard(c *gin.Context) {
+// GenerateTwinScene 基于真实业务域快照生成孪生场景并入库。
+func (h *Handler) GenerateTwinScene(c *gin.Context) {
+	tenantID, uid, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var in TwinSceneGenInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
+		return
+	}
+	scene, err := h.engine.GenerateTwinScene(c.Request.Context(), tenantID, uid, in)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, scene)
+}
+
+// GetTwinScene 场景详情(含 HTML 产物)。
+func (h *Handler) GetTwinScene(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	b, err := h.engine.GetTwinBoard(c.Request.Context(), tenantID, pathID(c))
+	scene, err := h.engine.GetTwinScene(c.Request.Context(), tenantID, c.Param("id"))
 	if err != nil {
 		h.fail(c, err)
 		return
 	}
-	h.ok(c, b)
+	c.JSON(http.StatusOK, scene)
 }
 
-// SaveTwinBoard POST /twin/boards(新建)或 PUT /twin/boards/:id(保存)
-func (h *Handler) SaveTwinBoard(c *gin.Context) {
-	tenantID, userID, ok := h.tenantOf(c)
+// PublishTwinScene 发布场景(状态置为 published)。
+func (h *Handler) PublishTwinScene(c *gin.Context) {
+	tenantID, uid, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	var req struct {
-		ID          string          `json:"id"`
-		DomainID    string          `json:"domainId"`
-		Title       string          `json:"title"`
-		Description string          `json:"description"`
-		Pages       json.RawMessage `json:"pages"`
-		RefreshSec  int             `json:"refreshSec"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-	if req.ID == "" {
-		req.ID = c.Param("id")
-	}
-	if req.DomainID == "" {
-		if old, err := h.engine.GetTwinBoard(c.Request.Context(), tenantID, req.ID); err == nil {
-			req.DomainID = old.DomainID
-		}
-	}
-	b := &TwinBoard{ID: req.ID, TenantID: tenantID, DomainID: req.DomainID,
-		Title: req.Title, Description: req.Description, Pages: types.JSON(req.Pages), RefreshSec: req.RefreshSec}
-	saved, err := h.engine.SaveTwinBoard(c.Request.Context(), tenantID, userID, b)
+	scene, err := h.engine.PublishTwinScene(c.Request.Context(), tenantID, uid, c.Param("id"))
 	if err != nil {
 		h.fail(c, err)
 		return
 	}
-	h.ok(c, saved)
+	c.JSON(http.StatusOK, scene)
 }
 
-// PublishTwinBoard POST /twin/boards/:id/publish
-func (h *Handler) PublishTwinBoard(c *gin.Context) {
-	tenantID, userID, ok := h.tenantOf(c)
+// DeleteTwinScene 删除场景。
+func (h *Handler) DeleteTwinScene(c *gin.Context) {
+	tenantID, uid, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	b, err := h.engine.PublishTwinBoard(c.Request.Context(), tenantID, userID, pathID(c))
-	if err != nil {
+	if err := h.engine.DeleteTwinScene(c.Request.Context(), tenantID, uid, c.Param("id")); err != nil {
 		h.fail(c, err)
 		return
 	}
-	h.ok(c, b)
-}
-
-// RevokeTwinBoard POST /twin/boards/:id/revoke
-func (h *Handler) RevokeTwinBoard(c *gin.Context) {
-	tenantID, userID, ok := h.tenantOf(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	if err := h.engine.RevokeTwinBoard(c.Request.Context(), tenantID, userID, pathID(c)); err != nil {
-		h.fail(c, err)
-		return
-	}
-	h.ok(c, nil)
-}
-
-// DeleteTwinBoard DELETE /twin/boards/:id
-func (h *Handler) DeleteTwinBoard(c *gin.Context) {
-	tenantID, userID, ok := h.tenantOf(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	if err := h.engine.DeleteTwinBoard(c.Request.Context(), tenantID, userID, pathID(c)); err != nil {
-		h.fail(c, err)
-		return
-	}
-	h.ok(c, nil)
-}
-
-// ListTwinTemplates GET /twin/templates
-func (h *Handler) ListTwinTemplates(c *gin.Context) {
-	h.ok(c, ListTwinTemplates())
-}
-
-// CreateTwinFromTemplate POST /twin/boards/from-template {templateId, domainId, title}
-func (h *Handler) CreateTwinFromTemplate(c *gin.Context) {
-	tenantID, userID, ok := h.tenantOf(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	var req struct {
-		TemplateID string `json:"templateId"`
-		DomainID   string `json:"domainId"`
-		Title      string `json:"title"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil || req.TemplateID == "" || req.DomainID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "templateId 与 domainId 必填"})
-		return
-	}
-	b, err := h.engine.CreateTwinBoardFromTemplate(c.Request.Context(), tenantID, userID,
-		req.TemplateID, req.DomainID, req.Title)
-	if err != nil {
-		h.fail(c, err)
-		return
-	}
-	h.ok(c, b)
-}
-
-// TwinBoardData POST /twin/boards/:id/data {requests:[{widgetId, binding}]}
-func (h *Handler) TwinBoardData(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	var req TwinDataRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-	items, err := h.engine.TwinBoardData(c.Request.Context(), tenantID, pathID(c), req.Requests)
-	if err != nil {
-		h.fail(c, err)
-		return
-	}
-	h.ok(c, items)
-}
-
-// ListTwinTrash GET /twin/trash(admin)
-func (h *Handler) ListTwinTrash(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	out, err := h.engine.ListTwinTrash(c.Request.Context(), tenantID)
-	if err != nil {
-		h.fail(c, err)
-		return
-	}
-	h.ok(c, out)
-}
-
-// RestoreTwinBoard POST /twin/boards/:id/restore(admin)
-func (h *Handler) RestoreTwinBoard(c *gin.Context) {
-	tenantID, userID, ok := h.tenantOf(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	b, err := h.engine.RestoreTwinBoard(c.Request.Context(), tenantID, userID, pathID(c))
-	if err != nil {
-		h.fail(c, err)
-		return
-	}
-	h.ok(c, b)
-}
-
-// PurgeTwinBoard DELETE /twin/boards/:id/purge(admin)
-func (h *Handler) PurgeTwinBoard(c *gin.Context) {
-	tenantID, userID, ok := h.tenantOf(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	if err := h.engine.PurgeTwinBoard(c.Request.Context(), tenantID, userID, pathID(c)); err != nil {
-		h.fail(c, err)
-		return
-	}
-	h.ok(c, gin.H{"purged": true})
+	c.JSON(http.StatusOK, gin.H{"ok": true})
 }

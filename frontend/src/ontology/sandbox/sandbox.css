@@ -8,7 +8,7 @@
 /* 无 preflight,原生控件仍是 UA 默认样式:在 base 层把按钮/输入归零,
    utilities 层仍可覆盖(按钮统一由 Tailwind 类定义外观) */
 @layer base {
-  .sbx-root button {
+  .sbx-root button, .ait-root button {
     background: transparent;
     border: 0;
     padding: 0;
@@ -16,8 +16,9 @@
     color: inherit;
     cursor: pointer;
   }
-  .sbx-root button:disabled { cursor: not-allowed; }
-  .sbx-root input, .sbx-root select, .sbx-root textarea { font: inherit; }
+  .sbx-root button:disabled, .ait-root button:disabled { cursor: not-allowed; }
+  .sbx-root input, .sbx-root select, .sbx-root textarea,
+  .ait-root input, .ait-root select, .ait-root textarea { font: inherit; }
 }
 
 /* 参考项目同款:dash 边流动动画与深色滚动条 */

@@ -1146,86 +1146,51 @@ export const saveSimRule = (domainId: string, r: SimRule) => post<SimRule>(`${BA
 export const updateSimRule = (id: string, r: SimRule) => put<SimRule>(`${BASE}/sim-rules/${id}`, r)
 export const deleteSimRule = (id: string) => del(`${BASE}/sim-rules/${id}`)
 
-// ---- 孪生应用(参照 OntoFlow 孪生大屏) ----
+// ---- AI 数字孪生(AI Twin Studio):场景=真实业务域快照+受控 HTML 产物 ----
 
-export interface TwinWidgetBinding {
-  kind: 'stat' | 'chart' | 'alarm' | 'graph' | 'scene' | 'table' | 'ring'
-  object?: string
-  filters?: Record<string, string>
-  limit?: number
-  attr?: string
-  agg?: string // sum|count|avg|none
-  series?: string[]
-  breakdownAttr?: string // stat 分档统计(按该属性值分组计数)
-  alarmAttr?: string
-  alarmOp?: string
-  alarmValue?: string
+export interface TwinSkill {
+  id: string
+  name: string
+  category: 'visual' | 'spatial' | 'telemetry' | 'analysis' | 'action'
+  version: string
+  description: string
+  recommendedFor: string[]
 }
 
-export interface TwinWidget {
-  i: string
-  type: 'stat' | 'chart' | 'alarm' | 'graph' | 'scene' | 'table' | 'ring'
-  title: string
-  x: number
-  y: number
-  w: number
-  h: number
-  binding: TwinWidgetBinding
-  options?: Record<string, any>
-  static?: boolean
+export interface TwinSceneStats {
+  entities: number
+  objects: number
+  relations: number
+  alarms: number
+  warns: number
+  health: number
 }
 
-export interface TwinPageCfg {
-  key: string
-  title: string
-  widgets: TwinWidget[]
-}
-
-export interface TwinBoard {
+export interface TwinScene {
   id: string
   domainId: string
+  domainName: string
   title: string
-  description?: string
-  pages: TwinPageCfg[] | any
-  refreshSec: number
+  description: string
+  prompt: string
+  skills: string[]
+  spec: Record<string, any>
+  html?: string
   status: 'draft' | 'published'
-  publishedAt?: string
+  version: string
+  stats: TwinSceneStats
   createdBy?: string
-  updatedAt?: string
-}
-
-export interface TwinDataReq { widgetId: string; binding: TwinWidgetBinding }
-export interface TwinDataItem {
-  widgetId: string
-  kind: string
-  source?: string
-  value?: any
-  breakdown?: Record<string, any>
-  rows?: Array<Record<string, any>>
-  columns?: string[]
-  total?: number
-  alerts?: number
-  graph?: any
-  error?: string
+  createdAt: string
+  updatedAt: string
 }
 
 const TB = `${BASE}/twin`
 
-export const listTwinBoards = () => get<TwinBoard[]>(`${TB}/boards`)
-export const getTwinBoard = (id: string) => get<TwinBoard>(`${TB}/boards/${id}`)
-export const saveTwinBoard = (b: Partial<TwinBoard> & { pages: TwinPageCfg[] }) => {
-  const id = b.id ? `/${b.id}` : ''
-  const fn = b.id ? put<TwinBoard> : post<TwinBoard>
-  return fn(`${TB}/boards${id}`, { ...b, pages: JSON.parse(JSON.stringify(b.pages)) })
-}
-export const publishTwinBoard = (id: string) => post<TwinBoard>(`${TB}/boards/${id}/publish`, {})
-export const revokeTwinBoard = (id: string) => post(`${TB}/boards/${id}/revoke`, {})
-export const deleteTwinBoard = (id: string) => del(`${TB}/boards/${id}`)
-export const listTwinTrash = () => get<TwinBoard[]>(`${TB}/trash`)
-export const restoreTwinBoard = (id: string) => post<TwinBoard>(`${TB}/boards/${id}/restore`, {})
-export const purgeTwinBoard = (id: string) => del(`${TB}/boards/${id}/purge`)
-export const listTwinTemplates = () => get<Array<{ id: string; title: string; description: string; widgets: number }>>(`${TB}/templates`)
-export const createTwinFromTemplate = (b: { templateId: string; domainId: string; title: string }) =>
-  post<TwinBoard>(`${TB}/boards/from-template`, b)
-export const twinBoardData = (id: string, requests: TwinDataReq[]) =>
-  post<TwinDataItem[]>(`${TB}/boards/${id}/data`, { requests })
+export const listTwinSkills = () => get<{ skills: TwinSkill[]; base: string[] }>(`${TB}/skills`)
+export const listTwinScenes = (domainId?: string) =>
+  get<TwinScene[]>(`${TB}/scenes${domainId ? `?domainId=${encodeURIComponent(domainId)}` : ''}`)
+export const generateTwinScene = (b: { domainId: string; title?: string; prompt: string; skills: string[] }) =>
+  post<TwinScene>(`${TB}/scenes/generate`, b)
+export const getTwinScene = (id: string) => get<TwinScene>(`${TB}/scenes/${id}`)
+export const publishTwinScene = (id: string) => post<TwinScene>(`${TB}/scenes/${id}/publish`, {})
+export const deleteTwinScene = (id: string) => del(`${TB}/scenes/${id}`)

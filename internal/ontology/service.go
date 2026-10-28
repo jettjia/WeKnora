@@ -22,9 +22,6 @@ type Engine struct {
 	ec   *EngineClient
 	// sandboxSampleFn 沙盘世界克隆抽样钩子(nil=默认白名单下推);仅供测试注入。
 	sandboxSampleFn func(ctx context.Context, tenantID uint64, objectName, domainID string, limit int) (*QueryResult, error)
-	// twinInstancesFn/twinGraphFn 孪生组件数据钩子(nil=默认掩码下推/实例图);仅供测试注入。
-	twinInstancesFn func(ctx context.Context, tenantID uint64, objectID string, q InstancesQuery) (*InstancePage, error)
-	twinGraphFn     func(ctx context.Context, tenantID uint64, objectID string, limit int) (*InstanceGraph, error)
 }
 
 // NewEngine wires the module service.
