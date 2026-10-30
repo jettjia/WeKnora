@@ -402,7 +402,9 @@ func formatToolGuidanceWithDesktop(
 	b.WriteString("On failure, use the reported cause to correct the input or environment. Retry only " +
 		"after something relevant changes. Do not bypass permission or policy denials. For missing " +
 		"capabilities, an authorized equivalent tool may be used if it respects the user's source " +
-		"selection. Report a blocker only when it cannot be resolved within the task.\n")
+		"selection. Report a blocker only when it cannot be resolved within the task. " +
+		"When a capability is missing, name the missing configuration or permission; never recast " +
+		"it as a database, network, or other infrastructure outage.\n")
 	if has("read_file") {
 		b.WriteString("Use read_file for workspace files, saved web:// pages and listed skill:// resources. " +
 			"In older instructions, translate read_skill(skill_name, file_path) to " +
