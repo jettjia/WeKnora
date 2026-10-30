@@ -10,7 +10,7 @@
                 </svg>
             </div>
             <button v-for="item in navItems" :key="item.key" class="kg-nav__item" :data-badge="item.key === 'governance' ? pendingApprovals : undefined"
-                :class="{ 'is-active': activeView === item.key }" @click="activeView = item.key">
+                :class="{ 'is-active': view === item.key }" @click="activeView = item.key">
                 <span class="kg-nav__icon" v-html="item.icon"></span>
                 <span class="kg-nav__label" v-if="!navCollapsed">{{ t(item.label) }}
                     <t-badge v-if="item.key === 'governance' && pendingApprovals > 0" :count="pendingApprovals" size="small" style="margin-left: 4px" />
@@ -43,19 +43,19 @@
 
         <!-- 页面内容区 -->
         <section class="kg-content">
-            <OverviewPage v-if="activeView === 'overview'" :engine-info="engineInfo" @goto="onOverviewGoto" />
-            <DomainsPage v-else-if="activeView === 'domains'" :key="jumpKey" :initial-domain-id="jumpDomain"
+            <OverviewPage v-if="view === 'overview'" :engine-info="engineInfo" @goto="onOverviewGoto" />
+            <DomainsPage v-else-if="view === 'domains'" :key="jumpKey" :initial-domain-id="jumpDomain"
                 :initial-tab="jumpTab" />
-            <ConnectionsPage v-else-if="activeView === 'connections'" @mapped="switchView('domains')" />
-            <GovernancePage v-else-if="activeView === 'governance'" @jump="onGovernanceJump" />
-            <SandboxPage v-else-if="activeView === 'sandbox'" />
-            <TwinPage v-else />
+            <ConnectionsPage v-else-if="view === 'connections'" @mapped="switchView('domains')" />
+            <GovernancePage v-else-if="view === 'governance'" @jump="onGovernanceJump" />
+            <SandboxPage v-else-if="view === 'sandbox'" />
+            <TwinPage v-else-if="view === 'twin'" />
         </section>
     </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getModuleInfo, listActionRuns, type ModuleInfo } from './api'
 import OverviewPage from './pages/OverviewPage.vue'
@@ -82,9 +82,26 @@ onMounted(() => {
     approvalsTimer = window.setInterval(pollPendingApprovals, 60_000)
 })
 onUnmounted(() => { if (approvalsTimer) window.clearInterval(approvalsTimer) })
-const activeView = ref<'overview' | 'domains' | 'connections' | 'governance' | 'sandbox' | 'twin'>('domains')
+type StudioView = 'overview' | 'domains' | 'connections' | 'governance' | 'sandbox' | 'twin'
+
+// 发布冻结开关:沙盘推演与 AI 数字孪生尚未完成验收,暂不暴露 UI 入口。
+// 后端路由、页面代码与测试全部保留;验收通过后把这里改为 true 即可恢复,
+// 包括 nav 页签与 twinShare 分享链接直达。
+const SANDBOX_TWIN_UI_ENABLED = false
+
+const activeView = ref<StudioView>('domains')
 // 分享链接直接进入 AI 数字孪生页签(令牌由 TwinPage 读取并校验)。
-if (new URLSearchParams(window.location.search).has('twinShare')) activeView.value = 'twin'
+// 冻结期间不进入,避免绕过隐藏的入口。
+if (SANDBOX_TWIN_UI_ENABLED && new URLSearchParams(window.location.search).has('twinShare')) {
+    activeView.value = 'twin'
+}
+// 冻结期间即使 activeView 被外部改写(书签、旧代码、调试),也回落到域工作台。
+const view = computed<StudioView>(() => {
+    if (!SANDBOX_TWIN_UI_ENABLED && (activeView.value === 'sandbox' || activeView.value === 'twin')) {
+        return 'domains'
+    }
+    return activeView.value
+})
 const navCollapsed = ref(localStorage.getItem('kg_nav_collapsed') === '1')
 const engineInfo = ref<ModuleInfo | null>(null)
 const engineOnline = ref(false)
@@ -98,14 +115,18 @@ const ICONS: Record<string, string> = {
     twin: '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><rect x="2" y="2" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.3"/><rect x="8" y="8" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.3" fill="currentColor" opacity=".28"/><path d="M6 6l6 6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
 }
 
-const navItems = [
-    { key: 'overview', label: 'kg.nav.overview', icon: ICONS.overview },
-    { key: 'domains', label: 'kg.nav.domains', icon: ICONS.domains },
-    { key: 'connections', label: 'kg.nav.connections', icon: ICONS.connections },
-    { key: 'governance', label: 'kg.nav.governance', icon: ICONS.governance },
-    { key: 'sandbox', label: 'kg.nav.sandbox', icon: ICONS.sandbox },
-    { key: 'twin', label: 'kg.nav.twin', icon: ICONS.twin },
-] as const
+const navItems = computed(() => {
+    const items = [
+        { key: 'overview', label: 'kg.nav.overview', icon: ICONS.overview },
+        { key: 'domains', label: 'kg.nav.domains', icon: ICONS.domains },
+        { key: 'connections', label: 'kg.nav.connections', icon: ICONS.connections },
+        { key: 'governance', label: 'kg.nav.governance', icon: ICONS.governance },
+        { key: 'sandbox', label: 'kg.nav.sandbox', icon: ICONS.sandbox },
+        { key: 'twin', label: 'kg.nav.twin', icon: ICONS.twin },
+    ] as const
+    if (SANDBOX_TWIN_UI_ENABLED) return items
+    return items.filter((item) => item.key !== 'sandbox' && item.key !== 'twin')
+})
 
 function switchView(key: string) {
     activeView.value = key as typeof activeView.value
