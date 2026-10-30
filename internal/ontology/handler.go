@@ -2,6 +2,7 @@ package ontology
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -38,8 +39,13 @@ func (h *Handler) sysAdmin(c *gin.Context) bool {
 }
 
 func (h *Handler) fail(c *gin.Context, err error) {
-	if err == ErrNotFound {
+	if errors.Is(err, ErrNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "record not found"})
+		return
+	}
+	if errors.Is(err, ErrInvalid) {
+		message := strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": ")
+		c.JSON(http.StatusBadRequest, gin.H{"error": message})
 		return
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -688,8 +694,12 @@ func (h *Handler) CreateRelation(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if strings.TrimSpace(req.FromObjectID) == "" || strings.TrimSpace(req.ToObjectID) == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择定义域与值域"})
+		return
+	}
 	if req.FromObjectID == req.ToObjectID {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "定义域与值域不能相同"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "定义域不能与值域相同"})
 		return
 	}
 	r := &Relation{DomainID: req.DomainID, Name: req.Name, FromObjectID: req.FromObjectID,
@@ -1988,12 +1998,21 @@ func (h *Handler) SemanticSearch(c *gin.Context) {
 		return
 	}
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "8"))
-	hits, err := h.engine.SemanticSearch(c.Request.Context(), tenantID, c.Query("q"), limit)
+	if limit <= 0 || limit > 50 {
+		limit = 8
+	}
+	// The UI picker needs a relevance floor and one row per concept; the
+	// engine keeps returning the raw top-K for agents and CQ tracing.
+	fetch := limit * 3
+	if fetch > 50 {
+		fetch = 50
+	}
+	hits, err := h.engine.SemanticSearch(c.Request.Context(), tenantID, c.Query("q"), fetch)
 	if err != nil {
 		h.fail(c, err)
 		return
 	}
-	h.ok(c, gin.H{"hits": hits})
+	h.ok(c, gin.H{"hits": filterSemanticHits(hits, limit)})
 }
 
 // CQSuggest 能力问题的语义追溯建议:问句 → 本体要素(对象/属性/关系) top-k。
@@ -2003,7 +2022,10 @@ func (h *Handler) CQSuggest(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	hits, err := h.engine.SemanticSearch(c.Request.Context(), tenantID, c.Query("question"), 8)
+	hits, err := h.engine.SemanticSearch(c.Request.Context(), tenantID, c.Query("question"), 24)
+	if err == nil {
+		hits = filterSemanticHits(hits, 8)
+	}
 	if err != nil {
 		h.fail(c, err)
 		return

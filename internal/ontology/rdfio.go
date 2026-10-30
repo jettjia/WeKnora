@@ -128,25 +128,23 @@ func ProjectJSONLD(domain *Domain, objects []Object, attrs map[string][]Attribut
 			"targetClass": classIRI(target), "property": props,
 		})
 	}
-	vocabSeen := map[string]bool{}
-	for _, os := range objects {
-		for _, a := range attrs[os.ID] {
-			if a.VocabID == "" || vocabSeen[a.VocabID] {
-				continue
+	vocabIDs := make([]string, 0, len(terms))
+	for id := range terms {
+		vocabIDs = append(vocabIDs, id)
+	}
+	sort.Strings(vocabIDs)
+	for _, vid := range vocabIDs {
+		scheme := fmt.Sprintf("kg:scheme-%s", vid)
+		graph = append(graph, map[string]any{"@id": scheme, "@type": "skos:ConceptScheme"})
+		for _, t := range terms[vid] {
+			term := map[string]any{
+				"@id": fmt.Sprintf("%s-concept-%s", scheme, t.ID), "@type": "skos:Concept",
+				"prefLabel": t.Label, "inScheme": scheme,
 			}
-			vocabSeen[a.VocabID] = true
-			scheme := fmt.Sprintf("kg:scheme-%s", a.VocabID)
-			graph = append(graph, map[string]any{"@id": scheme, "@type": "skos:ConceptScheme"})
-			for _, t := range terms[a.VocabID] {
-				term := map[string]any{
-					"@id": fmt.Sprintf("%s-concept-%s", scheme, t.ID), "@type": "skos:Concept",
-					"prefLabel": t.Label, "inScheme": scheme,
-				}
-				if t.ParentID != "" {
-					term["broader"] = fmt.Sprintf("%s-concept-%s", scheme, t.ParentID)
-				}
-				graph = append(graph, term)
+			if t.ParentID != "" {
+				term["broader"] = fmt.Sprintf("%s-concept-%s", scheme, t.ParentID)
 			}
+			graph = append(graph, term)
 		}
 	}
 	out, err := json.MarshalIndent(map[string]any{
@@ -236,16 +234,9 @@ func ProjectRDFXML(domain *Domain, objects []Object, attrs map[string][]Attribut
 		}
 		b.WriteString("  </sh:NodeShape>\n")
 	}
-	vocabSeen := map[string]bool{}
-	schemeIDs := []string{}
-	for _, os := range objects {
-		for _, a := range attrs[os.ID] {
-			if a.VocabID == "" || vocabSeen[a.VocabID] {
-				continue
-			}
-			vocabSeen[a.VocabID] = true
-			schemeIDs = append(schemeIDs, a.VocabID)
-		}
+	schemeIDs := make([]string, 0, len(terms))
+	for id := range terms {
+		schemeIDs = append(schemeIDs, id)
 	}
 	sort.Strings(schemeIDs)
 	for _, vid := range schemeIDs {

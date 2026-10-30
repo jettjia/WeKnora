@@ -222,7 +222,7 @@
               <div class="editor-footer">
                 <span class="footer-hint">{{ t('semantic.model.publishHint') }}</span>
                 <div class="footer-actions">
-                  <t-button variant="default" @click="emit('update:visible', false)">{{ t('semantic.group.cancel') }}</t-button>
+                  <t-button variant="outline" @click="emit('update:visible', false)">{{ t('semantic.group.cancel') }}</t-button>
                   <t-button v-if="canEdit" variant="outline" :loading="saving" @click="save">{{ t('semantic.model.editor.save') }}</t-button>
                   <t-button v-if="canManageThis" theme="primary" :loading="publishing" @click="noteVisible = true">{{ t('semantic.model.publish') }}</t-button>
                 </div>

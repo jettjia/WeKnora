@@ -398,3 +398,28 @@ func mustJSONT(t *testing.T, v any) []byte {
 	require.NoError(t, err)
 	return b
 }
+
+// Empty forms must be a 400 the UI can show, not a 200 with a blank row or a
+// 500 from an unhandled validation error.
+func TestCreateEndpointsRejectBlankRequiredFields(t *testing.T) {
+	r, eng := newTestRouter(t)
+	dom, err := eng.CreateDomain(context.Background(), 7, "tester", &Domain{Name: "校验域"})
+	require.NoError(t, err)
+
+	cases := []struct {
+		path string
+		body map[string]any
+	}{
+		{"/api/v1/ontology/objects", map[string]any{"domainId": dom.ID, "name": "   "}},
+		{"/api/v1/ontology/actions", map[string]any{"domainId": dom.ID, "name": ""}},
+		{"/api/v1/ontology/cqs", map[string]any{"domainId": dom.ID, "question": "  "}},
+		{"/api/v1/ontology/vocabularies", map[string]any{"domainId": dom.ID, "name": ""}},
+		{"/api/v1/ontology/relations", map[string]any{"domainId": dom.ID, "name": "", "fromObjectId": "a", "toObjectId": "b"}},
+		{"/api/v1/ontology/relations", map[string]any{"domainId": dom.ID, "name": "关联", "fromObjectId": "", "toObjectId": ""}},
+	}
+	for _, tc := range cases {
+		w, out := doJSON(r, http.MethodPost, tc.path, tc.body)
+		require.Equal(t, http.StatusBadRequest, w.Code, "%s: %v", tc.path, out)
+		require.NotEmpty(t, out["error"], tc.path)
+	}
+}

@@ -246,8 +246,12 @@
                                             {{ v.vocabulary.name }}
                                         </div>
                                         <div v-for="(term, ti) in v.terms" :key="term.id" class="vocab-node"
-                                            :title="canEdit ? t('kg.vocab.nodeTip') : ''"
-                                            @click="canEdit && openTermEdit(v, term)">
+                                            :title="canEdit ? t('kg.vocab.nodeAria', { label: term.label }) : ''"
+                                            :aria-label="canEdit ? t('kg.vocab.nodeAria', { label: term.label }) : undefined"
+                                            :role="canEdit ? 'button' : undefined" :tabindex="canEdit ? 0 : undefined"
+                                            @click="canEdit && openTermEdit(v, term)"
+                                            @keydown.enter.prevent="canEdit && openTermEdit(v, term)"
+                                            @keydown.space.prevent="canEdit && openTermEdit(v, term)">
                                             <span class="vn-pref">{{ (v.vocabulary.iri.split(':').pop() || '') }}:{{ ti + 1 }}</span>
                                             {{ term.label }}
                                         </div>
@@ -484,15 +488,15 @@
         <!-- 对象编辑 -->
         <t-dialog v-model:visible="objVisible" :header="objForm.id ? t('kg.common.edit') : t('kg.object.create')" width="520px" @confirm="saveObject">
             <t-form label-width="88px">
-                <t-form-item :label="t('kg.common.name')"><t-input v-model="objForm.name" /></t-form-item>
-                <t-form-item :label="t('kg.object.alias')"><t-input v-model="objForm.alias" /></t-form-item>
-                <t-form-item :label="t('kg.object.parent')">
+                <t-form-item name="name" :label="t('kg.common.name')"><t-input v-model="objForm.name" /></t-form-item>
+                <t-form-item name="alias" :label="t('kg.object.alias')"><t-input v-model="objForm.alias" /></t-form-item>
+                <t-form-item name="parentId" :label="t('kg.object.parent')">
                     <t-select v-model="objForm.parentId" clearable>
                         <t-option v-for="o in objects.filter((x) => x.id !== objForm.id)" :key="o.id" :value="o.id" :label="o.name" />
                     </t-select>
                 </t-form-item>
-                <t-form-item :label="t('kg.object.group')"><t-input v-model="objForm.group" /></t-form-item>
-                <t-form-item :label="t('kg.common.desc')"><t-textarea v-model="objForm.description" :autosize="{ minRows: 2 }" /></t-form-item>
+                <t-form-item name="group" :label="t('kg.object.group')"><t-input v-model="objForm.group" /></t-form-item>
+                <t-form-item name="description" :label="t('kg.common.desc')"><t-textarea v-model="objForm.description" :autosize="{ minRows: 2 }" /></t-form-item>
             </t-form>
         </t-dialog>
 
@@ -994,7 +998,7 @@
             </t-form>
             <template #footer>
                 <t-button variant="text" theme="danger" style="margin-right: auto" @click="deleteTermConfirm">{{ t('kg.common.delete') }}</t-button>
-                <t-button variant="default" @click="termEditVisible = false">{{ t('kg.common.cancel') }}</t-button>
+                <t-button variant="outline" @click="termEditVisible = false">{{ t('kg.common.cancel') }}</t-button>
                 <t-button theme="primary" @click="saveTermRename">{{ t('kg.common.save') }}</t-button>
             </template>
         </t-dialog>
@@ -1455,7 +1459,10 @@ function openTermAdd(v: VocabularyWithTerms) {
 
 async function saveTermAdd() {
     const label = termAddLabel.value.trim()
-    if (!label || !termAddTarget.value) return
+    if (!label || !termAddTarget.value) {
+        MessagePlugin.error(t('kg.common.nameRequired'))
+        return
+    }
     await api.addTerm(termAddTarget.value.vocabulary.id, label)
     termAddVisible.value = false
     await reload()
@@ -1471,7 +1478,11 @@ function openTermEdit(v: VocabularyWithTerms, term: { id: string; label: string 
 
 async function saveTermRename() {
     const nn = termEditLabel.value.trim()
-    if (!nn || !termEditTerm.value || nn === termEditTerm.value.label) {
+    if (!nn) {
+        MessagePlugin.error(t('kg.common.nameRequired'))
+        return
+    }
+    if (!termEditTerm.value || nn === termEditTerm.value.label) {
         termEditVisible.value = false
         return
     }
@@ -1619,6 +1630,10 @@ function verTheme(k: string) {
 
 // ---- 域信息 ----
 async function saveDomain() {
+    if (!editForm.name.trim()) {
+        MessagePlugin.error(t('kg.common.nameRequired'))
+        return
+    }
     await api.updateDomain(props.domainId, editForm)
     editVisible.value = false
     await reload()
@@ -1632,6 +1647,10 @@ function openObject(o?: OntObject) {
     objVisible.value = true
 }
 async function saveObject() {
+    if (!(objForm.name || '').trim()) {
+        MessagePlugin.error(t('kg.common.nameRequired'))
+        return
+    }
     if (objForm.id) await api.updateObject(objForm.id, objForm)
     else await api.createObject(objForm)
     objVisible.value = false
@@ -1685,8 +1704,16 @@ function openRel(r?: Relation, lockedFromId?: string) {
     relVisible.value = true
 }
 async function saveRel() {
+    if (!(relForm.name || '').trim()) {
+        MessagePlugin.error(t('kg.common.nameRequired'))
+        return
+    }
+    if (!relForm.fromObjectId || !relForm.toObjectId) {
+        MessagePlugin.error(t('kg.rel.fromToRequired'))
+        return
+    }
     if (relForm.fromObjectId === relForm.toObjectId) {
-        MessagePlugin.warning(t('kg.rel.from') + ' = ' + t('kg.rel.to'))
+        MessagePlugin.error(t('kg.rel.sameFromTo'))
         return
     }
     if (relForm.id) await api.updateRelation(relForm.id, relForm)
@@ -1817,6 +1844,10 @@ function onRiskChange(v: string) {
     if (v === 'high') actForm.approvalRequired = true // 高风险强制审批
 }
 async function saveAct() {
+    if (!(actForm.name || '').trim()) {
+        MessagePlugin.error(t('kg.common.nameRequired'))
+        return
+    }
     // 枚举参数:逗号/顿号/空白分隔的原始输入拆为取值数组;原始输入为空时保留已存取值
     const params = actParams.value.map((p) => {
         if (p.type === 'enum' && !p.vocabId) {
@@ -1853,6 +1884,10 @@ function openVocab() {
     vocabVisible.value = true
 }
 async function saveVocab() {
+    if (!vocabForm.name.trim()) {
+        MessagePlugin.error(t('kg.common.nameRequired'))
+        return
+    }
     await api.createVocabulary({ domainId: props.domainId, name: vocabForm.name, purpose: vocabForm.purpose, initial: parsedInitial.value || [] })
     vocabVisible.value = false
     await reload()
@@ -1887,6 +1922,10 @@ function openCQ(c?: CQ) {
     cqVisible.value = true
 }
 async function saveCQ() {
+    if (!(cqForm.question || '').trim()) {
+        MessagePlugin.error(t('kg.common.questionRequired'))
+        return
+    }
     if (cqForm.id) await api.updateCQ(cqForm.id, cqForm)
     else await api.createCQ(cqForm)
     cqVisible.value = false
@@ -1957,6 +1996,10 @@ function openGrant() {
     grantVisible.value = true
 }
 async function saveGrant() {
+    if (!(grantForm.subjectId || '').trim()) {
+        MessagePlugin.error(t('kg.common.subjectRequired'))
+        return
+    }
     await api.createGrant(props.domainId, { ...grantForm, subjectName: grantForm.subjectName || grantForm.subjectId } as never)
     grantVisible.value = false
     await reload()

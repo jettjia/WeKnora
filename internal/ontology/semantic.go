@@ -228,6 +228,12 @@ func (e *Engine) rebuildSemanticIndex(ctx context.Context, tenantID uint64) erro
 	})
 }
 
+// semanticMinScore drops weak vector matches. Embedding models differ, but
+// unrelated text clusters well below 0.45 while real ontology terms score in
+// the 0.55-0.7 range; without a floor a nonsense query still returned the
+// nearest eight rows as if they were matches.
+const semanticMinScore = 0.45
+
 // SemanticSearch 语义搜索:问句嵌入 → top-k。
 // PG 上优先向量下推(fork 000014:vector 列 + HNSW 表达式索引);SQLite 或下推异常
 // (维度不匹配/索引缺失等)自动回退 Go 侧暴力余弦。未注入嵌入模型时返回错误,
@@ -258,6 +264,34 @@ func (e *Engine) SemanticSearch(ctx context.Context, tenantID uint64, query stri
 		// 下推失败(维度不匹配/类型异常等)→ 回退暴力路径
 	}
 	return e.semanticSearchScan(ctx, tenantID, qv, limit)
+}
+
+// filterSemanticHits keeps the strongest hit per element and drops weak
+// matches. Controlled vocabulary terms are deduped by label: the same concept
+// can live in several domain vocabularies and the global picker showed it
+// three times with no way to tell them apart. Other element types stay keyed
+// by ID so attributes that share a generic name (e.g. "名称") are not lost.
+func filterSemanticHits(hits []SemanticHit, limit int) []SemanticHit {
+	out := make([]SemanticHit, 0, limit)
+	seen := make(map[string]bool, len(hits))
+	for _, h := range hits {
+		if h.Score < semanticMinScore {
+			continue
+		}
+		key := h.Type + "|" + h.ID
+		if h.Type == "vocab_term" {
+			key = h.Type + "|" + h.Name
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, h)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
 }
 
 // semanticSearchPG SQL 向量下推:维度统一且与问句一致时,一条语句完成过滤+top-K。

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -13,6 +14,17 @@ import (
 
 // ErrNotFound is returned when a scoped record does not exist.
 var ErrNotFound = errors.New("ontology: record not found")
+
+// ErrInvalid marks a request the caller can fix (empty names, missing domain
+// endpoints, malformed contracts). The HTTP layer maps it to 400 so a user
+// input mistake never surfaces as an unhandled 500.
+var ErrInvalid = errors.New("ontology: invalid input")
+
+// invalidInput wraps a validation message in ErrInvalid while keeping the
+// human-readable text intact for the API response.
+func invalidInput(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
+}
 
 // Repository is the thin gorm data-access layer. Every query is tenant-scoped.
 type Repository struct {

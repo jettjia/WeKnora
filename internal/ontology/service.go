@@ -117,6 +117,9 @@ func (e *Engine) canEditDomain(role string) bool {
 }
 
 func (e *Engine) CreateDomain(ctx context.Context, tenantID uint64, userID string, d *Domain) (*Domain, error) {
+	if strings.TrimSpace(d.Name) == "" {
+		return nil, invalidInput("域名称不能为空")
+	}
 	d.ID = newID()
 	d.TenantID = tenantID
 	d.CreatedBy = userID
@@ -140,6 +143,9 @@ func (e *Engine) CreateDomain(ctx context.Context, tenantID uint64, userID strin
 }
 
 func (e *Engine) UpdateDomain(ctx context.Context, tenantID uint64, userID string, d *Domain) (*Domain, error) {
+	if strings.TrimSpace(d.Name) == "" {
+		return nil, invalidInput("域名称不能为空")
+	}
 	old, err := e.repo.GetDomain(ctx, tenantID, d.ID)
 	if err != nil {
 		return nil, err
@@ -288,6 +294,9 @@ type ObjectDetail struct {
 }
 
 func (e *Engine) CreateObject(ctx context.Context, tenantID uint64, userID string, o *Object) (*Object, error) {
+	if strings.TrimSpace(o.Name) == "" {
+		return nil, invalidInput("对象名称不能为空")
+	}
 	o.ID = newID()
 	o.TenantID = tenantID
 	if o.Status == "" {
@@ -302,6 +311,9 @@ func (e *Engine) CreateObject(ctx context.Context, tenantID uint64, userID strin
 }
 
 func (e *Engine) UpdateObject(ctx context.Context, tenantID uint64, userID string, o *Object) (*Object, error) {
+	if strings.TrimSpace(o.Name) == "" {
+		return nil, invalidInput("对象名称不能为空")
+	}
 	old, err := e.repo.GetObject(ctx, tenantID, o.ID)
 	if err != nil {
 		return nil, err
@@ -479,6 +491,9 @@ func (e *Engine) DeleteMetric(ctx context.Context, tenantID uint64, userID, id s
 // ---- 关系 ----
 
 func (e *Engine) CreateRelation(ctx context.Context, tenantID uint64, userID string, r *Relation) (*Relation, error) {
+	if strings.TrimSpace(r.Name) == "" {
+		return nil, invalidInput("关系名称不能为空")
+	}
 	r.ID = newID()
 	r.TenantID = tenantID
 	if r.Status == "" {
@@ -493,6 +508,9 @@ func (e *Engine) CreateRelation(ctx context.Context, tenantID uint64, userID str
 }
 
 func (e *Engine) UpdateRelation(ctx context.Context, tenantID uint64, userID string, r *Relation) (*Relation, error) {
+	if strings.TrimSpace(r.Name) == "" {
+		return nil, invalidInput("关系名称不能为空")
+	}
 	old, err := e.repo.GetRelation(ctx, tenantID, r.ID)
 	if err != nil {
 		return nil, err
@@ -726,11 +744,14 @@ func validateActionContract(a *Action) error {
 }
 
 func (e *Engine) CreateAction(ctx context.Context, tenantID uint64, userID string, a *Action) (*Action, error) {
+	if strings.TrimSpace(a.Name) == "" {
+		return nil, invalidInput("行动名称不能为空")
+	}
 	if err := validateActionContract(a); err != nil {
-		return nil, err
+		return nil, invalidInput("%v", err)
 	}
 	if err := e.validateBindingConfig(ctx, tenantID, a); err != nil {
-		return nil, err
+		return nil, invalidInput("%v", err)
 	}
 	if err := e.sealBindingConfig(a); err != nil {
 		return nil, err
@@ -754,11 +775,14 @@ func (e *Engine) CreateAction(ctx context.Context, tenantID uint64, userID strin
 }
 
 func (e *Engine) UpdateAction(ctx context.Context, tenantID uint64, userID string, a *Action) (*Action, error) {
+	if strings.TrimSpace(a.Name) == "" {
+		return nil, invalidInput("行动名称不能为空")
+	}
 	if err := validateActionContract(a); err != nil {
-		return nil, err
+		return nil, invalidInput("%v", err)
 	}
 	if err := e.validateBindingConfig(ctx, tenantID, a); err != nil {
-		return nil, err
+		return nil, invalidInput("%v", err)
 	}
 	if err := e.sealBindingConfig(a); err != nil {
 		return nil, err
@@ -792,6 +816,9 @@ func (e *Engine) DeleteAction(ctx context.Context, tenantID uint64, userID, id s
 // ---- 词表 ----
 
 func (e *Engine) CreateVocabulary(ctx context.Context, tenantID uint64, userID string, v *Vocabulary, initial []string) (*Vocabulary, error) {
+	if strings.TrimSpace(v.Name) == "" {
+		return nil, invalidInput("词表名称不能为空")
+	}
 	v.ID = newID()
 	v.TenantID = tenantID
 	v.IRI = fmt.Sprintf("kg:scheme-%s", newID()[:8])
@@ -999,6 +1026,16 @@ func (e *Engine) assembleDomainProjection(ctx context.Context, tenantID uint64, 
 			}
 		}
 	}
+	// Export every vocabulary owned by the domain, not just the ones an
+	// attribute happens to reference. Previously an unbound controlled
+	// vocabulary silently disappeared from TTL/RDF exports while the JSON
+	// export still listed it.
+	vocabs, _ := e.repo.ListVocabularies(ctx, tenantID, domainID)
+	for _, v := range vocabs {
+		if terms[v.ID] == nil {
+			terms[v.ID], _ = e.repo.ListTerms(ctx, tenantID, v.ID)
+		}
+	}
 	rels, _ := e.repo.ListRelations(ctx, tenantID, domainID)
 	shapes, _ := e.repo.ListShapes(ctx, tenantID, domainID)
 	return d, objs, attrs, terms, rels, shapes, nil
@@ -1078,6 +1115,9 @@ func (e *Engine) ValidateDomain(ctx context.Context, tenantID uint64, userID, do
 // ---- 能力问题 ----
 
 func (e *Engine) CreateCQ(ctx context.Context, tenantID uint64, userID string, c *CompetencyQuestion) (*CompetencyQuestion, error) {
+	if strings.TrimSpace(c.Question) == "" {
+		return nil, invalidInput("能力问题不能为空")
+	}
 	c.ID = newID()
 	c.TenantID = tenantID
 	hits, status := e.traceCQ(ctx, tenantID, c.DomainID, c.Question)
@@ -1093,6 +1133,9 @@ func (e *Engine) CreateCQ(ctx context.Context, tenantID uint64, userID string, c
 }
 
 func (e *Engine) UpdateCQ(ctx context.Context, tenantID uint64, userID string, c *CompetencyQuestion) (*CompetencyQuestion, error) {
+	if strings.TrimSpace(c.Question) == "" {
+		return nil, invalidInput("能力问题不能为空")
+	}
 	hits, status := e.traceCQ(ctx, tenantID, c.DomainID, c.Question)
 	// 保留此前的语义采纳项:重算只覆盖关键词命中,旧 trace 里非关键词命中的项(用户采纳的
 	// 语义建议)原样保留,避免每次编辑都清空采纳(实测 bug,2026-10-12)
@@ -1159,6 +1202,9 @@ func cqLabel(s string) string {
 // ---- 授权矩阵 ----
 
 func (e *Engine) CreateGrant(ctx context.Context, tenantID uint64, grantedBy string, g *Grant) (*Grant, error) {
+	if strings.TrimSpace(g.SubjectID) == "" {
+		return nil, invalidInput("授权主体不能为空")
+	}
 	g.ID = newID()
 	g.TenantID = tenantID
 	g.GrantedBy = grantedBy

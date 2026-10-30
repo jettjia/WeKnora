@@ -216,29 +216,28 @@ func ProjectTTL(domain *Domain, objects []Object, attrs map[string][]Attribute, 
 		b.WriteString(" .\n")
 	}
 
-	// 词表（SKOS ConceptScheme + broader 层级）
-	vocabSeen := map[string]bool{}
-	for _, os := range objects {
-		for _, a := range attrs[os.ID] {
-			if a.VocabID == "" || vocabSeen[a.VocabID] {
-				continue
-			}
-			vocabSeen[a.VocabID] = true
-			scheme := fmt.Sprintf("kg:scheme-%s", a.VocabID)
-			b.WriteString(fmt.Sprintf("\n%s a skos:ConceptScheme", scheme))
-			labels := terms[a.VocabID]
-			if len(labels) > 0 {
-				b.WriteString(fmt.Sprintf(" ; rdfs:label %q", labels[0].Label))
+	// 词表（SKOS ConceptScheme + broader 层级）。terms 已包含本域全部词表，
+	// 不再只遍历属性引用，否则未被属性使用的受控词表会在 TTL 中静默丢失。
+	vocabIDs := make([]string, 0, len(terms))
+	for id := range terms {
+		vocabIDs = append(vocabIDs, id)
+	}
+	sort.Strings(vocabIDs)
+	for _, vid := range vocabIDs {
+		scheme := fmt.Sprintf("kg:scheme-%s", vid)
+		b.WriteString(fmt.Sprintf("\n%s a skos:ConceptScheme", scheme))
+		labels := terms[vid]
+		if len(labels) > 0 {
+			b.WriteString(fmt.Sprintf(" ; rdfs:label %q", labels[0].Label))
+		}
+		b.WriteString(" .\n")
+		for _, t := range labels {
+			termIRI := fmt.Sprintf("%s-concept-%s", scheme, t.ID)
+			b.WriteString(fmt.Sprintf("%s a skos:Concept ; skos:prefLabel %q ; skos:inScheme %s", termIRI, t.Label, scheme))
+			if t.ParentID != "" {
+				b.WriteString(fmt.Sprintf(" ; skos:broader %s-concept-%s", scheme, t.ParentID))
 			}
 			b.WriteString(" .\n")
-			for _, t := range labels {
-				termIRI := fmt.Sprintf("%s-concept-%s", scheme, t.ID)
-				b.WriteString(fmt.Sprintf("%s a skos:Concept ; skos:prefLabel %q ; skos:inScheme %s", termIRI, t.Label, scheme))
-				if t.ParentID != "" {
-					b.WriteString(fmt.Sprintf(" ; skos:broader %s-concept-%s", scheme, t.ParentID))
-				}
-				b.WriteString(" .\n")
-			}
 		}
 	}
 	return b.String()

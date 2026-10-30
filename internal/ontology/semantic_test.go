@@ -8,6 +8,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 type fakeEmbedder struct{ dim int }
@@ -217,4 +219,19 @@ func TestSearchPublishedVector(t *testing.T) {
 	if _, err := eng.SearchPublishedVector(ctx, tenant, "客户", 5, nil); err == nil {
 		t.Fatalf("无嵌入模型时应报错而不是静默返回空")
 	}
+}
+
+func TestFilterSemanticHitsThresholdAndVocabularyDedupe(t *testing.T) {
+	hits := []SemanticHit{
+		{Type: "vocab_term", ID: "v1", Name: "故障维修", Score: 0.80},
+		{Type: "vocab_term", ID: "v2", Name: "故障维修", Score: 0.70},
+		{Type: "attribute", ID: "a1", Name: "名称", Score: 0.60},
+		{Type: "attribute", ID: "a2", Name: "名称", Score: 0.55},
+		{Type: "object", ID: "o1", Name: "无关噪声", Score: 0.30},
+	}
+	out := filterSemanticHits(hits, 10)
+	require.Len(t, out, 3, "weak hits are dropped and repeated vocab labels collapse")
+	require.Equal(t, "v1", out[0].ID)
+	require.Equal(t, []string{"a1", "a2"}, []string{out[1].ID, out[2].ID},
+		"generic attribute names from different objects stay distinct")
 }

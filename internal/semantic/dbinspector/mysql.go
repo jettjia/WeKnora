@@ -47,12 +47,23 @@ func (a MySQLAdapter) ListTables(ctx context.Context, db *gorm.DB) ([]TableRef, 
 		TableSchema string `gorm:"column:TABLE_SCHEMA"`
 		TableName   string `gorm:"column:TABLE_NAME"`
 	}
+	// Scope to the connection's own database. Without this predicate the
+	// inspector counts every schema the account can see, so four connections
+	// to four databases all report the same total (and the mapped ratio uses
+	// the wrong denominator).
+	var current string
+	if err := db.WithContext(ctx).Raw("SELECT DATABASE()").Scan(&current).Error; err != nil {
+		return nil, err
+	}
+	if current == "" {
+		return nil, fmt.Errorf("MySQL 连接缺少 database，无法确定 schema")
+	}
 	err := db.WithContext(ctx).Raw(`
 		SELECT TABLE_SCHEMA, TABLE_NAME
 		FROM information_schema.tables
 		WHERE table_type = 'BASE TABLE'
-		  AND table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')
-		ORDER BY TABLE_SCHEMA, TABLE_NAME`).Scan(&rows).Error
+		  AND table_schema = ?
+		ORDER BY TABLE_SCHEMA, TABLE_NAME`, current).Scan(&rows).Error
 	out := make([]TableRef, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, TableRef{Schema: r.TableSchema, Name: r.TableName})

@@ -54,9 +54,10 @@
                             </code>
                         </template>
                         <template #mask="{ row }">
-                            <span class="ow-masklink" :title="t('kg.object.maskCycle')" @click="canEdit && cycleMask(row)">
+                            <button type="button" class="ow-masklink" :title="maskTitle(row.mask)"
+                                :aria-label="maskTitle(row.mask)" :disabled="!canEdit" @click="cycleMask(row)">
                                 {{ maskLabel(row.mask) }}
-                            </span>
+                            </button>
                         </template>
                         <template #op="{ row }">
                             <t-button variant="text" size="small" :disabled="!canEdit" @click="openAttr(row)">{{ t('kg.common.edit') }}</t-button>
@@ -239,34 +240,34 @@
         <t-dialog v-model:visible="attrVisible" :header="attrForm.id ? t('kg.common.edit') : t('kg.object.attr')" width="520px"
             @confirm="saveAttr">
             <t-form label-width="88px">
-                <t-form-item :label="t('kg.object.attr')"><t-input v-model="attrForm.name" /></t-form-item>
-                <t-form-item :label="t('kg.object.attrType')">
+                <t-form-item name="name" :label="t('kg.object.attr')"><t-input v-model="attrForm.name" /></t-form-item>
+                <t-form-item name="type" :label="t('kg.object.attrType')">
                     <t-select v-model="attrForm.type">
                         <t-option v-for="x in ['string', 'decimal', 'integer', 'date', 'boolean', 'enum']" :key="x" :value="x" :label="x" />
                     </t-select>
                 </t-form-item>
-                <t-form-item :label="t('kg.object.required')"><t-switch v-model="attrForm.required" /></t-form-item>
-                <t-form-item :label="t('kg.object.bind')">
+                <t-form-item name="required" :label="t('kg.object.required')"><t-switch v-model="attrForm.required" /></t-form-item>
+                <t-form-item name="bind" :label="t('kg.object.bind')">
                     <div class="ow-bind">
                         <t-input v-model="attrForm.bind" readonly />
                         <t-button :disabled="!canEdit" @click="pickerVisible = true">{{ t('kg.object.bindBtn') }}</t-button>
                     </div>
                 </t-form-item>
-                <t-form-item v-if="attrForm.type === 'enum'" :label="t('kg.dw.vocab')">
+                <t-form-item v-if="attrForm.type === 'enum'" name="vocabId" :label="t('kg.dw.vocab')">
                     <t-select v-model="attrForm.vocabId" clearable>
                         <t-option v-for="v in vocabularies" :key="v.vocabulary.id" :value="v.vocabulary.id" :label="v.vocabulary.name" />
                     </t-select>
                 </t-form-item>
-                <t-form-item :label="t('kg.object.note')"><t-input v-model="attrForm.note" /></t-form-item>
+                <t-form-item name="note" :label="t('kg.object.note')"><t-input v-model="attrForm.note" /></t-form-item>
             </t-form>
         </t-dialog>
 
         <!-- 口径卡编辑 -->
         <t-dialog v-model:visible="metricVisible" :header="t('kg.object.metrics')" width="480px" @confirm="saveMetric">
             <t-form label-width="88px">
-                <t-form-item :label="t('kg.object.metricName')"><t-input v-model="metricForm.name" /></t-form-item>
-                <t-form-item :label="t('kg.object.expr')"><t-input v-model="metricForm.expr" /></t-form-item>
-                <t-form-item :label="t('kg.object.window')"><t-input v-model="metricForm.window" /></t-form-item>
+                <t-form-item name="name" :label="t('kg.object.metricName')"><t-input v-model="metricForm.name" /></t-form-item>
+                <t-form-item name="expr" :label="t('kg.object.expr')"><t-input v-model="metricForm.expr" /></t-form-item>
+                <t-form-item name="window" :label="t('kg.object.window')"><t-input v-model="metricForm.window" /></t-form-item>
             </t-form>
         </t-dialog>
 
@@ -360,12 +361,22 @@ async function load() {
 watch(() => [props.objectId, props.refreshKey], () => load(), { immediate: true })
 
 function maskLabel(m: string) {
-    return m === 'mask' ? '🙈 ' + t('kg.object.maskMask') : m === 'hash' ? '🙈 ' + t('kg.object.maskHash') : t('kg.object.maskNone')
+    return m === 'mask' ? '🙈 ' + t('kg.object.maskMask')
+        : m === 'hash' ? '🔒 ' + t('kg.object.maskHash')
+            : '👁 ' + t('kg.object.maskNone')
+}
+
+function maskNext(m: string): Attribute['mask'] {
+    const order: Attribute['mask'][] = ['', 'mask', 'hash']
+    return order[(order.indexOf((m || '') as Attribute['mask']) + 1) % order.length]
+}
+
+function maskTitle(m: string) {
+    return t('kg.object.maskCycleState', { current: maskLabel(m), next: maskLabel(maskNext(m)) })
 }
 
 async function cycleMask(row: Attribute) {
-    const order = ['', 'mask', 'hash']
-    row.mask = order[(order.indexOf(row.mask || '') + 1) % 3] as Attribute['mask']
+    row.mask = maskNext(row.mask)
     await updateAttribute(row.id, row)
     emit('reload')
 }
@@ -385,7 +396,10 @@ function onBind(v: string) {
 }
 
 async function saveAttr() {
-    if (!attrForm.name) return
+    if (!(attrForm.name || '').trim()) {
+        MessagePlugin.error(t('kg.common.nameRequired'))
+        return
+    }
     if (attrForm.id) {
         await updateAttribute(attrForm.id, attrForm)
     } else {
@@ -409,6 +423,10 @@ function openMetric() {
 }
 
 async function saveMetric() {
+    if (!(metricForm.name || '').trim()) {
+        MessagePlugin.error(t('kg.common.nameRequired'))
+        return
+    }
     await createMetric(metricForm)
     metricVisible.value = false
     await load()
@@ -709,9 +727,19 @@ defineExpose({ reload: load })
 .ow-masklink {
     cursor: pointer;
     font-size: 12px;
+    border: 0;
+    padding: 0;
+    background: none;
+    color: inherit;
+    font-family: inherit;
 
-    &:hover {
+    &:hover:not(:disabled) {
         color: var(--td-brand-color);
+    }
+
+    &:disabled {
+        cursor: not-allowed;
+        opacity: .6;
     }
 }
 

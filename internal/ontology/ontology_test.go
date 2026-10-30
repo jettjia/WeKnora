@@ -123,3 +123,21 @@ func TestModuleLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, changes)
 }
+
+// An unbound controlled vocabulary is still domain content: TTL/RDF exports
+// must carry its concepts even when no attribute references it.
+func TestDomainTTLIncludesUnboundVocabulary(t *testing.T) {
+	ctx := context.Background()
+	eng, _ := newTestEngine(t)
+	const tenant = uint64(91)
+	dom, err := eng.CreateDomain(ctx, tenant, "tester", &Domain{Name: "词表域"})
+	require.NoError(t, err)
+	_, err = eng.CreateVocabulary(ctx, tenant, "tester", &Vocabulary{DomainID: dom.ID, Name: "未使用词表"}, []string{"甲", "乙"})
+	require.NoError(t, err)
+
+	ttl, err := eng.DomainTTL(ctx, tenant, dom.ID)
+	require.NoError(t, err)
+	require.Contains(t, ttl, "skos:ConceptScheme")
+	require.Contains(t, ttl, "甲")
+	require.Contains(t, ttl, "乙")
+}
