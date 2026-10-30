@@ -25,6 +25,9 @@ type AgentToolCatalog struct {
 	// SwitchManagedTools follow other agent settings; naming them in the list
 	// does not register them.
 	SwitchManagedTools []string `json:"switch_managed_tools"`
+	// KgDomainTools are injected as a group when the agent binds at least one
+	// business domain. They are not checkboxes: the binding is the switch.
+	KgDomainTools []string `json:"kg_domain_tools"`
 }
 
 // BuildAgentToolCatalog assembles the catalog from the tool definitions and
@@ -47,5 +50,6 @@ func BuildAgentToolCatalog() AgentToolCatalog {
 		Tools:              infos,
 		DefaultTools:       DefaultAllowedTools(),
 		SwitchManagedTools: SwitchManagedTools(),
+		KgDomainTools:      KgDomainToolNames(),
 	}
 }

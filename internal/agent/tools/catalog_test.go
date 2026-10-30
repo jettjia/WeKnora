@@ -34,6 +34,27 @@ func TestBuildAgentToolCatalogDescribesEverySelectableTool(t *testing.T) {
 	}
 }
 
+// The editor renders the domain-bound ontology tools separately. Every name
+// must exist in the catalog, and the group must contain all seven tools: a
+// missing name would let allowed_tools register it outside the binding.
+func TestKgDomainToolNamesAreCatalogSelectableTools(t *testing.T) {
+	catalog := BuildAgentToolCatalog()
+	selectable := make(map[string]bool, len(catalog.Tools))
+	for _, tool := range catalog.Tools {
+		selectable[tool.Name] = true
+	}
+	require.ElementsMatch(t, []string{
+		ToolKgSearch, ToolKgQuerySQL, ToolKgTracePath,
+		ToolKgGetSubgraph, ToolKgEnhanceRAG, ToolKgListActions, ToolKgRunAction,
+	}, catalog.KgDomainTools)
+	seen := make(map[string]bool, len(catalog.KgDomainTools))
+	for _, name := range catalog.KgDomainTools {
+		require.True(t, selectable[name], "kg domain tool %s must be a catalog tool", name)
+		require.False(t, seen[name], "duplicate kg domain tool %s", name)
+		seen[name] = true
+	}
+}
+
 func TestBuildAgentToolCatalogDoesNotShareTheCapabilityMap(t *testing.T) {
 	catalog := BuildAgentToolCatalog()
 	for _, tool := range catalog.Tools {

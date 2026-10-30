@@ -170,7 +170,7 @@ func TestStreamFinalAnswer_DisablesThinking(t *testing.T) {
 			_, err := engine.executeLoop(t.Context(), state, "Summarize", emptyMessages(), nil, "session", "message")
 			require.NoError(t, err)
 			require.Len(t, model.finals, 1)
-			require.Equal(t, "Final summary.", state.FinalAnswer)
+			require.Equal(t, "Final summary."+maxIterationsNotice, state.FinalAnswer)
 		})
 	}
 }
@@ -531,7 +531,7 @@ func TestMaxIterationsCompactsFinalAnswerWithoutReplayingTools(t *testing.T) {
 	require.Equal(t, 1, tool.calls)
 	require.Len(t, model.finals, 1)
 	require.True(t, state.IsComplete)
-	require.Equal(t, "Final answer after tool execution.", state.FinalAnswer)
+	require.Equal(t, "Final answer after tool execution."+maxIterationsNotice, state.FinalAnswer)
 	require.Len(t, state.RoundSteps, 1)
 	require.NotEmpty(t, recordedOutput)
 	require.Equal(t, recordedOutput, state.RoundSteps[0].ToolCalls[0].Result.Output,

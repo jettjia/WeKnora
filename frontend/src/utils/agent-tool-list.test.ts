@@ -19,9 +19,12 @@ const catalog: AgentToolCatalog = {
     { name: 'search_knowledge', label: '检索知识库', description: 'd', group: 'rag', requirement: { any_of: ['vector', 'keyword'] } },
     { name: 'read_document', label: '阅读文档', description: 'd', group: 'rag', requirement: { any_of: ['vector', 'keyword', 'wiki'] } },
     { name: 'wiki_delete_page', label: '删除Wiki', description: 'd', group: 'wiki_edit', danger: true, requirement: { all_of: ['wiki'] } },
+    { name: 'kg_search', label: '搜索本体', description: 'd', group: 'data', requirement: {} },
+    { name: 'kg_query_sql', label: '本体问数', description: 'd', group: 'data', requirement: {} },
   ],
   default_tools: ['search_knowledge', 'read_document', 'search_conversations'],
   switch_managed_tools: ['web_search', 'search_memory'],
+  kg_domain_tools: ['kg_search', 'kg_query_sql'],
 }
 
 const noKb: ScopeCapabilities = { vector: false, keyword: false, wiki: false, graph: false, faq: false }
@@ -50,6 +53,19 @@ test('a missing capability blocks ticking a tool but never unticking it', () => 
   const ticked = buildToolOptions(catalog, ['search_knowledge'], noKb, false, noText).find((o) => o.value === 'search_knowledge')!
   assert.equal(ticked.unmet, true)
   assert.equal(ticked.disabled, false)
+})
+
+test('domain-bound ontology tools are not checkboxes and never count as allowlist tools', () => {
+  const kg = buildToolOptions(catalog, ['kg_search'], ragKb, true, noText)
+    .find((o) => o.value === 'kg_search')!
+  assert.equal(kg.managedByDomain, true)
+  assert.equal(kg.disabled, true)
+  assert.equal(kg.unmet, false)
+
+  // A stale allowlist entry must not look active: the domain binding owns it.
+  const selection = effectiveToolSelection(catalog, ['kg_search', 'thinking'], ragKb, true)
+  assert.deepEqual(selection.names, ['thinking'])
+  assert.deepEqual(selection.inactive, [])
 })
 
 test('stored names the catalog does not offer stay visible and removable', () => {

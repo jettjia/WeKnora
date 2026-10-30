@@ -195,6 +195,9 @@ func (r *ToolRegistry) ExecuteTool(
 			})
 			return &types.ToolResult{Success: false, Error: msg}, nil
 		}
+		if hint := KgDomainToolHint(name); hint != "" {
+			err = fmt.Errorf("%w (%s)", err, hint)
+		}
 		common.PipelineError(ctx, "AgentTool", "execute_failed", map[string]interface{}{
 			"tool":  name,
 			"error": err.Error(),

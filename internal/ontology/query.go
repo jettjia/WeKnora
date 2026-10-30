@@ -269,7 +269,9 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 		}
 	}
 	if target == nil {
-		return nil, fmt.Errorf("本体中没有已发布的对象「%s」", objectName)
+		return nil, fmt.Errorf(
+			"本体中没有已发布的对象「%s」：请确认智能体已绑定该对象所属的业务域，且对象已发布（不是草稿）",
+			objectName)
 	}
 	bindCols := map[string]Attribute{} // 列名/属性名(lower) -> 绑定
 	var bindParts []string             // conn.table.column
@@ -286,7 +288,9 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 		bindCols[strings.ToLower(a.Name)] = a
 	}
 	if len(bindCols) == 0 {
-		return nil, fmt.Errorf("对象「%s」没有已绑定的物理字段", objectName)
+		return nil, fmt.Errorf(
+			"对象「%s」没有已绑定的物理字段：无法下推 SQL，请先在建模中心为该对象绑定数据源表字段",
+			objectName)
 	}
 	// 白名单:SELECT 列与 WHERE 列必须来自绑定集合
 	selectCols := bindParts
@@ -319,7 +323,7 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 	connName, tableName := refParts[0], refParts[1]
 	conn, err := e.repo.GetConnectionByName(ctx, tenantID, connName)
 	if err != nil {
-		return nil, fmt.Errorf("绑定引用的连接「%s」不存在", connName)
+		return nil, fmt.Errorf("绑定引用的连接「%s」不存在：请检查数据连接是否已被删除或改名", connName)
 	}
 	// 知识库挂载连接:走 knowledges 元数据白名单下推(gorm 直查平台库)
 	if conn.Kind == ConnKindKB {
@@ -368,7 +372,7 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 
 	db, err := gorm.Open(dial, &gorm.Config{DisableAutomaticPing: true})
 	if err != nil {
-		return nil, fmt.Errorf("下推连接失败: %w", err)
+		return nil, fmt.Errorf("下推连接失败（数据源不可达或凭据无效）: %w", err)
 	}
 	sqlDB, _ := db.DB()
 	if sqlDB != nil {
@@ -380,7 +384,7 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 	start := time.Now()
 	rows, err := db.Raw(sqlText, args...).Rows()
 	if err != nil {
-		return nil, fmt.Errorf("下推查询失败: %w", err)
+		return nil, fmt.Errorf("下推查询失败（源库执行 SQL 失败，非平台数据库故障）: %w", err)
 	}
 	defer rows.Close()
 	cols, _ := rows.Columns()

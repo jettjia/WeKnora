@@ -47,6 +47,16 @@ func TestRegistryRedirectsRetiredSkillTools(t *testing.T) {
 	require.Contains(t, result.Error, "tool not found")
 }
 
+func TestRegistryExplainsMissingKgDomainTool(t *testing.T) {
+	registry := NewToolRegistry()
+	result, err := registry.ExecuteTool(context.Background(), ToolKgQuerySQL, json.RawMessage(`{}`))
+	require.Error(t, err)
+	require.False(t, result.Success)
+	require.Contains(t, result.Error, "tool not found")
+	require.Contains(t, result.Error, "关联业务域")
+	require.Contains(t, result.Error, "数据库连接失败")
+}
+
 func TestRegistryNormalizesMissingAndContradictoryResults(t *testing.T) {
 	for _, outcome := range []*outcomeTool{
 		{result: nil},

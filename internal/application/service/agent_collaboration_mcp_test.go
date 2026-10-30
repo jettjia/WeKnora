@@ -295,7 +295,14 @@ func testCollaborationMCPApproval(t *testing.T, inherited bool) {
 				require.True(t, m.IsCompleted)
 				require.Empty(t, m.RunState)
 				if mode == "partial" || mode == "fallback_partial" {
-					require.Equal(t, "partial answer", m.Content)
+					if mode == "fallback_partial" {
+						// The iteration budget is exhausted; the partial answer
+						// keeps its content and gains a deterministic notice.
+						require.Contains(t, m.Content, "partial answer")
+						require.Contains(t, m.Content, "已达到最大推理步数")
+					} else {
+						require.Equal(t, "partial answer", m.Content)
+					}
 					g, err := s.Runtime.Store.Read(ctx, scope)
 					require.NoError(t, err)
 					require.True(t, g.Members[0].Runs[0].Result.Truncated)

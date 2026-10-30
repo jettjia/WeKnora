@@ -337,6 +337,8 @@ export interface AgentToolCatalog {
   default_tools: string[];
   // 由智能体的其他设置决定是否注册的工具；写进 allowed_tools 不会注册
   switch_managed_tools: string[];
+  // 随「关联业务域」绑定整组注入的本体工具；不是可勾选项
+  kg_domain_tools: string[];
 }
 
 export function getAgentTools() {

@@ -45,6 +45,7 @@ func TestGetAgentToolsServesTheToolCatalog(t *testing.T) {
 			} `json:"tools"`
 			DefaultTools       []string `json:"default_tools"`
 			SwitchManagedTools []string `json:"switch_managed_tools"`
+			KgDomainTools      []string `json:"kg_domain_tools"`
 		} `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
@@ -66,4 +67,5 @@ func TestGetAgentToolsServesTheToolCatalog(t *testing.T) {
 	require.Equal(t, []string{"wiki"}, body.Data.Tools[byName[tools.ToolWikiSearch]].Requirement.AllOf)
 	require.Equal(t, tools.DefaultAllowedTools(), body.Data.DefaultTools)
 	require.Equal(t, tools.SwitchManagedTools(), body.Data.SwitchManagedTools)
+	require.Equal(t, tools.KgDomainToolNames(), body.Data.KgDomainTools)
 }

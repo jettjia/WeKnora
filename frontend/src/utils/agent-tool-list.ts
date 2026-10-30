@@ -31,6 +31,12 @@ export interface EditorToolOption extends ToolText {
   missKind: RequirementMissKind
   /** Only adding is blocked, so a ticked tool is never disabled. */
   disabled: boolean
+  /**
+   * Registered as a group by the business-domain binding. The editor must not
+   * offer a checkbox: the runtime strips these names from allowed_tools and
+   * injects them only when at least one domain is bound.
+   */
+  managedByDomain: boolean
 }
 
 export type StoredExtraKind = 'switch_managed' | 'unrecognized'
@@ -60,8 +66,12 @@ export function buildToolOptions(
 ): EditorToolOption[] {
   if (!catalog) return []
   const chosen = new Set(selected)
+  const domainManaged = new Set(catalog.kg_domain_tools ?? [])
   return catalog.tools.map((tool) => {
-    const { ok, missKind } = evaluateRequirement(toRequirement(tool.requirement), scope, hasAnyKb)
+    const isDomainManaged = domainManaged.has(tool.name)
+    const evaluated = evaluateRequirement(toRequirement(tool.requirement), scope, hasAnyKb)
+    const ok = isDomainManaged || evaluated.ok
+    const missKind: RequirementMissKind = isDomainManaged ? 'none' : evaluated.missKind
     const translated = text(tool.name)
     return {
       value: tool.name,
@@ -71,7 +81,10 @@ export function buildToolOptions(
       danger: !!tool.danger,
       unmet: !ok,
       missKind,
-      disabled: !ok && !chosen.has(tool.name),
+      // A stored name may still be in allowed_tools, but the binding decides;
+      // never let the editor turn a domain tool into a checkbox.
+      disabled: isDomainManaged || (!ok && !chosen.has(tool.name)),
+      managedByDomain: isDomainManaged,
     }
   })
 }
@@ -130,9 +143,13 @@ export function effectiveToolSelection(
   if (!catalog) return { names: [], inactive: [], usesDefaults: false }
   const usesDefaults = selected == null
   const requested = new Set(selected ?? catalog.default_tools)
+  const domainManaged = new Set(catalog.kg_domain_tools ?? [])
   const names: string[] = []
   const inactive: string[] = []
   for (const tool of catalog.tools) {
+    // Domain-bound ontology tools are injected from the binding, not the
+    // allowlist. A stale name in allowed_tools must not appear as active.
+    if (domainManaged.has(tool.name)) continue
     if (!requested.has(tool.name)) continue
     if (evaluateRequirement(toRequirement(tool.requirement), scope, hasAnyKb).ok) {
       names.push(tool.name)

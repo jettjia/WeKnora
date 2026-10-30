@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/agent/compaction"
@@ -14,13 +15,29 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-// streamFinalAnswerToEventBus streams the final answer generation through EventBus
+// streamFinalAnswerToEventBus streams the final answer generation through EventBus.
+// It is the test-friendly wrapper for callers that need no closing note.
 func (e *AgentEngine) streamFinalAnswerToEventBus(
 	ctx context.Context,
 	query string,
 	state *types.AgentState,
 	sessionID string,
 	conversation []chat.Message,
+) error {
+	return e.streamFinalAnswerToEventBusWithNotice(ctx, query, state, sessionID, conversation, "")
+}
+
+// streamFinalAnswerToEventBusWithNotice appends closingNote to the terminal
+// answer chunk and to the persisted answer. The iteration-budget path uses it
+// so a model that says "I will run the action next" cannot leave the user
+// believing the action ran: the note is deterministic, not model output.
+func (e *AgentEngine) streamFinalAnswerToEventBusWithNotice(
+	ctx context.Context,
+	query string,
+	state *types.AgentState,
+	sessionID string,
+	conversation []chat.Message,
+	closingNote string,
 ) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -40,12 +57,12 @@ func (e *AgentEngine) streamFinalAnswerToEventBus(
 	// into user instructions during error recovery or iteration-limit synthesis.
 	messages := append([]chat.Message(nil), conversation...)
 	runtimeNotice := "<runtime_event>{\"source\":\"runtime\",\"type\":\"final_synthesis\",\"message\":\"Tool " +
-		"execution has ended for this run. Respond to the current task, including the " +
-		"latest user corrections and source restrictions in the conversation. Base " +
-		"claims on the evidence actually obtained; distinguish completed work from " +
-		"remaining work and explain any missing evidence. Use the user's requested " +
-		"language and format. Do not claim that an unperformed action " +
-		"succeeded.\"}</runtime_event>"
+		"execution has ended for this run because the maximum number of reasoning steps was reached. " +
+		"Respond to the current task, including the latest user corrections and source restrictions " +
+		"in the conversation. Base claims on the evidence actually obtained; distinguish completed " +
+		"work from remaining work and explain any missing evidence. Do not claim that an unperformed " +
+		"action succeeded, and do not promise to run another action: state explicitly what remains " +
+		"undone. Use the user's requested language and format.\"}</runtime_event>"
 	if e.finalAnswerNeedsCompaction(messages, runtimeNotice) {
 		messages, _ = e.compactFinalAnswerContext(ctx, messages, state.CurrentRound+1,
 			runtimeNotice, compaction.ReasonThreshold)
@@ -172,13 +189,18 @@ func (e *AgentEngine) streamFinalAnswerToEventBus(
 		return err
 	}
 	_, tail := splitter.Flush()
+	// Safety net: strip any residual  thinking blocks that may have leaked through
+	fullAnswer := agenttools.StripThinkBlocks(llmResult.Content)
+	finalContent := terminalContent + tail
+	if closingNote != "" {
+		finalContent += closingNote
+		fullAnswer = strings.TrimRight(fullAnswer, " \t\r\n") + closingNote
+	}
 	_ = e.eventBus.Emit(ctx, event.Event{
 		ID: answerID, Type: event.EventAgentFinalAnswer, SessionID: sessionID,
-		Data: event.AgentFinalAnswerData{Content: terminalContent + tail, Done: true},
+		Data: event.AgentFinalAnswerData{Content: finalContent, Done: true},
 	})
 
-	// Safety net: strip any residual <think> blocks that may have leaked through
-	fullAnswer := agenttools.StripThinkBlocks(llmResult.Content)
 	logger.Infof(ctx, "[Agent][FinalAnswer] Final answer generated: %d characters", len(fullAnswer))
 	common.PipelineInfo(ctx, "Agent", "final_answer_done", map[string]interface{}{
 		"session_id": sessionID,
@@ -245,6 +267,12 @@ func (e *AgentEngine) compactFinalAnswerContext(
 	return compacted, e.finalAnswerInputTokens(compacted, notice) < before
 }
 
+// maxIterationsNotice is appended to the answer when the run exhausts its step
+// budget. It is deterministic: relying on the model to disclose the limit
+// produced answers ending with "I will now run the action", which users read
+// as work in progress when no tool call followed.
+const maxIterationsNotice = "\n\n> ⚠️ 已达到最大推理步数，后续行动未执行（Max reasoning steps reached; no further action was executed）。如需继续，请回复「继续」或调高最大迭代次数。"
+
 // handleMaxIterations generates a final answer when the agent loop exhausted all iterations
 // without the LLM producing a natural stop. Completion still persists the
 // fallback and prior steps on failure, while the error remains observable.
@@ -258,7 +286,7 @@ func (e *AgentEngine) handleMaxIterations(
 	})
 
 	// Stream final answer generation through EventBus
-	if err := e.streamFinalAnswerToEventBus(ctx, query, state, sessionID, messages); err != nil {
+	if err := e.streamFinalAnswerToEventBusWithNotice(ctx, query, state, sessionID, messages, maxIterationsNotice); err != nil {
 		logger.Errorf(ctx, "Failed to synthesize final answer: %v", err)
 		common.PipelineError(ctx, "Agent", "final_answer_failed", map[string]interface{}{
 			"error": err.Error(),

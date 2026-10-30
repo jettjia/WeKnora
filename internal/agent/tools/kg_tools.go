@@ -240,7 +240,9 @@ type KgGetSubgraphTool struct {
 	domainScope []string
 }
 
-func NewKgGetSubgraphTool() *KgGetSubgraphTool { return &KgGetSubgraphTool{BaseTool: kgGetSubgraphTool} }
+func NewKgGetSubgraphTool() *KgGetSubgraphTool {
+	return &KgGetSubgraphTool{BaseTool: kgGetSubgraphTool}
+}
 
 func (t *KgGetSubgraphTool) WithDomainScope(domains []string) *KgGetSubgraphTool {
 	t.domainScope = domains
@@ -332,3 +334,32 @@ const (
 	ToolKgEnhanceRAG  = "kg_enhance_rag"
 )
 
+// KgDomainToolNames returns every ontology tool that follows the agent's
+// business-domain binding. The set is a group switch, not a list of checkboxes:
+// the runtime strips these names from allowed_tools and injects them only when
+// at least one domain is bound. Keeping the definition here makes the runtime,
+// the catalog and the editor agree on one list.
+func KgDomainToolNames() []string {
+	return []string{
+		ToolKgSearch,
+		ToolKgQuerySQL,
+		ToolKgTracePath,
+		ToolKgGetSubgraph,
+		ToolKgEnhanceRAG,
+		ToolKgListActions,
+		ToolKgRunAction,
+	}
+}
+
+// KgDomainToolHint explains a missing ontology tool to the model. Without it,
+// "tool not found: kg_query_sql" was paraphrased as a database outage, sending
+// operators to inspect infrastructure that was never involved.
+func KgDomainToolHint(name string) string {
+	for _, candidate := range KgDomainToolNames() {
+		if candidate == name {
+			return "该工具随智能体的业务域绑定整组启用；当前未绑定任何业务域，或建模中心未启用。" +
+				"请在智能体配置的「关联业务域」中绑定已发布业务域，不要把缺少绑定误报为数据库连接失败"
+		}
+	}
+	return ""
+}

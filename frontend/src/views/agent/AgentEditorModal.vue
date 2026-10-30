@@ -1179,7 +1179,7 @@
                           </span>
                         </div>
                         <span v-if="tool.description" class="tool-card-desc">{{ tool.description }}</span>
-                        <span v-if="tool.unmet && tool.disabledReason" class="tool-card-hint">
+                        <span v-if="tool.disabledReason" class="tool-card-hint">
                           {{ tool.disabledReason }}
                         </span>
                       </div>
@@ -2797,9 +2797,16 @@ const missKindToReason = (kind: RequirementMissKind): string | undefined => {
   }
 };
 
+// 本体工具随业务域绑定整组注入，不是 allowed_tools 的勾选项。
+// 保存时剥掉遗留值，避免把"看起来勾了"的配置写回去。
+const domainManagedToolNames = computed(() => new Set(agentToolCatalog.value?.kg_domain_tools || []));
+
 // 保存时的 allowed_tools：保持未设置的列表在未被修改时以 null 发送。
 const allowedToolsToSave = (): string[] | null =>
-  allowedToolsForSave(formData.value.config.allowed_tools || [], keepAllowedToolsUnset.value);
+  allowedToolsForSave(
+    (formData.value.config.allowed_tools || []).filter((name: string) => !domainManagedToolNames.value.has(name)),
+    keepAllowedToolsUnset.value,
+  );
 
 // 能力不满足时只禁止新勾选；已勾选的工具保持可点击，以便取消勾选（并显示原因）。
 const availableTools = computed(() => {
@@ -2812,7 +2819,9 @@ const availableTools = computed(() => {
   );
   return options.map(tool => ({
     ...tool,
-    disabledReason: tool.unmet ? missKindToReason(tool.missKind) : undefined,
+    disabledReason: tool.managedByDomain
+      ? t('agentEditor.tools.kgDomainManaged')
+      : tool.unmet ? missKindToReason(tool.missKind) : undefined,
   }));
 });
 
@@ -2868,6 +2877,14 @@ const effectiveTools = computed(() => {
       items.push({ value: tool.value, label: tool.label, active: true });
     } else if (inactive.has(tool.value)) {
       items.push({ value: tool.value, label: tool.label, active: false, reason: tool.disabledReason });
+    }
+  }
+  // 绑定了至少一个业务域时，运行时整组注入本体工具。把它们计入"最终启用"，
+  // 否则界面会显示"未勾选=未生效"，与实际能力相反。
+  if ((formData.value.config.kg_domains || []).length > 0) {
+    for (const name of agentToolCatalog.value?.kg_domain_tools || []) {
+      const tool = availableTools.value.find(item => item.value === name);
+      if (tool) items.push({ value: tool.value, label: tool.label, active: true });
     }
   }
   if (formData.value.config.web_search_enabled) {
@@ -3903,9 +3920,10 @@ watch(() => props.visible, async (val) => {
         agentData.config.agent_mode,
         agentToolCatalog.value,
       );
-      agentData.config.allowed_tools = loadedTools.tools;
+      const managedNow = new Set(agentToolCatalog.value?.kg_domain_tools || []);
+      agentData.config.allowed_tools = loadedTools.tools.filter(name => !managedNow.has(name));
       keepAllowedToolsUnset.value = loadedTools.keepUnset;
-      storedToolNames.value = [...loadedTools.tools];
+      storedToolNames.value = [...agentData.config.allowed_tools];
 
       // 设置初始化标志，防止 watch 自动添加工具
       isInitializing.value = true;
