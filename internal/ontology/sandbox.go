@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	sandboxMaxSample     = 50  // 每对象克隆上限硬顶(与下推行数上限一致)
+	sandboxMaxSample     = 50 // 每对象克隆上限硬顶(与下推行数上限一致)
 	sandboxDefaultSample = 20
 	sandboxTickMinutes   = 30
 	sandboxRetentionH    = 168 // 7 天
@@ -491,7 +491,7 @@ func (e *Engine) sandboxApplyRuleConsequent(ctx context.Context, w *SimulationWo
 		if !ok {
 			// 不可数值运算(文本列做 delta 等):记录 skipped 效果,让用户看到原因而非静默吞掉
 			detailJ, _ := json.Marshal(map[string]any{"rule": rule.Name,
-				"desc": fmt.Sprintf("规则「%s」命中,但目标属性「%s」不可数值运算(当前值: %s)", rule.Name, rule.ThenAttr, before),
+				"desc":    fmt.Sprintf("规则「%s」命中,但目标属性「%s」不可数值运算(当前值: %s)", rule.Name, rule.ThenAttr, before),
 				"skipped": true, "summary": summary})
 			refsJ, _ := json.Marshal(map[string]any{"object": ent.ObjectName, "entityKey": ent.EntityKey, "via": rule.ViaRelation})
 			e.sandboxEffectRaw(ctx, w, w.Tick, EffectL2, "", rule.ID, refsJ, nil, nil, detailJ)
@@ -506,7 +506,7 @@ func (e *Engine) sandboxApplyRuleConsequent(ctx context.Context, w *SimulationWo
 			Updates(map[string]any{"attrs": types.JSON(aJ), "updated_at": time.Now()})
 		refsJ, _ := json.Marshal(map[string]any{"object": ent.ObjectName, "entityKey": ent.EntityKey, "via": rule.ViaRelation, "delta": deltaDesc})
 		detailJ, _ := json.Marshal(map[string]any{"rule": rule.Name,
-			"desc": fmt.Sprintf("规则「%s」传播生效(%s%s)", rule.Name, deltaDesc, effectColLabel(rule.ThenAttr)),
+			"desc":    fmt.Sprintf("规则「%s」传播生效(%s%s)", rule.Name, deltaDesc, effectColLabel(rule.ThenAttr)),
 			"summary": summary})
 		beforeJ, _ := json.Marshal(map[string]any{rule.ThenAttr: before})
 		afterJ, _ := json.Marshal(map[string]any{rule.ThenAttr: after})
@@ -783,7 +783,7 @@ func (e *Engine) sandboxComputeAction(ctx context.Context, w *SimulationWorld, a
 		}
 		if len(res.Effects) == 0 {
 			res.Effects = append(res.Effects, map[string]any{
-				"refs":   map[string]any{"object": "-"},
+				"refs": map[string]any{"object": "-"},
 				"detail": map[string]any{"action": act.Name, "external": true, "binding": act.Binding,
 					"desc": "外部行动「" + act.Name + "」已登记(沙盘不执行)"}})
 		}

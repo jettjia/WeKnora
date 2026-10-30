@@ -97,7 +97,7 @@ const expectedSQLiteMigrationVersion = 48
 // The fork sequence (migrations/fork-sqlite) books against its own watermark
 // table; 000001-000004 stay reserved for the feat/jett-0.8.2 line (semantic /
 // automation), this branch's module migrations start at 000005.
-const expectedForkSQLiteMigrationVersion = 17 // 000003(automation)已被官方 000128 收编移除,序列号保留空洞;版本=最大文件号
+const expectedForkSQLiteMigrationVersion = 21 // 000003(automation)已被官方 000128 收编移除,序列号保留空洞;版本=最大文件号
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

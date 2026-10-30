@@ -64,6 +64,16 @@ func sanitizeBody(body string) string {
 	return sensitiveFieldRegex.ReplaceAllString(body, `$1:"***"`)
 }
 
+// isTwinRuntimeResponse reports whether a response carries the AI twin's
+// per-viewer business data. These bodies are rendered from live source rows;
+// keeping access metadata is useful, copying the payload into logs is not.
+func isTwinRuntimeResponse(path string) bool {
+	if !strings.HasPrefix(path, "/api/v1/ontology/twin/") {
+		return false
+	}
+	return strings.HasSuffix(path, "/render") || strings.HasSuffix(path, "/data")
+}
+
 var sensitiveQueryFields = map[string]struct{}{
 	"access_token":          {},
 	"authorization_attempt": {},
@@ -71,6 +81,11 @@ var sensitiveQueryFields = map[string]struct{}{
 	"id_token":              {},
 	"refresh_token":         {},
 	"state":                 {},
+	// twinShare is the AI twin scene share capability. It travels in the SPA
+	// page query so the viewer can open the scene; it behaves like a bearer
+	// token until it expires and must never reach an access log.
+	"twinshare":  {},
+	"twin_share": {},
 	// ticket is the sandbox terminal's WebSocket handshake credential. A
 	// browser cannot set Authorization on an upgrade, so it travels in the
 	// query string; anyone holding it for its 2-minute TTL can open a shell
@@ -192,9 +207,10 @@ func Logger() gin.HandlerFunc {
 		// Keep access metadata, but never read or buffer these request/response bodies.
 		browserTraffic := strings.HasPrefix(path, "/api/v1/local-browser/") ||
 			path == "/api/v1/me/browser" || strings.HasSuffix(path, "/local-browser")
+		skipBody := browserTraffic || isTwinRuntimeResponse(path)
 		// 读取请求体（在Next之前读取，因为Next会消费body）
 		var requestBody string
-		if !browserTraffic && (c.Request.Method == "POST" || c.Request.Method == "PUT" || c.Request.Method == "PATCH") {
+		if !skipBody && (c.Request.Method == "POST" || c.Request.Method == "PUT" || c.Request.Method == "PATCH") {
 			requestBody = readRequestBody(c)
 		}
 
@@ -204,7 +220,7 @@ func Logger() gin.HandlerFunc {
 			ResponseWriter: c.Writer,
 			body:           responseBody,
 		}
-		if !browserTraffic {
+		if !skipBody {
 			c.Writer = responseWriter
 		}
 

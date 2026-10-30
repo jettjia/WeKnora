@@ -7,12 +7,19 @@
 ```
 skills/
 ├── README.md              # 本文件
-└── pdf-processing/        # PDF 处理技能示例
-    ├── SKILL.md           # 主文件（Level 2）
-    ├── FORMS.md           # 补充文档（Level 3）
-    └── scripts/           # 可执行脚本
-        ├── analyze_form.py
-        └── extract_text.py
+├── pdf-processing/        # PDF 处理技能示例
+│   ├── SKILL.md           # 主文件（Level 2）
+│   ├── FORMS.md           # 补充文档（Level 3）
+│   └── scripts/           # 可执行脚本
+│       ├── analyze_form.py
+│       └── extract_text.py
+└── ai-twin-scene/         # AI 数字孪生场景生成 Skill
+    ├── SKILL.md
+    ├── assets/base.html
+    ├── references/design-system.md
+    ├── references/data-contract.md
+    ├── scripts/validate.py
+    └── build.py
 ```
 
 ## 快速开始
@@ -90,3 +97,28 @@ Agent:
   3. 调用 shell_exec(skill_name="pdf-processing", command=...) 执行 analyze_form.py
   4. 返回表单字段分析结果
 ```
+
+---
+
+## 示例：ai-twin-scene
+
+用于 AI 数字孪生的场景生成 Skill：Agent 查询业务域本体，使用设计系统模板，生成一个自包含 HTML 产物，并内嵌 Scene Spec。
+
+### 目录
+
+- `SKILL.md`：工作流与产物契约
+- `assets/base.html`：深色工业风、响应式启动模板
+- `references/design-system.md`：设计令牌、布局、组件、可访问性
+- `references/data-contract.md`：`window.__TWIN_DATA__` 数据契约
+- `scripts/validate.py`：无依赖产物校验器
+- `build.py`：打包为 Skill Catalog 可上传的 zip
+
+### 使用
+
+```bash
+cd ai-twin-scene
+python3 build.py
+python3 scripts/validate.py assets/base.html
+```
+
+安装到沙箱并绑定生成 Agent 的步骤见 `docs/weknora/ai-twin/08-skill-install-runbook.md`。

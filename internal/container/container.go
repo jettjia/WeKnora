@@ -403,6 +403,12 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// not support per-session file inspection; downstream code guards on nil.
 	must(container.Provide(service.NewArtifactCollectorFromSandboxManager))
 
+	// TwinAgentRunner executes AI twin generation turns without a browser.
+	// The ontology module consumes it through types.TwinRunExecutor so it
+	// never imports the application layer.
+	must(container.Provide(service.NewTwinAgentRunner))
+	must(container.Provide(func(r *service.TwinAgentRunner) types.TwinRunExecutor { return r }))
+
 	// WorkspaceCheckpointer commits the sandbox /workspace after each agent
 	// turn so session fork can roll a forked sandbox back to a given message.
 	// The process-wide Manager is DisabledManager, so the runner and ID lookup

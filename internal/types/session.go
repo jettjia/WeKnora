@@ -77,12 +77,18 @@ type ContextConfig struct {
 // SessionKindAssistant keeps assistant conversations out of ordinary chat listings.
 const SessionKindAssistant = "assistant"
 
+// SessionKindTwin keeps AI Twin generation transcripts out of ordinary chat
+// listings. The scene links back to the session so the transcript stays
+// inspectable without cluttering the chat sidebar.
+const SessionKindTwin = "twin"
+
 // SessionKindAgentDelegated retains a child transcript outside ordinary listings.
 const SessionKindAgentDelegated = "agent_delegated"
 
-// IsValidSessionKind restricts API kinds to ordinary chats (empty) and assistant history.
+// IsValidSessionKind restricts API kinds to ordinary chats (empty), assistant
+// history and twin generation transcripts.
 func IsValidSessionKind(kind string) bool {
-	return kind == "" || kind == SessionKindAssistant
+	return kind == "" || kind == SessionKindAssistant || kind == SessionKindTwin
 }
 
 // Session represents the session

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -22,16 +23,32 @@ type Engine struct {
 	ec   *EngineClient
 	// sandboxSampleFn 沙盘世界克隆抽样钩子(nil=默认白名单下推);仅供测试注入。
 	sandboxSampleFn func(ctx context.Context, tenantID uint64, objectName, domainID string, limit int) (*QueryResult, error)
+	// twinArtifacts 校验客户端提交的孪生产物确实属于调用者;测试可注入 fake。
+	twinArtifacts TwinArtifactVerifier
+	// twinRunExecutor runs a generation turn without a browser. Nil disables
+	// the async run endpoint; the SSE-driven path stays available.
+	twinRunExecutor TwinRunExecutor
+	// twinRunCancels lets this instance stop a backend run it owns. A cancel
+	// request served by another instance still marks the run terminal in the
+	// database; that instance's worker cannot adopt it later.
+	twinRunsMu     sync.Mutex
+	twinRunCancels map[string]context.CancelFunc
 }
 
 // NewEngine wires the module service.
 func NewEngine(cfg Config, db *gorm.DB) (*Engine, error) {
 	return &Engine{
-		cfg:  cfg,
-		repo: NewRepository(db),
-		ec:   NewEngineClient(cfg.EngineURL, cfg.Timeout),
+		cfg:            cfg,
+		repo:           NewRepository(db),
+		ec:             NewEngineClient(cfg.EngineURL, cfg.Timeout),
+		twinArtifacts:  newTwinDBArtifactVerifier(db),
+		twinRunCancels: map[string]context.CancelFunc{},
 	}, nil
 }
+
+// SetTwinRunExecutor wires the backend generation executor. Called by module
+// registration; tests may inject a fake.
+func (e *Engine) SetTwinRunExecutor(executor TwinRunExecutor) { e.twinRunExecutor = executor }
 
 // Repo exposes the repository (agent tool integration, batch 8).
 func (e *Engine) Repo() *Repository { return e.repo }

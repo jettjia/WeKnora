@@ -83,6 +83,8 @@ onMounted(() => {
 })
 onUnmounted(() => { if (approvalsTimer) window.clearInterval(approvalsTimer) })
 const activeView = ref<'overview' | 'domains' | 'connections' | 'governance' | 'sandbox' | 'twin'>('domains')
+// 分享链接直接进入 AI 数字孪生页签(令牌由 TwinPage 读取并校验)。
+if (new URLSearchParams(window.location.search).has('twinShare')) activeView.value = 'twin'
 const navCollapsed = ref(localStorage.getItem('kg_nav_collapsed') === '1')
 const engineInfo = ref<ModuleInfo | null>(null)
 const engineOnline = ref(false)

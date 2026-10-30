@@ -325,17 +325,17 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 	if conn.Kind == ConnKindKB {
 		return e.KBDocumentQuery(ctx, tenantID, conn, filters, limit)
 	}
-	
+
 	// API 连接:调用 API 并解析 JSON 响应
 	if conn.Kind == ConnKindAPI {
 		return e.APIQuery(ctx, tenantID, conn, attrs, filters, limit)
 	}
-	
+
 	// DuckDB 连接:直接查询 DuckDB 文件
 	if conn.Kind == ConnKindDuckDB {
 		return e.DuckDBQuery(ctx, tenantID, conn, attrs, filters, limit)
 	}
-	
+
 	_ = tableName
 	// 文件连接没有 SQL 下推通道,给出可读指引而不是密码学报错。
 	if conn.Kind != ConnKindDB {
@@ -468,7 +468,7 @@ func (e *Engine) APIQuery(ctx context.Context, tenantID uint64, conn *Connection
 
 	// Convert data to rows
 	rows := []map[string]any{}
-	
+
 	// Handle different data structures
 	switch data := dataToProcess.(type) {
 	case map[string]any:
@@ -542,7 +542,7 @@ func (e *Engine) APIQuery(ctx context.Context, tenantID uint64, conn *Connection
 func extractJSONField(obj map[string]any, field string) (any, bool) {
 	parts := strings.Split(field, ".")
 	var current any = obj
-	
+
 	for _, part := range parts {
 		if m, ok := current.(map[string]any); ok {
 			current, ok = m[part]
@@ -553,10 +553,9 @@ func extractJSONField(obj map[string]any, field string) (any, bool) {
 			return nil, false
 		}
 	}
-	
+
 	return current, true
 }
-
 
 // quoteIdent guards a table/column identifier (allowlist letters, digits, _, $).
 func quoteIdent(s string) string {
@@ -685,10 +684,9 @@ func (e *Engine) DuckDBQuery(ctx context.Context, tenantID uint64, conn *Connect
 	}, nil
 }
 
-
 // SubgraphNode 子图节点
 type SubgraphNode struct {
-	Kind       string    `json:"kind"`       // 对象|属性
+	Kind       string    `json:"kind"` // 对象|属性
 	ID         string    `json:"id"`
 	Name       string    `json:"name"`
 	DomainID   string    `json:"domainId"`
@@ -699,8 +697,8 @@ type SubgraphNode struct {
 
 // SubgraphEdge 子图边
 type SubgraphEdge struct {
-	From   string `json:"from"`   // 节点 ID
-	To     string `json:"to"`     // 节点 ID
+	From     string `json:"from"`     // 节点 ID
+	To       string `json:"to"`       // 节点 ID
 	Relation string `json:"relation"` // 关系名称
 }
 
@@ -866,14 +864,13 @@ func (e *Engine) GetSubgraphScoped(ctx context.Context, tenantID uint64, centerO
 	}, nil
 }
 
-
 // RAGEnhancement RAG 增强上下文
 type RAGEnhancement struct {
-	Question        string   `json:"question"`
+	Question         string   `json:"question"`
 	MentionedObjects []string `json:"mentionedObjects"` // 问题中涉及的对象
-	MentionedAttrs  []string `json:"mentionedAttrs"`   // 问题中涉及的属性
-	Suggestions     []string `json:"suggestions"`      // 查询建议
-	Context         string   `json:"context"`          // 增强上下文描述
+	MentionedAttrs   []string `json:"mentionedAttrs"`   // 问题中涉及的属性
+	Suggestions      []string `json:"suggestions"`      // 查询建议
+	Context          string   `json:"context"`          // 增强上下文描述
 }
 
 // EnhanceRAG 分析问题涉及的对象/属性，返回增强上下文
@@ -937,4 +934,3 @@ func (e *Engine) EnhanceRAGScoped(ctx context.Context, tenantID uint64, question
 		Context:          context,
 	}, nil
 }
-

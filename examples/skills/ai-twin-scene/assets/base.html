@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>AI Twin Scene</title>
+<style>
+:root{
+  --bg:#070b16;--bg-elevated:#0b1120;--panel:#0f172a;--panel-2:#111c33;
+  --line:#1e293b;--line-strong:#334155;--text:#e2e8f0;--muted:#94a3b8;
+  --faint:#64748b;--accent:#22d3ee;--accent-2:#38bdf8;--ok:#34d399;
+  --warn:#fbbf24;--alarm:#fb7185;--purple:#a78bfa;--radius:14px;
+  --gap:16px;--pad:24px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);
+  font-family:system-ui,-apple-system,"Segoe UI","Noto Sans SC",sans-serif;
+  font-size:13px;line-height:1.5}
+body{padding:0}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.topbar{height:64px;display:flex;align-items:center;justify-content:space-between;
+  padding:0 var(--pad);border-bottom:1px solid var(--line);
+  background:linear-gradient(180deg,#0b1120,#080d19);position:sticky;top:0;z-index:5}
+.brand{display:flex;align-items:center;gap:12px;min-width:0}
+.brand-dot{width:10px;height:10px;border-radius:50%;background:var(--accent);
+  box-shadow:0 0 12px rgba(34,211,238,.7);flex:0 0 auto}
+.brand-text{min-width:0}
+.brand-text h1{font-size:18px;font-weight:650;margin:0;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;max-width:52vw}
+.brand-text p{margin:1px 0 0;color:var(--muted);font-size:11px}
+.top-meta{display:flex;align-items:center;gap:14px;color:var(--muted);font-size:11px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:999px;
+  border:1px solid var(--line-strong);background:#0b1426;color:var(--muted);white-space:nowrap}
+.chip .dot{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.chip.warn{border-color:rgba(251,191,36,.35);color:#fde68a;background:rgba(120,53,15,.18)}
+.chip.alarm{border-color:rgba(251,113,133,.35);color:#fecdd3;background:rgba(127,29,29,.18)}
+.chip.ok{border-color:rgba(52,211,153,.35);color:#a7f3d0;background:rgba(6,78,59,.18)}
+.page{padding:var(--pad);display:flex;flex-direction:column;gap:var(--gap);max-width:1920px;margin:0 auto}
+.banner{display:none;padding:10px 12px;border-radius:10px;border:1px solid var(--line-strong);
+  background:rgba(120,53,15,.18);color:#fde68a;font-size:12px}
+.banner.show{display:block}
+.kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:var(--gap)}
+.kpi{background:linear-gradient(180deg,var(--panel-2),var(--panel));border:1px solid var(--line);
+  border-radius:var(--radius);padding:14px 16px;min-height:96px;display:flex;flex-direction:column;
+  justify-content:space-between;position:relative;overflow:hidden}
+.kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent);opacity:.55}
+.kpi .label{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kpi .value{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:30px;line-height:1.05;
+  font-weight:700;letter-spacing:-.02em}
+.kpi .sub{font-size:10px;color:var(--faint)}
+.kpi.ok::before{background:var(--ok)}.kpi.warn::before{background:var(--warn)}
+.kpi.alarm::before{background:var(--alarm)}.kpi.neutral::before{background:var(--faint)}
+.grid{display:grid;grid-template-columns:minmax(0,2.1fr) minmax(300px,1fr);gap:var(--gap);align-items:start}
+.panel{background:linear-gradient(180deg,var(--panel-2),var(--panel));border:1px solid var(--line);
+  border-radius:var(--radius);overflow:hidden;min-width:0}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:12px 14px;border-bottom:1px solid var(--line)}
+.panel-head h2{font-size:12px;margin:0;font-weight:650;letter-spacing:.02em}
+.panel-head .hint{font-size:10px;color:var(--faint)}
+.panel-body{padding:14px}
+.board-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.object-card{border:1px solid var(--line);border-radius:12px;background:#0b1426;padding:12px;
+  min-width:0;position:relative;overflow:hidden}
+.object-card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--ok)}
+.object-card.warn::before{background:var(--warn)}.object-card.alarm::before{background:var(--alarm)}
+.object-card.idle::before{background:var(--faint)}
+.object-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.object-name{font-weight:650;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.object-count{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:20px;font-weight:700}
+.object-sub{font-size:10px;color:var(--muted);margin-top:2px}
+.status-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.status-chip{font-size:10px;padding:2px 7px;border-radius:999px;border:1px solid var(--line-strong);
+  color:var(--muted);background:#0a1220;white-space:nowrap}
+.status-chip.alarm{color:#fecdd3;border-color:rgba(251,113,133,.35);background:rgba(127,29,29,.18)}
+.status-chip.warn{color:#fde68a;border-color:rgba(251,191,36,.35);background:rgba(120,53,15,.18)}
+.status-chip.ok{color:#a7f3d0;border-color:rgba(52,211,153,.35);background:rgba(6,78,59,.18)}
+.rows{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10px;
+  color:var(--muted);border-top:1px dashed rgba(51,65,85,.6);padding-top:4px}
+.row .name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60%}
+.row .state{white-space:nowrap}
+.rail{display:flex;flex-direction:column;gap:var(--gap)}
+.alarm-row{display:flex;align-items:flex-start;gap:8px;padding:8px 0;border-bottom:1px solid rgba(30,41,59,.7)}
+.alarm-row:last-child{border-bottom:0}
+.alarm-dot{width:7px;height:7px;border-radius:50%;margin-top:5px;background:var(--alarm);flex:0 0 auto}
+.alarm-dot.warn{background:var(--warn)}
+.alarm-main{min-width:0;flex:1}
+.alarm-title{font-size:11px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.alarm-sub{font-size:10px;color:var(--faint);margin-top:1px}
+.rel-list{display:flex;flex-direction:column;gap:6px}
+.rel{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);min-width:0}
+.rel .rel-name{color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rel .arrow{color:var(--faint)}
+.bars{display:flex;flex-direction:column;gap:8px}
+.bar-row{display:grid;grid-template-columns:76px 1fr 38px;gap:8px;align-items:center;font-size:10px;color:var(--muted)}
+.bar-track{height:7px;border-radius:99px;background:#0a1220;border:1px solid var(--line);overflow:hidden}
+.bar-fill{height:100%;border-radius:99px;background:linear-gradient(90deg,var(--accent-2),var(--accent));min-width:2px}
+.table-wrap{overflow:auto;border:1px solid var(--line);border-radius:12px}
+table{width:100%;border-collapse:collapse;font-size:11px}
+th,td{padding:8px 10px;text-align:left;border-bottom:1px solid rgba(30,41,59,.7);white-space:nowrap}
+th{color:var(--muted);font-weight:600;background:#0b1426;position:sticky;top:0}
+td{color:var(--text);max-width:260px;overflow:hidden;text-overflow:ellipsis}
+.empty{padding:26px 14px;text-align:center;color:var(--faint);font-size:11px}
+.footer{display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--faint);
+  font-size:10px;padding:2px 2px 8px;flex-wrap:wrap}
+.footer .sep{opacity:.5}
+@media (max-width:1280px){
+  .kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .grid{grid-template-columns:1fr}
+}
+@media (max-width:768px){
+  :root{--pad:14px;--gap:12px}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .board-grid{grid-template-columns:1fr}
+  .brand-text h1{max-width:54vw;font-size:16px}
+  .top-meta .hide-sm{display:none}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-dot" aria-hidden="true"></span>
+    <div class="brand-text">
+      <h1 id="scene-title">数字孪生运行台</h1>
+      <p id="domain-name">业务域</p>
+    </div>
+  </div>
+  <div class="top-meta">
+    <span class="chip" id="freshness-chip"><span class="dot"></span><span id="freshness">数据加载中</span></span>
+    <span class="hide-sm" id="clock"></span>
+  </div>
+</header>
+
+<main class="page">
+  <div class="banner" id="banner"></div>
+  <section class="kpis" id="kpis" aria-label="核心指标"></section>
+
+  <div class="grid">
+    <section class="panel" aria-label="对象状态">
+      <div class="panel-head">
+        <h2>对象状态</h2>
+        <span class="hint" id="board-hint">按状态分组</span>
+      </div>
+      <div class="panel-body">
+        <div class="board-grid" id="board"></div>
+      </div>
+    </section>
+
+    <aside class="rail">
+      <section class="panel" aria-label="告警">
+        <div class="panel-head">
+          <h2>告警与异常</h2>
+          <span class="hint" id="alarm-hint"></span>
+        </div>
+        <div class="panel-body" id="alarms"></div>
+      </section>
+      <section class="panel" aria-label="关系">
+        <div class="panel-head">
+          <h2>关系</h2>
+          <span class="hint" id="relation-hint"></span>
+        </div>
+        <div class="panel-body"><div class="rel-list" id="relations"></div></div>
+      </section>
+      <section class="panel" aria-label="状态分布">
+        <div class="panel-head">
+          <h2>状态分布</h2>
+          <span class="hint" id="distribution-hint"></span>
+        </div>
+        <div class="panel-body"><div class="bars" id="distribution"></div></div>
+      </section>
+    </aside>
+  </div>
+
+  <section class="panel" aria-label="实例明细">
+    <div class="panel-head">
+      <h2>实例明细</h2>
+      <span class="hint" id="table-hint"></span>
+    </div>
+    <div class="panel-body">
+      <div class="table-wrap" id="table-wrap"></div>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <span id="footer-source">数据来源：业务域</span>
+    <span class="sep">·</span>
+    <span id="footer-time">数据时间：—</span>
+    <span class="sep">·</span>
+    <span id="footer-health">健康分：—</span>
+  </footer>
+</main>
+
+<script type="application/json" id="twin-spec">
+{
+  "schemaVersion": "1.0",
+  "scene": {
+    "id": "scene-replace-with-real-id",
+    "name": "数字孪生运行台",
+    "domainId": "domain-replace-with-real-id",
+    "domainName": "业务域"
+  },
+  "layout": { "type": "grid", "columns": 12 },
+  "sections": [
+    {
+      "id": "kpi",
+      "type": "kpi-grid",
+      "span": 12,
+      "height": 2,
+      "bindings": [
+        { "id": "metric-1", "kind": "metric", "ref": "metric:replace_with_real_metric" }
+      ]
+    },
+    {
+      "id": "status",
+      "type": "status-board",
+      "span": 8,
+      "height": 4,
+      "bindings": [
+        {
+          "id": "objects",
+          "kind": "object_set",
+          "object": "ReplaceWithRealObject",
+          "labelAttr": "ReplaceWithLabelAttr",
+          "statusAttr": "ReplaceWithStatusAttr",
+          "limit": 200
+        }
+      ]
+    }
+  ],
+  "dataPolicies": {
+    "refresh": { "mode": "interval", "intervalSeconds": 30 },
+    "maxRowsPerSection": 500,
+    "masking": { "policy": "field-level", "smallCellSuppression": 5 },
+    "staleAfterSeconds": 120
+  },
+  "permissions": { "view": { "mode": "domain_grant" } },
+  "renderer": { "name": "twin-renderer", "version": "1.0.0" },
+  "theme": { "designSystem": "industrial-dark" }
+}
+</script>
+
+<script>
+(function(){
+  "use strict";
+  var DATA = window.__TWIN_DATA__ || {
+    schemaVersion: "1.0",
+    degraded: true,
+    error: "数据未注入",
+    sceneTitle: "数字孪生运行台",
+    domainName: "业务域",
+    stats: {},
+    kpis: [], objects: [], relations: [], statusBars: []
+  };
+  var $ = function(id){ return document.getElementById(id); };
+  var SPEC = (function(){
+    try { return JSON.parse(document.getElementById("twin-spec").textContent); }
+    catch(e){ return {}; }
+  })();
+  var objMeta = {};
+  (SPEC.sections || []).forEach(function(sec){
+    (sec.bindings || []).forEach(function(b){
+      if(b.kind === "object_set" || b.kind === "object_detail"){
+        objMeta[b.object] = {
+          labelAttr: b.labelAttr || "",
+          statusAttr: b.statusAttr || "",
+          attributes: b.attributes || []
+        };
+      }
+    });
+  });
+  var num = function(v){
+    var n = Number(v);
+    return isFinite(n) ? new Intl.NumberFormat("zh-CN").format(n) : "—";
+  };
+  var fmtTime = function(v){
+    if(!v) return "—";
+    var d = new Date(v);
+    return isFinite(d.getTime()) ? d.toLocaleString("zh-CN") : "—";
+  };
+  var toneOf = function(t){
+    return t === "alarm" || t === "warn" || t === "ok" || t === "neutral" ? t : "";
+  };
+  var statusTone = function(v){
+    var s = String(v || "");
+    if(/告警|故障|离线|异常|alarm|fault|error|offline|critical/i.test(s)) return "alarm";
+    if(/预警|关注|降级|warn|warning/i.test(s)) return "warn";
+    if(/运行|正常|在线|ok|active|online/i.test(s)) return "ok";
+    return "";
+  };
+  var el = function(tag, cls, text){
+    var e = document.createElement(tag);
+    if(cls) e.className = cls;
+    if(text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  };
+  var clear = function(node){ while(node.firstChild) node.removeChild(node.firstChild); };
+  var empty = function(text){ return el("div","empty",text); };
+
+  var stats = DATA.stats || {};
+  var objects = Array.isArray(DATA.objects) ? DATA.objects : [];
+  var kpis = Array.isArray(DATA.kpis) ? DATA.kpis : [];
+  var relations = Array.isArray(DATA.relations) ? DATA.relations : [];
+  var bars = Array.isArray(DATA.statusBars) ? DATA.statusBars : [];
+
+  $("scene-title").textContent = DATA.sceneTitle || "数字孪生运行台";
+  $("domain-name").textContent = DATA.domainName || "业务域";
+  $("footer-source").textContent = "数据来源：" + (DATA.domainName || "业务域") + " · 已按查看者掩码";
+  $("footer-time").textContent = "数据时间：" + fmtTime(DATA.dataAsOf);
+  $("footer-health").textContent = "健康分：" + (stats.health === undefined ? "—" : num(stats.health));
+
+  var fresh = $("freshness-chip");
+  if(DATA.degraded){
+    fresh.className = "chip warn";
+    $("freshness").textContent = "降级数据";
+    var banner = $("banner");
+    banner.className = "banner show";
+    banner.textContent = "数据暂不可用：" + (DATA.error || "未知原因") + " · 最后成功 " + fmtTime(DATA.dataAsOf);
+  } else if(stats.alarms > 0){
+    fresh.className = "chip alarm";
+    $("freshness").textContent = "有告警";
+  } else {
+    fresh.className = "chip ok";
+    $("freshness").textContent = "运行中";
+  }
+
+  // KPIs
+  var kpiBox = $("kpis");
+  clear(kpiBox);
+  if(!kpis.length){
+    kpiBox.appendChild(empty("暂无指标"));
+  } else {
+    kpis.slice(0,6).forEach(function(k){
+      var tone = toneOf(k.tone);
+      var card = el("div","kpi " + tone);
+      card.appendChild(el("div","label", k.label || k.id || "指标"));
+      var value = el("div","value", num(k.value));
+      card.appendChild(value);
+      card.appendChild(el("div","sub", k.unit || ""));
+      kpiBox.appendChild(card);
+    });
+  }
+
+  // Object board
+  var board = $("board");
+  clear(board);
+  if(!objects.length){
+    board.appendChild(empty("暂无可展示对象"));
+  } else {
+    objects.forEach(function(o){
+      var tone = toneOf(o.tone);
+      var meta = objMeta[o.name] || {};
+      var card = el("article","object-card " + tone);
+      var top = el("div","object-top");
+      var left = el("div");
+      left.appendChild(el("div","object-name", o.alias || o.name || "对象"));
+      left.appendChild(el("div","object-sub", (o.alarmCount || 0) + " 告警 · " + (o.warnCount || 0) + " 预警"));
+      top.appendChild(left);
+      top.appendChild(el("div","object-count", num(o.count || 0)));
+      card.appendChild(top);
+
+      var chips = el("div","status-chips");
+      var sc = o.statusCounts || {};
+      Object.keys(sc).slice(0,6).forEach(function(status){
+        var t = statusTone(status);
+        chips.appendChild(el("span","status-chip " + t, status + " " + num(sc[status])));
+      });
+      if(!chips.childNodes.length) chips.appendChild(el("span","status-chip", "无状态分布"));
+      card.appendChild(chips);
+
+      if(Array.isArray(o.rows) && o.rows.length){
+        var rows = el("div","rows");
+        o.rows.slice(0,3).forEach(function(row){
+          var line = el("div","row");
+          var label = row[meta.labelAttr] || row.name || row.id || Object.values(row)[0] || "实例";
+          var state = row[meta.statusAttr] || Object.values(row).find(function(v){ return statusTone(v); }) || "";
+          line.appendChild(el("span","name", String(label)));
+          line.appendChild(el("span","state", String(state)));
+          rows.appendChild(line);
+        });
+        card.appendChild(rows);
+      }
+      board.appendChild(card);
+    });
+  }
+  $("board-hint").textContent = objects.length + " 类对象";
+
+  // Alarms: derive from sampled rows only for display; totals come from counts.
+  var alarmBox = $("alarms");
+  clear(alarmBox);
+  var alarms = [];
+  objects.forEach(function(o){
+    var meta = objMeta[o.name] || {};
+    (Array.isArray(o.rows) ? o.rows : []).forEach(function(row){
+      var status = row[meta.statusAttr] || "";
+      var tone = statusTone(status);
+      if(tone === "alarm" || tone === "warn"){
+        alarms.push({object:o.alias || o.name, label: row[meta.labelAttr] || row.name || "实例", status: status, tone: tone});
+      }
+    });
+  });
+  alarms = alarms.slice(0,8);
+  if(!alarms.length){
+    alarmBox.appendChild(empty((stats.alarms || stats.warns) ? "当前样本无告警明细" : "当前没有告警"));
+  } else {
+    alarms.forEach(function(a){
+      var row = el("div","alarm-row");
+      row.appendChild(el("span","alarm-dot " + (a.tone === "warn" ? "warn" : "")));
+      var main = el("div","alarm-main");
+      main.appendChild(el("div","alarm-title", a.label + " · " + a.status));
+      main.appendChild(el("div","alarm-sub", a.object));
+      row.appendChild(main);
+      alarmBox.appendChild(row);
+    });
+  }
+  $("alarm-hint").textContent = (stats.alarms || 0) + " 告警 / " + (stats.warns || 0) + " 预警";
+
+  // Relations
+  var relBox = $("relations");
+  clear(relBox);
+  if(!relations.length){
+    relBox.appendChild(empty("暂无关系"));
+  } else {
+    relations.slice(0,10).forEach(function(r){
+      var row = el("div","rel");
+      row.appendChild(el("span","rel-name", r.from || "?"));
+      row.appendChild(el("span","arrow","→"));
+      row.appendChild(el("span","rel-name", r.to || "?"));
+      row.appendChild(el("span","arrow","·"));
+      row.appendChild(el("span","rel-name", r.name || "关系"));
+      relBox.appendChild(row);
+    });
+  }
+  $("relation-hint").textContent = relations.length + " 类关系";
+
+  // Distribution
+  var distBox = $("distribution");
+  clear(distBox);
+  if(!bars.length){
+    distBox.appendChild(empty("暂无状态分布"));
+  } else {
+    var max = bars.reduce(function(m,b){ return Math.max(m, Number(b.count) || 0); }, 0) || 1;
+    bars.slice(0,8).forEach(function(b){
+      var row = el("div","bar-row");
+      row.appendChild(el("span","", b.status || "—"));
+      var track = el("div","bar-track");
+      var fill = el("div","bar-fill");
+      fill.style.width = Math.max(2, Math.round((Number(b.count) || 0) / max * 100)) + "%";
+      track.appendChild(fill);
+      row.appendChild(track);
+      row.appendChild(el("span","mono", num(b.count || 0)));
+      distBox.appendChild(row);
+    });
+  }
+  $("distribution-hint").textContent = bars.length ? "按状态计数" : "";
+
+  // Detail table: first object with rows.
+  var tableWrap = $("table-wrap");
+  clear(tableWrap);
+  var withRows = objects.find(function(o){ return Array.isArray(o.rows) && o.rows.length; });
+  if(!withRows){
+    tableWrap.appendChild(empty("暂无实例明细"));
+    $("table-hint").textContent = "";
+  } else {
+    var cols = Array.isArray(withRows.columns) && withRows.columns.length
+      ? withRows.columns.slice(0,8)
+      : Object.keys(withRows.rows[0] || {}).slice(0,8);
+    var table = document.createElement("table");
+    var thead = document.createElement("thead");
+    var tr = document.createElement("tr");
+    cols.forEach(function(c){ tr.appendChild(el("th", "", c)); });
+    thead.appendChild(tr);
+    table.appendChild(thead);
+    var tbody = document.createElement("tbody");
+    withRows.rows.slice(0,10).forEach(function(row){
+      var r = document.createElement("tr");
+      cols.forEach(function(c){
+        var td = document.createElement("td");
+        td.textContent = row[c] === undefined || row[c] === null ? "—" : String(row[c]);
+        td.title = td.textContent;
+        r.appendChild(td);
+      });
+      tbody.appendChild(r);
+    });
+    table.appendChild(tbody);
+    tableWrap.appendChild(table);
+    $("table-hint").textContent = (withRows.alias || withRows.name) + " · 样本 " + withRows.rows.length + " 行";
+  }
+
+  var clock = $("clock");
+  var tick = function(){ clock.textContent = new Date().toLocaleTimeString("zh-CN"); };
+  tick();
+  setInterval(tick, 1000);
+})();
+</script>
+</body>
+</html>

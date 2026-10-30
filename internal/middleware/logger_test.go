@@ -232,3 +232,34 @@ func TestSanitizeQueryRedactsTerminalTicket(t *testing.T) {
 		t.Fatalf("sanitizeQuery() leaked the ticket: %q", got)
 	}
 }
+
+// The AI twin share link carries its capability in the SPA query. The API
+// itself takes the token in a header, but the page load can still reach this
+// logger; both spellings must be redacted.
+func TestSanitizeQueryRedactsTwinShareToken(t *testing.T) {
+	got := sanitizeQuery("twinShare=tw_secret&twin_share=tw_other&tab=twin")
+	want := "tab=twin&twinShare=%2A%2A%2A&twin_share=%2A%2A%2A"
+	if got != want {
+		t.Fatalf("sanitizeQuery() = %q, want %q", got, want)
+	}
+	if strings.Contains(got, "tw_secret") || strings.Contains(got, "tw_other") {
+		t.Fatalf("sanitizeQuery() leaked the twin share token: %q", got)
+	}
+}
+
+func TestIsTwinRuntimeResponse(t *testing.T) {
+	cases := map[string]bool{
+		"/api/v1/ontology/twin/scenes/abc/render":    true,
+		"/api/v1/ontology/twin/versions/abc/data":    true,
+		"/api/v1/ontology/twin/shares/render":        true,
+		"/api/v1/ontology/twin/scenes":               false,
+		"/api/v1/ontology/twin/scenes/abc/shares":    false,
+		"/api/v1/ontology/twin/scenes/abc/schedules": false,
+		"/api/v1/ontology/sandbox/worlds/abc/data":   false,
+	}
+	for path, want := range cases {
+		if got := isTwinRuntimeResponse(path); got != want {
+			t.Fatalf("isTwinRuntimeResponse(%q) = %v, want %v", path, got, want)
+		}
+	}
+}

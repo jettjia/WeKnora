@@ -11,8 +11,8 @@ import (
 
 // WorldCreateRequest 建世界请求。
 type WorldCreateRequest struct {
-	DomainID string      `json:"domainId"`
-	Name     string      `json:"name"`
+	DomainID string       `json:"domainId"`
+	Name     string       `json:"name"`
 	Config   *WorldConfig `json:"config"`
 }
 
@@ -168,11 +168,11 @@ func (h *Handler) ScheduleSandboxEvent(c *gin.Context) {
 		return
 	}
 	var req struct {
-		ActionID string         `json:"actionId"`
-		Params   map[string]any `json:"params"`
-		EntityKey string        `json:"entityKey"`
-		TickDue  int64          `json:"tickDue"`
-		Deadline bool           `json:"deadline"`
+		ActionID  string         `json:"actionId"`
+		Params    map[string]any `json:"params"`
+		EntityKey string         `json:"entityKey"`
+		TickDue   int64          `json:"tickDue"`
+		Deadline  bool           `json:"deadline"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

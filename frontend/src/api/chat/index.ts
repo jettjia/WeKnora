@@ -1,6 +1,6 @@
 import { get, post, put, del, postChat, getDown } from "../../utils/request";
 
-export type SessionKind = '' | 'assistant';
+export type SessionKind = '' | 'assistant' | 'twin';
 
 export interface SessionSummary {
   id: string;

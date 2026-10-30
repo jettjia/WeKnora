@@ -541,16 +541,16 @@ func (e *Engine) ExportDomain(ctx context.Context, tenantID uint64, domainID str
 
 // ImportPreview is the step-② diff of an import against the current draft.
 type ImportPreview struct {
-	Format     string       `json:"format"` // package | ttl
-	DomainName string       `json:"domainName"`
-	Objects    ImportCounts `json:"objects"`
-	Attributes ImportCounts `json:"attributes"`
-	Relations  ImportCounts `json:"relations"`
-	Actions    ImportCounts `json:"actions"`
-	Metrics    ImportCounts `json:"metrics"`
-	VocabTerms ImportCounts `json:"vocabTerms"`
-	CQs        ImportCounts `json:"cqs"`
-	Notes      []string     `json:"notes"`
+	Format     string          `json:"format"` // package | ttl
+	DomainName string          `json:"domainName"`
+	Objects    ImportCounts    `json:"objects"`
+	Attributes ImportCounts    `json:"attributes"`
+	Relations  ImportCounts    `json:"relations"`
+	Actions    ImportCounts    `json:"actions"`
+	Metrics    ImportCounts    `json:"metrics"`
+	VocabTerms ImportCounts    `json:"vocabTerms"`
+	CQs        ImportCounts    `json:"cqs"`
+	Notes      []string        `json:"notes"`
 	added      map[string]bool // 内部:apply 阶段防重(对象名)
 }
 

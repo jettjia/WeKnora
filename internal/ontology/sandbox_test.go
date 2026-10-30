@@ -16,11 +16,11 @@ import (
 
 // sandboxFixture 供应链式双对象世界:物料需求计划(planned_qty, net_qty) + 库存(available_qty)。
 type sandboxFixture struct {
-	eng        *Engine
-	dom        *Domain
-	objMRP     *Object
-	objInv     *Object
-	actProd    *Action // 规则型:下达生产计划(SET planned_qty = param WHERE net_qty = param)
+	eng         *Engine
+	dom         *Domain
+	objMRP      *Object
+	objInv      *Object
+	actProd     *Action // 规则型:下达生产计划(SET planned_qty = param WHERE net_qty = param)
 	samplerHits []string
 }
 

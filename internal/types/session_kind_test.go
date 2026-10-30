@@ -7,10 +7,10 @@ import (
 )
 
 func TestIsValidSessionKind(t *testing.T) {
-	for _, kind := range []string{"", SessionKindAssistant} {
+	for _, kind := range []string{"", SessionKindAssistant, SessionKindTwin} {
 		require.True(t, IsValidSessionKind(kind))
 	}
-	for _, kind := range []string{"normal", "Assistant", " assistant", "assistant ", "web"} {
+	for _, kind := range []string{"normal", "Assistant", " assistant", "assistant ", "web", "twinning"} {
 		require.False(t, IsValidSessionKind(kind))
 	}
 }

@@ -658,7 +658,7 @@ type WorldKpi struct {
 	Name   string  `json:"name"`
 	Object string  `json:"object"`
 	Attr   string  `json:"attr"`
-	Agg    string  `json:"agg"`    // sum|count|avg
+	Agg    string  `json:"agg"` // sum|count|avg
 	Unit   string  `json:"unit"`
 	Target float64 `json:"target"` // 目标值(0=未设)
 	Op     string  `json:"op"`     // lte 越低越好 | gte 越高越好(默认)
@@ -796,5 +796,3 @@ type RuleViolation struct {
 	Thresh string `json:"thresh"`
 	Tick   int64  `json:"tick"`
 }
-
-

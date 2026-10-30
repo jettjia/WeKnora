@@ -109,9 +109,9 @@ func TestProjectRDFXMLWellFormed(t *testing.T) {
 // TestSniffImportFormat 三种形态的嗅探。
 func TestSniffImportFormat(t *testing.T) {
 	cases := map[string]string{
-		`{"format":"weknora-ontology-package/1","objects":[]}`: "package",
-		"{\"@context\":{...},\"@graph\":[{\"@type\":\"owl:Class\"}]}":         "jsonld",
-		"@prefix kg: <http://weknora.dev/kg#> .\nkg:X a owl:Class .":          "ttl",
+		`{"format":"weknora-ontology-package/1","objects":[]}`:        "package",
+		"{\"@context\":{...},\"@graph\":[{\"@type\":\"owl:Class\"}]}": "jsonld",
+		"@prefix kg: <http://weknora.dev/kg#> .\nkg:X a owl:Class .":  "ttl",
 	}
 	for content, want := range cases {
 		if got := sniffImportFormat(content); got != want {

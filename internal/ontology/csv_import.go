@@ -1,7 +1,7 @@
 package ontology
 
 import (
-		"database/sql"
+	"database/sql"
 	"encoding/csv"
 	"fmt"
 	"io"
@@ -120,7 +120,7 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 	// Open log file for debugging
 	logFile, _ := os.OpenFile("/tmp/csv_import_debug.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	defer logFile.Close()
-	
+
 	for i, row := range rows {
 		// Build VALUES clause for this row
 		valueStrs := make([]string, len(row))
@@ -130,7 +130,7 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 			valueStrs[j] = fmt.Sprintf("'%s'", escaped)
 		}
 		insertSQL := fmt.Sprintf("INSERT INTO \"%s\" VALUES (%s)", tableName, strings.Join(valueStrs, ", "))
-		
+
 		logFile.WriteString(fmt.Sprintf("[%s] Executing: %s\n", time.Now().Format("15:04:05"), insertSQL))
 		result, err := db.Exec(insertSQL)
 		if err != nil {

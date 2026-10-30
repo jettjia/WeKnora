@@ -1146,18 +1146,9 @@ export const saveSimRule = (domainId: string, r: SimRule) => post<SimRule>(`${BA
 export const updateSimRule = (id: string, r: SimRule) => put<SimRule>(`${BASE}/sim-rules/${id}`, r)
 export const deleteSimRule = (id: string) => del(`${BASE}/sim-rules/${id}`)
 
-// ---- AI 数字孪生(AI Twin Studio):场景=真实业务域快照+受控 HTML 产物 ----
+// ---- AI 数字孪生(AI Twin Studio):Scene Spec 为源,Version/Run 生命周期 ----
 
-export interface TwinSkill {
-  id: string
-  name: string
-  category: 'visual' | 'spatial' | 'telemetry' | 'analysis' | 'action'
-  version: string
-  description: string
-  recommendedFor: string[]
-}
-
-export interface TwinSceneStats {
+export interface TwinDataStats {
   entities: number
   objects: number
   relations: number
@@ -1166,31 +1157,314 @@ export interface TwinSceneStats {
   health: number
 }
 
-export interface TwinScene {
+export interface TwinVersionSummary {
+  id: string
+  sceneId: string
+  versionNo: number
+  status: 'candidate' | 'in_review' | 'approved' | 'published' | 'rejected' | 'superseded'
+  mode: 'spec' | 'html'
+  rendererName: string
+  rendererVersion: string
+  prompt: string
+  agentId: string
+  agentName: string
+  modelId: string
+  skills?: string[]
+  stats?: TwinDataStats
+  dataAsOf?: string
+  artifactFileName: string
+  artifactSize: number
+  artifactSha256: string
+  specPresent: boolean
+  createdBy: string
+  createdAt: string
+  publishedAt?: string
+  publishedBy: string
+}
+
+export interface TwinVersionDetail extends TwinVersionSummary {
+  spec?: Record<string, any>
+  specSchemaVersion: string
+  dataScope?: Record<string, any>
+  generationRunId: string
+  artifactSessionId: string
+  artifactMessageId: string
+  artifactIndex: number
+  artifactHandle: string
+  htmlSha256: string
+}
+
+export interface TwinScopeBinding {
+  sectionId: string
+  sectionType: string
+  title?: string
+  kind: string
+  object?: string
+  attributes?: string[]
+  labelAttr?: string
+  statusAttr?: string
+  metric?: string
+  window?: string
+  relations?: string[]
+  filter?: string
+}
+
+export interface TwinScopeView {
+  versionId: string
+  sceneId: string
+  domainId: string
+  domainName: string
+  viewerRole: string
+  viewMode: 'domain_grant' | 'scene_acl' | 'public_link' | string
+  specPresent: boolean
+  bindings: TwinScopeBinding[]
+  dataPolicies?: Record<string, any>
+  masking?: Record<string, any>
+  stats?: TwinDataStats
+  dataAsOf?: string
+  warnings?: string[]
+}
+
+export interface TwinSceneSummary {
   id: string
   domainId: string
   domainName: string
   title: string
   description: string
-  prompt: string
-  skills: string[]
-  spec: Record<string, any>
-  html?: string
-  status: 'draft' | 'published'
-  version: string
-  stats: TwinSceneStats
-  createdBy?: string
+  status: 'draft' | 'in_review' | 'approved' | 'published' | 'archived'
+  visibility: 'domain_grant' | 'scene_acl' | 'private'
+  currentVersionId: string
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+  currentVersion?: TwinVersionSummary
+  versionCount: number
+  canEdit: boolean
+  canReview: boolean
+  canPublish: boolean
+}
+
+export interface TwinReview {
+  id: string
+  sceneId: string
+  versionId: string
+  action: 'submit' | 'approve' | 'reject'
+  comment: string
+  reviewerId: string
+  createdAt: string
+}
+
+export interface TwinScenePermission {
+  id: string
+  sceneId: string
+  subjectType: 'user' | string
+  subjectId: string
+  subjectName: string
+  role: 'viewer' | 'editor' | string
+  createdAt: string
+}
+
+export interface TwinSceneDetail extends TwinSceneSummary {
+  versions: TwinVersionSummary[]
+  reviews?: TwinReview[]
+}
+
+export interface TwinSceneShare {
+  id: string
+  sceneId: string
+  versionId: string
+  tokenPrefix: string
+  status: 'active' | 'expired' | 'revoked'
+  expiresAt: string
+  revokedAt?: string
+  lastAccessAt?: string
+  accessCount: number
+  createdBy: string
+  createdAt: string
+}
+
+/** The raw token is returned exactly once at creation. */
+export interface TwinSceneShareCreated extends TwinSceneShare {
+  token: string
+}
+
+export interface TwinShareOpen {
+  share: TwinSceneShare
+  scene: TwinSceneSummary
+  version: TwinVersionSummary
+}
+
+export interface TwinSceneSchedule {
+  id: string
+  sceneId: string
+  cron: string
+  refreshMode: 'data' | string
+  enabled: boolean
+  createdBy: string
+  lastRunAt?: string
+  nextRunAt?: string
+  lastStatus: 'never' | 'ok' | 'error' | 'skipped'
+  lastError?: string
+  lastDataHash?: string
+  lastEntities: number
+  lastAlarms: number
+  lastDurationMs: number
+  lastChangeAt?: string
+  runCount: number
   createdAt: string
   updatedAt: string
 }
 
+export interface TwinGenerationRun {
+  id: string
+  sceneId: string
+  domainId: string
+  agentId: string
+  sessionId: string
+  messageId: string
+  mode: 'spec' | 'html'
+  prompt: string
+  skills?: string[]
+  status: 'running' | 'adopted' | 'failed' | 'cancelled'
+  origin?: 'client' | 'worker'
+  error: string
+  usage?: Record<string, any>
+  artifactIndex: number
+  startedAt: string
+  finishedAt?: string
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+  version?: TwinVersionSummary
+}
+
+export interface TwinDataObject {
+  name: string
+  alias?: string
+  count: number
+  alarmCount: number
+  warnCount: number
+  statusCounts?: Record<string, number>
+  tone: string
+  columns?: string[]
+  rows?: Array<Record<string, any>>
+}
+
+export interface TwinData {
+  schemaVersion: string
+  sceneId: string
+  sceneTitle: string
+  domainId: string
+  domainName: string
+  generatedAt: string
+  dataAsOf: string
+  degraded?: boolean
+  error?: string
+  stats: TwinDataStats
+  kpis: Array<{ id: string; label: string; value: number; unit?: string; tone?: string }>
+  objects: TwinDataObject[]
+  relations: Array<{ name: string; from: string; to: string }>
+  statusBars: Array<{ status: string; count: number }>
+}
+
 const TB = `${BASE}/twin`
 
-export const listTwinSkills = () => get<{ skills: TwinSkill[]; base: string[] }>(`${TB}/skills`)
 export const listTwinScenes = (domainId?: string) =>
-  get<TwinScene[]>(`${TB}/scenes${domainId ? `?domainId=${encodeURIComponent(domainId)}` : ''}`)
-export const generateTwinScene = (b: { domainId: string; title?: string; prompt: string; skills: string[] }) =>
-  post<TwinScene>(`${TB}/scenes/generate`, b)
-export const getTwinScene = (id: string) => get<TwinScene>(`${TB}/scenes/${id}`)
-export const publishTwinScene = (id: string) => post<TwinScene>(`${TB}/scenes/${id}/publish`, {})
+  get<TwinSceneSummary[]>(`${TB}/scenes${domainId ? `?domainId=${encodeURIComponent(domainId)}` : ''}`)
+export const createTwinScene = (b: { domainId: string; title?: string; description?: string }) =>
+  post<TwinSceneSummary>(`${TB}/scenes`, b)
+export const getTwinScene = (id: string) => get<TwinSceneDetail>(`${TB}/scenes/${id}`)
 export const deleteTwinScene = (id: string) => del(`${TB}/scenes/${id}`)
+export const setTwinSceneVisibility = (id: string, visibility: 'domain_grant' | 'scene_acl' | 'private') =>
+  put<TwinSceneSummary>(`${TB}/scenes/${id}/visibility`, { visibility })
+export const listTwinScenePermissions = (id: string) =>
+  get<TwinScenePermission[]>(`${TB}/scenes/${id}/permissions`)
+export const grantTwinScenePermission = (
+  id: string,
+  b: { subjectId: string; subjectName?: string; role: 'viewer' | 'editor' },
+) => post<TwinScenePermission>(`${TB}/scenes/${id}/permissions`, { subjectType: 'user', ...b })
+export const revokeTwinScenePermission = (id: string, permissionId: string) =>
+  del(`${TB}/scenes/${id}/permissions/${permissionId}`)
+
+export const listTwinSceneShares = (sceneId: string) =>
+  get<TwinSceneShare[]>(`${TB}/scenes/${sceneId}/shares`)
+export const createTwinSceneShare = (
+  sceneId: string,
+  b: { expiresInHours?: number; versionId?: string } = {},
+) => post<TwinSceneShareCreated>(`${TB}/scenes/${sceneId}/shares`, b)
+export const revokeTwinSceneShare = (shareId: string) => del(`${TB}/shares/${shareId}`)
+/** The capability travels in a header; paths are written to access logs. */
+const TWIN_SHARE_HEADER = 'X-Twin-Share-Token'
+export const openTwinShare = (token: string) =>
+  get<TwinShareOpen>(`${TB}/shares/open`, { headers: { [TWIN_SHARE_HEADER]: token } })
+export async function getTwinShareHTML(token: string): Promise<string> {
+  const blob = await getDown(`${TB}/shares/render`, { headers: { [TWIN_SHARE_HEADER]: token } })
+  return blob.text()
+}
+
+export const listTwinSchedules = (sceneId: string) =>
+  get<TwinSceneSchedule[]>(`${TB}/scenes/${sceneId}/schedules`)
+export const createTwinSchedule = (
+  sceneId: string,
+  b: { cron: string; refreshMode?: 'data'; enabled?: boolean },
+) => post<TwinSceneSchedule>(`${TB}/scenes/${sceneId}/schedules`, b)
+export const updateTwinSchedule = (
+  id: string,
+  b: { cron?: string; refreshMode?: 'data'; enabled?: boolean },
+) => put<TwinSceneSchedule>(`${TB}/schedules/${id}`, b)
+export const deleteTwinSchedule = (id: string) => del(`${TB}/schedules/${id}`)
+export const runTwinScheduleNow = (id: string) =>
+  post<TwinSceneSchedule>(`${TB}/schedules/${id}/run`, {})
+
+export const startTwinRun = (
+  sceneId: string,
+  b: { sessionId: string; agentId: string; skills: string[]; prompt: string; mode?: 'spec' | 'html' },
+) => post<TwinGenerationRun>(`${TB}/scenes/${sceneId}/runs`, b)
+/** Backend-executed run: no browser session, poll getTwinRun for status. */
+export const startTwinRunAsync = (
+  sceneId: string,
+  b: { agentId: string; skills: string[]; prompt: string; mode?: 'spec' | 'html' },
+) => post<TwinGenerationRun>(`${TB}/scenes/${sceneId}/runs/async`, b)
+export const getTwinRun = (id: string) => get<TwinGenerationRun>(`${TB}/runs/${id}`)
+export const listTwinRuns = (sceneId: string) =>
+  get<TwinGenerationRun[]>(`${TB}/scenes/${sceneId}/runs`)
+export const adoptTwinArtifact = (
+  runId: string,
+  b: {
+    sessionId: string
+    messageId: string
+    artifactIndex: number
+    html: string
+    agentName?: string
+    modelId?: string
+    modelParams?: Record<string, any>
+    usage?: Record<string, any>
+  },
+) => post<TwinVersionDetail>(`${TB}/runs/${runId}/adopt`, b)
+export const failTwinRun = (runId: string, error: string) =>
+  post<TwinGenerationRun>(`${TB}/runs/${runId}/fail`, { error })
+export const cancelTwinRun = (runId: string) => post<TwinGenerationRun>(`${TB}/runs/${runId}/cancel`, {})
+
+export const listTwinVersions = (sceneId: string) => get<TwinVersionSummary[]>(`${TB}/scenes/${sceneId}/versions`)
+export const getTwinVersion = (id: string) => get<TwinVersionDetail>(`${TB}/versions/${id}`)
+export const getTwinVersionScope = (id: string) => get<TwinScopeView>(`${TB}/versions/${id}/scope`)
+export const submitTwinVersion = (id: string) => post<TwinVersionDetail>(`${TB}/versions/${id}/submit-review`, {})
+export const approveTwinVersion = (id: string, comment = '') =>
+  post<TwinVersionDetail>(`${TB}/versions/${id}/approve`, { comment })
+export const rejectTwinVersion = (id: string, comment = '') =>
+  post<TwinVersionDetail>(`${TB}/versions/${id}/reject`, { comment })
+export const publishTwinVersion = (id: string) => post<TwinVersionDetail>(`${TB}/versions/${id}/publish`, {})
+export const rollbackTwinScene = (sceneId: string, versionId: string) =>
+  post<TwinVersionDetail>(`${TB}/scenes/${sceneId}/rollback`, { versionId })
+
+/** Fetch rendered HTML through the authenticated API. The iframe uses srcdoc. */
+export async function getTwinSceneHTML(sceneId: string): Promise<string> {
+  const blob = await getDown(`${TB}/scenes/${sceneId}/render`)
+  return blob.text()
+}
+export async function getTwinVersionHTML(versionId: string): Promise<string> {
+  const blob = await getDown(`${TB}/versions/${versionId}/render`)
+  return blob.text()
+}
+export const getTwinSceneData = (sceneId: string) => get<TwinData>(`${TB}/scenes/${sceneId}/data`)
+export const getTwinVersionData = (versionId: string) => get<TwinData>(`${TB}/versions/${versionId}/data`)

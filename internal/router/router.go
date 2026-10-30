@@ -23,6 +23,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/mcpserver"
 	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 
 	_ "github.com/Tencent/WeKnora/docs" // swagger docs
@@ -103,6 +104,9 @@ type RouterParams struct {
 	// OperationDispatcher wires assistant/catalog operation risk handling (upstream 966d841d1 line).
 	OperationDispatcher *operations.HandlerDispatcher
 	AutomationHandler   *handler.AutomationHandler
+	// TwinRunExecutor runs AI twin generation without a browser. Optional:
+	// when nil the ontology module keeps only the SSE-driven path.
+	TwinRunExecutor types.TwinRunExecutor
 }
 
 // NewRouter 创建新的路由
@@ -325,7 +329,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterWebSearchProviderRoutes(v1, params.WebSearchProviderHandler, params.WebSearchCredentialsHandler, rbacGuards)
 		RegisterVectorStoreRoutes(v1, params.VectorStoreHandler, rbacGuards)
 		RegisterStorageBackendRoutes(v1, params.StorageBackendHandler, rbacGuards)
-		RegisterOntologyRoutes(v1, params.DB, rbacGuards)
+		RegisterOntologyRoutes(v1, params.DB, rbacGuards, params.TwinRunExecutor)
 		RegisterCustomAgentRoutes(v1, params.CustomAgentHandler, rbacGuards)
 		RegisterUserFavoriteRoutes(v1, params.UserFavoriteHandler, rbacGuards)
 		RegisterSkillRoutes(v1, params.SkillHandler, rbacGuards)

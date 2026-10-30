@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -35,7 +36,8 @@ func ModuleModels() []any {
 		&Connection{}, &Proposal{}, &ProposalComment{}, &ActionRun{}, &OntologyEmbedding{},
 		&SimulationWorld{}, &SimulationEntity{}, &SimulationEvent{}, &SimulationEffect{},
 		&SimulationCheckpoint{}, &SimulationRule{}, &SimulationKpiHist{},
-		&TwinScene{},
+		&TwinScene{}, &TwinSceneVersion{}, &TwinGenerationRun{},
+		&TwinSceneReview{}, &TwinScenePermission{}, &TwinSceneSchedule{}, &TwinSceneShare{},
 	}
 }
 
@@ -82,7 +84,7 @@ func LoadConfig() Config {
 // Register mounts /api/v1/ontology/* when ONTOLOGY_ENABLE is set. Like the
 // semantic module, a misconfigured module must not take the whole app down:
 // errors are returned and the router logs + boots without the module.
-func Register(v1 *gin.RouterGroup, db *gorm.DB, viewer, contributor, admin gin.HandlerFunc) error {
+func Register(v1 *gin.RouterGroup, db *gorm.DB, viewer, contributor, admin gin.HandlerFunc, twinRunExecutor types.TwinRunExecutor) error {
 	cfg := LoadConfig()
 	if !cfg.Enabled {
 		return nil
@@ -91,6 +93,7 @@ func Register(v1 *gin.RouterGroup, db *gorm.DB, viewer, contributor, admin gin.H
 	if err != nil {
 		return err
 	}
+	eng.SetTwinRunExecutor(twinRunExecutor)
 	h := NewHandler(eng)
 	registerRoutes(v1, h, viewer, contributor, admin)
 
@@ -98,11 +101,20 @@ func Register(v1 *gin.RouterGroup, db *gorm.DB, viewer, contributor, admin gin.H
 	engine = eng
 	mu.Unlock()
 
+	// 场景数据刷新 worker:按 cron 周期检查已发布场景的数据指纹。
+	// 仅随模块注册启动;测试与 handler 不会启动后台循环。
+	eng.StartTwinScheduler(context.Background())
+
 	// 启动重投影:引擎重启会清空内嵌图;路由起来后自动补推一次(best-effort)。
 	go func() {
 		time.Sleep(3 * time.Second)
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
+		// 进程重启会中断后台 Run;把超过执行预算的 running 任务标记失败,
+		// 避免前端永久轮询。先做这件事,避免重投影耗时把清理拖进超时。
+		if n := eng.RecoverStaleTwinRuns(ctx); n > 0 {
+			logger.Infof(ctx, "[ontology] marked %d stale twin run(s) as failed", n)
+		}
 		if n := eng.StartupReproject(ctx); n > 0 {
 			logger.Infof(ctx, "[ontology] startup re-projection pushed %d tenant snapshot(s)", n)
 		}
@@ -271,14 +283,49 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/domains/:id/sim-rules", contributor, h.SaveSimRule)
 	og.PUT("/sim-rules/:rid", contributor, h.SaveSimRule)
 	og.DELETE("/sim-rules/:rid", contributor, h.DeleteSimRule)
-	// AI 数字孪生(AI Twin Studio):场景=真实业务域快照+声明式 Spec,受控模板渲染独立 HTML 产物。
-	// 读=viewer;生成=contributor;发布/删除=admin;全部落审计。
-	og.GET("/twin/skills", h.ListTwinSkills)
+	// AI 数字孪生(AI Twin Studio):Scene Spec 为源,Version/Run 生命周期,按查看者渲染。
+	// 读=viewer;创建/生成/采纳/评审=contributor(引擎再校验域 owner);删除=admin。
 	og.GET("/twin/scenes", h.ListTwinScenes)
-	og.POST("/twin/scenes/generate", contributor, h.GenerateTwinScene)
+	og.POST("/twin/scenes", contributor, h.CreateTwinScene)
 	og.GET("/twin/scenes/:id", h.GetTwinScene)
-	og.POST("/twin/scenes/:id/publish", admin, h.PublishTwinScene)
 	og.DELETE("/twin/scenes/:id", admin, h.DeleteTwinScene)
+	og.PUT("/twin/scenes/:id/visibility", contributor, h.SetTwinSceneVisibility)
+	og.GET("/twin/scenes/:id/permissions", h.ListTwinScenePermissions)
+	og.POST("/twin/scenes/:id/permissions", contributor, h.GrantTwinScenePermission)
+	og.DELETE("/twin/scenes/:id/permissions/:pid", contributor, h.RevokeTwinScenePermission)
+	og.POST("/twin/scenes/:id/runs", contributor, h.StartTwinRun)
+	og.GET("/twin/scenes/:id/runs", h.ListTwinRuns)
+	og.POST("/twin/scenes/:id/runs/async", contributor, h.StartTwinRunAsync)
+	og.GET("/twin/scenes/:id/shares", contributor, h.ListTwinSceneShares)
+	og.POST("/twin/scenes/:id/shares", contributor, h.CreateTwinSceneShare)
+	og.GET("/twin/scenes/:id/schedules", h.ListTwinSchedules)
+	og.POST("/twin/scenes/:id/schedules", contributor, h.CreateTwinSchedule)
+	og.GET("/twin/scenes/:id/versions", h.ListTwinVersions)
+	og.POST("/twin/scenes/:id/rollback", contributor, h.RollbackTwinScene)
+	og.GET("/twin/scenes/:id/render", h.RenderTwinScene)
+	og.GET("/twin/scenes/:id/data", h.TwinSceneData)
+
+	og.GET("/twin/runs/:id", h.GetTwinRun)
+	og.POST("/twin/runs/:id/adopt", contributor, h.AdoptTwinArtifact)
+	og.POST("/twin/runs/:id/fail", contributor, h.FailTwinRun)
+	og.POST("/twin/runs/:id/cancel", contributor, h.CancelTwinRun)
+
+	og.DELETE("/twin/shares/:sid", contributor, h.RevokeTwinSceneShare)
+	og.GET("/twin/shares/open", h.OpenTwinShare)
+	og.GET("/twin/shares/render", h.RenderTwinShare)
+
+	og.PUT("/twin/schedules/:sid", contributor, h.UpdateTwinSchedule)
+	og.DELETE("/twin/schedules/:sid", contributor, h.DeleteTwinSchedule)
+	og.POST("/twin/schedules/:sid/run", contributor, h.RunTwinScheduleNow)
+
+	og.GET("/twin/versions/:id", h.GetTwinVersion)
+	og.GET("/twin/versions/:id/scope", h.GetTwinVersionScope)
+	og.POST("/twin/versions/:id/submit-review", contributor, h.SubmitTwinVersion)
+	og.POST("/twin/versions/:id/approve", contributor, h.ApproveTwinVersion)
+	og.POST("/twin/versions/:id/reject", contributor, h.RejectTwinVersion)
+	og.POST("/twin/versions/:id/publish", contributor, h.PublishTwinVersion)
+	og.GET("/twin/versions/:id/render", h.RenderTwinVersion)
+	og.GET("/twin/versions/:id/data", h.TwinVersionData)
 	// 审计（admin）
 	og.GET("/audit", admin, h.ListAudits)
 }

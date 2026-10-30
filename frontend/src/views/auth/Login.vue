@@ -592,8 +592,21 @@ const persistLoginResponse = async (response: any, skipRedirect = false) => {
   // briefly when the deployment is invitation-only.
   await authStore.refreshFromAuthMe()
   await nextTick()
+  // Preserve the pre-login destination (e.g. an AI twin share link). The
+  // router stores it in sessionStorage so the capability token never appears
+  // in a second URL. Only same-origin absolute paths are accepted, and auth
+  // pages are excluded so a crafted value cannot loop through login.
+  let redirect = ''
+  try {
+    redirect = sessionStorage.getItem('weknora_post_login_redirect') || ''
+    sessionStorage.removeItem('weknora_post_login_redirect')
+  } catch { /* storage disabled */ }
   if (skipRedirect) return
-  router.replace(authStore.hasValidTenant ? '/platform/knowledge-bases' : '/onboarding/workspace')
+  const safeRedirect = redirect.startsWith('/') && !redirect.startsWith('//') &&
+    !redirect.startsWith('/login') && !redirect.startsWith('/register')
+  router.replace(safeRedirect
+    ? redirect
+    : (authStore.hasValidTenant ? '/platform/knowledge-bases' : '/onboarding/workspace'))
 }
 
 const getBackendOIDCRedirectURI = () => `${window.location.origin}/api/v1/auth/oidc/callback`

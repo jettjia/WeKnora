@@ -389,6 +389,10 @@ router.beforeEach(async (to, from, next) => {
           // Auto-setup may be unavailable outside the native Lite shell.
         }
       }
+      // Carry the intended destination through login without putting it in
+      // the URL: a share link's capability token lives in the query and must
+      // not be copied into browser history or proxy logs a second time.
+      try { sessionStorage.setItem('weknora_post_login_redirect', to.fullPath) } catch { /* storage disabled */ }
       next('/login')
       return
     }
