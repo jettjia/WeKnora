@@ -100,7 +100,7 @@ const objectGroups = computed(() => {
 })
 const icons = ['🏭', '📦', '🛢️', '📡', '⚙️', '🗂️']
 const topoColumns = computed(() => {
-  const cols: Array<{ title: string; icon: string; count: number; items: TopoItem[]; onClick?: (i: TopoItem) => void }> = []
+  const cols: Array<{ title: string; icon: string; count: number | string; items: TopoItem[]; onClick?: (i: TopoItem) => void }> = []
   objectGroups.value.slice(0, 3).forEach((g, i) => {
     cols.push({
       title: g.name, icon: icons[i % icons.length], count: g.items.length,

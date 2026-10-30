@@ -40,14 +40,6 @@ func sandboxRedisNamespace() string {
 	return namespace
 }
 
-// userModeRuntimeReady stays false until a deleted user-mode session is
-// retired, fork and rewind take the shared machine's exclusive window, and
-// the desktop slot is per machine (plan T12–T18). T10 can already place and
-// run those sessions, but opening the gate before the rest leaves a shared
-// machine that is never released, forked, or exclusively rewound. The gate
-// also needs Redis and the env opt-in; without those it stays closed.
-const userModeRuntimeReady = false
-
 func selectSessionBindingStore(
 	redisClient *redis.Client,
 	requireRedis bool,
@@ -59,14 +51,10 @@ func selectSessionBindingStore(
 		if err != nil {
 			return nil, "", fmt.Errorf("build redis binding store: %w", err)
 		}
-		allocation.SetUserModeAvailable(requested && userModeRuntimeReady)
-		switch {
-		case requested && !userModeRuntimeReady:
-			logger.Warnf(context.Background(),
-				"[sandbox] %s is set but this build cannot run user-mode sessions yet; "+
-					"user-mode allocation stays disabled",
-				allocation.UserModeEnvVar)
-		case requested:
+		// User mode needs both the env opt-in and Redis; without Redis the
+		// leases that coordinate one machine across replicas do not exist.
+		allocation.SetUserModeAvailable(requested)
+		if requested {
 			logger.Infof(context.Background(), "[sandbox] user-mode allocation enabled (%s)", allocation.UserModeEnvVar)
 		}
 		return store, "redis", nil
@@ -81,6 +69,22 @@ func selectSessionBindingStore(
 	logger.Warnf(context.Background(),
 		"[sandbox] No Redis configured, using in-memory binding store (single-instance)")
 	return sandbox.NewMemorySessionSandboxBindingStore(), "memory", nil
+}
+
+// newSessionBindingStore selects the process-wide session→sandbox binding
+// store. The tenant sandbox resolver and the background activity registry
+// share it: the registry's Redis hash must use the binding store's client,
+// namespace and hash tag so the turn-lease scripts can read it. A nil result
+// disables per-tenant sandbox configs, as a failed selection always has.
+func newSessionBindingStore(redisClient *redis.Client) sandbox.SessionSandboxBindingStore {
+	ctx := context.Background()
+	store, storeKind, err := selectSessionBindingStore(redisClient, true)
+	if err != nil {
+		logger.Warnf(ctx, "Per-tenant sandbox config disabled: %v", err)
+		return nil
+	}
+	logger.Infof(ctx, "Session sandbox binding store: %s", storeKind)
+	return store
 }
 
 // sessionExistenceLookup is the narrow slice of SessionRepository the
@@ -145,19 +149,18 @@ func buildGlobalSandboxConfig() *sandbox.Config {
 func newTenantSandboxResolver(
 	defaultManager sandbox.Manager,
 	loader sandbox.TenantSandboxConfigLoader,
-	redisClient *redis.Client,
+	store sandbox.SessionSandboxBindingStore,
 	sessionRepo interfaces.SessionRepository,
 	bootstrapper sandbox.SessionBootstrapper,
 	alloc *sandboxalloc.Service,
+	reg admission.Registry,
 ) sandbox.TenantSandboxResolver {
 	ctx := context.Background()
 
 	// Tenants may configure any supported backend regardless of process startup
 	// mode. Remote configs use this binding store for session persistence.
-	store, storeKind, err := selectSessionBindingStore(redisClient, true)
-	if err != nil {
-		logger.Warnf(ctx,
-			"Per-tenant sandbox config disabled: %v", err)
+	if store == nil {
+		logger.Warnf(ctx, "Per-tenant sandbox config disabled: no session binding store")
 		return nil
 	}
 	resolver, err := sandbox.NewTenantSandboxResolver(sandbox.TenantSandboxResolverDeps{
@@ -168,7 +171,7 @@ func newTenantSandboxResolver(
 		Checker:         sessionExistenceCheckerFor(sessionRepo),
 		Bootstrapper:    bootstrapper,
 		Allocations:     alloc,
-		Admission:       newAdmissionRegistry(redisClient),
+		Admission:       reg,
 		Namespace:       sandboxRedisNamespace(),
 		SharedTransport: sandbox.NewGuardedTransport(),
 	})
@@ -178,7 +181,7 @@ func newTenantSandboxResolver(
 				"(per-tenant sandbox config disabled)", err)
 		return nil
 	}
-	logger.Infof(ctx, "Tenant sandbox resolver configured: binding=%s", storeKind)
+	logger.Infof(ctx, "Tenant sandbox resolver configured")
 	return resolver
 }
 

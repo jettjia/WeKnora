@@ -176,7 +176,7 @@ function toggleExpand() {
 }
 
 .kg-icon {
-  font-size: 16px;
+  font-size: var(--app-text-xl);
 }
 
 .kg-name {
@@ -185,7 +185,7 @@ function toggleExpand() {
 }
 
 .kg-summary {
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: #666;
 }
 
@@ -200,7 +200,7 @@ function toggleExpand() {
 }
 
 .kg-stat {
-  font-size: 13px;
+  font-size: var(--app-text-md);
   color: #666;
   margin-bottom: 8px;
 }
@@ -214,7 +214,7 @@ function toggleExpand() {
   align-items: center;
   gap: 8px;
   padding: 4px 0;
-  font-size: 13px;
+  font-size: var(--app-text-md);
 }
 
 .kg-hit-name {
@@ -223,12 +223,12 @@ function toggleExpand() {
 
 .kg-hit-domain {
   color: #999;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
 }
 
 .kg-more {
   color: #999;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   padding: 4px 0;
 }
 
@@ -237,7 +237,7 @@ function toggleExpand() {
 }
 
 .kg-sql-label {
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: #666;
   margin-bottom: 4px;
 }
@@ -247,13 +247,13 @@ function toggleExpand() {
   padding: 8px;
   background: #f5f5f5;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   font-family: 'Courier New', monospace;
   overflow-x: auto;
 }
 
 .kg-source {
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: #666;
 }
 
@@ -270,7 +270,7 @@ function toggleExpand() {
 }
 
 .kg-label {
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: #666;
   margin-bottom: 4px;
   font-weight: 500;
@@ -278,7 +278,7 @@ function toggleExpand() {
 
 .kg-depth {
   color: #999;
-  font-size: 11px;
+  font-size: var(--app-text-xs);
 }
 
 .kg-objects, .kg-suggestions {
@@ -291,7 +291,7 @@ function toggleExpand() {
 }
 
 .kg-suggestions li {
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   color: #666;
   padding: 2px 0;
 }
@@ -300,11 +300,11 @@ function toggleExpand() {
   padding: 8px;
   background: #f5f5f5;
   border-radius: 4px;
-  font-size: 13px;
+  font-size: var(--app-text-md);
 }
 
 .kg-raw {
-  font-size: 12px;
+  font-size: var(--app-text-sm);
   font-family: 'Courier New', monospace;
   white-space: pre-wrap;
   word-break: break-all;

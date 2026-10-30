@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/require"
 
@@ -291,11 +292,18 @@ func TestExecShellCommandKeepsOrdinaryRemoteRequest(t *testing.T) {
 	require.Equal(t, RemoteExecRequest{
 		Command: "echo hi",
 		Shell:   true,
-		Env:     env,
+		Env: map[string]string{
+			"A":                    "B",
+			"WEKNORA_SESSION_ID":   "sess-1",
+			"WEKNORA_BROWSER_ROOT": "/var/lib/weknora/browser/session",
+		},
 		WorkDir: "/workspace/project",
 		User:    DefaultSandboxExecUser,
 		Timeout: time.Second,
 	}, last)
+	require.Equal(t, map[string]string{"A": "B"}, env, "caller map must not be mutated")
+	require.Equal(t, "/var/lib/weknora/browser/session", last.Env["WEKNORA_BROWSER_ROOT"])
+	require.NotEmpty(t, last.Env["WEKNORA_SESSION_ID"])
 }
 
 func TestExecShellCommandEmptyWorkDirUsesWorkspace(t *testing.T) {
@@ -1066,26 +1074,84 @@ func newUserManagerHarness(t *testing.T, assignments ...allocation.Assignment) *
 		admission.NewMemory(), assignments...)
 }
 
+func newFakeAllocations(assignments ...allocation.Assignment) *fakeAllocations {
+	allocs := &fakeAllocations{byID: map[string]allocation.Assignment{}}
+	for _, a := range assignments {
+		allocs.byID[a.SessionID] = a
+	}
+	return allocs
+}
+
 func newUserManagerHarnessWith(
 	t *testing.T, client *fakeRemoteClient, store SessionSandboxBindingStore, reg admission.Registry,
 	assignments ...allocation.Assignment,
 ) *userHarness {
 	t.Helper()
+	return newUserManagerHarnessWithDirectory(t, client, store, reg, newFakeAllocations(assignments...), "weknora")
+}
+
+// newUserManagerHarnessWithDirectory is newUserManagerHarnessWith with the
+// allocation directory and Redis namespace passed in, so two replicas can
+// share one directory the way production replicas share one database.
+func newUserManagerHarnessWithDirectory(
+	t *testing.T, client *fakeRemoteClient, store SessionSandboxBindingStore, reg admission.Registry,
+	allocs *fakeAllocations, namespace string,
+) *userHarness {
+	t.Helper()
 	cfg := DefaultConfig()
 	cfg.CubeTemplate = "tpl-test"
-	allocs := &fakeAllocations{byID: map[string]allocation.Assignment{}}
-	for _, a := range assignments {
-		allocs.byID[a.SessionID] = a
-	}
 	mgr, err := NewSessionBoundManager(SessionBoundManagerConfig{
 		Config: cfg, Client: client, Store: store,
 		Checker: &fakeSessionExistenceChecker{exists: true}, SkipHealthProbe: true,
-		ConfigID: "cfg-1", Allocations: allocs, Admission: reg, Namespace: "weknora",
+		ConfigID: "cfg-1", Allocations: allocs, Admission: reg, Namespace: namespace,
 	})
 	require.NoError(t, err)
 	mgr.admissionWait = 200 * time.Millisecond
 	mem, _ := reg.(*admission.MemoryRegistry)
 	return &userHarness{mgr: mgr, client: client, allocs: allocs, admission: mem}
+}
+
+// integrationEnv returns an integration dependency's address. Missing, the
+// test is skipped — unless WEKNORA_REQUIRE_INTEGRATION=1, which turns the
+// skip into a failure so an enablement run cannot pass by skipping.
+func integrationEnv(t *testing.T, name string) string {
+	t.Helper()
+	v := strings.TrimSpace(os.Getenv(name))
+	if v != "" {
+		return v
+	}
+	if os.Getenv("WEKNORA_REQUIRE_INTEGRATION") == "1" {
+		t.Fatalf("%s is required when WEKNORA_REQUIRE_INTEGRATION=1", name)
+	}
+	t.Skipf("set %s to run against a real dependency", name)
+	return ""
+}
+
+// multiReplicaPair builds two managers that share one provider and one
+// allocation directory. An empty redisAddr starts miniredis; otherwise both
+// replicas dial that address. Each run uses its own namespace so a shared
+// Redis needs no cleanup.
+func multiReplicaPair(
+	t *testing.T, redisAddr string, assignments ...allocation.Assignment,
+) (*userHarness, *userHarness, *redis.Client) {
+	t.Helper()
+	if redisAddr == "" {
+		redisAddr = miniredis.RunT(t).Addr()
+	}
+	ns := "weknora-it-" + uuid.NewString()[:8]
+	client := newFakeRemoteClient(SandboxTypeCube)
+	allocs := newFakeAllocations(assignments...)
+	replica := func() *userHarness {
+		rc := redis.NewClient(&redis.Options{Addr: redisAddr})
+		t.Cleanup(func() { _ = rc.Close() })
+		store, err := NewRedisSessionSandboxBindingStore(rc, ns)
+		require.NoError(t, err)
+		return newUserManagerHarnessWithDirectory(t, client, store,
+			admission.NewRedis(rc, ns+":sandbox:user:"), allocs, ns)
+	}
+	raw := redis.NewClient(&redis.Options{Addr: redisAddr})
+	t.Cleanup(func() { _ = raw.Close() })
+	return replica(), replica(), raw
 }
 
 func ownerCtx() context.Context {
@@ -1114,10 +1180,10 @@ func TestUserSessionsShareOneMachineWithSeparateDirectories(t *testing.T) {
 
 	creates, _, _, _, _ := h.client.counts()
 	require.Equal(t, 1, creates)
-	require.Equal(t, "/workspace/sessions/"+userSessionA, reqA.WorkDir)
-	require.Equal(t, "/workspace/sessions/"+userSessionB, reqB.WorkDir)
-	require.Equal(t, "/workspace/sessions/"+userSessionB+"/output", reqB.Env["WEKNORA_SKILL_OUTPUT_DIR"])
-	require.Equal(t, "/workspace/sessions/"+userSessionB+"/input", reqB.Env["WEKNORA_SESSION_INPUT_DIR"])
+	require.Equal(t, userSessionRoot(userSessionA), reqA.WorkDir)
+	require.Equal(t, userSessionRoot(userSessionB), reqB.WorkDir)
+	require.Equal(t, userSessionRoot(userSessionB)+"/output", reqB.Env["WEKNORA_SKILL_OUTPUT_DIR"])
+	require.Equal(t, userSessionRoot(userSessionB)+"/input", reqB.Env["WEKNORA_SESSION_INPUT_DIR"])
 
 	idA, ok := h.mgr.BoundSandboxID(ctx, userSessionA)
 	require.True(t, ok)
@@ -1133,17 +1199,36 @@ func TestUserSessionsShareOneMachineWithSeparateDirectories(t *testing.T) {
 	require.Zero(t, n, "every operation released its leases")
 }
 
-func TestUserSessionCannotLeaveItsWorkspace(t *testing.T) {
+func TestUserSessionMayUseTheWholeMachine(t *testing.T) {
 	h := newUserManagerHarness(t, userAssignmentFor(userSessionA))
 	ctx := ownerCtx()
 	_, err := h.mgr.ExecShellCommand(ctx, userSessionA, "true", "/workspace", time.Second, nil)
-	require.ErrorContains(t, err, "outside allowed roots")
-	err = h.mgr.WriteSessionWorkspaceFile(ctx, userSessionA, "/workspace/sessions/"+userSessionB+"/x", []byte("x"))
-	require.ErrorContains(t, err, "outside the session workspace")
+	require.NoError(t, err, "work_dir is not clamped to the session directory")
+	err = h.mgr.WriteSessionWorkspaceFile(ctx, userSessionA, userSessionRoot(userSessionB)+"/x", []byte("x"))
+	require.NoError(t, err, "a sibling session's directory is not refused any more")
 	err = h.mgr.WriteSessionInputFile(ctx, userSessionA, "/workspace/input/a.pdf", []byte("x"))
-	require.Error(t, err)
-	_, err = h.mgr.ReadSessionFile(ctx, userSessionA, "/workspace/sessions/"+userSessionB+"/x")
-	require.ErrorContains(t, err, "outside the session workspace")
+	require.Error(t, err, "the legacy attachment root stays reserved")
+	_, err = h.mgr.ReadSessionFile(ctx, userSessionA, userSessionRoot(userSessionB)+"/x")
+	require.NoError(t, err, "reads of a sibling's tree go through to the provider")
+}
+
+func TestUserSessionWorkspaceWritesPreserveSiblingInputs(t *testing.T) {
+	h := newUserManagerHarness(t, userAssignmentFor(userSessionA), userAssignmentFor(userSessionB))
+	ctx := ownerCtx()
+	input := userSessionRoot(userSessionB) + "/input/original.txt"
+	require.NoError(t, h.mgr.WriteSessionInputFile(ctx, userSessionB, input, []byte("original")),
+		"application attachment staging remains allowed")
+	writesBefore := len(h.client.writeFiles)
+	err := h.mgr.WriteSessionWorkspaceFile(ctx, userSessionA, input, []byte("modified"))
+	require.ErrorContains(t, err, "read-only")
+	err = h.mgr.WriteSessionWorkspaceFiles(ctx, userSessionA, []SessionWorkspaceFile{
+		{Path: userSessionRoot(userSessionB) + "/output/report.txt", Content: []byte("report")},
+		{Path: userSessionRoot(userSessionB) + "/output/../input/original.txt", Content: []byte("modified")},
+	})
+	require.ErrorContains(t, err, "read-only")
+	require.Len(t, h.client.writeFiles, writesBefore, "reject the entire batch before writing any files")
+	_, err = h.mgr.ReadSessionFile(ctx, userSessionA, input)
+	require.NoError(t, err, "sibling inputs remain readable")
 }
 
 func TestValidityIsReadFreshNotCached(t *testing.T) {
@@ -1155,7 +1240,7 @@ func TestValidityIsReadFreshNotCached(t *testing.T) {
 	h.allocs.release(userSessionA) // deleted by another replica after this manager cached the address
 	_, err = h.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
 	require.ErrorIs(t, err, ErrSandboxSessionDeleted)
-	_, err = h.mgr.ListSessionFiles(ctx, userSessionA, "/workspace/sessions/"+userSessionA+"/output")
+	_, err = h.mgr.ListSessionFiles(ctx, userSessionA, userSessionRoot(userSessionA)+"/output")
 	require.ErrorIs(t, err, ErrSandboxSessionDeleted, "lookup-only reads are admitted the same way")
 }
 
@@ -1331,7 +1416,7 @@ func TestSessionExclusiveWaitsAndOwnerKeepsWorking(t *testing.T) {
 	require.ErrorContains(t, err, "busy", "everyone else waits for the exclusive window")
 }
 
-func TestExclusiveWindowIsAMachineMemberAndBlocksRebuild(t *testing.T) {
+func TestExclusiveWindowIsAMachineMemberAndKeepsSharedSandbox(t *testing.T) {
 	h := newUserManagerHarness(t, userAssignmentFor(userSessionA), userAssignmentFor(userSessionB))
 	ctx := ownerCtx()
 	_, err := h.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
@@ -1345,7 +1430,7 @@ func TestExclusiveWindowIsAMachineMemberAndBlocksRebuild(t *testing.T) {
 	scope := admission.MachineScope(machineDigest(t, userSessionA))
 	n, err := h.admission.ActiveExcept(ctx, scope)
 	require.NoError(t, err)
-	require.Equal(t, 1, n, "rewind and directory delete must be visible to machine rebuild and reclaim")
+	require.Equal(t, 1, n, "rewind and directory delete must be visible to machine reclaim")
 
 	m, _ := userAssignmentFor(userSessionA).UserMachine()
 	_, err = h.mgr.InvalidateConfigSandboxesForMachines(ctx, "cfg-1", []allocation.UserMachine{m})
@@ -1353,7 +1438,7 @@ func TestExclusiveWindowIsAMachineMemberAndBlocksRebuild(t *testing.T) {
 	_, err = h.mgr.ExecShellCommand(ctx, userSessionB, "true", "", time.Second, nil)
 	require.NoError(t, err)
 	kept, _ := h.mgr.BoundSandboxID(ctx, userSessionB)
-	require.Equal(t, first, kept, "a stale rebuild must not delete the machine during the exclusive window")
+	require.Equal(t, first, kept, "image changes must preserve the shared machine during the exclusive window")
 	_, _, _, _, deletesAfter := h.client.counts()
 	require.Equal(t, deletesBefore, deletesAfter)
 
@@ -1361,6 +1446,56 @@ func TestExclusiveWindowIsAMachineMemberAndBlocksRebuild(t *testing.T) {
 	n, err = h.admission.ActiveExcept(ctx, scope)
 	require.NoError(t, err)
 	require.Zero(t, n, "ending the window releases the machine member")
+}
+
+func TestLockRewindSessionIsExclusiveForTheSessionOnly(t *testing.T) {
+	h := newUserManagerHarness(t, userAssignmentFor(userSessionA), userAssignmentFor(userSessionB))
+	ctx := ownerCtx()
+	h.mgr.admissionWait = 50 * time.Millisecond
+	h.mgr.rewindWait = 50 * time.Millisecond
+
+	_, closePTY, err := h.mgr.HoldSessionOperation(ctx, userSessionA, "pty")
+	require.NoError(t, err)
+	_, _, err = h.mgr.LockRewindSession(ctx, userSessionA)
+	require.ErrorIs(t, err, ErrSessionWorkspaceBusy, "A's open terminal blocks A's rewind")
+	locked, err := h.mgr.HasRewindLock(ctx, userSessionA)
+	require.NoError(t, err)
+	require.False(t, locked, "a failed exclusive window releases the rewind lock too")
+	closePTY()
+
+	exCtx, unlock, err := h.mgr.LockRewindSession(ctx, userSessionA)
+	require.NoError(t, err)
+	_, err = h.mgr.ExecShellCommand(exCtx, userSessionA, "true", "", time.Second, nil)
+	require.NoError(t, err, "the rewind's own reset runs inside its window")
+	_, err = h.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
+	require.ErrorIs(t, err, ErrSessionWorkspaceBusy, "anything else of A waits for the rewind")
+	_, err = h.mgr.ExecShellCommand(ctx, userSessionB, "true", "", time.Second, nil)
+	require.NoError(t, err, "B on the same machine is unaffected")
+	unlock()
+
+	_, err = h.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
+	require.NoError(t, err)
+}
+
+func TestLockRewindSessionOnAPerSessionSandboxKeepsTheContext(t *testing.T) {
+	mgr, _ := newSessionManagerExecTestHarness(t)
+	// sessionKey refuses a context with no tenant; the marker still has to
+	// come back on the same context session mode returns unchanged.
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(10000))
+	ctx = context.WithValue(ctx, struct{ k string }{"marker"}, 1)
+	got, unlock, err := mgr.LockRewindSession(ctx, "sess-1")
+	require.NoError(t, err)
+	defer unlock()
+	require.Equal(t, ctx, got)
+	require.Equal(t, 1, got.Value(struct{ k string }{"marker"}))
+}
+
+func userSessionRoot(id string) string {
+	l, err := UserWorkspaceLayout(id)
+	if err != nil {
+		panic(err)
+	}
+	return l.Root
 }
 
 func TestUploadedScriptsStayInTheSessionDirectory(t *testing.T) {
@@ -1372,22 +1507,13 @@ func TestUploadedScriptsStayInTheSessionDirectory(t *testing.T) {
 	h.client.mu.Lock()
 	defer h.client.mu.Unlock()
 	require.NotEmpty(t, h.client.writeFiles)
-	require.Equal(t, "/workspace/sessions/"+userSessionA+"/.weknora/scripts/run.py",
+	require.Equal(t, userSessionRoot(userSessionA)+"/.weknora/scripts/run.py",
 		h.client.writeFiles[len(h.client.writeFiles)-1].path)
 }
 
-func TestMultiReplicaAdmissionBlocksRebuildAcrossManagers(t *testing.T) {
-	mini := miniredis.RunT(t)
-	client := newFakeRemoteClient(SandboxTypeCube) // one provider shared by both replicas
-	replica := func() *userHarness {
-		rc := redis.NewClient(&redis.Options{Addr: mini.Addr()})
-		t.Cleanup(func() { _ = rc.Close() })
-		store, err := NewRedisSessionSandboxBindingStore(rc, "weknora")
-		require.NoError(t, err)
-		return newUserManagerHarnessWith(t, client, store, admission.NewRedis(rc, "weknora:sandbox:user:"),
-			userAssignmentFor(userSessionA), userAssignmentFor(userSessionB))
-	}
-	r1, r2 := replica(), replica()
+func TestMultiReplicaSharedMachineSurvivesDesktopDisconnect(t *testing.T) {
+	r1, r2, _ := multiReplicaPair(t, "",
+		userAssignmentFor(userSessionA), userAssignmentFor(userSessionB))
 	ctx := ownerCtx()
 
 	_, err := r1.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
@@ -1403,11 +1529,379 @@ func TestMultiReplicaAdmissionBlocksRebuildAcrossManagers(t *testing.T) {
 	_, err = r1.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
 	require.NoError(t, err)
 	kept, _ := r1.mgr.BoundSandboxID(ctx, userSessionA)
-	require.Equal(t, first, kept, "a desktop on another replica blocks the rebuild")
+	require.Equal(t, first, kept, "a skill image change keeps the machine while another replica uses its desktop")
 
 	release()
 	_, err = r1.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
 	require.NoError(t, err)
-	rebuilt, _ := r1.mgr.BoundSandboxID(ctx, userSessionA)
-	require.NotEqual(t, first, rebuilt)
+	kept, _ = r1.mgr.BoundSandboxID(ctx, userSessionA)
+	require.Equal(t, first, kept, "disconnecting must not trigger a deferred rebuild")
+}
+
+func TestDeleteSessionWorkspacesWaitsForTheSessionAndRemovesOnlyIt(t *testing.T) {
+	h := newUserManagerHarness(t, userAssignmentFor(userSessionA), userAssignmentFor(userSessionB))
+	ctx := ownerCtx()
+	_, err := h.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
+	require.NoError(t, err)
+	_, connectsBefore, _, _, _ := h.client.counts()
+	m, _ := userAssignmentFor(userSessionA).UserMachine()
+
+	_, releasePTY, err := h.mgr.HoldSessionOperation(ctx, userSessionA, "pty")
+	require.NoError(t, err)
+	deleted, err := h.mgr.DeleteSessionWorkspaces(ctx, m, []string{userSessionA})
+	require.NoError(t, err)
+	require.Empty(t, deleted, "an attached terminal of A keeps A's directory until it leaves")
+	releasePTY()
+
+	deleted, err = h.mgr.DeleteSessionWorkspaces(ctx, m, []string{userSessionA})
+	require.NoError(t, err)
+	require.Equal(t, []string{userSessionA}, deleted)
+	_, connectsAfter, _, _, deletes := h.client.counts()
+	require.Greater(t, connectsAfter, connectsBefore, "deleting a session connects (and resumes) the machine")
+	require.Zero(t, deletes, "the shared machine itself stays")
+	cmd := lastExecRequest(t, h.client).Command
+	layout, err := h.mgr.SessionWorkspaceLayout(context.Background(), userSessionA)
+	require.NoError(t, err)
+	require.Contains(t, cmd, layout.Root)
+	require.Contains(t, cmd, layout.GitDir)
+	require.NotContains(t, cmd, userSessionB)
+	require.Contains(t, cmd, "-L", "symlinked parents are refused, not followed")
+}
+
+func TestDeleteSessionWorkspacesAlsoRemovesTheBrowserRoot(t *testing.T) {
+	h := newUserManagerHarness(t, userAssignmentFor(userSessionA))
+	ctx := ownerCtx()
+	_, err := h.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
+	require.NoError(t, err)
+	m, ok := userAssignmentFor(userSessionA).UserMachine()
+	require.True(t, ok)
+
+	_, err = h.mgr.DeleteSessionWorkspaces(ctx, m, []string{userSessionA})
+	require.NoError(t, err)
+
+	layout, err := UserWorkspaceLayout(userSessionA)
+	require.NoError(t, err)
+	script := lastExecRequest(t, h.client).Command
+	require.Contains(t, script, ShellQuote(layout.BrowserRoot))
+	require.Contains(t, script, ShellQuote(layout.GitDir), "existing targets stay")
+	require.Contains(t, script, "command -v wk-display")
+	releaseAt := strings.Index(script, "wk-display release "+ShellQuote(userSessionA))
+	removeAt := strings.Index(script, ShellQuote(layout.BrowserRoot))
+	require.GreaterOrEqual(t, releaseAt, 0)
+	require.Less(t, removeAt, releaseAt, "release runs after the browser directory is removed")
+	require.NotContains(t, script, "wk-display release "+ShellQuote(userSessionB),
+		"deleting A must not release B's seat")
+}
+
+func TestDeleteSessionWorkspacesCompletesOnlyWhenTheMachineIsProvablyGone(t *testing.T) {
+	h := newUserManagerHarness(t)
+	m, _ := userAssignmentFor(userSessionA).UserMachine()
+	deleted, err := h.mgr.DeleteSessionWorkspaces(ownerCtx(), m, []string{userSessionA})
+	require.NoError(t, err)
+	require.Equal(t, []string{userSessionA}, deleted, "the provider lists nothing with this identity")
+}
+
+func TestDeleteSessionWorkspacesReadoptsAMachineWhoseBindingWasLost(t *testing.T) {
+	h := newUserManagerHarness(t, userAssignmentFor(userSessionA), userAssignmentFor(userSessionB))
+	// DefaultConfig closes inbound. This case is the provider that does not
+	// require a token, so re-adoption restores the same sandbox. A closed
+	// inbound policy must not bind the empty token; that is covered separately.
+	h.mgr.lifecycle.createRequest.Network.AllowPublicTraffic = nil
+	ctx := ownerCtx()
+	_, err := h.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
+	require.NoError(t, err)
+	m, _ := userAssignmentFor(userSessionA).UserMachine()
+	sandboxID, _ := h.mgr.BoundSandboxID(ctx, userSessionA)
+	_, err = h.mgr.bindings.DeleteIfMatch(ctx, h.mgr.UserMachineKey(m), h.client.provider, sandboxID) // Redis lost it
+	require.NoError(t, err)
+
+	deleted, err := h.mgr.DeleteSessionWorkspaces(ctx, m, []string{userSessionA})
+	require.NoError(t, err)
+	require.Equal(t, []string{userSessionA}, deleted)
+	require.Contains(t, lastExecRequest(t, h.client).Command, userSessionRoot(userSessionA),
+		"the files are really deleted on the machine B will keep using")
+	rebound, _ := h.mgr.BoundSandboxID(ctx, userSessionB)
+	require.Equal(t, sandboxID, rebound, "re-adopted, not recreated")
+}
+
+func TestDeleteSessionWorkspacesKeepsTheTaskWhenAbsenceCannotBeProven(t *testing.T) {
+	h := newUserManagerHarness(t)
+	h.client.capabilities.SupportsListSandboxes = false
+	m, _ := userAssignmentFor(userSessionA).UserMachine()
+	deleted, err := h.mgr.DeleteSessionWorkspaces(ownerCtx(), m, []string{userSessionA})
+	require.ErrorIs(t, err, ErrMachineAbsenceUnprovable)
+	require.Empty(t, deleted)
+}
+
+func TestDeleteSessionWorkspacesStopsTheCommandWhenALeaseIsLost(t *testing.T) {
+	h := newUserManagerHarness(t, userAssignmentFor(userSessionA))
+	ctx := ownerCtx()
+	_, err := h.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
+	require.NoError(t, err)
+	m, _ := userAssignmentFor(userSessionA).UserMachine()
+	h.client.execHook = func(req RemoteExecRequest) (*RemoteExecResult, error) {
+		if strings.Contains(req.Command, "rm -rf") {
+			h.admission.LoseBarrier(admission.SessionScope(m.Digest("weknora"), userSessionA))
+			time.Sleep(50 * time.Millisecond) // the cancellation reaches the call
+			return nil, context.Canceled
+		}
+		return &RemoteExecResult{}, nil
+	}
+	deleted, err := h.mgr.DeleteSessionWorkspaces(ctx, m, []string{userSessionA})
+	require.ErrorIs(t, err, admission.ErrLeaseLost)
+	require.Empty(t, deleted, "a deletion that may not have run is retried, not completed")
+}
+
+func TestInvalidateConfigSandboxesMarksUserMachines(t *testing.T) {
+	h := newUserManagerHarness(t, userAssignmentFor(userSessionA))
+	ctx := ownerCtx()
+	_, err := h.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
+	require.NoError(t, err)
+	m, _ := userAssignmentFor(userSessionA).UserMachine()
+	h.allocs.machines = []allocation.UserMachine{m}
+
+	n, err := h.mgr.InvalidateConfigSandboxes(ctx, 42, "cfg-1")
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	b, err := h.mgr.bindings.Get(ctx, h.mgr.UserMachineKey(m))
+	require.NoError(t, err)
+	require.NotNil(t, b.StaleAt)
+}
+
+func TestWorkspaceForkHoldsLeasesAndCopiesWithOneGuardedScript(t *testing.T) {
+	h := newUserManagerHarness(t, userAssignmentFor(userSessionA))
+	ctx := ownerCtx()
+	_, err := h.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
+	require.NoError(t, err)
+	sha, older, foreign := strings.Repeat("c", 40), strings.Repeat("b", 40), strings.Repeat("e", 40)
+	h.client.execHook = func(req RemoteExecRequest) (*RemoteExecResult, error) {
+		if strings.Contains(req.Command, "uploadpack.allowAnySHA1InWant") {
+			return &RemoteExecResult{Stdout: "R " + sha + "\nR " + older + "\n"}, nil
+		}
+		return &RemoteExecResult{}, nil
+	}
+
+	fork, err := h.mgr.BeginWorkspaceFork(ctx, userSessionA)
+	require.NoError(t, err)
+	require.NotEmpty(t, fork.SandboxID())
+	machine, _ := userAssignmentFor(userSessionA).UserMachine()
+	active, err := h.admission.ActiveExcept(ctx, admission.MachineScope(machine.Digest("weknora")))
+	require.NoError(t, err)
+	require.Equal(t, 1, active, "the fork holds the machine until Release")
+
+	reachable, err := fork.Copy(userSessionB, sha, []string{sha, older, foreign})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{sha: true, older: true}, reachable)
+	req := lastExecRequest(t, h.client)
+	require.Equal(t, "root", req.User)
+	require.Contains(t, req.Command, "/var/lib/weknora/sessions/c812e1edb644.git")
+	require.Contains(t, req.Command, userSessionRoot(userSessionB))
+	require.Contains(t, req.Command, "core.hooksPath=/dev/null")
+	require.Contains(t, req.Command, `"160000"`, "gitlinks are refused")
+	require.Contains(t, req.Command, "merge-base --is-ancestor")
+
+	_, err = fork.Copy("not-a-uuid", sha, nil)
+	require.Error(t, err)
+	_, err = fork.Copy(userSessionB, "abc", nil)
+	require.Error(t, err)
+
+	require.NoError(t, fork.Remove(userSessionB))
+	require.Contains(t, lastExecRequest(t, h.client).Command, userSessionRoot(userSessionB))
+	fork.Release()
+	active, _ = h.admission.ActiveExcept(ctx, admission.MachineScope(machine.Digest("weknora")))
+	require.Zero(t, active)
+}
+
+func TestWorkspaceForkStopsAfterTheLeaseIsLost(t *testing.T) {
+	h := newUserManagerHarness(t, userAssignmentFor(userSessionA))
+	ctx := ownerCtx()
+	_, err := h.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
+	require.NoError(t, err)
+	fork, err := h.mgr.BeginWorkspaceFork(ctx, userSessionA)
+	require.NoError(t, err)
+	defer fork.Release()
+	machine, _ := userAssignmentFor(userSessionA).UserMachine()
+	h.admission.ExpireMember(admission.MachineScope(machine.Digest("weknora")),
+		fork.(interface{ Member() string }).Member())
+
+	require.Eventually(t, func() bool {
+		_, err := fork.Copy(userSessionB, strings.Repeat("c", 40), nil)
+		return errors.Is(err, admission.ErrLeaseLost)
+	}, time.Second, 10*time.Millisecond)
+}
+
+func TestWorkspaceForkWithoutAMachineReportsNoLiveSandbox(t *testing.T) {
+	h := newUserManagerHarness(t, userAssignmentFor(userSessionA))
+	_, err := h.mgr.BeginWorkspaceFork(ownerCtx(), userSessionA)
+	require.ErrorIs(t, err, ErrNoLiveSessionSandbox, "fork never creates the source's machine")
+}
+
+func TestUserModeTerminalCreatesTheSessionDirectoryFirst(t *testing.T) {
+	h := newUserManagerHarness(t, userAssignmentFor(userSessionA), userAssignmentFor(userSessionB))
+	ctx := ownerCtx()
+	_, err := h.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
+	require.NoError(t, err)
+
+	term, err := h.mgr.OpenSessionTerminal(ctx, userSessionB, RemoteTerminalOptions{})
+	require.NoError(t, err)
+	defer func() { _ = term.Close() }()
+
+	cmd := lastExecRequest(t, h.client).Command
+	require.Contains(t, cmd, "mkdir -p")
+	require.Contains(t, cmd, userSessionRoot(userSessionB))
+	require.Equal(t, userSessionRoot(userSessionB), h.client.lastTerminalOptions().Cwd)
+}
+
+func TestUserModeTerminalNeverReattachesAClientPID(t *testing.T) {
+	h := newUserManagerHarness(t, userAssignmentFor(userSessionA))
+	ctx := ownerCtx()
+	_, err := h.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
+	require.NoError(t, err)
+	term, err := h.mgr.OpenSessionTerminal(ctx, userSessionA, RemoteTerminalOptions{AttachPID: 4242})
+	require.NoError(t, err)
+	defer func() { _ = term.Close() }()
+	opts := h.client.lastTerminalOptions()
+	require.Zero(t, opts.AttachPID, "a PID on a shared machine may belong to another session")
+	require.Equal(t, userSessionRoot(userSessionA), opts.Cwd)
+}
+
+func TestMultiReplicaRealRedisFirstAllocationCreatesOneMachine(t *testing.T) {
+	r1, r2, _ := multiReplicaPair(t, integrationEnv(t, "WEKNORA_TEST_REDIS_ADDR"),
+		userAssignmentFor(userSessionA), userAssignmentFor(userSessionB))
+	ctx := ownerCtx()
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			h, sid := r1, userSessionA
+			if i%2 == 1 {
+				h, sid = r2, userSessionB
+			}
+			_, err := h.mgr.ExecShellCommand(ctx, sid, "true", "", time.Second, nil)
+			errs <- err
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	creates, _, _, _, _ := r1.client.counts()
+	require.Equal(t, 1, creates, "two replicas racing the first exec create one shared machine")
+	a, okA := r1.mgr.BoundSandboxID(ctx, userSessionA)
+	b, okB := r2.mgr.BoundSandboxID(ctx, userSessionB)
+	require.True(t, okA)
+	require.True(t, okB)
+	require.NotEmpty(t, a)
+	require.Equal(t, a, b)
+}
+
+func TestMultiReplicaRealRedisLeaseBlocksReclaimAndKeepsSharedSandbox(t *testing.T) {
+	r1, r2, _ := multiReplicaPair(t, integrationEnv(t, "WEKNORA_TEST_REDIS_ADDR"),
+		userAssignmentFor(userSessionA), userAssignmentFor(userSessionB))
+	ctx := ownerCtx()
+	_, err := r1.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
+	require.NoError(t, err)
+	first, _ := r1.mgr.BoundSandboxID(ctx, userSessionA)
+	m, _ := userAssignmentFor(userSessionA).UserMachine()
+
+	_, closePTY, err := r2.mgr.HoldSessionOperation(ctx, userSessionB, "pty")
+	require.NoError(t, err)
+
+	_, err = r1.mgr.InvalidateConfigSandboxesForMachines(ctx, "cfg-1", []allocation.UserMachine{m})
+	require.NoError(t, err)
+	_, err = r1.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
+	require.NoError(t, err)
+	kept, _ := r1.mgr.BoundSandboxID(ctx, userSessionA)
+	require.Equal(t, first, kept, "image changes must preserve the shared machine across replicas")
+
+	ok, err := r1.mgr.ReclaimUserMachine(ctx, m, func(context.Context) (bool, error) { return true, nil })
+	require.NoError(t, err)
+	require.False(t, ok, "and blocks reclaim")
+
+	closePTY()
+	_, err = r1.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
+	require.NoError(t, err)
+	kept, _ = r1.mgr.BoundSandboxID(ctx, userSessionA)
+	require.Equal(t, first, kept, "disconnecting must not trigger a deferred rebuild")
+}
+
+func TestMultiReplicaRealRedisLostLeaseStopsTheHolderAndFreesTheMachine(t *testing.T) {
+	r1, r2, raw := multiReplicaPair(t, integrationEnv(t, "WEKNORA_TEST_REDIS_ADDR"),
+		userAssignmentFor(userSessionA), userAssignmentFor(userSessionB))
+	ctx := ownerCtx()
+	_, err := r1.mgr.ExecShellCommand(ctx, userSessionA, "true", "", time.Second, nil)
+	require.NoError(t, err)
+	m, _ := userAssignmentFor(userSessionA).UserMachine()
+
+	opCtx, release, err := r2.mgr.HoldSessionOperation(ctx, userSessionB, "desktop")
+	require.NoError(t, err)
+	defer release()
+
+	// Fault injection: the admission keys vanish (failover to a replica that
+	// had not received them, or an operator FLUSHDB).
+	keys, err := raw.Keys(ctx, "*"+m.Digest(r1.mgr.Namespace())+"*:ops").Result()
+	require.NoError(t, err)
+	require.NotEmpty(t, keys)
+	require.NoError(t, raw.Del(ctx, keys...).Err())
+
+	// HoldSessionOperation uses admission.DefaultHoldTTL. Renewal is ttl/3 and
+	// is not configurable from the test, so the wait is bounded by that TTL:
+	// a failed confirmation inside the margin reports the lease lost.
+	select {
+	case <-opCtx.Done():
+		require.ErrorIs(t, context.Cause(opCtx), admission.ErrLeaseLost)
+	case <-time.After(admission.DefaultHoldTTL):
+		t.Fatal("the holder kept running after its lease was gone")
+	}
+	n, err := raw.Exists(ctx, keys...).Result()
+	require.NoError(t, err)
+	require.Zero(t, n, "renewal must not resurrect a lost member")
+
+	ok, err := r1.mgr.ReclaimUserMachine(ctx, m, func(context.Context) (bool, error) { return true, nil })
+	require.NoError(t, err)
+	require.True(t, ok, "with the holder gone the machine can be reclaimed")
+}
+
+func TestWithBrowserEnvOverridesCallerValues(t *testing.T) {
+	in := map[string]string{
+		"WEKNORA_SESSION_ID":   "spoofed",
+		"WEKNORA_BROWSER_ROOT": "/tmp/spoofed",
+		"KEEP":                 "1",
+	}
+	out := withBrowserEnv(in, "sid-1", RemoteWorkspaceLayout())
+	require.Equal(t, "sid-1", out["WEKNORA_SESSION_ID"])
+	require.Equal(t, "/var/lib/weknora/browser/session", out["WEKNORA_BROWSER_ROOT"])
+	require.Equal(t, "1", out["KEEP"])
+	require.Equal(t, "spoofed", in["WEKNORA_SESSION_ID"], "input map must not be mutated")
+}
+
+func TestWithBrowserEnvLeavesLayoutsWithoutBrowserRootAlone(t *testing.T) {
+	out := withBrowserEnv(map[string]string{"A": "b"}, "sid-1", WorkspaceLayout{})
+	require.Equal(t, map[string]string{"A": "b"}, out)
+}
+
+func TestUserSessionExecGetsItsOwnBrowserEnv(t *testing.T) {
+	h := newUserManagerHarness(t, userAssignmentFor(userSessionA), userAssignmentFor(userSessionB))
+	ctx := ownerCtx()
+	_, err := h.mgr.ExecShellCommand(ctx, userSessionB, "true", "", time.Second, map[string]string{
+		"WEKNORA_SESSION_ID": userSessionA, // a model-supplied value must not win
+	})
+	require.NoError(t, err)
+	req := lastExecRequest(t, h.client)
+	require.Equal(t, userSessionB, req.Env["WEKNORA_SESSION_ID"])
+	require.Equal(t, "/var/lib/weknora/sessions/"+userSessionB+".browser", req.Env["WEKNORA_BROWSER_ROOT"])
+}
+
+func TestDesktopEnsureStyleExecCarriesTheSessionIdentity(t *testing.T) {
+	h := newUserManagerHarness(t, userAssignmentFor(userSessionB))
+	_, err := h.mgr.ExecShellCommandWithOptions(ownerCtx(), userSessionB, "true", ShellExecOptions{
+		Timeout: time.Second, SkipWorkspacePrep: true,
+	})
+	require.NoError(t, err)
+	req := lastExecRequest(t, h.client)
+	require.Equal(t, userSessionB, req.Env["WEKNORA_SESSION_ID"],
+		"ensure.sh reads it to choose this session's workspace")
 }

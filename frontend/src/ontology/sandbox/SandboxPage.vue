@@ -201,7 +201,7 @@
         <span class="text-slate-400 text-[10px]">实时风险评分</span>
         <div class="space-y-0.5 text-[10px]">
           <div v-for="(r, i) in topRisks" :key="i" class="flex items-center justify-between gap-2">
-            <span class="truncate text-slate-300">{{ i + 1 }} {{ r.label }}</span>
+            <span class="truncate text-slate-300">{{ Number(i) + 1 }} {{ r.label }}</span>
             <span class="font-mono font-bold shrink-0" :class="r.score >= 0.5 ? 'text-rose-400' : 'text-amber-400'">
               {{ Number(r.score || 0).toFixed(2) }}
             </span>
@@ -800,6 +800,7 @@ const traceTabs = [
   { key: 'goals' as const, label: '目标体系' },
 ]
 const traceTab = ref<'trace' | 'future' | 'rules' | 'goals'>('trace')
+const rootEl = ref<HTMLElement | null>(null)
 
 // ---- 世界切换弹层 ----
 const wpop = ref(false)

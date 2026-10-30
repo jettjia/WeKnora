@@ -349,7 +349,7 @@ async function advanceNode() { selected.value = null; await doStep(1) }
 function injectAsk() {
   const s = selected.value
   if (!s) return
-  const text = `针对实体「${s.label}」在 T${s.stage.tick} 的${s.level === 'L1' ? '行动效果' : '规则传播'}展开推演分析:${s.stage.desc}`
+  const text = `针对实体「${s.label}」在 T${s.stage.tick} 的${s.stage.level === 'L1' ? '行动效果' : '规则传播'}展开推演分析:${s.stage.desc}`
   selected.value = null
   emit('ask', text)
 }

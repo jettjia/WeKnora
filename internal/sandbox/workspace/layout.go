@@ -6,6 +6,8 @@
 package workspace
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path"
 	"strings"
@@ -25,6 +27,11 @@ const (
 	// repositories, outside the work trees for the same reason GitDir is.
 	UserSessionsRoot = Root + "/sessions"
 	UserGitRoot      = "/var/lib/weknora/sessions"
+
+	// RemoteBrowserRoot is the agent-browser state root on a machine one
+	// session owns. Outside Root for the same reason GitDir is: Root is a
+	// git work tree committed with add -A.
+	RemoteBrowserRoot = "/var/lib/weknora/browser/session"
 )
 
 // Origin says what kind of workspace a layout describes. Isolation policy
@@ -72,6 +79,9 @@ type Layout struct {
 	// GitDir is the checkpoint repository for Root. Empty when the backend
 	// does not version the workspace (host).
 	GitDir string
+	// BrowserRoot holds the session's agent-browser home and profile. Never
+	// under Root. Exported to the sandbox as WEKNORA_BROWSER_ROOT.
+	BrowserRoot string
 	// WorkDirRoots limits shell work_dir on a shared machine. Empty means
 	// unrestricted for remote layouts; host layouts clamp to WriteRoots.
 	WorkDirRoots []string
@@ -97,6 +107,7 @@ func (l Layout) Normalized() Layout {
 	l.InputDir = cleanLayoutPath(l.InputDir)
 	l.OutputDir = cleanLayoutPath(l.OutputDir)
 	l.GitDir = cleanLayoutPath(l.GitDir)
+	l.BrowserRoot = cleanLayoutPath(l.BrowserRoot)
 	l.WriteRoots = cleanLayoutRoots(l.WriteRoots)
 	l.ReadRoots = cleanLayoutRoots(l.ReadRoots)
 	l.WorkDirRoots = cleanLayoutRoots(l.WorkDirRoots)
@@ -107,38 +118,56 @@ func (l Layout) Normalized() Layout {
 // Remote is the /workspace layout of a machine one session owns.
 func Remote() Layout {
 	return Layout{
-		Origin:     OriginRemote,
-		Root:       Root,
-		WriteRoots: []string{Root, OutputDir},
-		ReadRoots:  []string{OutputDir, InputDir, Root},
-		InputDir:   InputDir,
-		OutputDir:  OutputDir,
-		Hint:       Root,
-		GitDir:     GitDir,
+		Origin:      OriginRemote,
+		Root:        Root,
+		WriteRoots:  []string{Root, OutputDir},
+		ReadRoots:   []string{OutputDir, InputDir, Root},
+		InputDir:    InputDir,
+		OutputDir:   OutputDir,
+		Hint:        Root,
+		GitDir:      GitDir,
+		BrowserRoot: RemoteBrowserRoot,
 	}
 }
 
 // UserSession is the layout of sessionID on a machine its owner's sessions
 // share. Only canonical lower-case UUIDs are accepted, so the id can never
-// carry a path segment of its own.
+// carry a path segment of its own. The directory name is SessionDirName, not
+// the full UUID: the model sees this path on every turn. The session root
+// anchors commands and artifact collection; it is not a tool-layer access
+// boundary — tools treat the machine like a session-owned one.
 func UserSession(sessionID string) (Layout, error) {
-	if !IsCanonicalUUID(sessionID) {
-		return Layout{}, fmt.Errorf("workspace: session id %q is not a canonical UUID", sessionID)
+	name, err := SessionDirName(sessionID)
+	if err != nil {
+		return Layout{}, err
 	}
-	root := path.Join(UserSessionsRoot, sessionID)
+	root := path.Join(UserSessionsRoot, name)
 	input := path.Join(root, "input")
 	output := path.Join(root, "output")
 	return Layout{
-		Origin:       OriginRemoteShared,
-		Root:         root,
-		WriteRoots:   []string{root, output},
-		ReadRoots:    []string{output, input, root, SkillsImageRoot},
-		InputDir:     input,
-		OutputDir:    output,
-		Hint:         root,
-		GitDir:       path.Join(UserGitRoot, sessionID+".git"),
-		WorkDirRoots: []string{root, TmpRoot, SkillsImageRoot},
+		Origin:      OriginRemoteShared,
+		Root:        root,
+		WriteRoots:  []string{Root, OutputDir},
+		ReadRoots:   []string{output, input, root, SkillsImageRoot},
+		InputDir:    input,
+		OutputDir:   output,
+		Hint:        root,
+		GitDir:      path.Join(UserGitRoot, name+".git"),
+		BrowserRoot: path.Join(UserGitRoot, sessionID+".browser"),
 	}, nil
+}
+
+// SessionDirName is the on-disk directory for a canonical session UUID: the
+// first 12 hex characters of the id's SHA-256. The hash uses every bit of the
+// UUID, so a collision needs roughly a million sessions on one machine, and
+// the name is deterministic: no mapping is stored anywhere. The full id stays
+// the session's identity everywhere else.
+func SessionDirName(sessionID string) (string, error) {
+	if !IsCanonicalUUID(sessionID) {
+		return "", fmt.Errorf("workspace: session id %q is not a canonical UUID", sessionID)
+	}
+	sum := sha256.Sum256([]byte(sessionID))
+	return hex.EncodeToString(sum[:])[:12], nil
 }
 
 // FailedHost is what tools and prompts use when a layout provider exists but
