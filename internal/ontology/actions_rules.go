@@ -304,6 +304,19 @@ func (e *Engine) runActionRules(ctx context.Context, tenantID uint64, a *Action,
 	}
 	defer closer()
 
+	// 先统计命中行数:MySQL 驱动默认返回 changed rows,「命中 1 行但值已等于
+	// 目标状态」时 RowsAffected=0,与「一行都没命中」无法区分。两者语义完全不同:
+	// 前者是幂等成功,后者是入参/并发错误(TASK-1)。
+	whereSQL, wargs := rulesWhereSQL(cfg, params)
+	var matched int64
+	if err := db.Table(cfg.Table).Where(whereSQL, wargs...).Count(&matched).Error; err != nil {
+		return &RunActionResult{OK: false, ActionName: a.Name, Detail: "统计目标行失败:" + err.Error()}, nil
+	}
+	if matched == 0 {
+		return &RunActionResult{OK: false, ActionName: a.Name,
+			Detail: "未命中目标行(定位条件无匹配数据),请检查参数或目标数据是否已被并发修改"}, nil
+	}
+
 	row, err := e.rulesSelectRow(ctx, db, cfg, params, e.conditionSelectColumns(ctx, tenantID, a, cfg))
 	if err != nil {
 		return &RunActionResult{OK: false, ActionName: a.Name, Detail: err.Error()}, nil
@@ -323,15 +336,19 @@ func (e *Engine) runActionRules(ctx context.Context, tenantID uint64, a *Action,
 		args = append(args, v)
 		after[eff.Column] = v
 	}
-	whereSQL, wargs := rulesWhereSQL(cfg, params)
 	args = append(args, wargs...)
 	res := db.Table(cfg.Table).Exec("UPDATE "+dbinspector.QuoteIdent(cfg.Table)+" SET "+strings.Join(setSQL, ", ")+" WHERE "+whereSQL, args...)
 	if res.Error != nil {
 		return &RunActionResult{OK: false, ActionName: a.Name, Detail: "更新失败:" + res.Error.Error()}, nil
 	}
-	changed, _ := json.Marshal(map[string]any{"before": row, "after": after, "rows": res.RowsAffected})
-	return &RunActionResult{OK: res.RowsAffected > 0, ActionName: a.Name,
-		Detail: fmt.Sprintf("已更新 %d 行", res.RowsAffected), Response: string(changed)}, nil
+	noop := res.RowsAffected == 0
+	detail := fmt.Sprintf("已更新 %d 行", res.RowsAffected)
+	if noop {
+		// 命中行存在但值已经是目标状态:幂等成功,不是失败。
+		detail = fmt.Sprintf("目标状态已满足,未产生变更(命中 %d 行)", matched)
+	}
+	changed, _ := json.Marshal(map[string]any{"before": row, "after": after, "rows": res.RowsAffected, "matched": matched})
+	return &RunActionResult{OK: true, Noop: noop, ActionName: a.Name, Detail: detail, Response: string(changed)}, nil
 }
 
 // PreviewAction 提交/审批前的预览:rules=before→after(SELECT 不更新);api=实际请求; mcp=工具与入参。

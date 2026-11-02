@@ -476,6 +476,54 @@ func TestRulesExecution(t *testing.T) {
 	require.EqualValues(t, 1, execResp["rows"])
 	require.Equal(t, "100.00", fmt.Sprintf("%v", execResp["before"].(map[string]any)["budget"]))
 
+	// ②b 幂等重放(TASK-1):同参再执行,命中 1 行但 changed=0 → 成功 + noop
+	again, err := eng.RunAction(ctx, tenant, user, act.ID,
+		map[string]any{"rule_id": "ROW-1", "new_budget": 888.5}, "rest")
+	require.NoError(t, err)
+	require.True(t, again.OK, again.Detail)
+	require.True(t, again.Noop, "目标状态已满足时应标记 noop")
+	require.Contains(t, again.Detail, "目标状态已满足")
+	require.NotContains(t, again.Detail, "已更新 0 行")
+
+	audits = nil
+	require.NoError(t, eng.repo.DB().WithContext(ctx).
+		Where("tenant_id = ? AND action = ? AND target = ?", tenant, "kg.action", "action:调整规则预算").
+		Find(&audits).Error)
+	require.Len(t, audits, 2)
+	var noopDet map[string]any
+	require.NoError(t, json.Unmarshal(audits[1].Detail, &noopDet))
+	require.Equal(t, "success", noopDet["run"], "幂等重放必须记 success,不能记 failed")
+	require.Equal(t, true, noopDet["noop"])
+
+	// ②c 目标行不存在(TASK-1):明确「未命中目标行」,而不是「更新 0 行」
+	miss, err := eng.RunAction(ctx, tenant, user, act.ID,
+		map[string]any{"rule_id": "NO-SUCH-ROW", "new_budget": 1}, "rest")
+	require.NoError(t, err)
+	require.False(t, miss.OK)
+	require.Contains(t, miss.Detail, "未命中目标行")
+
+	// ②d 审批重放(TASK-1):行已是目标值时批准,审批单必须 success+noop
+	approval := mk()
+	approval.Name = "审批调整预算"
+	approval.ApprovalRequired = true
+	actApproval, err := eng.CreateAction(ctx, tenant, user, approval)
+	require.NoError(t, err)
+	pending, err := eng.RunAction(ctx, tenant, user, actApproval.ID,
+		map[string]any{"rule_id": "ROW-1", "new_budget": 999}, "rest")
+	require.NoError(t, err)
+	require.True(t, pending.Pending)
+	// 模拟目标值已在批准前生效(例如人工先改过库)
+	_, _ = sqlDB.Exec("UPDATE ontology_rules_test.promo_rule SET budget=999.00 WHERE id='ROW-1'")
+	approvedRun, err := eng.ApproveRun(ctx, tenant, user, user, "admin", pending.RunID, "")
+	require.NoError(t, err)
+	require.Equal(t, RunSuccess, approvedRun.Status, "幂等批准不应记 failed")
+	var approveResult map[string]any
+	require.NoError(t, json.Unmarshal(approvedRun.Result, &approveResult))
+	require.Equal(t, true, approveResult["noop"])
+	require.Contains(t, fmt.Sprintf("%v", approveResult["detail"]), "目标状态已满足")
+	// 复原预算,供后续预览断言(before=888.50)
+	_, _ = sqlDB.Exec("UPDATE ontology_rules_test.promo_rule SET budget=888.50 WHERE id='ROW-1'")
+
 	// ③ 行状态改走 → 条件不满足,提交被拒
 	_, _ = sqlDB.Exec("UPDATE ontology_rules_test.promo_rule SET status='已生效' WHERE id='ROW-1'")
 	res2, err := eng.RunAction(ctx, tenant, user, act.ID,

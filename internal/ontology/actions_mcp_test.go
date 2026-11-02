@@ -88,6 +88,8 @@ func TestMCPExecution(t *testing.T) {
 	require.Contains(t, string(audits[0].Detail), `"run":"success"`)
 	require.Contains(t, string(audits[0].Detail), `"binding":"mcp"`)
 	require.Contains(t, string(audits[0].Detail), `"via":"agent"`)
+	require.NotContains(t, string(audits[0].Detail), `"latencyMs":0`, "MCP 审计应带真实耗时")
+	require.Greater(t, res.LatencyMS, int64(0), "MCP 执行应记录耗时")
 
 	// 未绑定工具 → 明确拒绝
 	nt, err := eng.CreateAction(ctx, tenant, user, &Action{

@@ -133,6 +133,7 @@ type RunActionResult struct {
 	LatencyMS   int64  `json:"latencyMs,omitempty"`
 	Response    string `json:"response,omitempty"`
 	Pending     bool   `json:"pending,omitempty"`     // true = 已提交审批,未执行
+	Noop        bool   `json:"noop,omitempty"`        // true = 行已命中但目标状态已满足,未产生变更
 	RunID       string `json:"runId,omitempty"`       // 审批单号(pending 时返回)
 	ApproveHint string `json:"approveHint,omitempty"` // 审批说明(谁批/在哪批/冻结入参)
 	Impact      string `json:"impact,omitempty"`      // 影响声明:批准后将发生什么
@@ -176,19 +177,9 @@ func (e *Engine) RunAction(ctx context.Context, tenantID uint64, userID, actionI
 			Impact:      ComposeActionImpact(a)}, nil
 	}
 
-	res := &RunActionResult{ActionName: a.Name}
 	// 所有绑定都必须走下面的统一审计块:此前 mcp/rules 分支在这里提前 return,
 	// 低风险行动直接改业务库却没有任何审计记录(合规缺口,2026-11-02 回归)。
-	switch a.Binding {
-	case ActionBindingAPI:
-		res, err = e.runActionAPI(ctx, tenantID, a, params)
-	case ActionBindingMCP:
-		res, err = e.runActionMCP(ctx, tenantID, a, params)
-	case ActionBindingRules:
-		res, err = e.runActionRules(ctx, tenantID, a, params)
-	default:
-		return &RunActionResult{OK: false, ActionName: a.Name, Detail: "未知执行绑定 " + a.Binding}, nil
-	}
+	res, err := e.execActionByBinding(ctx, tenantID, a, params)
 	if err != nil {
 		return nil, err
 	}
@@ -202,6 +193,9 @@ func (e *Engine) RunAction(ctx context.Context, tenantID uint64, userID, actionI
 	if res.Detail != "" {
 		detail["detail"] = truncateRunes(res.Detail, 300)
 	}
+	if res.Noop {
+		detail["noop"] = true
+	}
 	if res.Response != "" {
 		detail["response"] = truncateRunes(res.Response, 300)
 	}
@@ -209,6 +203,35 @@ func (e *Engine) RunAction(ctx context.Context, tenantID uint64, userID, actionI
 	_ = e.repo.CreateAudit(ctx, &AuditLog{ID: newID(), TenantID: tenantID, UserID: userID,
 		Action: "kg.action", Target: "action:" + a.Name, Detail: types.JSON(raw), CreatedAt: time.Now()})
 	return res, nil
+}
+
+// execActionByBinding 是行动执行的唯一入口:api / mcp / rules 全部分发到这里。
+// RunAction、审批执行、RetryRun 三处共用一个 switch,避免再次出现「主路径修了、
+// 重跑路径还硬编码 runActionAPI」的漂移(TASK-3)。
+func (e *Engine) execActionByBinding(ctx context.Context, tenantID uint64, a *Action, params map[string]any) (*RunActionResult, error) {
+	start := time.Now()
+	var (
+		res *RunActionResult
+		err error
+	)
+	switch a.Binding {
+	case ActionBindingAPI:
+		res, err = e.runActionAPI(ctx, tenantID, a, params)
+	case ActionBindingMCP:
+		res, err = e.runActionMCP(ctx, tenantID, a, params)
+	case ActionBindingRules:
+		res, err = e.runActionRules(ctx, tenantID, a, params)
+	default:
+		return &RunActionResult{OK: false, ActionName: a.Name, Detail: "未知执行绑定 " + a.Binding}, nil
+	}
+	// rules/mcp 本身不计时,审计里的 latencyMs 会永远是 0;统一在这里兜底,
+	// 让治理页对三种绑定都有可比的执行耗时(向上取整到毫秒)。
+	if res != nil && res.LatencyMS == 0 {
+		if d := time.Since(start); d > 0 {
+			res.LatencyMS = int64((d + time.Millisecond - 1) / time.Millisecond)
+		}
+	}
+	return res, err
 }
 
 // runActionAPI resolves the api binding and performs the HTTP call.
@@ -466,23 +489,23 @@ func (e *Engine) ApproveRun(ctx context.Context, tenantID uint64, userID, caller
 	if len(run.Params) > 0 {
 		_ = json.Unmarshal(run.Params, &params)
 	}
-	// 按绑定分发执行:此前硬编码 runActionAPI,rules/mcp 绑定的审批行动
+	// 按绑定分发执行:此前审批路径硬编码 runActionAPI,rules/mcp 绑定的审批行动
 	// 批准后必然以空 URL POST 失败(端到端实测踩过)。
-	var res *RunActionResult
-	var exerr error
-	switch a.Binding {
-	case ActionBindingRules:
-		res, exerr = e.runActionRules(ctx, tenantID, a, params)
-	case ActionBindingMCP:
-		res, exerr = e.runActionMCP(ctx, tenantID, a, params)
-	default:
-		res, exerr = e.runActionAPI(ctx, tenantID, a, params)
-	}
+	res, exerr := e.execActionByBinding(ctx, tenantID, a, params)
 	now2 := time.Now()
 	run.ExecutedAt = &now2
 	run.UpdatedAt = now2
+	if res == nil {
+		res = &RunActionResult{OK: false, ActionName: a.Name, Detail: "执行失败,未返回结果"}
+		if exerr != nil {
+			res.Detail = exerr.Error()
+		}
+	}
 	result := map[string]any{"ok": res.OK, "detail": res.Detail, "httpStatus": res.HTTPStatus,
 		"latencyMs": res.LatencyMS, "response": truncateRunes(res.Response, 500)}
+	if res.Noop {
+		result["noop"] = true
+	}
 	if raw, jerr := json.Marshal(result); jerr == nil {
 		run.Result = types.JSON(raw)
 	}
@@ -491,9 +514,13 @@ func (e *Engine) ApproveRun(ctx context.Context, tenantID uint64, userID, caller
 		run.Status = RunFailed
 	}
 	_ = e.repo.SaveRun(ctx, run)
-	e.audit(ctx, tenantID, userID, "kg.action", "action:"+run.ActionName, map[string]any{
+	audit := map[string]any{
 		"run": run.Status, "runId": run.ID, "params": params,
-		"httpStatus": res.HTTPStatus, "latencyMs": res.LatencyMS, "approver": run.ApproverName})
+		"httpStatus": res.HTTPStatus, "latencyMs": res.LatencyMS, "approver": run.ApproverName}
+	if res.Noop {
+		audit["noop"] = true
+	}
+	e.audit(ctx, tenantID, userID, "kg.action", "action:"+run.ActionName, audit)
 	return run, nil
 }
 
@@ -572,23 +599,36 @@ func (e *Engine) RetryRun(ctx context.Context, tenantID uint64, userID, callerNa
 	if len(run.Params) > 0 {
 		_ = json.Unmarshal(run.Params, &params)
 	}
-	res, err := e.runActionAPI(ctx, tenantID, a, params)
+	// 重跑必须按绑定分发:曾硬编码 runActionAPI,rules/mcp 绑定的失败单重跑
+	// 100% 以空 URL 失败,且错误被记成 api 专属文案(TASK-3)。
+	res, execErr := e.execActionByBinding(ctx, tenantID, a, params)
 	now := time.Now()
 	run.ExecutedAt = &now
 	run.UpdatedAt = now
+	if res == nil {
+		res = &RunActionResult{OK: false, ActionName: a.Name, Detail: "执行失败,未返回结果"}
+		if execErr != nil {
+			res.Detail = execErr.Error()
+		}
+	}
 	result := map[string]any{"ok": res.OK, "detail": res.Detail, "httpStatus": res.HTTPStatus,
-		"latencyMs": res.LatencyMS, "response": truncateRunes(res.Response, 500), "retried": true, "retryBy": callerName}
+		"latencyMs": res.LatencyMS, "response": truncateRunes(res.Response, 500),
+		"retried": true, "retryBy": callerName, "binding": a.Binding}
+	if res.Noop {
+		result["noop"] = true
+	}
 	if raw, jerr := json.Marshal(result); jerr == nil {
 		run.Result = types.JSON(raw)
 	}
 	run.Status = map[bool]string{true: RunSuccess, false: RunFailed}[res.OK]
-	if err != nil {
-		run.Status = RunFailed
-	}
 	_ = e.repo.SaveRun(ctx, run)
-	e.audit(ctx, tenantID, userID, "kg.action", "action:"+run.ActionName, map[string]any{
+	audit := map[string]any{
 		"run": run.Status, "runId": run.ID, "retry": true, "retryBy": callerName,
-		"httpStatus": res.HTTPStatus, "latencyMs": res.LatencyMS})
+		"binding": a.Binding, "httpStatus": res.HTTPStatus, "latencyMs": res.LatencyMS}
+	if res.Noop {
+		audit["noop"] = true
+	}
+	e.audit(ctx, tenantID, userID, "kg.action", "action:"+run.ActionName, audit)
 	return run, nil
 }
 
