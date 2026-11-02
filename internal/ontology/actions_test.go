@@ -352,7 +352,20 @@ func TestActionApprovalFlow(t *testing.T) {
 	require.Equal(t, RunSuccess, run.Status)
 	require.NotNil(t, run.ExecutedAt)
 	require.Contains(t, string(run.Result), "改派已受理")
+	require.Contains(t, string(run.Result), `"binding":"api"`, "审批执行 result 必须带绑定类型")
 	require.Equal(t, "京东物流", gotBody, "批准后应按冻结入参执行")
+
+	// ③b 同一 run 的 pending/approved/success 审计都带 binding(P-1)
+	var approvalAudits []AuditLog
+	require.NoError(t, repo.DB().WithContext(ctx).
+		Where("tenant_id = ? AND action = ? AND target = ?", tenant, "kg.action", "action:改派承运商").
+		Find(&approvalAudits).Error)
+	require.GreaterOrEqual(t, len(approvalAudits), 3)
+	for _, a := range approvalAudits {
+		var det map[string]any
+		require.NoError(t, json.Unmarshal(a.Detail, &det))
+		require.Equal(t, "api", det["binding"], "审计缺少 binding: %s", string(a.Detail))
+	}
 
 	// ④ 驳回路径
 	res2, err := eng.RunAction(ctx, tenant, requester, act.ID, map[string]any{"new_carrier": "京东物流"}, "rest")
@@ -531,6 +544,17 @@ func TestRulesExecution(t *testing.T) {
 	require.NoError(t, json.Unmarshal(approvedRun.Result, &approveResult))
 	require.Equal(t, true, approveResult["noop"])
 	require.Contains(t, fmt.Sprintf("%v", approveResult["detail"]), "目标状态已满足")
+	require.Equal(t, "rules", approveResult["binding"], "审批执行 result 必须带绑定类型")
+	var approvalAudits []AuditLog
+	require.NoError(t, eng.repo.DB().WithContext(ctx).
+		Where("tenant_id = ? AND action = ? AND target = ?", tenant, "kg.action", "action:审批调整预算").
+		Find(&approvalAudits).Error)
+	require.GreaterOrEqual(t, len(approvalAudits), 3, "pending/approved/success 三段审计")
+	for _, au := range approvalAudits {
+		var auDet map[string]any
+		require.NoError(t, json.Unmarshal(au.Detail, &auDet))
+		require.Equal(t, "rules", auDet["binding"], "审计缺少 binding: %s", string(au.Detail))
+	}
 	// 复原预算,供后续预览断言(before=888.50)
 	_, _ = sqlDB.Exec("UPDATE ontology_rules_test.promo_rule SET budget=888.50 WHERE id='ROW-1'")
 

@@ -205,4 +205,12 @@ func TestGetSubgraphDraftCenterScoped(t *testing.T) {
 	got, err := eng.GetSubgraphScoped(ctx, tenant, "同名对象", 2, []string{"域B"})
 	require.NoError(t, err)
 	require.Equal(t, objB.ID, got.Nodes[0].ID, "域限定时只能命中该域的已发布对象")
+
+	// kg_search 走 SearchPublishedScoped:草稿域无结果,已发布域有结果(C1)
+	draftHits, err := eng.SearchPublishedScoped(ctx, tenant, "同名对象", []string{"域A"})
+	require.NoError(t, err)
+	require.Empty(t, draftHits, "草稿对象不应出现在 kg_search 结果")
+	pubHits, err := eng.SearchPublishedScoped(ctx, tenant, "同名对象", []string{"域B"})
+	require.NoError(t, err)
+	require.NotEmpty(t, pubHits, "已发布对象应可被 kg_search 命中")
 }

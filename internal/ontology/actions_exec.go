@@ -169,7 +169,7 @@ func (e *Engine) RunAction(ctx context.Context, tenantID uint64, userID, actionI
 			return nil, err
 		}
 		e.audit(ctx, tenantID, userID, "kg.action", "action:"+a.Name, map[string]any{
-			"run": "pending", "runId": run.ID, "via": via, "params": params,
+			"run": "pending", "runId": run.ID, "via": via, "params": params, "binding": a.Binding,
 			"approveHint": "审批人=域管理员或空间管理员;治理审计→行动审批"})
 		return &RunActionResult{OK: false, ActionName: a.Name, Pending: true, RunID: run.ID,
 			Detail:      "该行动需人工审批,已冻结入参并生成审批单;审批通过后平台自动按冻结参数执行",
@@ -470,7 +470,7 @@ func (e *Engine) ApproveRun(ctx context.Context, tenantID uint64, userID, caller
 	run.UpdatedAt = now
 	_ = e.repo.SaveRun(ctx, run)
 	e.audit(ctx, tenantID, userID, "kg.action", "action:"+run.ActionName, map[string]any{
-		"run": "approved", "runId": run.ID, "via": run.RequestVia,
+		"run": "approved", "runId": run.ID, "via": run.RequestVia, "binding": run.Binding,
 		"approver": run.ApproverName, "role": roleLabel, "comment": comment})
 
 	// 批准即执行:行动仍须处于发布态;按冻结入参执行(所见即所执行)
@@ -479,10 +479,14 @@ func (e *Engine) ApproveRun(ctx context.Context, tenantID uint64, userID, caller
 		fail := time.Now()
 		run.Status = RunFailed
 		run.ExecutedAt = &fail
-		run.Result = types.JSON(`{"error":"行动已下架或不存在,无法执行"}`)
+		if raw, jerr := json.Marshal(map[string]any{
+			"error": "行动已下架或不存在,无法执行", "binding": run.Binding}); jerr == nil {
+			run.Result = types.JSON(raw)
+		}
 		run.UpdatedAt = fail
 		_ = e.repo.SaveRun(ctx, run)
-		e.audit(ctx, tenantID, userID, "kg.action", "action:"+run.ActionName, map[string]any{"run": "failed", "runId": run.ID, "error": "unpublished"})
+		e.audit(ctx, tenantID, userID, "kg.action", "action:"+run.ActionName,
+			map[string]any{"run": "failed", "runId": run.ID, "binding": run.Binding, "error": "unpublished"})
 		return run, nil
 	}
 	var params map[string]any
@@ -502,7 +506,7 @@ func (e *Engine) ApproveRun(ctx context.Context, tenantID uint64, userID, caller
 		}
 	}
 	result := map[string]any{"ok": res.OK, "detail": res.Detail, "httpStatus": res.HTTPStatus,
-		"latencyMs": res.LatencyMS, "response": truncateRunes(res.Response, 500)}
+		"latencyMs": res.LatencyMS, "response": truncateRunes(res.Response, 500), "binding": a.Binding}
 	if res.Noop {
 		result["noop"] = true
 	}
@@ -515,7 +519,7 @@ func (e *Engine) ApproveRun(ctx context.Context, tenantID uint64, userID, caller
 	}
 	_ = e.repo.SaveRun(ctx, run)
 	audit := map[string]any{
-		"run": run.Status, "runId": run.ID, "params": params,
+		"run": run.Status, "runId": run.ID, "params": params, "binding": a.Binding,
 		"httpStatus": res.HTTPStatus, "latencyMs": res.LatencyMS, "approver": run.ApproverName}
 	if res.Noop {
 		audit["noop"] = true
