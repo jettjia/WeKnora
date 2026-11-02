@@ -177,13 +177,15 @@ func (e *Engine) RunAction(ctx context.Context, tenantID uint64, userID, actionI
 	}
 
 	res := &RunActionResult{ActionName: a.Name}
+	// 所有绑定都必须走下面的统一审计块:此前 mcp/rules 分支在这里提前 return,
+	// 低风险行动直接改业务库却没有任何审计记录(合规缺口,2026-11-02 回归)。
 	switch a.Binding {
 	case ActionBindingAPI:
 		res, err = e.runActionAPI(ctx, tenantID, a, params)
 	case ActionBindingMCP:
-		return e.runActionMCP(ctx, tenantID, a, params)
+		res, err = e.runActionMCP(ctx, tenantID, a, params)
 	case ActionBindingRules:
-		return e.runActionRules(ctx, tenantID, a, params)
+		res, err = e.runActionRules(ctx, tenantID, a, params)
 	default:
 		return &RunActionResult{OK: false, ActionName: a.Name, Detail: "未知执行绑定 " + a.Binding}, nil
 	}
@@ -192,9 +194,13 @@ func (e *Engine) RunAction(ctx context.Context, tenantID uint64, userID, actionI
 	}
 
 	detail := map[string]any{
-		"run":    map[bool]string{true: "success", false: "failed"}[res.OK],
-		"params": params, "via": via,
+		"run":     map[bool]string{true: "success", false: "failed"}[res.OK],
+		"binding": a.Binding,
+		"params":  params, "via": via,
 		"httpStatus": res.HTTPStatus, "latencyMs": res.LatencyMS,
+	}
+	if res.Detail != "" {
+		detail["detail"] = truncateRunes(res.Detail, 300)
 	}
 	if res.Response != "" {
 		detail["response"] = truncateRunes(res.Response, 300)

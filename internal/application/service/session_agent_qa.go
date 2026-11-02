@@ -17,9 +17,25 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/chat"
 	"github.com/Tencent/WeKnora/internal/models/rerank"
 	modelruntime "github.com/Tencent/WeKnora/internal/models/runtime"
+	"github.com/Tencent/WeKnora/internal/ontology"
 	"github.com/Tencent/WeKnora/internal/types"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
 )
+
+// noKgDomainRunNote tells the model that ontology capabilities are off because
+// no business domain is bound. Without it the model falls back to the legacy
+// cube action tools and reports "no visible actions" / "resource not found",
+// which reads as a permission or data problem (regression report O-1).
+const noKgDomainRunNote = `Runtime capability note: this agent has no business domain bound, so the ontology tools (kg_search, kg_query_sql, kg_trace_path, kg_get_subgraph, kg_enhance_rag, kg_list_actions, kg_run_action) are not registered for this run. If the user asks for ontology search, ontology Q&A or business actions, say the ontology capability is off because no business domain is bound (Agent settings → Capabilities → Business modeling) and do not attribute it to permissions, missing data, or a database/network failure.`
+
+// kgDomainRunNote returns the runtime note for an unbound agent, or "" when the
+// agent has domains or the ontology module is disabled.
+func kgDomainRunNote(kgDomains []string) string {
+	if len(kgDomains) > 0 || !ontology.Enabled() {
+		return ""
+	}
+	return noKgDomainRunNote
+}
 
 // modelMaxOutputTokens returns the configured or cataloged output limit of a
 // chat model, or zero when neither declares one.
@@ -619,6 +635,15 @@ func (s *sessionService) buildAgentConfig(
 	if len(req.KgDomains) > 0 {
 		agentConfig.KgDomains = req.KgDomains
 		logger.Infof(ctx, "KgDomains overridden per-request: %v", req.KgDomains)
+	}
+	// 未绑定业务域 = 本体能力整体关闭。显式写进系统提示,避免模型把「没有 kg 工具」
+	// 误判成权限不足/数据不存在,或回退到旧 cube 行动工具后给出错误归因(回归报告 O-1)。
+	if note := kgDomainRunNote(agentConfig.KgDomains); note != "" {
+		if existing := strings.TrimSpace(req.RunNote); existing != "" {
+			req.RunNote = existing + "\n\n" + note
+		} else {
+			req.RunNote = note
+		}
 	}
 	applyPerRequestMCPScope(ctx, agentConfig, customAgent.Config.MCPServices, isSharedAgent, req.MCPServiceIDs)
 

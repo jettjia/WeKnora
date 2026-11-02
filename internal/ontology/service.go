@@ -855,6 +855,14 @@ func (e *Engine) DeleteVocabulary(ctx context.Context, tenantID uint64, userID, 
 }
 
 func (e *Engine) AddTerm(ctx context.Context, tenantID uint64, userID, vocabID, label, parentID string) (*VocabularyTerm, error) {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		return nil, invalidInput("概念名称不能为空")
+	}
+	parentID, err := e.resolveTermParent(ctx, tenantID, vocabID, parentID)
+	if err != nil {
+		return nil, err
+	}
 	t := &VocabularyTerm{ID: newID(), TenantID: tenantID, VocabularyID: vocabID, Label: label, ParentID: parentID}
 	if err := e.repo.CreateTerm(ctx, t); err != nil {
 		return nil, err
@@ -869,7 +877,38 @@ func (e *Engine) AddTerm(ctx context.Context, tenantID uint64, userID, vocabID, 
 	return t, nil
 }
 
+// resolveTermParent normalizes a parent reference to a term id. Legacy rows
+// stored the parent's label in parent_id, which produced IRIs containing
+// parentheses and broke Turtle export, so a label that matches a term in this
+// vocabulary is accepted and stored as its id. Anything else is rejected
+// instead of persisting a dangling reference.
+func (e *Engine) resolveTermParent(ctx context.Context, tenantID uint64, vocabID, parentID string) (string, error) {
+	parentID = strings.TrimSpace(parentID)
+	if parentID == "" {
+		return "", nil
+	}
+	terms, err := e.repo.ListTerms(ctx, tenantID, vocabID)
+	if err != nil {
+		return "", err
+	}
+	for _, t := range terms {
+		if t.ID == parentID {
+			return t.ID, nil
+		}
+	}
+	for _, t := range terms {
+		if t.Label == parentID {
+			return t.ID, nil
+		}
+	}
+	return "", invalidInput("父级概念不存在")
+}
+
 func (e *Engine) RenameTerm(ctx context.Context, tenantID uint64, userID, id, label string) (*VocabularyTerm, error) {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		return nil, invalidInput("概念名称不能为空")
+	}
 	t := &VocabularyTerm{}
 	if err := e.repo.DB().WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).First(t).Error; err != nil {
 		return nil, ErrNotFound

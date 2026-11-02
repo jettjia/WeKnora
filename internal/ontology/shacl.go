@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // 本文件实现三件引擎降级时仍可用的 Go 侧计算：
@@ -11,10 +12,18 @@ import (
 //  2. 发布门禁 BLOCKER 判定（必填未绑定 / 草稿关系路径未补，对应原型 dynBlockers）
 //  3. 能力问题 trace_to_elements 降级（按概念/属性/关系名关键词匹配）
 
+// iriRuneAllowed reports whether a rune can appear in a prefixed-name local
+// part. Business names are free text (and sometimes pasted from spreadsheets),
+// so punctuation and control bytes have to be dropped: one stray 0x02 used to
+// turn the whole Turtle projection into a parse error at engine load.
+func iriRuneAllowed(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-'
+}
+
 // pascal converts a business name into a PascalCase IRI fragment.
 func pascal(name string) string {
 	parts := strings.FieldsFunc(name, func(r rune) bool {
-		return r == ' ' || r == '_' || r == '-' || r == '/' || r == '.'
+		return r == ' ' || r == '_' || r == '-' || r == '/' || r == '.' || !iriRuneAllowed(r)
 	})
 	var b strings.Builder
 	for _, p := range parts {
@@ -58,15 +67,90 @@ func xsdFor(attrType string) string {
 	}
 }
 
-// ttlEsc quotes a literal for Turtle output.
-func ttlEsc(s string) string {
-	return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(s)
+// ttlLit renders a Turtle string literal in one pass: the characters Turtle
+// defines an escape for, plus every other control character as \uXXXX.
+// Go's %q is not a Turtle quoter — it emits \xNN, which the engine's parser
+// rejects, so a single stray control byte aborted the whole projection.
+func ttlLit(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		default:
+			// C0/C1 controls and the Unicode line/paragraph separators are
+			// legal in a Turtle literal only through UCHAR.
+			if r < 0x20 || (r >= 0x7f && r <= 0x9f) || r == '\u2028' || r == '\u2029' {
+				fmt.Fprintf(&b, `\u%04X`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 // EngineOntologyIRI 是租户级投影的规范 IRI:引擎以加载 Turtle 里的 owl:Ontology
 // 主语注册本体的 URI,缺少该声明时注册 URI 为空,后续 SHACL generate/validate
 // 永远匹配不到(实测根因,2026-10-10 校准)。
 const EngineOntologyIRI = "http://weknora.local/ontology/weknora"
+
+// termFragment keeps a term identifier usable inside a prefixed name. Term ids
+// are UUIDs today, but older imports stored the parent's label in ParentID, so
+// labels such as "物料需求计划(MRP)" reached the IRI and the parentheses made
+// the whole Turtle document unparseable.
+func termFragment(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if iriRuneAllowed(r) {
+			b.WriteRune(r)
+		}
+	}
+	if b.Len() == 0 {
+		return "term"
+	}
+	return b.String()
+}
+
+// termIRIs maps each vocabulary term to its concept IRI and resolves a parent
+// reference (term id, or the legacy label) to that IRI. Unknown parents are
+// reported as unresolved instead of emitting a dangling IRI.
+func termIRIs(scheme string, terms []VocabularyTerm) (map[string]string, func(string) (string, bool)) {
+	iris := make(map[string]string, len(terms))
+	byLabel := make(map[string]string, len(terms))
+	for i := range terms {
+		iris[terms[i].ID] = scheme + "-concept-" + termFragment(terms[i].ID)
+		if _, ok := byLabel[terms[i].Label]; !ok {
+			byLabel[terms[i].Label] = terms[i].ID
+		}
+	}
+	resolve := func(ref string) (string, bool) {
+		if iri, ok := iris[ref]; ok {
+			return iri, true
+		}
+		if id, ok := byLabel[ref]; ok {
+			iri, ok := iris[id]
+			return iri, ok
+		}
+		return "", false
+	}
+	return iris, resolve
+}
 
 // classIRI 对象在投影里的类 IRI(ProjectTTL 以 kg:<业务名> 命名,与引擎图节点一致)。
 func classIRI(name string) string { return "http://weknora.dev/kg#" + name }
@@ -75,21 +159,18 @@ func classIRI(name string) string { return "http://weknora.dev/kg#" + name }
 // (词表随投影进引擎图,SPARQL/graph API 可查;层级用 skos:broader)。
 func VocabSKOS(v *Vocabulary, terms []VocabularyTerm) string {
 	var b strings.Builder
-	scheme := "kg:vocab-" + v.ID
-	b.WriteString(fmt.Sprintf("%s a skos:ConceptScheme ; skos:prefLabel %q", scheme, ttlEsc(v.Name)))
+	scheme := "kg:vocab-" + termFragment(v.ID)
+	b.WriteString(fmt.Sprintf("%s a skos:ConceptScheme ; skos:prefLabel %s", scheme, ttlLit(v.Name)))
 	if strings.TrimSpace(v.Purpose) != "" {
-		b.WriteString(fmt.Sprintf(" ; skos:note %q", ttlEsc(v.Purpose)))
+		b.WriteString(fmt.Sprintf(" ; skos:note %s", ttlLit(v.Purpose)))
 	}
 	b.WriteString(" .\n")
-	termIRI := map[string]string{}
+	iris, resolveParent := termIRIs(scheme, terms)
 	for _, t := range terms {
-		termIRI[t.ID] = "kg:term-" + t.ID
-	}
-	for _, t := range terms {
-		b.WriteString(fmt.Sprintf("%s a skos:Concept ; skos:prefLabel %q ; skos:inScheme %s",
-			termIRI[t.ID], ttlEsc(t.Label), scheme))
+		b.WriteString(fmt.Sprintf("%s a skos:Concept ; skos:prefLabel %s ; skos:inScheme %s",
+			iris[t.ID], ttlLit(t.Label), scheme))
 		if t.ParentID != "" {
-			if parent, ok := termIRI[t.ParentID]; ok {
+			if parent, ok := resolveParent(t.ParentID); ok {
 				b.WriteString(" ; skos:broader " + parent)
 			}
 		}
@@ -116,7 +197,7 @@ func OntologyHeaderIRI(iri, version string) string {
 	b.WriteString("@prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n")
 	b.WriteString(fmt.Sprintf("<%s> a owl:Ontology ;\n", iri))
 	b.WriteString("  rdfs:label \"WeKnora 建模中心\" ;\n")
-	b.WriteString(fmt.Sprintf("  owl:versionInfo %q .\n\n", version))
+	b.WriteString(fmt.Sprintf("  owl:versionInfo %s .\n\n", ttlLit(version)))
 	return b.String()
 }
 
@@ -131,12 +212,12 @@ func ProjectTTL(domain *Domain, objects []Object, attrs map[string][]Attribute, 
 	b.WriteString("@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n")
 	b.WriteString("@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\n")
 
-	b.WriteString(fmt.Sprintf("kg:domain-%s a kg:Domain ; rdfs:label %q ; rdfs:comment %q .\n\n",
-		pascal(domain.Name), domain.Name, domain.Description))
+	b.WriteString(fmt.Sprintf("kg:domain-%s a kg:Domain ; rdfs:label %s ; rdfs:comment %s .\n\n",
+		pascal(domain.Name), ttlLit(domain.Name), ttlLit(domain.Description)))
 
 	for i := range objects {
 		o := &objects[i]
-		b.WriteString(fmt.Sprintf("kg:%s a owl:Class ; rdfs:label %q", pascal(o.Name), o.Name))
+		b.WriteString(fmt.Sprintf("kg:%s a owl:Class ; rdfs:label %s", pascal(o.Name), ttlLit(o.Name)))
 		if o.ParentID != "" {
 			for _, p := range objects {
 				if p.ID == o.ParentID {
@@ -145,12 +226,12 @@ func ProjectTTL(domain *Domain, objects []Object, attrs map[string][]Attribute, 
 			}
 		}
 		if o.Description != "" {
-			b.WriteString(fmt.Sprintf(" ; rdfs:comment %q", o.Description))
+			b.WriteString(fmt.Sprintf(" ; rdfs:comment %s", ttlLit(o.Description)))
 		}
 		b.WriteString(" .\n")
 		for _, a := range attrs[o.ID] {
-			b.WriteString(fmt.Sprintf("kg:%s a owl:DatatypeProperty ; rdfs:label %q ; rdfs:domain kg:%s ; rdfs:range %s .\n",
-				camel(a.Name), a.Name, pascal(o.Name), xsdFor(a.Type)))
+			b.WriteString(fmt.Sprintf("kg:%s a owl:DatatypeProperty ; rdfs:label %s ; rdfs:domain kg:%s ; rdfs:range %s .\n",
+				camel(a.Name), ttlLit(a.Name), pascal(o.Name), xsdFor(a.Type)))
 		}
 	}
 	for _, e := range relations {
@@ -166,8 +247,8 @@ func ProjectTTL(domain *Domain, objects []Object, attrs map[string][]Attribute, 
 		if fromName == "" || toName == "" {
 			continue
 		}
-		b.WriteString(fmt.Sprintf("kg:%s a owl:ObjectProperty ; rdfs:label %q ; rdfs:domain kg:%s ; rdfs:range kg:%s .\n",
-			camel(e.Name), e.Name, fromName, toName))
+		b.WriteString(fmt.Sprintf("kg:%s a owl:ObjectProperty ; rdfs:label %s ; rdfs:domain kg:%s ; rdfs:range kg:%s .\n",
+			camel(e.Name), ttlLit(e.Name), fromName, toName))
 	}
 
 	// NodeShapes：必填→minCount/maxCount、类型→datatype、enum+词表→sh:in
@@ -196,7 +277,7 @@ func ProjectTTL(domain *Domain, objects []Object, attrs map[string][]Attribute, 
 				if len(values) > 0 {
 					lits := make([]string, 0, len(values))
 					for _, t := range values {
-						lits = append(lits, fmt.Sprintf("%q", t.Label))
+						lits = append(lits, ttlLit(t.Label))
 					}
 					props = append(props, "sh:in ("+strings.Join(lits, " ")+")")
 				}
@@ -224,18 +305,20 @@ func ProjectTTL(domain *Domain, objects []Object, attrs map[string][]Attribute, 
 	}
 	sort.Strings(vocabIDs)
 	for _, vid := range vocabIDs {
-		scheme := fmt.Sprintf("kg:scheme-%s", vid)
+		scheme := "kg:scheme-" + termFragment(vid)
 		b.WriteString(fmt.Sprintf("\n%s a skos:ConceptScheme", scheme))
 		labels := terms[vid]
 		if len(labels) > 0 {
-			b.WriteString(fmt.Sprintf(" ; rdfs:label %q", labels[0].Label))
+			b.WriteString(fmt.Sprintf(" ; rdfs:label %s", ttlLit(labels[0].Label)))
 		}
 		b.WriteString(" .\n")
+		iris, resolveParent := termIRIs(scheme, labels)
 		for _, t := range labels {
-			termIRI := fmt.Sprintf("%s-concept-%s", scheme, t.ID)
-			b.WriteString(fmt.Sprintf("%s a skos:Concept ; skos:prefLabel %q ; skos:inScheme %s", termIRI, t.Label, scheme))
+			b.WriteString(fmt.Sprintf("%s a skos:Concept ; skos:prefLabel %s ; skos:inScheme %s", iris[t.ID], ttlLit(t.Label), scheme))
 			if t.ParentID != "" {
-				b.WriteString(fmt.Sprintf(" ; skos:broader %s-concept-%s", scheme, t.ParentID))
+				if parent, ok := resolveParent(t.ParentID); ok {
+					b.WriteString(" ; skos:broader " + parent)
+				}
 			}
 			b.WriteString(" .\n")
 		}

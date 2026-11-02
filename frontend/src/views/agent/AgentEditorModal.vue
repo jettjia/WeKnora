@@ -1386,6 +1386,10 @@
                   <t-radio-button value="selected">{{ $t('agentEditor.modeling.modeSelected') }}</t-radio-button>
                   <t-radio-button value="none">{{ $t('agentEditor.modeling.modeNone') }}</t-radio-button>
                 </t-radio-group>
+                <div v-if="kgMode === 'none'" class="modeling-note modeling-note--warn" role="status">
+                  <t-icon name="error-circle" />
+                  <span>{{ $t('agentEditor.modeling.noneWarning') }}</span>
+                </div>
               </template>
             </div>
           </div>
@@ -7093,5 +7097,10 @@ const handleSave = async () => {
     gap: 6px;
     color: var(--td-text-color-secondary);
 }
+
+  .modeling-note--warn {
+    margin-top: 8px;
+    color: var(--td-warning-color);
+  }
 
 </style>

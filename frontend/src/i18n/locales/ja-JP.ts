@@ -7750,6 +7750,7 @@ export default {
       modeAll: 'すべてのビジネスドメイン',
       modeSelected: '指定したドメイン',
       modeNone: 'バインドしない',
+      noneWarning: 'ドメイン未バインド：このエージェントはオントロジー検索・問い合わせ・関係パス・ビジネスアクションの機能を持ちません',
       selectDomains: 'ビジネスドメインを選択',
       selectDomainsDesc: 'このエージェントに提供するドメインを選択してください。機能はバインドしたドメインに自動的に従います',
       myDomains: 'ビジネスドメイン（公開済み）',

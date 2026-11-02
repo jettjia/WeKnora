@@ -460,6 +460,22 @@ func TestRulesExecution(t *testing.T) {
 	require.NoError(t, probe.Table("ontology_rules_test.promo_rule").Where("id = ?", "ROW-1").Take(&got).Error)
 	require.Equal(t, "888.50", got.Budget)
 
+	// 直执行(rules 绑定)也必须落审计:低风险行动直接改业务库,没有审计就无从追溯
+	var audits []AuditLog
+	require.NoError(t, eng.repo.DB().WithContext(ctx).
+		Where("tenant_id = ? AND action = ? AND target = ?", tenant, "kg.action", "action:调整规则预算").
+		Find(&audits).Error)
+	require.Len(t, audits, 1, "rules 绑定成功执行应写一条审计")
+	var det map[string]any
+	require.NoError(t, json.Unmarshal(audits[0].Detail, &det))
+	require.Equal(t, "success", det["run"])
+	require.Equal(t, "rules", det["binding"])
+	require.Equal(t, "rest", det["via"])
+	var execResp map[string]any
+	require.NoError(t, json.Unmarshal([]byte(det["response"].(string)), &execResp))
+	require.EqualValues(t, 1, execResp["rows"])
+	require.Equal(t, "100.00", fmt.Sprintf("%v", execResp["before"].(map[string]any)["budget"]))
+
 	// ③ 行状态改走 → 条件不满足,提交被拒
 	_, _ = sqlDB.Exec("UPDATE ontology_rules_test.promo_rule SET status='已生效' WHERE id='ROW-1'")
 	res2, err := eng.RunAction(ctx, tenant, user, act.ID,

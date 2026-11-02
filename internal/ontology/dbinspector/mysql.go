@@ -47,11 +47,11 @@ func (a MySQLAdapter) ListTables(ctx context.Context, db *gorm.DB) ([]TableRef, 
 		TableSchema string `gorm:"column:TABLE_SCHEMA"`
 		TableName   string `gorm:"column:TABLE_NAME"`
 	}
-	
+
 	// 获取当前连接的数据库名
 	var dbName string
 	db.WithContext(ctx).Raw("SELECT DATABASE()").Scan(&dbName)
-	
+
 	err := db.WithContext(ctx).Raw(`
 		SELECT TABLE_SCHEMA, TABLE_NAME
 		FROM information_schema.tables

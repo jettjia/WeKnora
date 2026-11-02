@@ -1532,6 +1532,7 @@ export default {
       modeAll: '全部业务域',
       modeSelected: '指定业务域',
       modeNone: '不绑定',
+      noneWarning: '未绑定业务域：智能体将不具备本体检索、问数、关系路径与业务行动能力',
       selectDomains: '选择业务域',
       selectDomainsDesc: '勾选要交付给智能体的业务域；能力随绑定域自动生效',
       myDomains: '业务域（已发布）',

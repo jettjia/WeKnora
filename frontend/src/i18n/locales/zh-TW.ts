@@ -1532,6 +1532,7 @@ export default {
       modeAll: '全部業務域',
       modeSelected: '指定業務域',
       modeNone: '不綁定',
+      noneWarning: '未綁定業務域：智慧體將不具備本體檢索、問數、關係路徑與業務行動能力',
       selectDomains: '選擇業務域',
       selectDomainsDesc: '勾選要交付給智慧體的業務域；能力隨綁定域自動生效',
       myDomains: '業務域（已發布）',

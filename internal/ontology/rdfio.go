@@ -134,15 +134,18 @@ func ProjectJSONLD(domain *Domain, objects []Object, attrs map[string][]Attribut
 	}
 	sort.Strings(vocabIDs)
 	for _, vid := range vocabIDs {
-		scheme := fmt.Sprintf("kg:scheme-%s", vid)
+		scheme := "kg:scheme-" + termFragment(vid)
 		graph = append(graph, map[string]any{"@id": scheme, "@type": "skos:ConceptScheme"})
+		iris, resolveParent := termIRIs(scheme, terms[vid])
 		for _, t := range terms[vid] {
 			term := map[string]any{
-				"@id": fmt.Sprintf("%s-concept-%s", scheme, t.ID), "@type": "skos:Concept",
+				"@id": iris[t.ID], "@type": "skos:Concept",
 				"prefLabel": t.Label, "inScheme": scheme,
 			}
 			if t.ParentID != "" {
-				term["broader"] = fmt.Sprintf("%s-concept-%s", scheme, t.ParentID)
+				if parent, ok := resolveParent(t.ParentID); ok {
+					term["broader"] = parent
+				}
 			}
 			graph = append(graph, term)
 		}
@@ -159,8 +162,19 @@ func ProjectJSONLD(domain *Domain, objects []Object, attrs map[string][]Attribut
 
 // ---- RDF/XML 导出 ----
 
-// xmlEsc 转义 XML 文本节点与属性值。
+// xmlEsc 转义 XML 文本节点与属性值。XML 1.0 不允许裸 C0/C1 控制字符
+// (制表/换行/回车除外),Excel 粘贴带进来的控制字节会让整个文档解析失败,
+// 这里直接剔除。
 func xmlEsc(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if r == '\t' || r == '\n' || r == '\r' {
+			return r
+		}
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+			return -1
+		}
+		return r
+	}, s)
 	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;").Replace(s)
 }
 
@@ -240,13 +254,16 @@ func ProjectRDFXML(domain *Domain, objects []Object, attrs map[string][]Attribut
 	}
 	sort.Strings(schemeIDs)
 	for _, vid := range schemeIDs {
-		scheme := fmt.Sprintf("kg:scheme-%s", vid)
+		scheme := "kg:scheme-" + termFragment(vid)
 		b.WriteString(fmt.Sprintf("  <skos:ConceptScheme rdf:about=\"%s\"/>\n", scheme))
+		iris, resolveParent := termIRIs(scheme, terms[vid])
 		for _, t := range terms[vid] {
-			b.WriteString(fmt.Sprintf("  <skos:Concept rdf:about=\"%s-concept-%s\">\n    <skos:prefLabel>%s</skos:prefLabel>\n    <skos:inScheme rdf:resource=\"%s\"/>\n",
-				scheme, t.ID, xmlEsc(t.Label), scheme))
+			b.WriteString(fmt.Sprintf("  <skos:Concept rdf:about=\"%s\">\n    <skos:prefLabel>%s</skos:prefLabel>\n    <skos:inScheme rdf:resource=\"%s\"/>\n",
+				iris[t.ID], xmlEsc(t.Label), scheme))
 			if t.ParentID != "" {
-				b.WriteString(fmt.Sprintf("    <skos:broader rdf:resource=\"%s-concept-%s\"/>\n", scheme, t.ParentID))
+				if parent, ok := resolveParent(t.ParentID); ok {
+					b.WriteString(fmt.Sprintf("    <skos:broader rdf:resource=\"%s\"/>\n", parent))
+				}
 			}
 			b.WriteString("  </skos:Concept>\n")
 		}

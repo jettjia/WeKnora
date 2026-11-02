@@ -126,6 +126,31 @@ func TestModuleLifecycle(t *testing.T) {
 
 // An unbound controlled vocabulary is still domain content: TTL/RDF exports
 // must carry its concepts even when no attribute references it.
+func TestAddTermValidatesAndNormalizesParent(t *testing.T) {
+	ctx := context.Background()
+	eng, _ := newTestEngine(t)
+	const tenant = uint64(92)
+	dom, err := eng.CreateDomain(ctx, tenant, "tester", &Domain{Name: "概念域"})
+	require.NoError(t, err)
+	voc, err := eng.CreateVocabulary(ctx, tenant, "tester", &Vocabulary{DomainID: dom.ID, Name: "词表"}, nil)
+	require.NoError(t, err)
+
+	// 历史数据与导入脚本用名称引用父级:应规范化成术语 id,而不是把名称存进 parent_id
+	parent, err := eng.AddTerm(ctx, tenant, "tester", voc.ID, "物料需求计划(MRP)", "")
+	require.NoError(t, err)
+	child, err := eng.AddTerm(ctx, tenant, "tester", voc.ID, "净需求", "物料需求计划(MRP)")
+	require.NoError(t, err)
+	require.Equal(t, parent.ID, child.ParentID)
+
+	// 空名称 / 不存在的父级必须拒绝,避免脏数据再次进入导出链路
+	_, err = eng.AddTerm(ctx, tenant, "tester", voc.ID, "   ", "")
+	require.ErrorIs(t, err, ErrInvalid)
+	_, err = eng.AddTerm(ctx, tenant, "tester", voc.ID, "孤儿", "不存在的父级")
+	require.ErrorIs(t, err, ErrInvalid)
+	_, err = eng.RenameTerm(ctx, tenant, "tester", parent.ID, "  ")
+	require.ErrorIs(t, err, ErrInvalid)
+}
+
 func TestDomainTTLIncludesUnboundVocabulary(t *testing.T) {
 	ctx := context.Background()
 	eng, _ := newTestEngine(t)

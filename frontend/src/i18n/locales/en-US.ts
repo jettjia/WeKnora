@@ -7750,6 +7750,7 @@ export default {
       modeAll: 'All business domains',
       modeSelected: 'Selected domains',
       modeNone: 'None',
+      noneWarning: 'No domain bound: this agent will have no ontology search, Q&A, relation-path or business-action capability',
       selectDomains: 'Pick business domains',
       selectDomainsDesc: 'Choose the domains to deliver to this agent; capabilities follow the bound domains automatically',
       myDomains: 'Business domains (published)',

@@ -1530,6 +1530,7 @@ export default {
       modeAll: '모든 비즈니스 도메인',
       modeSelected: '지정한 도메인',
       modeNone: '바인딩 안 함',
+      noneWarning: '도메인 미바인딩: 이 에이전트는 온톨로지 검색, 질의, 관계 경로, 비즈니스 액션 기능을 사용할 수 없습니다',
       selectDomains: '비즈니스 도메인 선택',
       selectDomainsDesc: '이 에이전트에 제공할 도메인을 선택하세요. 기능은 바인딩된 도메인을 자동으로 따릅니다',
       myDomains: '비즈니스 도메인(게시됨)',

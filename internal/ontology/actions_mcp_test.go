@@ -78,6 +78,17 @@ func TestMCPExecution(t *testing.T) {
 	require.Equal(t, "SF-77", gotArgs["shipment_no"])
 	require.Contains(t, res.Response, "改派已受理")
 
+	// 直执行链路必须落审计:此前 mcp/rules 分支提前 return 绕过了统一审计块
+	var audits []AuditLog
+	require.NoError(t, repo.DB().WithContext(ctx).
+		Where("tenant_id = ? AND action = ? AND target = ?", tenant, "kg.action", "action:改派承运商").
+		Find(&audits).Error)
+	require.Len(t, audits, 1, "成功执行应有且仅有一条审计")
+	require.Equal(t, user, audits[0].UserID)
+	require.Contains(t, string(audits[0].Detail), `"run":"success"`)
+	require.Contains(t, string(audits[0].Detail), `"binding":"mcp"`)
+	require.Contains(t, string(audits[0].Detail), `"via":"agent"`)
+
 	// 未绑定工具 → 明确拒绝
 	nt, err := eng.CreateAction(ctx, tenant, user, &Action{
 		DomainID: dom.ID, Name: "无工具行动", Binding: ActionBindingMCP, Status: ObjectPublished,
@@ -87,4 +98,11 @@ func TestMCPExecution(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, res2.OK)
 	require.Contains(t, res2.Detail, "未绑定工具")
+
+	// 失败执行同样留痕(便于追溯被拒绝的写请求)
+	require.NoError(t, repo.DB().WithContext(ctx).
+		Where("tenant_id = ? AND action = ? AND target = ?", tenant, "kg.action", "action:无工具行动").
+		Find(&audits).Error)
+	require.Len(t, audits, 1, "失败执行也应写审计")
+	require.Contains(t, string(audits[0].Detail), `"run":"failed"`)
 }
