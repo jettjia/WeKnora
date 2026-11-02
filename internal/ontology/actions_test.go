@@ -485,14 +485,24 @@ func TestRulesExecution(t *testing.T) {
 	require.Contains(t, again.Detail, "目标状态已满足")
 	require.NotContains(t, again.Detail, "已更新 0 行")
 
+	// 第三次连续执行仍应幂等成功(验收:第 2/3 次都是 noop)
+	third, err := eng.RunAction(ctx, tenant, user, act.ID,
+		map[string]any{"rule_id": "ROW-1", "new_budget": 888.5}, "rest")
+	require.NoError(t, err)
+	require.True(t, third.OK)
+	require.True(t, third.Noop)
+
 	audits = nil
 	require.NoError(t, eng.repo.DB().WithContext(ctx).
 		Where("tenant_id = ? AND action = ? AND target = ?", tenant, "kg.action", "action:调整规则预算").
 		Find(&audits).Error)
-	require.Len(t, audits, 2)
+	require.Len(t, audits, 3)
 	var noopDet map[string]any
 	require.NoError(t, json.Unmarshal(audits[1].Detail, &noopDet))
 	require.Equal(t, "success", noopDet["run"], "幂等重放必须记 success,不能记 failed")
+	require.Equal(t, true, noopDet["noop"])
+	require.NoError(t, json.Unmarshal(audits[2].Detail, &noopDet))
+	require.Equal(t, "success", noopDet["run"])
 	require.Equal(t, true, noopDet["noop"])
 
 	// ②c 目标行不存在(TASK-1):明确「未命中目标行」,而不是「更新 0 行」
