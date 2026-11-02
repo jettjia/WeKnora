@@ -130,6 +130,27 @@ func (r *Repository) GetObject(ctx context.Context, tenantID uint64, id string) 
 	return &o, nil
 }
 
+// FindPublishedObjectByNameOrID 按名称或 ID 定位第一个已发布对象。
+// 排序刻意保持旧实现的扫描顺序(域 created_at → 对象 created_at),
+// 这样同名跨域对象命中的仍是同一个,子图结果不会因改成点查而漂移。
+func (r *Repository) FindPublishedObjectByNameOrID(ctx context.Context, tenantID uint64, nameOrID string, domainIDs []string) (*Object, error) {
+	q := r.db.WithContext(ctx).Model(&Object{}).
+		Joins("JOIN ontology_domains d ON d.id = ontology_objects.domain_id AND d.tenant_id = ontology_objects.tenant_id AND d.deleted_at IS NULL").
+		Where("ontology_objects.tenant_id = ? AND ontology_objects.status = ?", tenantID, ObjectPublished).
+		Where("(ontology_objects.name = ? OR ontology_objects.id = ?)", nameOrID, nameOrID)
+	if len(domainIDs) > 0 {
+		q = q.Where("ontology_objects.domain_id IN ?", domainIDs)
+	}
+	var o Object
+	if err := q.Order("d.created_at ASC, ontology_objects.created_at ASC").First(&o).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &o, nil
+}
+
 func (r *Repository) CreateObject(ctx context.Context, o *Object) error { return r.create(ctx, o) }
 func (r *Repository) SaveObject(ctx context.Context, o *Object) error {
 	return r.db.WithContext(ctx).Save(o).Error
@@ -193,6 +214,38 @@ func (r *Repository) ListRelations(ctx context.Context, tenantID uint64, domainI
 func (r *Repository) ListRelationsTouching(ctx context.Context, tenantID uint64, objectID string) ([]Relation, error) {
 	return listT[Relation](r, ctx, tenantID, "created_at ASC", func(q *gorm.DB) *gorm.DB {
 		return q.Where("from_object_id = ? OR to_object_id = ?", objectID, objectID)
+	})
+}
+
+// ListRelationsByObjectIDs 批量取一个域内与任一给定对象相连的已发布关系。
+// 子图 BFS 用它替代「每个节点各拉一次整域关系」,查询次数与节点数无关。
+func (r *Repository) ListRelationsByObjectIDs(ctx context.Context, tenantID uint64, domainID string, objectIDs []string) ([]Relation, error) {
+	if len(objectIDs) == 0 {
+		return nil, nil
+	}
+	return listT[Relation](r, ctx, tenantID, "created_at ASC", func(q *gorm.DB) *gorm.DB {
+		return q.Where("domain_id = ? AND status = ? AND (from_object_id IN ? OR to_object_id IN ?)",
+			domainID, ObjectPublished, objectIDs, objectIDs)
+	})
+}
+
+// ListObjectsByIDs 批量取已发布对象(子图邻居展开用,草稿一律不可见)。
+func (r *Repository) ListObjectsByIDs(ctx context.Context, tenantID uint64, ids []string) ([]Object, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return listT[Object](r, ctx, tenantID, "created_at ASC", func(q *gorm.DB) *gorm.DB {
+		return q.Where("id IN ? AND status = ?", ids, ObjectPublished)
+	})
+}
+
+// ListAttributesByObjectIDs 批量取多个对象的属性,组内顺序与 ListAttributes 一致。
+func (r *Repository) ListAttributesByObjectIDs(ctx context.Context, tenantID uint64, objectIDs []string) ([]Attribute, error) {
+	if len(objectIDs) == 0 {
+		return nil, nil
+	}
+	return listT[Attribute](r, ctx, tenantID, "object_id ASC, sort_order ASC, created_at ASC", func(q *gorm.DB) *gorm.DB {
+		return q.Where("object_id IN ?", objectIDs)
 	})
 }
 

@@ -719,7 +719,9 @@ func (e *Engine) GetSubgraph(ctx context.Context, tenantID uint64, centerObject 
 	return e.GetSubgraphScoped(ctx, tenantID, centerObject, maxDepth, nil)
 }
 
-// GetSubgraphScoped 限定域范围的子图查询
+// GetSubgraphScoped 限定域范围的子图查询。
+// 分层批量查询:每层固定 3 次 DB 往返(关系/对象/属性),查询次数与节点数无关,
+// 结果顺序与旧的逐节点 BFS 保持一致(边按关系创建序、节点按发现序)。
 func (e *Engine) GetSubgraphScoped(ctx context.Context, tenantID uint64, centerObject string, maxDepth int, domainIDs []string) (*Subgraph, error) {
 	if maxDepth <= 0 || maxDepth > 5 {
 		maxDepth = 2 // 默认 2 跳，最大 5 跳
@@ -733,131 +735,125 @@ func (e *Engine) GetSubgraphScoped(ctx context.Context, tenantID uint64, centerO
 	if len(domainIDs) > 0 {
 		domains = filterDomainsByNameOrID(domains, domainIDs)
 	}
-
-	var centerObj *Object
+	if len(domains) == 0 {
+		return nil, fmt.Errorf("未找到已发布的对象: %s", centerObject)
+	}
+	allowedDomainIDs := make([]string, 0, len(domains))
+	for i := range domains {
+		allowedDomainIDs = append(allowedDomainIDs, domains[i].ID)
+	}
+	// 一次点查替代「域×对象」全表扫描;排序保持旧扫描顺序。
+	centerObj, err := e.repo.FindPublishedObjectByNameOrID(ctx, tenantID, centerObject, allowedDomainIDs)
+	if err != nil {
+		return nil, fmt.Errorf("未找到已发布的对象: %s", centerObject)
+	}
 	var centerDomain *Domain
 	for i := range domains {
-		d := &domains[i]
-		objs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
-		for j := range objs {
-			o := &objs[j]
-			if o.Status == ObjectPublished && (o.Name == centerObject || o.ID == centerObject) {
-				centerObj = o
-				centerDomain = d
-				break
-			}
-		}
-		if centerObj != nil {
+		if domains[i].ID == centerObj.DomainID {
+			centerDomain = &domains[i]
 			break
 		}
 	}
-
-	if centerObj == nil {
+	if centerDomain == nil {
 		return nil, fmt.Errorf("未找到已发布的对象: %s", centerObject)
 	}
 
-	// BFS 展开
+	hitAttrsOf := func(attrs []Attribute) []HitAttr {
+		out := make([]HitAttr, 0, len(attrs))
+		for _, a := range attrs {
+			out = append(out, HitAttr{Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask})
+		}
+		return out
+	}
+
 	nodes := []SubgraphNode{}
 	edges := []SubgraphEdge{}
 	visited := map[string]bool{centerObj.ID: true}
-	addedEdges := map[string]bool{} // 避免重复边
-	queue := []struct {
-		obj   *Object
-		dom   *Domain
-		depth int
-	}{{centerObj, centerDomain, 0}}
+	addedEdges := map[string]bool{}
 
 	// 添加中心节点
 	centerAttrs, _ := e.repo.ListAttributes(ctx, tenantID, centerObj.ID)
-	hitAttrs := make([]HitAttr, 0, len(centerAttrs))
-	for _, a := range centerAttrs {
-		hitAttrs = append(hitAttrs, HitAttr{Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask})
-	}
 	nodes = append(nodes, SubgraphNode{
 		Kind:       "对象",
 		ID:         centerObj.ID,
 		Name:       centerObj.Name,
 		DomainID:   centerDomain.ID,
 		DomainName: centerDomain.Name,
-		Attributes: hitAttrs,
+		Attributes: hitAttrsOf(centerAttrs),
 		Depth:      0,
 	})
 
 	actualDepth := 0
-	for len(queue) > 0 {
-		curr := queue[0]
-		queue = queue[1:]
+	level := []*Object{centerObj}
+	for depth := 0; depth < maxDepth && len(level) > 0; depth++ {
+		levelIDs := make([]string, 0, len(level))
+		for _, o := range level {
+			levelIDs = append(levelIDs, o.ID)
+		}
+		// 关系始终按中心对象所在域限定(不跨域展开)。
+		rels, _ := e.repo.ListRelationsByObjectIDs(ctx, tenantID, centerDomain.ID, levelIDs)
 
-		if curr.depth >= maxDepth {
-			continue
+		candidates := make([]string, 0, len(rels))
+		seenCandidate := map[string]bool{}
+		for _, cur := range level {
+			for _, rel := range rels {
+				var neighborID string
+				if rel.FromObjectID == cur.ID {
+					neighborID = rel.ToObjectID
+				} else if rel.ToObjectID == cur.ID {
+					neighborID = rel.FromObjectID
+				} else {
+					continue
+				}
+				if addedEdges[rel.ID] {
+					continue
+				}
+				addedEdges[rel.ID] = true
+				edges = append(edges, SubgraphEdge{From: cur.ID, To: neighborID, Relation: rel.Name})
+				if visited[neighborID] || seenCandidate[neighborID] {
+					continue
+				}
+				seenCandidate[neighborID] = true
+				candidates = append(candidates, neighborID)
+			}
+		}
+		if len(candidates) == 0 {
+			break
 		}
 
-		// 查找关联关系
-		rels, _ := e.repo.ListRelations(ctx, tenantID, curr.dom.ID)
-		for _, rel := range rels {
-			if rel.Status != ObjectPublished {
+		objs, _ := e.repo.ListObjectsByIDs(ctx, tenantID, candidates)
+		objByID := make(map[string]*Object, len(objs))
+		for i := range objs {
+			objByID[objs[i].ID] = &objs[i]
+		}
+		attrs, _ := e.repo.ListAttributesByObjectIDs(ctx, tenantID, candidates)
+		attrsByObj := make(map[string][]Attribute, len(candidates))
+		for _, a := range attrs {
+			attrsByObj[a.ObjectID] = append(attrsByObj[a.ObjectID], a)
+		}
+
+		next := make([]*Object, 0, len(candidates))
+		for _, id := range candidates {
+			obj := objByID[id]
+			if obj == nil || obj.Status != ObjectPublished || visited[id] {
 				continue
 			}
-
-			var neighborID string
-			if rel.FromObjectID == curr.obj.ID {
-				neighborID = rel.ToObjectID
-			} else if rel.ToObjectID == curr.obj.ID {
-				neighborID = rel.FromObjectID
-			} else {
-				continue
-			}
-
-			// 避免重复边
-			edgeKey := rel.ID
-			if addedEdges[edgeKey] {
-				continue
-			}
-			addedEdges[edgeKey] = true
-
-			edges = append(edges, SubgraphEdge{
-				From:     curr.obj.ID,
-				To:       neighborID,
-				Relation: rel.Name,
-			})
-
-			if visited[neighborID] {
-				continue
-			}
-
-			// 获取邻居对象
-			neighborObj, err := e.repo.GetObject(ctx, tenantID, neighborID)
-			if err != nil || neighborObj.Status != ObjectPublished {
-				continue
-			}
-
-			visited[neighborID] = true
-			neighborAttrs, _ := e.repo.ListAttributes(ctx, tenantID, neighborID)
-			nHitAttrs := make([]HitAttr, 0, len(neighborAttrs))
-			for _, a := range neighborAttrs {
-				nHitAttrs = append(nHitAttrs, HitAttr{Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask})
-			}
-
+			visited[id] = true
 			nodes = append(nodes, SubgraphNode{
 				Kind:       "对象",
-				ID:         neighborID,
-				Name:       neighborObj.Name,
-				DomainID:   curr.dom.ID,
-				DomainName: curr.dom.Name,
-				Attributes: nHitAttrs,
-				Depth:      curr.depth + 1,
+				ID:         id,
+				Name:       obj.Name,
+				DomainID:   centerDomain.ID,
+				DomainName: centerDomain.Name,
+				Attributes: hitAttrsOf(attrsByObj[id]),
+				Depth:      depth + 1,
 			})
-
-			queue = append(queue, struct {
-				obj   *Object
-				dom   *Domain
-				depth int
-			}{neighborObj, curr.dom, curr.depth + 1})
-
-			if curr.depth+1 > actualDepth {
-				actualDepth = curr.depth + 1
+			next = append(next, obj)
+			if depth+1 > actualDepth {
+				actualDepth = depth + 1
 			}
 		}
+		level = next
 	}
 
 	return &Subgraph{
