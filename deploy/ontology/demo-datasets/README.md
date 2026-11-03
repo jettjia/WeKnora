@@ -1,6 +1,6 @@
 # 演示数据集(一键导入 / 一键还原)
 
-借鉴 bkn-foundry `bkn-specification/examples` 案例包,移植为 WeKnora 建模中心的可重放演示数据集。
+借鉴 bkn-foundry `bkn-specification/examples` 案例包,移植为 WeKnora 业务建模的可重放演示数据集。
 每个数据集**完全独立**:自己的 MySQL 库、数据连接、本体域、行动、口径、词表、能力问题、知识库与智能体,互不干扰,可按需单独导入/还原。
 
 ## 数据集一览
@@ -26,7 +26,7 @@ WEKNORA_TOKEN=<jwt> python3 import_dataset.py supplychain-hd
 
 导入器(纯标准库,幂等可重复执行)自动完成:
 1. MySQL 建库建表并装载 `seed/*.csv`(经 `docker exec cube-erp-test-mysql mysql`;`DROP+CREATE+REPLACE`,CSV 为唯一事实源);
-2. 建模中心:数据连接(自动刷新结构快照)→ 域 → 对象/属性物理绑定 → 关系 → 口径卡 → 词表 → 受治理行动 → 能力问题 → **发布**(引擎自动投影);
+2. 业务建模:数据连接(自动刷新结构快照)→ 域 → 对象/属性物理绑定 → 关系 → 口径卡 → 词表 → 受治理行动 → 能力问题 → **发布**(引擎自动投影);
 3. 知识库 + `policies/*.md` 制度文档索引(文档按标题幂等);
 4. 独立智能体(kg_domains=本域,kb=本库,模型按 type 自动解析:KnowledgeQA/Rerank)。
 
@@ -43,7 +43,7 @@ python3 import_dataset.py exchange-recovery --reset
 ## 演示
 
 每个数据集的问答动线、备用问题、演示数据重置 SQL 见其 `questions.md`;
-导完后打开建模中心即可看到独立域,智能体列表出现同名助手,直接对话即可开演。
+导完后打开业务建模即可看到独立域,智能体列表出现同名助手,直接对话即可开演。
 
 ## 演示前重置(各数据集剧本初始态)
 

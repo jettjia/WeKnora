@@ -34,7 +34,7 @@ export const useMenuStore = defineStore('menuStore', () => {
     // Artifacts only exist where skills run in a sandbox.
     { title: '', titleKey: 'menu.artifacts', icon: 'artifact', path: 'artifacts', requiredCapability: 'settings.sandbox' },
     { title: '', titleKey: 'menu.agents', icon: 'agent', path: 'agents', requiredCapability: 'agents' },
-    // 数据建模模块 (CUBE_ENABLE 关闭时后端 /semantic/info 不可达, 页面内为空态; 菜单常驻低噪音)
+    // 语义模型模块 (CUBE_ENABLE 关闭时后端 /semantic/info 不可达, 页面内为空态; 菜单常驻低噪音)
     { title: '', titleKey: 'menu.semantic', icon: 'semantic', path: 'semantic' },
     { title: '', titleKey: 'menu.automations', icon: 'automation', path: 'automations' },
     { title: '', titleKey: 'toolbox.title', icon: 'toolbox', path: 'toolbox' },

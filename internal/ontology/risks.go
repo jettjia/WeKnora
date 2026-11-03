@@ -178,7 +178,7 @@ func (e *Engine) GenerateSkillDoc(ctx context.Context, tenantID uint64, domainID
 	cqs, _ := e.repo.ListCQs(ctx, tenantID, domainID)
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "# %s · Agent 使用指南\n\n> 本指南由建模中心按域内容自动生成,可在下方编辑补充业务口径。\n\n", dom.Name)
+	fmt.Fprintf(&b, "# %s · Agent 使用指南\n\n> 本指南由业务建模模块按域内容自动生成,可在下方编辑补充业务口径。\n\n", dom.Name)
 	b.WriteString("## 一、能回答什么\n\n")
 	if len(cqs) == 0 {
 		b.WriteString("- (尚未登记能力问题;建议按业务口径补充 Competency Questions)\n")

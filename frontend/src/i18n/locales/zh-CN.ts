@@ -1526,7 +1526,7 @@ export default {
   agentEditor: {
     modeling: {
       navLabel: '业务建模',
-      sectionDesc: '把建模中心已发布的业务域交付给智能体：检索、问数、行动执行、建模（落草稿）能力随绑定域自动生效',
+      sectionDesc: '把业务建模中已发布的业务域交付给智能体：检索、问数、行动执行、建模（落草稿）能力随绑定域自动生效',
       bindLabel: '关联业务域',
       bindDesc: '域范围即能力边界：绑定域之外的对象与行动一律不可见、不可执行；建模产出全部进入草稿区，发布仍需人工评审',
       modeAll: '全部业务域',
@@ -1537,8 +1537,8 @@ export default {
       selectDomainsDesc: '勾选要交付给智能体的业务域；能力随绑定域自动生效',
       myDomains: '业务域（已发布）',
       publishedTag: '已发布',
-      moduleDisabled: '建模中心未启用（ONTOLOGY_ENABLE）',
-      noDomains: '暂无已发布内容的业务域——先到建模中心建模并发布',
+      moduleDisabled: '业务建模未启用（ONTOLOGY_ENABLE）',
+      noDomains: '暂无已发布内容的业务域——先到业务建模中创建并发布',
     },
     builtinHint: '这是内置智能体，名称和描述不可修改，但可以调整配置参数',
     fileTypes: {

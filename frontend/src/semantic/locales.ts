@@ -1,4 +1,4 @@
-// 数据建模模块自带的 i18n 消息。启动时通过 mergeLocaleMessage 合并进主
+// 语义模型模块自带的 i18n 消息。启动时通过 mergeLocaleMessage 合并进主
 // i18n 实例 (见 index.ts), 上游 5 个 locale 文件保持零改动。
 // 五种语言全部翻译, key 集合一致性由 messages.test.ts 保证 (对齐上游
 // localeKeyAudit 的 parity 口径)。

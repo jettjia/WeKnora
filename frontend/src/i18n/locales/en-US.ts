@@ -7743,8 +7743,8 @@ export default {
   },
   agentEditor: {
     modeling: {
-      navLabel: 'Business modeling',
-      sectionDesc: 'Deliver published business domains from the modeling hub to this agent: search, query, action execution and modeling (draft-only) follow the bound domains automatically',
+      navLabel: 'Business Modeling',
+      sectionDesc: 'Deliver published business domains from the Business Modeling module to this agent: search, query, action execution and modeling (draft-only) follow the bound domains automatically',
       bindLabel: 'Business domains',
       bindDesc: 'The domain scope is the capability boundary: objects and actions outside bound domains are invisible and unrunnable; modeling output lands in the draft area and publishing stays human-only',
       modeAll: 'All business domains',
@@ -7755,8 +7755,8 @@ export default {
       selectDomainsDesc: 'Choose the domains to deliver to this agent; capabilities follow the bound domains automatically',
       myDomains: 'Business domains (published)',
       publishedTag: 'Published',
-      moduleDisabled: 'Modeling hub disabled (ONTOLOGY_ENABLE)',
-      noDomains: 'No business domains with published content yet — model and publish in the modeling hub first',
+      moduleDisabled: 'Business Modeling disabled (ONTOLOGY_ENABLE)',
+      noDomains: 'No business domains with published content yet — model and publish in Business Modeling first',
     },
     builtinHint: 'This is a built-in agent. Name and description cannot be modified, but configuration parameters can be adjusted.',
     navGroups: {

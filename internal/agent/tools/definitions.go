@@ -171,7 +171,7 @@ func AvailableToolDefinitions() []AvailableTool {
 		{Name: ToolDataSchema, Label: "查看数据元信息", Description: "获取表格文件的元信息", Group: ToolGroupData},
 		// 知识图谱·本体建模(独立模块,ONTOLOGY_ENABLE 门控;能力跟随 kg_domains 域绑定注入,非勾选项)
 		{Name: ToolKgSearch, Label: "搜索本体", Description: "搜索知识图谱中已发布的业务对象、属性与关系", Group: ToolGroupData},
-		{Name: ToolKgListActions, Label: "列出业务行动", Description: "列出建模中心已发布的业务行动及其参数 Schema 与前置条件", Group: ToolGroupData},
+		{Name: ToolKgListActions, Label: "列出业务行动", Description: "列出业务建模中已发布的业务行动及其参数 Schema 与前置条件", Group: ToolGroupData},
 		{Name: ToolKgRunAction, Label: "执行业务行动", Description: "执行已发布且无需审批的业务行动(受治理写路径,执行落决策链)", Group: ToolGroupData},
 		{Name: ToolKgQuerySQL, Label: "本体问数", Description: "按已发布本体绑定下推只读 SQL 查询源库(白名单,不搬数据)", Group: ToolGroupData},
 		{Name: ToolKgTracePath, Label: "本体关系路径", Description: "查找两个业务对象之间的最短关系路径", Group: ToolGroupData},

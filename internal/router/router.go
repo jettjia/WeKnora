@@ -97,7 +97,7 @@ type RouterParams struct {
 	WeKnoraCloudHandler          *handler.WeKnoraCloudHandler
 	WikiPageHandler              *handler.WikiPageHandler
 	MemoryHandler                *handler.MemoryHandler
-	// DB backs the self-contained semantic (数据建模) and ontology (知识图谱)
+	// DB backs the self-contained semantic (语义模型) and ontology (知识图谱)
 	// modules; dig injects the same connection from the container.
 	DB          *gorm.DB
 	HostSandbox service.HostSandboxManager
@@ -341,7 +341,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterWeKnoraCloudRoutes(v1, params.WeKnoraCloudHandler, rbacGuards)
 		RegisterWikiPageRoutes(v1, params.WikiPageHandler, rbacGuards)
 		RegisterMemoryRoutes(v1, params.MemoryHandler, rbacGuards)
-		// 数据建模模块 (CUBE_ENABLE 门控; 关闭时为 no-op)
+		// 语义模型模块 (CUBE_ENABLE 门控; 关闭时为 no-op)
 		RegisterSemanticRoutes(v1, params.DB, rbacGuards)
 		RegisterAutomationRoutes(v1, params.AutomationHandler, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)

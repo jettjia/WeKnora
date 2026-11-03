@@ -114,7 +114,7 @@ type AgentConfig struct {
 	// 在目标域的授权裁剪(ONTOLOGY_ENFORCE_DOMAIN_GRANTS,默认开启)。
 	KgDomains    []string `json:"kg_domains,omitempty"`
 	SystemPrompt string   `json:"system_prompt,omitempty"` // Unified system prompt (uses web_search_status placeholder for dynamic behavior)
-	// 数据建模 (Cube 语义层) 范围: 编排里圈定本智能体可查询的语义模型。
+	// 语义模型 (Cube 语义层) 范围: 编排里圈定本智能体可查询的语义模型。
 	// Mode: "none"(默认, 不注册查询工具) | "all"(全部已发布模型) | "selected"。
 	// 与 AllowedTools 解耦: 工具随编排自动注册, 不占工具勾选位。
 	SemanticModelMode string   `json:"semantic_model_mode,omitempty"`

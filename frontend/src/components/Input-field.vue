@@ -500,7 +500,7 @@ void (async () => {
     kgDomainsCache.value = domains
       .filter((d: any) => (d.stats?.published ?? 0) > 0)
       .map((d: any) => ({ id: d.id, name: d.name, desc: d.description || '', count: d.stats?.published ?? 0 }));
-  } catch { /* 建模中心未启用时不可选 */ }
+  } catch { /* 业务建模未启用时不可选 */ }
 })();
 const mentionActiveIndex = ref(0);
 const mentionStyle = ref<Record<string, string>>({});

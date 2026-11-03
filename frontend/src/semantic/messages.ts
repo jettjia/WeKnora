@@ -1,6 +1,6 @@
-// 数据建模模块文案 (模块自带, 合并进主 i18n)。
+// 语义模型模块文案 (模块自带, 合并进主 i18n)。
 export const zhCN = {
-  menu: '数据建模',
+  menu: '语义模型',
   info: {
     cubeReady: 'Cube 服务正常',
     cubeDown: 'Cube 服务不可用',
@@ -141,17 +141,17 @@ export const zhCN = {
     groupAdvanced: '高级'
   },
   agent: {
-    navLabel: '数据建模',
+    navLabel: '语义模型',
     sectionDesc: '为智能体绑定可查询的语义模型 (Cube 语义层)',
-    modelScope: '数据模型范围',
-    modelScopeDesc: '圈定本智能体可查询的业务数据模型, 工具随编排自动启用',
+    modelScope: '语义模型范围',
+    modelScopeDesc: '圈定本智能体可查询的语义模型, 工具随编排自动启用',
     scopeAll: '全部可用模型',
     scopeSelected: '指定模型',
     scopeNone: '不使用',
     selectModels: '选择模型',
     selectModelsDesc: '仅已发布的模型会出现; 运行时查询限定在这些模型内',
     runtimeHintTitle: '数据权限说明',
-    runtimeHint: '会话用户的可见范围仍由数据建模里的数据组决定, 编排范围与数据权限取交集',
+    runtimeHint: '会话用户的可见范围仍由语义模型里的数据组决定, 编排范围与数据权限取交集',
   },
   audit: { title: '操作审计', action: '操作', target: '对象', user: '操作人', time: '时间' },
   action: {
@@ -219,7 +219,7 @@ export const zhCN = {
 }
 
 export const enUS = {
-  menu: 'Data Modeling',
+  menu: 'Semantic Models',
   info: {
     cubeReady: 'Cube service healthy',
     cubeDown: 'Cube service unavailable',
@@ -359,7 +359,7 @@ export const enUS = {
     groupAdvanced: 'Advanced'
   },
   agent: {
-    navLabel: 'Data Modeling',
+    navLabel: 'Semantic Models',
     sectionDesc: 'Bind queryable semantic models (Cube semantic layer) to this agent',
     modelScope: 'Model scope',
     modelScopeDesc: 'Define which published semantic models this agent may query; tools are enabled automatically',
@@ -439,7 +439,7 @@ export const enUS = {
 // ru-RU / ja-JP / ko-KR translations keep the official five-locale parity
 // (see src/i18n/localeKeyAudit.ts); the flat key sets must match zhCN/enUS.
 export const ruRU = {
-  menu: 'Моделирование данных',
+  menu: 'Семантические модели',
   info: {
     cubeReady: 'Сервис Cube работает',
     cubeDown: 'Сервис Cube недоступен',
@@ -579,7 +579,7 @@ export const ruRU = {
     groupAdvanced: 'Расширенные'
   },
   agent: {
-    navLabel: 'Моделирование данных',
+    navLabel: 'Семантические модели',
     sectionDesc: 'Привяжите к агенту доступные для запросов семантические модели (семантический слой Cube)',
     modelScope: 'Набор моделей',
     modelScopeDesc: 'Определите, какие семантические модели может запрашивать этот агент; инструменты включаются автоматически',
@@ -657,7 +657,7 @@ export const ruRU = {
 }
 
 export const jaJP = {
-  menu: 'データモデリング',
+  menu: 'セマンティックモデル',
   info: {
     cubeReady: 'Cube サービスは正常です',
     cubeDown: 'Cube サービスに接続できません',
@@ -797,7 +797,7 @@ export const jaJP = {
     groupAdvanced: '詳細'
   },
   agent: {
-    navLabel: 'データモデリング',
+    navLabel: 'セマンティックモデル',
     sectionDesc: 'クエリ可能なセマンティックモデル (Cube セマンティックレイヤ) をエージェントに紐付けます',
     modelScope: 'モデル範囲',
     modelScopeDesc: 'このエージェントがクエリできるセマンティックモデルを指定します。ツールは自動で有効化されます',
@@ -875,7 +875,7 @@ export const jaJP = {
 }
 
 export const koKR = {
-  menu: '데이터 모델링',
+  menu: '시맨틱 모델',
   info: {
     cubeReady: 'Cube 서비스가 정상입니다',
     cubeDown: 'Cube 서비스에 연결할 수 없습니다',
@@ -1015,7 +1015,7 @@ export const koKR = {
     groupAdvanced: '고급'
   },
   agent: {
-    navLabel: '데이터 모델링',
+    navLabel: '시맨틱 모델',
     sectionDesc: '조회 가능한 시맨틱 모델(Cube 시맨틱 레이어)을 에이전트에 연결합니다',
     modelScope: '모델 범위',
     modelScopeDesc: '이 에이전트가 조회할 수 있는 시맨틱 모델을 지정합니다. 도구는 자동으로 활성화됩니다',

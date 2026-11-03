@@ -2223,7 +2223,7 @@ const onAgentEditorFocusSection = (event: Event) => {
   }
 }
 
-// 数据建模模块是否启用: 启用时智能体编排出现「数据建模」配置
+// 语义模型模块是否启用: 启用时智能体编排出现「语义模型」配置
 const semanticEnabled = ref(false);
 // 编排: 本智能体可查询的语义模型范围
 const semanticMode = ref<'all' | 'selected' | 'none'>('none');
@@ -2253,7 +2253,7 @@ async function loadSemanticModels() {
 onMounted(() => {
   window.addEventListener(AGENT_EDITOR_FOCUS_SECTION_EVENT, onAgentEditorFocusSection)
   loadKgDomains()
-  // 探测数据建模模块开关 (失败视为未启用, 不阻塞编辑器)
+  // 探测语义模型模块开关 (失败视为未启用, 不阻塞编辑器)
   getModuleInfo()
     .then(info => {
       semanticEnabled.value = !!info?.enabled;
@@ -3082,7 +3082,7 @@ const defaultFormData = {
     thinking: false, // 默认禁用思考模式
     reasoning_effort: 'off', // 思考强度；与 thinking 布尔保持同步
     citation_enabled: true, // 默认输出知识库/网页来源引用
-    // 数据建模 (Cube 语义层) 范围
+    // 语义模型 (Cube 语义层) 范围
     semantic_model_mode: 'none' as 'all' | 'selected' | 'none',
     semantic_models: [] as string[],
     // Agent模式设置
@@ -3885,7 +3885,7 @@ watch(() => props.visible, async (val) => {
         },
       };
       // 确保数组字段存在
-      // 数据建模编排回显
+      // 语义模型编排回显
       semanticMode.value = ((agentData.config as any).semantic_model_mode as 'all' | 'selected' | 'none') || 'none';
       if (!agentData.config.semantic_models) agentData.config.semantic_models = [];
       if (!agentData.config.knowledge_bases) agentData.config.knowledge_bases = [];

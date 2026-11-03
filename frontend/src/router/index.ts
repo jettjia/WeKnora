@@ -10,7 +10,7 @@ import i18n from '@/i18n'
 import { normalizeSettingsSection } from '@/config/settingsRoute'
 // 知识图谱/本体建模模块(自包含):启动即注册其自带 i18n
 import '@/ontology'
-// 数据建模模块 (自包含): 启动即注册其自带 i18n, 使侧栏菜单文案可用
+// 语义模型模块 (自包含): 启动即注册其自带 i18n, 使侧栏菜单文案可用
 import '@/semantic'
 import { isToolboxSection, toolboxLocation } from '@/config/toolbox'
 
@@ -160,7 +160,7 @@ const router = createRouter({
           meta: { requiresInit: true, requiresAuth: true, requiredCapability: 'agents' }
         },
         {
-          // 数据建模模块: 路由加载即触发模块 i18n 自注册 (见 @/semantic)
+          // 语义模型模块: 路由加载即触发模块 i18n 自注册 (见 @/semantic)
           path: "semantic",
           name: "semanticStudio",
           component: () => import("@/semantic/SemanticStudio.vue"),

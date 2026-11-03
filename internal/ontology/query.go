@@ -302,7 +302,7 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 	}
 	if len(bindCols) == 0 {
 		return nil, fmt.Errorf(
-			"对象「%s」没有已绑定的物理字段：无法下推 SQL，请先在建模中心为该对象绑定数据源表字段",
+			"对象「%s」没有已绑定的物理字段：无法下推 SQL，请先在业务建模中为该对象绑定数据源表字段",
 			objectName)
 	}
 	// 脱敏列不得作为筛选条件:否则输出虽然打码,等式/like 仍能确认或还原原值。

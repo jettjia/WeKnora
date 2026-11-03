@@ -1,6 +1,6 @@
 # WeKnora Ontology JSON Schema
 
-本体建模中心核心数据模型的 JSON Schema 定义，用于：
+本体业务建模核心数据模型的 JSON Schema 定义，用于：
 
 - **API 校验**：请求/响应的结构验证
 - **LLM 辅助建模**：为 AI 提供完整的数据模型定义

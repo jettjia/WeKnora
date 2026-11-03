@@ -1526,7 +1526,7 @@ export default {
   agentEditor: {
     modeling: {
       navLabel: '業務建模',
-      sectionDesc: '把建模中心已發布的業務域交付給智慧體：檢索、問數、行動執行、建模（落草稿）能力隨綁定域自動生效',
+      sectionDesc: '把業務建模中已發布的業務域交付給智慧體：檢索、問數、行動執行、建模（落草稿）能力隨綁定域自動生效',
       bindLabel: '關聯業務域',
       bindDesc: '域範圍即能力邊界：綁定域之外的物件與行動一律不可見、不可執行；建模產出全部進入草稿區，發布仍需人工評審',
       modeAll: '全部業務域',
@@ -1537,8 +1537,8 @@ export default {
       selectDomainsDesc: '勾選要交付給智慧體的業務域；能力隨綁定域自動生效',
       myDomains: '業務域（已發布）',
       publishedTag: '已發布',
-      moduleDisabled: '建模中心未啟用（ONTOLOGY_ENABLE）',
-      noDomains: '暫無已發布內容的業務域——先到建模中心建模並發布',
+      moduleDisabled: '業務建模未啟用（ONTOLOGY_ENABLE）',
+      noDomains: '暫無已發布內容的業務域——先到業務建模中建立並發布',
     },
     builtinHint: '這是內建智慧代理，名稱和描述不可修改，但可以調整設定參數',
     fileTypes: {

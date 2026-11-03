@@ -178,7 +178,7 @@ func (e *Engine) RunAction(ctx context.Context, tenantID uint64, userID, actionI
 			"approveHint": "审批人=域管理员或空间管理员;治理审计→行动审批"})
 		return &RunActionResult{OK: false, ActionName: a.Name, Pending: true, RunID: run.ID,
 			Detail:      "该行动需人工审批,已冻结入参并生成审批单;审批通过后平台自动按冻结参数执行",
-			ApproveHint: "审批入口:建模中心→治理审计→行动审批(审批人=域管理员或空间管理员)",
+			ApproveHint: "审批入口:业务建模→治理审计→行动审批(审批人=域管理员或空间管理员)",
 			Impact:      ComposeActionImpact(a)}, nil
 	}
 

@@ -1,4 +1,4 @@
-# 数据建模模块 (Semantic Modeling)
+# 语义模型模块 (Semantic Models)
 
 WeKnora 内置的 BI 语义层模块: 配置数据库连接 → 可视化建模 (Cube.js 语义模型) →
 按数据组控制"谁能查什么"。自研 Cube 运行时直接对接 (官方 `cubejs/cube` 镜像),

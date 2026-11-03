@@ -379,7 +379,7 @@ func KgDomainToolNames() []string {
 func KgDomainToolHint(name string) string {
 	for _, candidate := range KgDomainToolNames() {
 		if candidate == name {
-			return "该工具随智能体的业务域绑定整组启用；当前未绑定任何业务域，或建模中心未启用。" +
+			return "该工具随智能体的业务域绑定整组启用；当前未绑定任何业务域，或业务建模未启用。" +
 				"请在智能体配置的「关联业务域」中绑定已发布业务域，不要把缺少绑定误报为数据库连接失败"
 		}
 	}

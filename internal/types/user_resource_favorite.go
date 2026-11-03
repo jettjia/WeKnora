@@ -8,7 +8,7 @@ import "time"
 const (
 	ResourceTypeKB    = "kb"
 	ResourceTypeAgent = "agent"
-	// ResourceTypeSemanticModel 数据建模模块的语义模型 (internal/semantic)
+	// ResourceTypeSemanticModel 语义模型模块的语义模型 (internal/semantic)
 	ResourceTypeSemanticModel = "semantic_model"
 	// ResourceTypeAutomation: 自动化任务 (自动化模块)。
 	ResourceTypeAutomation = "automation"

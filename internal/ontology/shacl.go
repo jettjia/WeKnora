@@ -196,7 +196,7 @@ func OntologyHeaderIRI(iri, version string) string {
 	b.WriteString("@prefix kg: <http://weknora.dev/kg#> .\n")
 	b.WriteString("@prefix skos: <http://www.w3.org/2004/02/skos/core#> .\n")
 	b.WriteString(fmt.Sprintf("<%s> a owl:Ontology ;\n", iri))
-	b.WriteString("  rdfs:label \"WeKnora 建模中心\" ;\n")
+	b.WriteString("  rdfs:label \"WeKnora 业务建模\" ;\n")
 	b.WriteString(fmt.Sprintf("  owl:versionInfo %s .\n\n", ttlLit(version)))
 	return b.String()
 }

@@ -221,7 +221,7 @@ func NewAgentService(
 		svc.hostSkillVersionsRoot = hostSandbox.SkillTree.VersionsRoot()
 	}
 	// 本体语义索引(§5.5 语义召回):注入租户级嵌入模型解析器——复用知识库已配置的
-	// 嵌入模型;租户没有可用模型时解析器报错,建模中心语义检索自动降级关键词(模块内容错)。
+	// 嵌入模型;租户没有可用模型时解析器报错,业务建模语义检索自动降级关键词(模块内容错)。
 	ontology.SetEmbedderResolver(func(ctx context.Context, tenantID uint64) (ontology.TextEmbedder, error) {
 		kbs, err := knowledgeBaseService.ListKnowledgeBases(types.WithExecutionTenant(ctx, tenantID))
 		if err != nil {
@@ -1389,7 +1389,7 @@ func (s *agentService) registerTools(
 		logger.Infof(ctx, "search_memory not registered: long-term memory is off for this request")
 	}
 
-	// 知识图谱·建模中心(§8,用户拍板交互):kg_* 能力跟随「知识图谱绑定节」的域选择,
+	// 知识图谱·业务建模(§8,用户拍板交互):kg_* 能力跟随「知识图谱绑定节」的域选择,
 	// 不是工具勾选项——与 web_search/search_memory 同款"能力跟随选择"语义:
 	// 先无条件剥离(遗留 allowlist 里勾过也无效),绑定了业务域才整组注入。
 	kgToolSet := tools.KgDomainToolNames()
@@ -1614,7 +1614,7 @@ func (s *agentService) registerTools(
 		}
 	}
 
-	// 数据建模 (Cube 语义层 + Action): 工具随智能体编排自动注册, 不走 AllowedTools 勾选。
+	// 语义模型 (Cube 语义层 + Action): 工具随智能体编排自动注册, 不走 AllowedTools 勾选。
 	// 绑定范围 (all=nil 不过滤 / selected=模型名集合) 传入工具, 运行时强制限定;
 	// 数据组权限在此之上仍然生效 (securityContext 按会话用户解析)。
 	if semantic.Default() != nil && config.SemanticModelMode != "" && config.SemanticModelMode != "none" {

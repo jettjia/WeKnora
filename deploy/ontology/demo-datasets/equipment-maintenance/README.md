@@ -40,7 +40,7 @@ python3 deploy/ontology/demo-datasets/import_dataset.py equipment-maintenance \
 ```
 
 ### 3. 验证
-- 前端：建模中心 → 连接管理 → 应看到"设备维保演示库"和"IoT传感器平台"
+- 前端：业务建模 → 连接管理 → 应看到"设备维保演示库"和"IoT传感器平台"
 - 知识库：应看到"设备维保管理规范"
 - 智能体：应看到"设备维保助手"
 

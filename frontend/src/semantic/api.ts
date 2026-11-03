@@ -1,4 +1,4 @@
-// 数据建模模块 API 客户端 (后端 /api/v1/semantic/*)。
+// 语义模型模块 API 客户端 (后端 /api/v1/semantic/*)。
 import { get, post, put, del } from '@/utils/request'
 
 // ---- 类型 ----

@@ -208,7 +208,7 @@ type CustomAgentConfig struct {
 	// KgDomains 知识图谱绑定节(§8):绑定的已发布业务域;kg_* 能力跟随该选择自动
 	// 注入/剥离(非工具勾选项)。空 = 无知识图谱能力。ontology 模块新增字段(纯增量)。
 	KgDomains []string `yaml:"kg_domains,omitempty" json:"kg_domains,omitempty"`
-	// 数据建模 (Cube 语义层) 范围: 编排里圈定本智能体可查询的语义模型。
+	// 语义模型 (Cube 语义层) 范围: 编排里圈定本智能体可查询的语义模型。
 	// Mode: ""/"none" 不启用 | "all" 全部已发布模型 | "selected" 指定模型。
 	// 查询工具随编排自动注册, 与 AllowedTools 解耦。
 	SemanticModelMode string   `yaml:"semantic_model_mode" json:"semantic_model_mode,omitempty"`
