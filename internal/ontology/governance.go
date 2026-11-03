@@ -1252,6 +1252,7 @@ func (e *Engine) ObjectLiveSample(ctx context.Context, tenantID uint64, objectID
 	// 取第一个非空绑定确定 连接.表
 	connName, table := "", ""
 	var cols []string
+	var groupAttrs []Attribute
 	for _, a := range attrs {
 		if a.Bind == "" {
 			continue
@@ -1265,6 +1266,7 @@ func (e *Engine) ObjectLiveSample(ctx context.Context, tenantID uint64, objectID
 		}
 		if parts[0] == connName && parts[1] == table {
 			cols = append(cols, parts[2])
+			groupAttrs = append(groupAttrs, a)
 		}
 	}
 	if connName == "" {
@@ -1275,7 +1277,7 @@ func (e *Engine) ObjectLiveSample(ctx context.Context, tenantID uint64, objectID
 		return nil, fmt.Errorf("绑定引用的连接「%s」不存在", connName)
 	}
 	if conn.Kind == ConnKindKB {
-		res, err := e.KBDocumentQuery(ctx, tenantID, conn, nil, limit)
+		res, err := e.KBDocumentQuery(ctx, tenantID, conn, groupAttrs, nil, limit)
 		if err != nil {
 			return nil, err
 		}
@@ -1307,6 +1309,7 @@ func (e *Engine) ObjectLiveSample(ctx context.Context, tenantID uint64, objectID
 	if err := db.WithContext(ctx).Raw(sqlText).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("下推查询失败: %w", err)
 	}
+	newMaskedAttrPlan(groupAttrs).maskRows(rows)
 	return &LiveSample{Source: fmt.Sprintf("%s · %s.%s · 只读下推", connName, conn.Database, table),
 		SQL: sqlText, Columns: cols, Rows: rows, Limited: len(rows) >= limit}, nil
 }

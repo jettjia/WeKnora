@@ -368,6 +368,7 @@ const zhCN = {
     inst: {
       tab: '实例',
       tip: '只读下推浏览绑定数据源实例(分页 + 筛选);敏感列按属性脱敏态渲染,原始值不出服务端',
+      maskedLocked: '脱敏列不可筛选或排序,防止通过条件/顺序还原原值',
       noBind: '该对象还没有物理绑定,先在「模型」页签完成三级绑定(连接 → 表 → 字段)',
       source: '数据来源',
       filterCol: '筛选列',
@@ -765,6 +766,7 @@ const enUS: typeof zhCN = {
     inst: {
       tab: 'Instances',
       tip: 'Read-only push-down of bound data-source instances (paged + filtered); sensitive columns render masked and raw values never leave the server',
+      maskedLocked: 'Masked columns cannot be filtered or sorted, preventing value inference from predicates or ordering',
       noBind: 'This object has no physical binding yet — complete the three-level binding (connection → table → field) on the Model tab',
       source: 'Data source',
       filterCol: 'Filter column',

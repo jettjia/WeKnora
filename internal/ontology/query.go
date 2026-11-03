@@ -292,6 +292,11 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 			"对象「%s」没有已绑定的物理字段：无法下推 SQL，请先在建模中心为该对象绑定数据源表字段",
 			objectName)
 	}
+	// 脱敏列不得作为筛选条件:否则输出虽然打码,等式/like 仍能确认或还原原值。
+	masked := newMaskedAttrPlan(attrs)
+	if err := masked.checkFilters(filters); err != nil {
+		return nil, err
+	}
 	// 白名单:SELECT 列与 WHERE 列必须来自绑定集合
 	selectCols := bindParts
 	where := []string{}
@@ -327,7 +332,7 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 	}
 	// 知识库挂载连接:走 knowledges 元数据白名单下推(gorm 直查平台库)
 	if conn.Kind == ConnKindKB {
-		return e.KBDocumentQuery(ctx, tenantID, conn, filters, limit)
+		return e.KBDocumentQuery(ctx, tenantID, conn, attrs, filters, limit)
 	}
 
 	// API 连接:调用 API 并解析 JSON 响应
@@ -413,6 +418,7 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 		}
 		result.Rows = append(result.Rows, row)
 	}
+	masked.maskRows(result.Rows)
 	result.Elapsed = time.Since(start).String()
 	return result, nil
 }
@@ -425,6 +431,11 @@ func (e *Engine) APIQuery(ctx context.Context, tenantID uint64, conn *Connection
 	apiURL := conn.URL
 	if apiURL == "" {
 		return nil, fmt.Errorf("API 连接缺少 URL")
+	}
+	// 筛选在内存中对原始响应执行;脱敏列必须先拒绝,否则等式筛选就是确认原值的 oracle。
+	masked := newMaskedAttrPlan(attrs)
+	if err := masked.checkFilters(filters); err != nil {
+		return nil, err
 	}
 
 	// Parse auth data if encrypted
@@ -533,6 +544,7 @@ func (e *Engine) APIQuery(ctx context.Context, tenantID uint64, conn *Connection
 		sqlText += " (filtered)"
 	}
 
+	masked.maskRows(rows)
 	return &QueryResult{
 		SQL:     sqlText,
 		Columns: columns,
@@ -582,6 +594,11 @@ func (e *Engine) DuckDBQuery(ctx context.Context, tenantID uint64, conn *Connect
 	// Extract table name from the first attribute's bind path
 	if len(attrs) == 0 {
 		return nil, fmt.Errorf("对象没有绑定任何属性")
+	}
+	// WHERE 直接拼在 DuckDB 上,脱敏列必须先拒绝。
+	masked := newMaskedAttrPlan(attrs)
+	if err := masked.checkFilters(filters); err != nil {
+		return nil, err
 	}
 
 	// Bind format: "connName.tableName.columnName"
@@ -679,6 +696,7 @@ func (e *Engine) DuckDBQuery(ctx context.Context, tenantID uint64, conn *Connect
 		return nil, fmt.Errorf("遍历结果失败: %w", err)
 	}
 
+	masked.maskRows(resultRows)
 	return &QueryResult{
 		SQL:     querySQL,
 		Columns: resultColumns,

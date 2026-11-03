@@ -616,7 +616,13 @@ func (e *Engine) kbStructureSnapshot(ctx context.Context, tenantID uint64, kbID 
 
 // KBDocumentQuery executes the whitelisted documents-metadata SELECT for a
 // mounted KB connection (kg_query_sql 的知识库下推路径)。
-func (e *Engine) KBDocumentQuery(ctx context.Context, tenantID uint64, conn *Connection, filters map[string]string, limit int) (*QueryResult, error) {
+func (e *Engine) KBDocumentQuery(ctx context.Context, tenantID uint64, conn *Connection, attrs []Attribute, filters map[string]string, limit int) (*QueryResult, error) {
+	return e.kbDocumentQuery(ctx, tenantID, conn, newMaskedAttrPlan(attrs), filters, limit)
+}
+
+// kbDocumentQuery 是 KBDocumentQuery 的实例层入口:实例浏览只有 boundAttr,
+// 不需要为脱敏伪造 Bind 字符串。
+func (e *Engine) kbDocumentQuery(ctx context.Context, tenantID uint64, conn *Connection, masked *maskedAttrPlan, filters map[string]string, limit int) (*QueryResult, error) {
 	kbID := conn.Database // 挂载时把 KB ID 存 Database 字段
 	if kbID == "" {
 		// 兼容:老记录从快照推断不可行,直接报错
@@ -624,6 +630,9 @@ func (e *Engine) KBDocumentQuery(ctx context.Context, tenantID uint64, conn *Con
 	}
 	if limit <= 0 || limit > 50 {
 		limit = 50
+	}
+	if err := masked.checkFilters(filters); err != nil {
+		return nil, err
 	}
 	cols := []string{"title", "type", "file_name", "created_at"}
 	where := []string{"tenant_id = ?", "knowledge_base_id = ?", "deleted_at IS NULL"}
@@ -642,6 +651,7 @@ func (e *Engine) KBDocumentQuery(ctx context.Context, tenantID uint64, conn *Con
 	if err := e.repo.DB().WithContext(ctx).Raw(sqlText, args...).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
+	masked.maskRows(rows)
 	return &QueryResult{SQL: sqlText, Columns: cols, Rows: rows, Source: conn.Name + " · 知识库挂载 · 元数据"}, nil
 }
 

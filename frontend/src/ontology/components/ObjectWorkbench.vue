@@ -168,7 +168,8 @@
                     <template v-else-if="instPage">
                         <div class="ow-instfilter">
                             <t-select v-model="instFilter.col" class="ow-ifc" clearable :placeholder="t('kg.inst.filterCol')">
-                                <t-option v-for="c in instPage.columns" :key="c.column" :value="c.name" :label="c.name" />
+                                <t-option v-for="c in instPage.columns" :key="c.column" :value="c.name"
+                                    :label="(c.mask ? '🙈 ' : '') + c.name" :disabled="!!c.mask" />
                             </t-select>
                             <t-select v-model="instFilter.op" class="ow-ifo" :disabled="!instFilter.col">
                                 <t-option v-for="(label, op) in instOps" :key="op" :value="op" :label="label" />
@@ -178,6 +179,7 @@
                             <t-button size="small" theme="primary" :disabled="!instFilter.col" @click="loadInstances(true)">{{ t('kg.inst.query') }}</t-button>
                             <t-button size="small" variant="outline" @click="resetInstFilter">{{ t('kg.inst.reset') }}</t-button>
                         </div>
+                        <p v-if="hasMaskedCols" class="dw-hint">{{ t('kg.inst.maskedLocked') }}</p>
                         <p class="ow-muted ow-instsrc">{{ instPage.source }} · {{ t('kg.inst.totalN', { n: instPage.total }) }}</p>
                         <t-table row-key="_idx" size="small" :data="instRows" :columns="instCols" :loading="instLoading"
                             :pagination="{ current: instPageNum, pageSize: instPageSize, total: instPage.total, showJumper: true, showPageSize: true }"
@@ -533,11 +535,19 @@ const instOps = computed(() => ({
 const instCols = computed(() =>
     (instPage.value?.columns || []).map((c) => ({ colKey: c.name, title: c.mask ? '🙈 ' + c.name : c.name })),
 )
+const hasMaskedCols = computed(() => (instPage.value?.columns || []).some((c) => !!c.mask))
 const instRows = computed(() => (instPage.value?.rows || []).map((r, i) => ({ ...r, _idx: i })))
 
 async function loadInstances(resetPage = false) {
     if (!props.objectId) return
     if (resetPage) instPageNum.value = 1
+    // 后端拒绝以脱敏列筛选/排序;前端在选择变化后也主动清掉,避免一次无谓报错。
+    const masked = new Set((instPage.value?.columns || []).filter((c) => c.mask).map((c) => c.name))
+    if (instFilter.col && masked.has(instFilter.col)) {
+        instFilter.col = ''
+        instFilter.op = 'eq'
+        instFilter.val = ''
+    }
     instLoading.value = true
     instError.value = ''
     try {
@@ -550,11 +560,14 @@ async function loadInstances(resetPage = false) {
             orderBy: instSort.value || undefined,
             order: instSort.value ? 'asc' : undefined,
         })
-        // 首次加载后固定按首列升序,保证翻页稳定
-        if (!instSort.value && instPage.value.columns.length) {
-            instSort.value = instPage.value.columns[0].name
-            await loadInstances()
-            return
+        // 首次加载后固定按首个非脱敏列升序,保证翻页稳定;全脱敏则不排序。
+        if (!instSort.value) {
+            const sortable = instPage.value.columns.find((c) => !c.mask)
+            if (sortable) {
+                instSort.value = sortable.name
+                await loadInstances()
+                return
+            }
         }
     } catch (e: any) {
         if (String(e?.message || e).includes('还没有物理绑定')) instError.value = 'no-bind'

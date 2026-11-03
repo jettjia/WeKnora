@@ -227,13 +227,17 @@ func (e *Engine) objectInstancesOnGroup(ctx context.Context, tenantID uint64, co
 		if inCol != "" {
 			return nil, fmt.Errorf("知识库连接暂不支持实例连线筛选")
 		}
-		res, err := e.KBDocumentQuery(ctx, tenantID, conn, nil, instDefLimit)
+		res, err := e.kbDocumentQuery(ctx, tenantID, conn, newMaskedBoundPlan(cols), nil, instDefLimit)
 		if err != nil {
 			return nil, err
 		}
 		kbCols := make([]InstanceColumn, 0, len(res.Columns))
 		for _, c := range res.Columns {
-			kbCols = append(kbCols, InstanceColumn{Name: c, Column: c})
+			col := InstanceColumn{Name: c, Column: c}
+			if ba, ok := findBoundCol(cols, c); ok {
+				col.Type, col.Mask = ba.Type, ba.Mask
+			}
+			kbCols = append(kbCols, col)
 		}
 		return &instRead{page: &InstancePage{Source: res.Source, Table: table, SQL: res.SQL,
 			Columns: kbCols, Rows: res.Rows, Total: int64(len(res.Rows)), Limited: true}}, nil
@@ -285,6 +289,10 @@ func (e *Engine) objectInstancesOnGroup(ctx context.Context, tenantID uint64, co
 		if !ok {
 			return nil, fmt.Errorf("筛选列「%s」不是该组绑定列", q.FilterCol)
 		}
+		// 脱敏列的筛选打在原始值上,like/gt/lt 可逐字符还原;默认拒绝。
+		if bc.Mask != "" && bc.Mask != MaskNone {
+			return nil, invalidInput("列「%s」已脱敏,不支持作为筛选条件", q.FilterCol)
+		}
 		if q.FilterOp == "notEmpty" {
 			ci := dbinspector.QuoteIdent(bc.Column)
 			conds = append(conds, ci+" IS NOT NULL AND "+ci+" <> ''")
@@ -314,6 +322,10 @@ func (e *Engine) objectInstancesOnGroup(ctx context.Context, tenantID uint64, co
 		bc, ok := lookup(q.OrderBy)
 		if !ok {
 			return nil, fmt.Errorf("排序列「%s」不是该组绑定列", q.OrderBy)
+		}
+		// 排序泄露脱敏值的相对顺序,与筛选一样默认拒绝。
+		if bc.Mask != "" && bc.Mask != MaskNone {
+			return nil, invalidInput("列「%s」已脱敏,不支持排序", q.OrderBy)
 		}
 		dir := "ASC"
 		if strings.EqualFold(q.Order, "desc") {
