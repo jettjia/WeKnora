@@ -1553,7 +1553,7 @@ type Overview struct {
 	RelationsDraft int          `json:"relationsDraft"` // 草稿关系数
 	CQTotal        int          `json:"cqTotal"`        // 可答率分母("N 题中 M 题全可答")
 	KgQueries7d    int64        `json:"kgQueries7d"`    // 近 7 日问数(kg.query 审计计数)
-	ProvEvents     int64        `json:"provEvents"`     // 溯源事件数(模块审计流 = 平台侧 PROV-O 账本)
+	ProvEvents     int64        `json:"provEvents"`     // 溯源事件数(模块审计流;PROV-O 投影按需生成,不落库)
 	Health         []ConnHealth `json:"health"`         // 连接健康条
 	Pending        []PendingRow `json:"pending"`        // 待处理四类
 	Recent         []RecentRow  `json:"recent"`         // 最近动态时间线

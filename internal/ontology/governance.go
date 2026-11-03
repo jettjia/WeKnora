@@ -1749,7 +1749,7 @@ func (e *Engine) DecisionReplay(ctx context.Context, tenantID uint64, auditID st
 			{"意图识别", "category=publish · 发布门禁"},
 			{"前置校验", "SHACL 双检:BLOCKER 一票否决 · 存量数据兼容性验证"},
 			{"执行", "草稿 → 已发布 · 不可变快照落库 · 变更集置为已发布"},
-			{"结果", "引擎投影完成 · PROV-O 记录本条"},
+			{"结果", "引擎投影完成 · 审计已记录本条"},
 		}
 	}
 	prov := provProjection(a, tool, rows)
@@ -1787,39 +1787,110 @@ func safetyText(tool, sqlText string) string {
 	return base
 }
 
-// provProjection renders a deterministic PROV-O Turtle snippet from the audit.
+// provProjection renders a deterministic, engine-parseable PROV-O Turtle
+// snippet from one audit record. It is a projection, not a stored provenance
+// graph: every call rebuilds the same statements from the audit row.
 func provProjection(a AuditLog, tool string, rows int) string {
 	var b strings.Builder
 	b.WriteString("@prefix kg: <http://weknora.dev/kg#> .\n")
 	b.WriteString("@prefix prov: <http://www.w3.org/ns/prov#> .\n")
+	b.WriteString("@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n")
 	b.WriteString("@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .\n\n")
-	kind := "prov:Activity"
-	if a.Action == AuditVersionPublish {
-		kind = "prov:Publish"
+
+	id := sanitizeIRIFrag(shortAuditID(a.ID))
+	activity := "kg:activity-" + id
+	result := "kg:entity-result-" + id
+	agent := "kg:agent-weknora"
+
+	sourceFrag, sourceLabel := "ontology-draft", "本体草稿快照"
+	switch {
+	case a.Action == AuditVersionPublish:
+		// 发布活动的输入是草稿快照,输出是下面的 result 实体。
+	case tool != "":
+		sourceFrag, sourceLabel = "tool-"+tool, "工具:"+tool
+	case a.Target != "":
+		sourceFrag, sourceLabel = a.Target, a.Target
 	}
-	b.WriteString(fmt.Sprintf("kg:decision-%s a %s ;\n", a.ID[:8], kind))
-	b.WriteString("  prov:used kg:Ontology/published ;        # 本体快照\n")
-	b.WriteString("  prov:wasAssociatedWith kg:WeKnora-KG ;   # 执行代理\n")
-	if a.UserID != "" {
-		b.WriteString(fmt.Sprintf("  prov:wasAttributedTo kg:User/%s ;\n", sanitizeIRIFrag(a.UserID)))
-	}
+	source := "kg:entity-source-" + sanitizeIRIFrag(sourceFrag)
+
+	toolAgent := ""
 	if tool != "" {
-		b.WriteString(fmt.Sprintf("  prov:generatedBy kg:Tool/%s ;\n", sanitizeIRIFrag(tool)))
+		toolAgent = "kg:agent-tool-" + sanitizeIRIFrag(tool)
 	}
+	user := ""
+	if a.UserID != "" {
+		user = "kg:agent-user-" + sanitizeIRIFrag(a.UserID)
+	}
+	agents := []string{agent}
+	if toolAgent != "" {
+		agents = append(agents, toolAgent)
+	}
+	if user != "" {
+		agents = append(agents, user)
+	}
+	attributed := []string{agent}
+	if user != "" {
+		attributed = append(attributed, user)
+	}
+	stamp := a.CreatedAt.Format(time.RFC3339)
+
+	b.WriteString(fmt.Sprintf("%s a prov:Activity ;\n", activity))
+	b.WriteString(fmt.Sprintf("  prov:used %s ;\n", source))
+	b.WriteString(fmt.Sprintf("  prov:wasAssociatedWith %s ;\n", strings.Join(agents, ", ")))
+	b.WriteString(fmt.Sprintf("  prov:generated %s ;\n", result))
+	b.WriteString(fmt.Sprintf("  prov:endedAtTime \"%s\"^^xsd:dateTime .\n\n", stamp))
+
+	b.WriteString(fmt.Sprintf("%s a prov:Entity ;\n", source))
+	b.WriteString(fmt.Sprintf("  rdfs:label %s .\n\n", ttlLit(sourceLabel)))
+
+	b.WriteString(fmt.Sprintf("%s a prov:Entity ;\n", result))
+	b.WriteString(fmt.Sprintf("  prov:wasGeneratedBy %s ;\n", activity))
+	b.WriteString(fmt.Sprintf("  prov:wasAttributedTo %s ;\n", strings.Join(attributed, ", ")))
+	b.WriteString(fmt.Sprintf("  prov:generatedAtTime \"%s\"^^xsd:dateTime", stamp))
 	if rows > 0 {
-		b.WriteString(fmt.Sprintf("  prov:generated %d row(s) ;\n", rows))
+		b.WriteString(fmt.Sprintf(" ;\n  kg:rowCount \"%d\"^^xsd:integer", rows))
 	}
-	b.WriteString(fmt.Sprintf("  prov:endedAtTime \"%s\" .\n", a.CreatedAt.Format("2006-01-02T15:04:05")))
+	if a.Action == AuditVersionPublish {
+		b.WriteString(" ;\n  kg:operation \"version.publish\"")
+	}
+	b.WriteString(" .\n\n")
+
+	b.WriteString(fmt.Sprintf("%s a prov:SoftwareAgent ;\n  rdfs:label %s .\n", agent, ttlLit("WeKnora KG")))
+	if toolAgent != "" {
+		b.WriteString(fmt.Sprintf("%s a prov:SoftwareAgent ;\n  rdfs:label %s .\n", toolAgent, ttlLit("工具:"+tool)))
+	}
+	if user != "" {
+		b.WriteString(fmt.Sprintf("%s a prov:Person ;\n  rdfs:label %s .\n", user, ttlLit(a.UserID)))
+	}
 	return b.String()
 }
 
+// shortAuditID 取审计 ID 前缀;旧数据/测试可能给短 ID,避免切片越界。
+func shortAuditID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	if id == "" {
+		return "unknown"
+	}
+	return id
+}
+
+// sanitizeIRIFrag 生成合法的 Turtle 前缀本地名(PN_LOCAL):
+// 保留 Unicode 字母/数字/下划线/连字符,其余替换为连字符;首尾的点/连字符
+// 不能出现在本地名边界上,空值回退 unknown。
 func sanitizeIRIFrag(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' {
+	out := strings.Map(func(r rune) rune {
+		if iriRuneAllowed(r) || r == '.' {
 			return r
 		}
-		return -1
+		return '-'
 	}, s)
+	out = strings.Trim(out, ".-")
+	if out == "" {
+		return "unknown"
+	}
+	return out
 }
 
 // AdoptGapInput 缺口采纳:预填建概念(对象)+建议属性,落草稿区走提案流。

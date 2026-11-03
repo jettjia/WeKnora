@@ -92,7 +92,7 @@ func (r *Repository) SaveDomain(ctx context.Context, d *Domain) error {
 
 func (r *Repository) DeleteDomain(ctx context.Context, tenantID uint64, id string) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// 域删除 = 级联清单（§5.3.0 第 6 点：对象/关系/行动/词表/约束/能力问题/授权），审计与 PROV-O 保留。
+		// 域删除 = 级联清单（§5.3.0 第 6 点：对象/关系/行动/词表/约束/能力问题/授权），审计保留（决策回放按审计重建 PROV-O 投影）。
 		for _, model := range []any{&Object{}, &Relation{}, &Action{}, &Shape{}, &CompetencyQuestion{}, &Grant{}, &Change{}} {
 			if err := tx.Where("tenant_id = ? AND domain_id = ?", tenantID, id).Delete(model).Error; err != nil {
 				return err
