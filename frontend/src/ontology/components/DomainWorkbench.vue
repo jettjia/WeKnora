@@ -387,7 +387,7 @@
                         <p class="dw-hint">{{ t('kg.dw.grantTip') }}</p>
                         <t-table row-key="id" size="small" :data="grants" :columns="grantCols">
                             <template #role="{ row }">
-                                <t-select v-if="isDomainAdmin" :value="row.role" size="small" style="width: 110px" @change="(v: string) => changeRole(row, v)">
+                                <t-select v-if="isDomainAdmin && row.subjectType !== 'group'" :value="row.role" size="small" style="width: 110px" @change="(v: string) => changeRole(row, v)">
                                     <t-option value="owner" :label="t('kg.dw.owner')" />
                                     <t-option value="editor" :label="t('kg.dw.editor')" />
                                     <t-option value="viewer" :label="t('kg.dw.viewerRole')" />
@@ -812,17 +812,11 @@
         <!-- 授权添加 -->
         <t-dialog v-model:visible="grantVisible" :header="t('kg.dw.grantAdd')" width="460px" @confirm="saveGrant">
             <t-form label-width="88px">
-                <t-form-item :label="t('kg.dw.subjectType')">
-                    <t-select v-model="grantForm.subjectType" @change="onGrantSubjectType">
-                        <t-option value="user" :label="t('kg.dw.user')" /><t-option value="group" :label="t('kg.dw.group')" />
-                    </t-select>
-                </t-form-item>
-                <t-form-item v-if="grantForm.subjectType === 'user'" :label="t('kg.dw.subject')">
+                <t-form-item :label="t('kg.dw.subject')">
                     <t-select v-model="grantForm.subjectId" filterable clearable :placeholder="t('kg.dw.pickMember')" @change="onMemberPick">
                         <t-option v-for="m in memberOptions" :key="m.value" :value="m.value" :label="m.label" />
                     </t-select>
                 </t-form-item>
-                <t-form-item v-else :label="t('kg.dw.subject')"><t-input v-model="grantForm.subjectId" :placeholder="t('kg.dw.groupName')" /></t-form-item>
                 <t-form-item :label="t('kg.dw.role')">
                     <t-select v-model="grantForm.role">
                         <t-option value="owner" :label="t('kg.dw.owner')" /><t-option value="editor" :label="t('kg.dw.editor')" />
@@ -1268,16 +1262,14 @@ watch(() => tab.value === 'grants', async (on) => {
         memberNameMap.value = map
     } catch { /* 成员不可得时回退 subjectName */ }
 })
-const grantsForMatrix = computed(() => grants.value.map((g) => ({ ...g, subjectName: memberNameOf(g) })))
+// group 主体没有成员解析,不进入有效授权矩阵;历史记录只在上方表格查看/移除。
+const grantsForMatrix = computed(() =>
+    grants.value.filter((g) => g.subjectType !== 'group').map((g) => ({ ...g, subjectName: memberNameOf(g) })),
+)
 
 function memberNameOf(g: Grant) {
     if (g.subjectType !== 'user') return g.subjectName || g.subjectId
     return memberNameMap.value[g.subjectId] || g.subjectName || g.subjectId
-}
-function onGrantSubjectType(v: string) {
-    grantForm.subjectId = ''
-    grantForm.subjectName = ''
-    if (v === 'user') void loadMembers()
 }
 function onMemberPick(v: string) {
     grantForm.subjectName = memberOptions.value.find((m) => m.value === v)?.label || v

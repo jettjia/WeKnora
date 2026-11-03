@@ -1244,6 +1244,9 @@ func (e *Engine) CreateGrant(ctx context.Context, tenantID uint64, grantedBy str
 	if strings.TrimSpace(g.SubjectID) == "" {
 		return nil, invalidInput("授权主体不能为空")
 	}
+	if err := validateGrantSubject(g.SubjectType, g.Role); err != nil {
+		return nil, err
+	}
 	g.ID = newID()
 	g.TenantID = tenantID
 	g.GrantedBy = grantedBy
@@ -1257,12 +1260,34 @@ func (e *Engine) CreateGrant(ctx context.Context, tenantID uint64, grantedBy str
 }
 
 func (e *Engine) UpdateGrant(ctx context.Context, tenantID uint64, userID string, g *Grant) (*Grant, error) {
+	if err := validateGrantSubject(g.SubjectType, g.Role); err != nil {
+		return nil, err
+	}
 	if err := e.repo.SaveGrant(ctx, g); err != nil {
 		return nil, err
 	}
 	e.audit(ctx, tenantID, userID, AuditGrantUpdate, "domain:"+g.DomainID,
 		map[string]any{"subject": g.SubjectName, "role": g.Role})
 	return g, nil
+}
+
+// validateGrantSubject 只允许会真正参与授权判定的主体。
+// group 主体目前没有成员解析(domainRoleFor 只认 user/role),继续写入只会
+// 产生"UI 看得到、运行时永远不生效"的假授权,因此明确拒绝。
+func validateGrantSubject(subjectType, role string) error {
+	switch subjectType {
+	case SubjectUser, SubjectRole:
+	case SubjectGroup:
+		return invalidInput("用户组授权暂不支持,请改用用户或平台角色授权")
+	default:
+		return invalidInput("未知授权主体类型: %s", subjectType)
+	}
+	switch role {
+	case GrantOwner, GrantEditor, GrantViewer:
+		return nil
+	default:
+		return invalidInput("未知域角色: %s", role)
+	}
 }
 
 func (e *Engine) DeleteGrant(ctx context.Context, tenantID uint64, userID, id string) error {

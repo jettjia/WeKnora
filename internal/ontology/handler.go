@@ -1908,9 +1908,13 @@ func (h *Handler) importBody(c *gin.Context, mode string) {
 
 // DomainGraph returns the domain-scoped subgraph (纯本域,§5.4).
 func (h *Handler) DomainGraph(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if err := h.engine.AuthorizeDomainAccess(c.Request.Context(), tenantID, userID, pathID(c), GrantViewer); err != nil {
+		h.fail(c, err)
 		return
 	}
 	g, err := h.engine.DomainGraph(c.Request.Context(), tenantID, pathID(c))
@@ -1929,6 +1933,10 @@ func (h *Handler) ObjectLiveSample(c *gin.Context) {
 		return
 	}
 	limit, _ := strconv.Atoi(c.Query("limit"))
+	if err := h.engine.AuthorizeObjectAccess(c.Request.Context(), tenantID, userID, pathID(c), GrantViewer); err != nil {
+		h.fail(c, err)
+		return
+	}
 	res, err := h.engine.ObjectLiveSample(c.Request.Context(), tenantID, pathID(c), limit)
 	detail := map[string]any{"summary": "实体详情下推预览"}
 	if res != nil {
@@ -1982,9 +1990,13 @@ func (h *Handler) AddProposalComment(c *gin.Context) {
 
 // DomainGraphPath handles the drawer's two-point trace (限本域).
 func (h *Handler) DomainGraphPath(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if err := h.engine.AuthorizeDomainAccess(c.Request.Context(), tenantID, userID, pathID(c), GrantViewer); err != nil {
+		h.fail(c, err)
 		return
 	}
 	path, err := h.engine.GraphPath(c.Request.Context(), tenantID, pathID(c), c.Query("from"), c.Query("to"))

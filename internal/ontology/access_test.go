@@ -5,9 +5,11 @@ package ontology
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -177,4 +179,80 @@ func TestRunActionRequiresEditorGrant(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, res.OK)
 	require.Contains(t, res.Detail, "未知执行绑定")
+}
+
+func TestCreateGrantRejectsUnsupportedSubjects(t *testing.T) {
+	ctx := context.Background()
+	eng, _ := newTestEngine(t)
+	const tenant = uint64(135)
+	dom, err := eng.CreateDomain(ctx, tenant, "owner", &Domain{Name: "授权域", Status: StatusActive})
+	require.NoError(t, err)
+
+	// group 主体没有成员解析,写入只会产生永不生效的假授权
+	_, err = eng.CreateGrant(ctx, tenant, "owner", &Grant{
+		DomainID: dom.ID, SubjectType: SubjectGroup, SubjectID: "sales-team",
+		SubjectName: "sales-team", Role: GrantViewer,
+	})
+	require.ErrorIs(t, err, ErrInvalid)
+	require.Contains(t, err.Error(), "用户组授权暂不支持")
+
+	// 未知角色同样不能被写入
+	_, err = eng.CreateGrant(ctx, tenant, "owner", &Grant{
+		DomainID: dom.ID, SubjectType: SubjectUser, SubjectID: "u1",
+		SubjectName: "u1", Role: "superuser",
+	})
+	require.ErrorIs(t, err, ErrInvalid)
+	require.Contains(t, err.Error(), "未知域角色")
+}
+
+// REST 的域/对象读路由也不能绕过提问者域授权。
+func TestRESTDomainReadsEnforceGrants(t *testing.T) {
+	ctx := context.Background()
+	eng, _ := newTestEngineEnforce(t, true)
+	const tenant = uint64(136)
+	dom, err := eng.CreateDomain(ctx, tenant, "owner", &Domain{Name: "只读域", Status: StatusActive})
+	require.NoError(t, err)
+	obj, err := eng.CreateObject(ctx, tenant, "owner", &Object{
+		DomainID: dom.ID, Name: "只读对象", Status: ObjectPublished,
+	})
+	require.NoError(t, err)
+
+	router := restRouterForUser(t, eng, tenant, "stranger")
+	for _, path := range []string{
+		"/api/v1/ontology/domains/" + dom.ID + "/graph",
+		"/api/v1/ontology/domains/" + dom.ID + "/graph/path?from=a&to=b",
+		"/api/v1/ontology/objects/" + obj.ID + "/live-sample",
+		"/api/v1/ontology/objects/" + obj.ID + "/instances",
+		"/api/v1/ontology/objects/" + obj.ID + "/instance-graph",
+	} {
+		w, _ := doGET(router, path)
+		require.Equal(t, http.StatusForbidden, w.Code, path)
+	}
+	w, _ := doJSON(router, http.MethodPost, "/api/v1/ontology/domains/"+dom.ID+"/sparql",
+		map[string]any{"query": "SELECT * WHERE { ?s ?p ?o } LIMIT 1"})
+	require.Equal(t, http.StatusForbidden, w.Code)
+
+	// 补 viewer 授权后同一路由放行(图查询返回 200)
+	_, err = eng.CreateGrant(ctx, tenant, "owner", &Grant{
+		DomainID: dom.ID, SubjectType: SubjectUser, SubjectID: "alice",
+		SubjectName: "alice", Role: GrantViewer,
+	})
+	require.NoError(t, err)
+	router = restRouterForUser(t, eng, tenant, "alice")
+	w, _ = doGET(router, "/api/v1/ontology/domains/"+dom.ID+"/graph")
+	require.Equal(t, http.StatusOK, w.Code)
+}
+
+func restRouterForUser(t *testing.T, eng *Engine, tenant uint64, userID string) *gin.Engine {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	auth := func(c *gin.Context) {
+		c.Set(types.TenantIDContextKey.String(), tenant)
+		c.Set(types.UserIDContextKey.String(), userID)
+		c.Next()
+	}
+	passthrough := func(c *gin.Context) { c.Next() }
+	registerRoutes(r.Group("/api/v1", auth), NewHandler(eng), passthrough, passthrough, passthrough)
+	return r
 }

@@ -153,6 +153,9 @@ func (e *Engine) DomainSparqlQuery(ctx context.Context, tenantID uint64, userID,
 	if err != nil {
 		return nil, err
 	}
+	if err := e.AuthorizeDomainAccess(ctx, tenantID, userID, d.ID, GrantViewer); err != nil {
+		return nil, err
+	}
 	validated, err := validateSparqlQuery(query)
 	if err != nil {
 		return nil, err

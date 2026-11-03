@@ -743,9 +743,13 @@ func (e *Engine) ObjectInstanceGraph(ctx context.Context, tenantID uint64, objec
 
 // ObjectInstances 对象实例浏览(只读下推:分页+筛选+排序+脱敏)。
 func (h *Handler) ObjectInstances(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if err := h.engine.AuthorizeObjectAccess(c.Request.Context(), tenantID, userID, pathID(c), GrantViewer); err != nil {
+		h.fail(c, err)
 		return
 	}
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
@@ -764,9 +768,13 @@ func (h *Handler) ObjectInstances(c *gin.Context) {
 
 // ObjectInstanceGraph 实例级关系图(实体下推连线,纯本域)。
 func (h *Handler) ObjectInstanceGraph(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if err := h.engine.AuthorizeObjectAccess(c.Request.Context(), tenantID, userID, pathID(c), GrantViewer); err != nil {
+		h.fail(c, err)
 		return
 	}
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "12"))

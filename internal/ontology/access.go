@@ -92,6 +92,22 @@ func (e *Engine) AuthorizeDomainAccess(
 	return nil
 }
 
+// AuthorizeObjectAccess 解析对象所属域后做 viewer/editor 校验。
+// 供 REST 的 object 路由(实例浏览/下推预览/实例图)使用;未能解析对象
+// 时返回 ErrNotFound,不把"对象不存在"和"无域授权"混成同一个响应。
+func (e *Engine) AuthorizeObjectAccess(
+	ctx context.Context, tenantID uint64, userID, objectID, requiredRole string,
+) error {
+	if e == nil || !e.cfg.EnforceDomainGrants {
+		return nil
+	}
+	o, err := e.repo.GetObject(ctx, tenantID, objectID)
+	if err != nil {
+		return ErrNotFound
+	}
+	return e.AuthorizeDomainAccess(ctx, tenantID, userID, o.DomainID, requiredRole)
+}
+
 func forbidden(msg string) error {
 	return fmt.Errorf("%w: %s", ErrForbidden, msg)
 }
