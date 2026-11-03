@@ -77,14 +77,20 @@ func (t *KgSearchTool) Execute(ctx context.Context, args json.RawMessage) (*type
 		return &types.ToolResult{Success: false, Error: "查询文本过长,最大允许8192字符"}, nil
 	}
 	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
+	userID, _ := ctx.Value(types.UserIDContextKey).(string)
+	// 提问者权限边界:智能体绑定域只是能力范围,先按用户域授权裁剪。
+	scope, err := eng.AuthorizedDomainScope(ctx, tenantID, userID, t.domainScope, ontology.GrantViewer)
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}, nil
+	}
 	mode := strings.ToLower(strings.TrimSpace(input.Mode))
 
 	// 向量模式:纯语义相似度排序;嵌入模型未注入/索引不可用时回退关键词并附 note,
 	// 让模型知道结果口径变了而不是静默换路。
 	if mode == "vector" {
-		hits, err := eng.SearchPublishedVector(ctx, tenantID, input.Query, input.TopK, t.domainScope)
+		hits, err := eng.SearchPublishedVector(ctx, tenantID, input.Query, input.TopK, scope)
 		if err != nil {
-			hits, kwErr := eng.SearchPublishedScoped(ctx, tenantID, input.Query, t.domainScope)
+			hits, kwErr := eng.SearchPublishedScoped(ctx, tenantID, input.Query, scope)
 			if kwErr != nil {
 				return &types.ToolResult{Success: false, Error: kwErr.Error()}, nil
 			}
@@ -100,7 +106,7 @@ func (t *KgSearchTool) Execute(ctx context.Context, args json.RawMessage) (*type
 	if mode != "" && mode != "keyword" {
 		return &types.ToolResult{Success: false, Error: fmt.Sprintf("mode 仅支持 keyword|vector,收到 %q", input.Mode)}, nil
 	}
-	hits, err := eng.SearchPublishedScoped(ctx, tenantID, input.Query, t.domainScope)
+	hits, err := eng.SearchPublishedScoped(ctx, tenantID, input.Query, scope)
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}
@@ -151,8 +157,12 @@ func (t *KgQuerySQLTool) Execute(ctx context.Context, args json.RawMessage) (*ty
 	}
 	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
 	userID, _ := ctx.Value(types.UserIDContextKey).(string)
+	scope, err := eng.AuthorizedDomainScope(ctx, tenantID, userID, t.domainScope, ontology.GrantViewer)
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}, nil
+	}
 	start := time.Now()
-	result, err := eng.ExecuteObjectQueryScoped(ctx, tenantID, input.Object, input.Filters, input.Limit, t.domainScope)
+	result, err := eng.ExecuteObjectQueryScoped(ctx, tenantID, userID, input.Object, input.Filters, input.Limit, scope)
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}
@@ -208,7 +218,11 @@ func (t *KgTracePathTool) Execute(ctx context.Context, args json.RawMessage) (*t
 	}
 	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
 	userID, _ := ctx.Value(types.UserIDContextKey).(string)
-	paths, err := eng.TracePathScoped(ctx, tenantID, input.FromObject, input.ToObject, t.domainScope)
+	scope, err := eng.AuthorizedDomainScope(ctx, tenantID, userID, t.domainScope, ontology.GrantViewer)
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}, nil
+	}
+	paths, err := eng.TracePathScoped(ctx, tenantID, input.FromObject, input.ToObject, scope)
 	eng.RecordKGQuery(ctx, tenantID, userID, "kg_trace_path", map[string]any{
 		"summary": input.FromObject + " → " + input.ToObject, "rows": len(paths),
 	})
@@ -266,7 +280,11 @@ func (t *KgGetSubgraphTool) Execute(ctx context.Context, args json.RawMessage) (
 	}
 	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
 	userID, _ := ctx.Value(types.UserIDContextKey).(string)
-	subgraph, err := eng.GetSubgraphScoped(ctx, tenantID, input.CenterObject, input.Depth, t.domainScope)
+	scope, err := eng.AuthorizedDomainScope(ctx, tenantID, userID, t.domainScope, ontology.GrantViewer)
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}, nil
+	}
+	subgraph, err := eng.GetSubgraphScoped(ctx, tenantID, input.CenterObject, input.Depth, scope)
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}
@@ -318,7 +336,11 @@ func (t *KgEnhanceRAGTool) Execute(ctx context.Context, args json.RawMessage) (*
 	}
 	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
 	userID, _ := ctx.Value(types.UserIDContextKey).(string)
-	enhancement, err := eng.EnhanceRAGScoped(ctx, tenantID, input.Question, t.domainScope)
+	scope, err := eng.AuthorizedDomainScope(ctx, tenantID, userID, t.domainScope, ontology.GrantViewer)
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}, nil
+	}
+	enhancement, err := eng.EnhanceRAGScoped(ctx, tenantID, input.Question, scope)
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}

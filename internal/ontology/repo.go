@@ -20,6 +20,11 @@ var ErrNotFound = errors.New("ontology: record not found")
 // input mistake never surfaces as an unhandled 500.
 var ErrInvalid = errors.New("ontology: invalid input")
 
+// ErrForbidden marks an authenticated caller that lacks the required domain
+// grant. The HTTP layer maps it to 403, and agent tools surface it as a
+// permission boundary rather than a data/network failure.
+var ErrForbidden = errors.New("ontology: forbidden")
+
 // invalidInput wraps a validation message in ErrInvalid while keeping the
 // human-readable text intact for the API response.
 func invalidInput(format string, args ...any) error {

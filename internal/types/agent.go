@@ -110,6 +110,8 @@ type AgentConfig struct {
 	KnowledgeIDs   []string `json:"knowledge_ids"`   // Accessible knowledge IDs (individual documents)
 	// KgDomains 知识图谱绑定节(§8):限定 kg_* 工具可见的已发布域;
 	// 空 = 未绑定(整组 kg_* 工具不注册,不是"全部可见")。
+	// 这是智能体的能力范围,不是提问者的权限边界:运行时还会按提问者本人
+	// 在目标域的授权裁剪(ONTOLOGY_ENFORCE_DOMAIN_GRANTS,默认开启)。
 	KgDomains    []string `json:"kg_domains,omitempty"`
 	SystemPrompt string   `json:"system_prompt,omitempty"` // Unified system prompt (uses web_search_status placeholder for dynamic behavior)
 	// 数据建模 (Cube 语义层) 范围: 编排里圈定本智能体可查询的语义模型。

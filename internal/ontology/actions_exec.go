@@ -148,6 +148,11 @@ func (e *Engine) RunAction(ctx context.Context, tenantID uint64, userID, actionI
 	if a.Status != ObjectPublished {
 		return &RunActionResult{OK: false, ActionName: a.Name, Detail: "行动未发布,只有已发布行动可以执行(草稿区变更先走提案评审→发布)"}, nil
 	}
+	// 提问者域授权:智能体绑定域只决定能力范围,执行写操作还需用户在该域的
+	// editor 及以上授权。审批类行动先校验再落审批单,避免无权限用户用审批流探测。
+	if err := e.AuthorizeDomainAccess(ctx, tenantID, userID, a.DomainID, GrantEditor); err != nil {
+		return nil, err
+	}
 	// 占位符校验前移到提交时:URL 模板缺参立即报错,模型当场补参重试,
 	// 而不是等批准后执行才失败(尤其审批单冻结了错误入参)。
 	// rules 绑定在 validateBindingConfig 已要求 where/effect 引用已声明参数。

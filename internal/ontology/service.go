@@ -22,7 +22,7 @@ type Engine struct {
 	repo *Repository
 	ec   *EngineClient
 	// sandboxSampleFn 沙盘世界克隆抽样钩子(nil=默认白名单下推);仅供测试注入。
-	sandboxSampleFn func(ctx context.Context, tenantID uint64, objectName, domainID string, limit int) (*QueryResult, error)
+	sandboxSampleFn func(ctx context.Context, tenantID uint64, userID, objectName, domainID string, limit int) (*QueryResult, error)
 	// twinArtifacts 校验客户端提交的孪生产物确实属于调用者;测试可注入 fake。
 	twinArtifacts TwinArtifactVerifier
 	// twinRunExecutor runs a generation turn without a browser. Nil disables

@@ -67,6 +67,9 @@ type Config struct {
 	SecretKey  string
 	// RunRetentionDays 行动审批运行记录保留天数(0/负 = 永久保留)。
 	RunRetentionDays int
+	// EnforceDomainGrants 开启后,kg_* 工具与源库下推按提问者的域授权裁剪;
+	// 默认开启,私有化演示可用 ONTOLOGY_ENFORCE_DOMAIN_GRANTS=false 回退旧行为。
+	EnforceDomainGrants bool
 }
 
 // LoadConfig reads the module settings from the environment.
@@ -78,6 +81,9 @@ func LoadConfig() Config {
 		AuditLimit:       envInt("ONTOLOGY_AUDIT_LIMIT", 100),
 		SecretKey:        os.Getenv("ONTOLOGY_SECRET_KEY"),
 		RunRetentionDays: runRetentionDays(os.Getenv("ONTOLOGY_RUN_RETENTION_DAYS")),
+		// 提问者权限边界:默认开启。域绑定只回答"智能体能看到哪些域",
+		// 域授权才回答"提问者本人能看到哪些域";关闭仅用于兼容旧演示环境。
+		EnforceDomainGrants: envBool("ONTOLOGY_ENFORCE_DOMAIN_GRANTS", true),
 	}
 }
 

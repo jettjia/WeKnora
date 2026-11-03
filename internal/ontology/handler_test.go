@@ -308,7 +308,7 @@ func TestHandlerSandbox(t *testing.T) {
 		ParamsSchema: mustJSONT(t, []map[string]any{{"name": "qty", "type": "number"}, {"name": "low", "type": "number"}}),
 		Status:       ObjectPublished})
 	require.NoError(t, err)
-	eng.sandboxSampleFn = func(_ context.Context, _ uint64, objectName, _ string, limit int) (*QueryResult, error) {
+	eng.sandboxSampleFn = func(_ context.Context, _ uint64, _, objectName, _ string, limit int) (*QueryResult, error) {
 		return &QueryResult{Columns: []string{"available_qty"}, Rows: []map[string]any{{"available_qty": float64(42)}}}, nil
 	}
 

@@ -200,7 +200,7 @@ func (e *Engine) CreateWorld(ctx context.Context, tenantID uint64, userID string
 	entities := []SimulationEntity{}
 	cloneNotes := []string{}
 	for _, o := range cloneTargets {
-		res, err := e.sandboxSampleObject(ctx, tenantID, o.Name, domainID, c.SamplePerObject)
+		res, err := e.sandboxSampleObject(ctx, tenantID, userID, o.Name, domainID, c.SamplePerObject)
 		if err != nil {
 			cloneNotes = append(cloneNotes, fmt.Sprintf("%s: %v", o.Name, err))
 			continue
@@ -237,11 +237,12 @@ func (e *Engine) CreateWorld(ctx context.Context, tenantID uint64, userID string
 }
 
 // sandboxSampleObject 世界克隆抽样:默认走白名单下推;测试可注入 sandboxSampleFn。
-func (e *Engine) sandboxSampleObject(ctx context.Context, tenantID uint64, objectName, domainID string, limit int) (*QueryResult, error) {
+// userID 是沙盘创建者,源库抽样同样受其域授权约束。
+func (e *Engine) sandboxSampleObject(ctx context.Context, tenantID uint64, userID, objectName, domainID string, limit int) (*QueryResult, error) {
 	if e.sandboxSampleFn != nil {
-		return e.sandboxSampleFn(ctx, tenantID, objectName, domainID, limit)
+		return e.sandboxSampleFn(ctx, tenantID, userID, objectName, domainID, limit)
 	}
-	return e.ExecuteObjectQueryScoped(ctx, tenantID, objectName, nil, limit, []string{domainID})
+	return e.ExecuteObjectQueryScoped(ctx, tenantID, userID, objectName, nil, limit, []string{domainID})
 }
 
 // entityLabelOf 从克隆行里挑可读标签:优先列名含 name/名称 的非数值列,否则首个非数值列。

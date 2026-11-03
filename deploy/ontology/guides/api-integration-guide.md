@@ -9,6 +9,7 @@ WeKnora 建模中心对外的集成面:JWT / API Key 两种身份,统一挂在 `
 | `ONTOLOGY_ENABLE` | `true` 才会挂载 `/api/v1/ontology/*`;未开启时模块整体缺席,其余部署零变化 |
 | `ONTOLOGY_ENGINE_URL` | semantica 引擎地址(如 `http://weknora-semantica-engine:8000`),内网可达即可,**不需要对外发布端口** |
 | `ONTOLOGY_SECRET_KEY` | 数据连接凭据的 AES-GCM 加密密钥(32 字节)。**只放环境变量/secret,不进代码库** |
+| `ONTOLOGY_ENFORCE_DOMAIN_GRANTS` | 默认 `true`。`kg_*` 工具与源库下推按**提问者本人**的域授权裁剪;智能体绑定域只是能力范围,不等于人的权限。旧演示环境可设 `false` 回退 |
 | `ONTOLOGY_STRICT_TLS` | 生产置 `true` 强制校验引擎证书 |
 
 引擎离线时 CRUD/发布/审计不受影响(降级运行);SHACL 投影、语义搜索、图谱探索返回降级提示。集成方应把 `GET /api/v1/ontology/health` 的 `mode` 字段(`engine`/`degraded`)当作可用性信号。
@@ -30,6 +31,10 @@ X-API-Key: <api-key>
 | 读(列表/统计/搜索/图谱) | viewer + 域授权 |
 | 草稿区变更(对象/属性/关系/词表/CQ) | contributor + 域 editor |
 | 发布/删除/授权/审计 | admin + 域 owner/admin |
+
+智能体 `kg_*` 工具还有一层提问者校验:先按当前用户的域授权裁剪智能体绑定域,
+再调用引擎;`ExecuteObjectQueryScoped` 与 `RunAction` 会在目标域上再校验一次。
+域授权主体目前支持 user / role;group 主体尚未解析成员,按暂不支持处理。
 
 ## 3. 典型集成流 A:同步本体元数据
 

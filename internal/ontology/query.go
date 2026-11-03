@@ -240,18 +240,27 @@ type QueryResult struct {
 
 // ExecuteObjectQuery synthesizes and executes a whitelisted SELECT against the
 // published object's bound physical table (Ontology2SQL 白名单,§5.5).
-func (e *Engine) ExecuteObjectQuery(ctx context.Context, tenantID uint64, objectName string, filters map[string]string, limit int) (*QueryResult, error) {
-	return e.ExecuteObjectQueryScoped(ctx, tenantID, objectName, filters, limit, nil)
+func (e *Engine) ExecuteObjectQuery(ctx context.Context, tenantID uint64, userID, objectName string, filters map[string]string, limit int) (*QueryResult, error) {
+	return e.ExecuteObjectQueryScoped(ctx, tenantID, userID, objectName, filters, limit, nil)
 }
 
 // ExecuteObjectQueryScoped limits object resolution to the given domains
-// (nil/空 = 全域;智能体绑定节语义)。
-func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, objectName string, filters map[string]string, limit int, domainIDs []string) (*QueryResult, error) {
+// (nil/空 = 全域;智能体绑定节语义), and enforces the requesting user's domain
+// grant on the resolved target. userID is the asker, not the agent owner:
+// agent domain binding is a capability boundary, not a person's permission.
+func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, userID, objectName string, filters map[string]string, limit int, domainIDs []string) (*QueryResult, error) {
 	domains, _ := e.repo.ListDomains(ctx, tenantID)
 	if len(domainIDs) > 0 {
-		domains = filterDomainsByNameOrID(domains, domainIDs)
+		// 先按提问者授权裁剪,再做对象解析:无权域里的对象直接不可见,
+		// 避免用"对象是否存在"的差异做域内枚举。
+		authorized, err := e.AuthorizedDomainScope(ctx, tenantID, userID, domainIDs, GrantViewer)
+		if err != nil {
+			return nil, err
+		}
+		domains = filterDomainsByNameOrID(domains, authorized)
 	}
 	var target *Object
+	var targetDomainID string
 	var attrs []Attribute
 	var conn *Connection
 	for _, d := range domains {
@@ -260,6 +269,7 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 			o := &objs[i]
 			if o.Status == ObjectPublished && (strings.EqualFold(o.Name, objectName) || aliasEquals(o.Alias, objectName)) {
 				target = o
+				targetDomainID = d.ID
 				attrs, _ = e.repo.ListAttributes(ctx, tenantID, o.ID)
 				break
 			}
@@ -272,6 +282,9 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 		return nil, fmt.Errorf(
 			"本体中没有已发布的对象「%s」：请确认智能体已绑定该对象所属的业务域，且对象已发布（不是草稿）",
 			objectName)
+	}
+	if err := e.AuthorizeDomainAccess(ctx, tenantID, userID, targetDomainID, GrantViewer); err != nil {
+		return nil, err
 	}
 	bindCols := map[string]Attribute{} // 列名/属性名(lower) -> 绑定
 	var bindParts []string             // conn.table.column

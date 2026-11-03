@@ -43,6 +43,11 @@ func (h *Handler) fail(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "record not found"})
 		return
 	}
+	if errors.Is(err, ErrForbidden) {
+		message := strings.TrimPrefix(err.Error(), ErrForbidden.Error()+": ")
+		c.JSON(http.StatusForbidden, gin.H{"error": message})
+		return
+	}
 	if errors.Is(err, ErrInvalid) {
 		message := strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": ")
 		c.JSON(http.StatusBadRequest, gin.H{"error": message})

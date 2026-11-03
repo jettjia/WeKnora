@@ -53,11 +53,16 @@ func (t *KgListActionsTool) Execute(ctx context.Context, args json.RawMessage) (
 		return kgUnavailable(), nil
 	}
 	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
-	acts, err := eng.ListPublishedActions(ctx, tenantID, t.domainScope)
+	userID, _ := ctx.Value(types.UserIDContextKey).(string)
+	scope, err := eng.AuthorizedDomainScope(ctx, tenantID, userID, t.domainScope, ontology.GrantViewer)
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}
-	logger.Infof(ctx, "[Tool][KgListActions] actions=%d scope=%v", len(acts), t.domainScope)
+	acts, err := eng.ListPublishedActions(ctx, tenantID, scope)
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}, nil
+	}
+	logger.Infof(ctx, "[Tool][KgListActions] actions=%d scope=%v", len(acts), scope)
 	raw, _ := json.Marshal(map[string]any{"actions": acts, "count": len(acts)})
 	return &types.ToolResult{Success: true, Output: string(raw), Data: map[string]any{"json": string(raw)}}, nil
 }
@@ -102,8 +107,13 @@ func (t *KgRunActionTool) Execute(ctx context.Context, args json.RawMessage) (*t
 	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
 	userID, _ := ctx.Value(types.UserIDContextKey).(string)
 
-	// 域范围守卫:行动必须属于智能体绑定的域(§8 授权裁剪)
-	if len(t.domainScope) > 0 && !t.actionInScope(ctx, eng, tenantID, input.ActionID) {
+	// 域范围守卫:先按提问者 viewer 授权裁剪智能体绑定域;写操作所需的
+	// editor 授权由 RunAction 在目标域上再校验一次(两层都不可绕过)。
+	scope, err := eng.AuthorizedDomainScope(ctx, tenantID, userID, t.domainScope, ontology.GrantViewer)
+	if err != nil {
+		return &types.ToolResult{Success: false, Error: err.Error()}, nil
+	}
+	if len(scope) > 0 && !t.actionInScope(ctx, eng, tenantID, input.ActionID, scope) {
 		return &types.ToolResult{Success: false, Error: "该行动不在本智能体绑定的业务域范围内"}, nil
 	}
 	res, err := eng.RunAction(ctx, tenantID, userID, input.ActionID, input.Params, "agent")
@@ -115,8 +125,8 @@ func (t *KgRunActionTool) Execute(ctx context.Context, args json.RawMessage) (*t
 	return &types.ToolResult{Success: true, Output: string(raw), Data: map[string]any{"json": string(raw)}}, nil
 }
 
-func (t *KgRunActionTool) actionInScope(ctx context.Context, eng *ontology.Engine, tenantID uint64, actionID string) bool {
-	acts, err := eng.ListPublishedActions(ctx, tenantID, t.domainScope)
+func (t *KgRunActionTool) actionInScope(ctx context.Context, eng *ontology.Engine, tenantID uint64, actionID string, domains []string) bool {
+	acts, err := eng.ListPublishedActions(ctx, tenantID, domains)
 	if err != nil {
 		return false
 	}

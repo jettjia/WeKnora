@@ -130,16 +130,16 @@ func TestKBQueryMasksAndRejectsMaskedFilters(t *testing.T) {
 	require.NoError(t, err)
 
 	// kg_query_sql 路径
-	res, err := eng.ExecuteObjectQueryScoped(ctx, tenant, "文档", nil, 10, nil)
+	res, err := eng.ExecuteObjectQueryScoped(ctx, tenant, "tester", "文档", nil, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, res.Rows, 1)
 	require.Equal(t, "张****密", res.Rows[0]["title"])
 	require.Equal(t, "a.pdf", res.Rows[0]["file_name"])
 
 	// 物理列名 / 业务属性名筛选都必须拒绝,且不能靠筛选确认原值
-	_, err = eng.ExecuteObjectQueryScoped(ctx, tenant, "文档", map[string]string{"title": "张三的秘密"}, 10, nil)
+	_, err = eng.ExecuteObjectQueryScoped(ctx, tenant, "tester", "文档", map[string]string{"title": "张三的秘密"}, 10, nil)
 	require.ErrorContains(t, err, "已脱敏")
-	_, err = eng.ExecuteObjectQueryScoped(ctx, tenant, "文档", map[string]string{"标题": "张三的秘密"}, 10, nil)
+	_, err = eng.ExecuteObjectQueryScoped(ctx, tenant, "tester", "文档", map[string]string{"标题": "张三的秘密"}, 10, nil)
 	require.ErrorContains(t, err, "已脱敏")
 
 	// 源库预览(原先直接返回原始行)
@@ -206,20 +206,20 @@ func TestDBQueryMasksAndRejectsMaskedFilters(t *testing.T) {
 	require.NoError(t, err)
 
 	// DB 下推:手机号必须已脱敏
-	res, err := eng.ExecuteObjectQueryScoped(ctx, tenant, "客户", nil, 10, nil)
+	res, err := eng.ExecuteObjectQueryScoped(ctx, tenant, "tester", "客户", nil, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, res.Rows, 1)
 	require.Equal(t, "1****8", res.Rows[0]["phone"])
 	require.Equal(t, "张三", res.Rows[0]["name"])
 
 	// 筛选脱敏列 → 拒绝(物理列名与业务名)
-	_, err = eng.ExecuteObjectQueryScoped(ctx, tenant, "客户", map[string]string{"phone": "13812345678"}, 10, nil)
+	_, err = eng.ExecuteObjectQueryScoped(ctx, tenant, "tester", "客户", map[string]string{"phone": "13812345678"}, 10, nil)
 	require.ErrorContains(t, err, "已脱敏")
-	_, err = eng.ExecuteObjectQueryScoped(ctx, tenant, "客户", map[string]string{"手机号": "13812345678"}, 10, nil)
+	_, err = eng.ExecuteObjectQueryScoped(ctx, tenant, "tester", "客户", map[string]string{"手机号": "13812345678"}, 10, nil)
 	require.ErrorContains(t, err, "已脱敏")
 
 	// 未脱敏列筛选仍可用,且输出不回显手机号明文
-	res, err = eng.ExecuteObjectQueryScoped(ctx, tenant, "客户", map[string]string{"name": "张三"}, 10, nil)
+	res, err = eng.ExecuteObjectQueryScoped(ctx, tenant, "tester", "客户", map[string]string{"name": "张三"}, 10, nil)
 	require.NoError(t, err)
 	require.Len(t, res.Rows, 1)
 	require.Equal(t, "1****8", res.Rows[0]["phone"])

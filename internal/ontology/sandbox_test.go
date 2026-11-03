@@ -77,7 +77,7 @@ func setupSandbox(t *testing.T) *sandboxFixture {
 
 	f := &sandboxFixture{eng: eng, dom: dom, objMRP: mrp, objInv: inv, actProd: act}
 	// 确定性抽样:mrp 2 行 / inv 3 行(净需求 40 触发规则)
-	eng.sandboxSampleFn = func(_ context.Context, _ uint64, objectName, _ string, limit int) (*QueryResult, error) {
+	eng.sandboxSampleFn = func(_ context.Context, _ uint64, _, objectName, _ string, limit int) (*QueryResult, error) {
 		f.samplerHits = append(f.samplerHits, objectName)
 		res := &QueryResult{Source: "测试源 · 只读"}
 		switch objectName {
