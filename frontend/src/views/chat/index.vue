@@ -321,6 +321,9 @@ const props = defineProps({
     // Embedded only: returns { knowledgeBaseIds, pageContext } for each send,
     // read at send time so the host can follow the page the user is on.
     hostScope: { type: Function, default: null },
+    // Embedded only: domain IDs the host binds for this conversation (e.g. the
+    // business modeling studio's current domain). Merged with @-mentioned domains.
+    hostKgDomains: { type: Array, default: () => [] },
     // Embedded only: the host's model choice (v-model:model-id), '' to
     // follow defaultModelId.
     modelId: { type: String, default: '' },
@@ -1714,7 +1717,9 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
     const mcpServiceIds = [...new Set((mentionedItems || []).filter(item => item.type === 'mcp' && item.id).map(item => item.id))];
     const skillNames = [...new Set((mentionedItems || []).filter(item => item.type === 'skill' && item.id).map(item => item.skill_name || item.id))];
     // 业务建模:对话级选择的业务域(@提及),随本条消息传给后端
-    const kgDomains = [...new Set((mentionedItems || []).filter(item => item.type === 'kg_domain' && item.id).map(item => item.id))];
+    const mentionedKgDomains = (mentionedItems || []).filter(item => item.type === 'kg_domain' && item.id).map(item => item.id);
+    // 宿主页(业务建模助手)可以把当前域固定为本轮范围;用户 @ 的域仍可叠加。
+    const kgDomains = [...new Set([...mentionedKgDomains, ...(props.hostKgDomains || [])])];
 
     const endpoint = agentEnabled ? '/api/v1/agent-chat' : '/api/v1/knowledge-chat';
 
@@ -2006,6 +2011,11 @@ onBeforeRouteUpdate((to, from, next) => {
     // 仅"会话 → 会话"会落到这里；跨会话覆盖的还原放到 route.params 的 watch 里，
     // 因为新会话的 getSession 也在那边触发，便于保证 restore→snapshot→apply 顺序。
     next()
+})
+
+// 嵌入式宿主(业务建模助手)用它把快捷指令直接送进当前会话。
+defineExpose({
+    sendMessage: (text) => sendMsg(text),
 })
 </script>
 <style lang="less" scoped>

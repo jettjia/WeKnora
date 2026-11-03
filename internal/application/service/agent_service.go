@@ -319,7 +319,8 @@ func (s *agentService) CreateAgentEngine(
 	)
 	engine.SetQuestionOrigin(s.resolveQuestionOriginInfo(ctx, config.QuestionOrigin, config.SearchTargets, kbInfos))
 	engine.SetPageContext(s.resolvePageContextInfo(
-		ctx, config.PageContext, config.SearchTargets, kbInfos, config.OperationsAgentID != ""))
+		ctx, config.PageContext, config.SearchTargets, kbInfos,
+		config.OperationsAgentID != "" || config.PageContextAssistant))
 	engine.SetAssistantName(config.AssistantName)
 
 	// Non-vision chat models use the configured VLM to describe tool images.
@@ -1543,6 +1544,8 @@ func (s *agentService) registerTools(
 			toolToRegister = tools.NewKgListActionsTool().WithDomainScope(config.KgDomains)
 		case tools.ToolKgRunAction:
 			toolToRegister = tools.NewKgRunActionTool().WithDomainScope(config.KgDomains)
+		case tools.ToolOntologyModeling:
+			toolToRegister = tools.NewOntologyModelingTool()
 		case tools.ToolWebSearch:
 			toolToRegister = tools.NewWebSearchTool(webClient, config.WebSearchMaxResults)
 			logger.Infof(ctx, "Registered web_search tool for session: %s, maxResults: %d, providerID: %s", sessionID, config.WebSearchMaxResults, config.WebSearchProviderID)

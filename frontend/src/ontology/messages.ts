@@ -6,6 +6,13 @@ const zhCN = {
   kg: {
     nav: { overview: '总览', domains: '本体建模', connections: '数据连接', governance: '治理审计', sandbox: '推演沙盘', twin: 'AI 数字孪生' },
     mention: { domain: '业务域' },
+    assistant: {
+      title: '业务建模助手', open: '业务建模助手', newChat: '新对话', inline: 'AI 建议',
+      allDomains: '全部可见域', currentDomain: '当前：{name}',
+      pickDomain: '进入一个业务域后，助手会自动带上上下文',
+      quickValidate: '检查发布阻塞', quickDraft: '从表建对象', quickExplain: '解释建模缺口',
+      creating: '正在创建会话…',
+    },
     ov: {
       subtitle: '知识资产健康度 · 连接状态 · 提案与版本动态',
       manageConn: '管理数据连接', enterModeling: '进入本体建模',
@@ -404,6 +411,13 @@ const enUS: typeof zhCN = {
   kg: {
     nav: { overview: 'Overview', domains: 'Ontology', connections: 'Connections', governance: 'Governance', sandbox: 'Simulation sandbox', twin: 'AI Digital Twin' },
     mention: { domain: 'Business domain' },
+    assistant: {
+      title: 'Business Modeling Assistant', open: 'Business Modeling Assistant', newChat: 'New chat', inline: 'AI suggestions',
+      allDomains: 'All visible domains', currentDomain: 'Current: {name}',
+      pickDomain: 'Open a domain and the assistant will pick up its context',
+      quickValidate: 'Check blockers', quickDraft: 'Objects from tables', quickExplain: 'Explain gaps',
+      creating: 'Creating conversation…',
+    },
     ov: {
       subtitle: 'Knowledge-asset health · connection status · proposal & version activity',
       manageConn: 'Manage connections', enterModeling: 'Enter ontology',

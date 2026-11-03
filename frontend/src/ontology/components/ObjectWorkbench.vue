@@ -14,6 +14,7 @@
                 </div>
                 <span v-if="detail.alias" class="ow-alias">{{ detail.alias }}</span>
                 <span v-if="canEdit" class="ow-ops">
+                    <t-button size="small" variant="outline" @click="askAssistant">✦ {{ t('kg.assistant.inline') }}</t-button>
                     <t-button size="small" variant="outline" @click="$emit('edit')">{{ t('kg.object.editBtn') }}</t-button>
                     <t-popconfirm :content="t('kg.common.delete') + '?'" @confirm="removeSelf">
                         <t-button size="small" variant="outline" theme="danger">{{ t('kg.common.delete') }}</t-button>
@@ -289,6 +290,7 @@ import {
     type Relation, type Shape, type VocabularyWithTerms,
 } from '../api'
 import * as api from '../api'
+import { openOntologyAssistant, setOntologyAssistantContext } from '../assistant/state'
 
 const props = defineProps<{ objectId: string; canEdit: boolean; objectNames: Record<string, string>; domainName: string; refreshKey: number }>()
 const emit = defineEmits<{
@@ -309,6 +311,15 @@ const detail = ref<ObjectDetail | null>(null)
 const shapes = ref<Shape[]>([])
 const cqs = ref<CQ[]>([])
 const vocabularies = ref<VocabularyWithTerms[]>([])
+
+// 对象内联入口:把当前对象带进业务建模助手，先生成建议再决定是否落草稿。
+function askAssistant() {
+    const name = detail.value?.name || props.objectId
+    setOntologyAssistantContext({ objectId: props.objectId, objectName: detail.value?.name || '', tab: tab.value })
+    openOntologyAssistant(
+        `当前对象：${name}（ID: ${props.objectId}）。请检查它的属性完整性、物理绑定和关系，列出可改进的草稿建议；先说明将创建什么，不要直接写入。`,
+    )
+}
 
 const pickerVisible = ref(false)
 const attrVisible = ref(false)

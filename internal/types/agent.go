@@ -189,6 +189,10 @@ type AgentConfig struct {
 	// never read from an agent record, so a tenant cannot opt a custom agent
 	// into it. Runtime only.
 	OperationsAgentID string `json:"-"`
+	// PageContextAssistant lets a non-operations built-in agent (the business
+	// modeling copilot) receive the page identifier, title and view. It does
+	// not grant operation tools. Runtime only, set server-side.
+	PageContextAssistant bool `json:"-"`
 	// AssistantAccess is how far an OperationsAgentID run may act without
 	// asking, already capped by the workspace. Runtime only.
 	AssistantAccess AssistantAccessLevel `json:"-"`

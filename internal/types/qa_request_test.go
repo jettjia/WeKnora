@@ -5,6 +5,15 @@ import (
 	"testing"
 )
 
+func TestPageContextAllowsOntologyPage(t *testing.T) {
+	if !IsPageContextPage(PageOntology) {
+		t.Fatal("business modeling page must be accepted as page context")
+	}
+	if !IsPageContextSection("domain") || !IsPageContextSection("domain_list") {
+		t.Fatal("ontology section keys must be accepted")
+	}
+}
+
 func TestSteerMessageContentKeepsContinuationHintSmall(t *testing.T) {
 	content := strings.Repeat("补充说明\n", 1000)
 	wrapped := SteerMessageContent(content)

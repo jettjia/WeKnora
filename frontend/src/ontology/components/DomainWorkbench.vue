@@ -1021,12 +1021,15 @@ import * as api from '../api'
 import type { Action, ActionCondition, ActionParam, Attribute, Change, CQ, DomainStats, Grant, OntObject, Relation, Shape, Version, VocabularyWithTerms } from '../api'
 import { fetchAllTenantMembers } from '@/api/tenant/members'
 import { useAuthStore } from '@/stores/auth'
+import { setOntologyAssistantContext } from '../assistant/state'
 
 const props = defineProps<{ domainId: string; myRole: string; engineMode: string; initialTab?: string }>()
 const emit = defineEmits<{ (e: 'back'): void; (e: 'explore', domainId: string): void; (e: 'reload'): void }>()
 const { t } = useI18n()
 
 const tab = ref(props.initialTab || 'overview')
+// 业务建模助手上下文:域由 DomainsPage 提供，这里只同步当前页签。
+watch(tab, (value) => setOntologyAssistantContext({ tab: value }), { immediate: true })
 const domain = ref<api.DomainView | null>(null)
 const stats = ref<DomainStats | null>(null)
 const objects = ref<OntObject[]>([])

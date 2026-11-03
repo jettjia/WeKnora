@@ -33,6 +33,10 @@ const (
 	// BuiltinWeKnoraAssistantID is the built-in assistant that manages
 	// WeKnora itself (documents, parsing, Wiki health) for the signed-in user.
 	BuiltinWeKnoraAssistantID = "builtin-weknora-assistant"
+	// BuiltinBusinessModelingAssistantID is the internal copilot embedded in
+	// the ontology studio. It is hidden from the agent list and receives its
+	// domain scope from the page context per request.
+	BuiltinBusinessModelingAssistantID = "builtin-business-modeling-assistant"
 )
 
 // GrantsOperationCatalog reports whether agent may run WeKnora management
@@ -56,7 +60,8 @@ func GrantsProductDocs(agent *CustomAgent) bool {
 // rerank model from the workspace.
 func UsesWorkspaceModelFallback(agent *CustomAgent) bool {
 	return agent != nil && agent.IsBuiltin &&
-		(agent.ID == BuiltinWikiFixerID || agent.ID == BuiltinWeKnoraAssistantID)
+		(agent.ID == BuiltinWikiFixerID || agent.ID == BuiltinWeKnoraAssistantID ||
+			agent.ID == BuiltinBusinessModelingAssistantID)
 }
 
 // RunsInSharedKBWorkspace reports whether a built-in agent opened on one

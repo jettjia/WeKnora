@@ -70,11 +70,14 @@ const (
 	PageModelSettings = "settings_models"
 	PageMCPServices   = "mcp_services"
 	PageChat          = "chat"
+	// PageOntology is the business-modeling studio. Section may carry
+	// "domain-<domain_id>"; the model reads it as page context only.
+	PageOntology = "ontology"
 )
 
 var pageContextPages = map[string]struct{}{
 	PageKnowledgeBase: {}, PageWiki: {}, PageAgentEditor: {},
-	PageModelSettings: {}, PageMCPServices: {}, PageChat: {},
+	PageModelSettings: {}, PageMCPServices: {}, PageChat: {}, PageOntology: {},
 }
 
 // IsPageContextPage reports whether page is a known page identifier.

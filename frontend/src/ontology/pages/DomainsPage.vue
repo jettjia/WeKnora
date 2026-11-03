@@ -193,12 +193,31 @@ import DomainWorkbench from '../components/DomainWorkbench.vue'
 import GraphExploreDrawer from '../components/GraphExploreDrawer.vue'
 import * as api from '../api'
 import type { DomainView, Proposal } from '../api'
+import { setOntologyAssistantContext } from '../assistant/state'
 
 const props = defineProps<{ initialDomainId?: string; initialTab?: string }>()
 
 const { t } = useI18n()
 const domains = ref<DomainView[]>([])
 const activeDomainId = ref(props.initialDomainId || '')
+
+// 业务建模助手跟随当前域:进入工作台带域，返回列表清空。
+watch(activeDomainId, (id) => {
+    const d = domains.value.find((x) => x.id === id)
+    setOntologyAssistantContext({
+        domainId: id,
+        domainName: d?.name || '',
+        tab: id ? 'overview' : '',
+        objectId: '',
+        objectName: '',
+    })
+}, { immediate: true })
+// 域列表刷新时只补名称，不重置工作台当前页签。
+watch(domains, () => {
+    if (!activeDomainId.value) return
+    const d = domains.value.find((x) => x.id === activeDomainId.value)
+    if (d?.name) setOntologyAssistantContext({ domainName: d.name })
+})
 const activeRole = ref('admin')
 const engineMode = ref('engine')
 const editorVisible = ref(false)

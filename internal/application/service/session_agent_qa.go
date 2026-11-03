@@ -701,6 +701,11 @@ func (s *sessionService) buildAgentConfig(
 				agentConfig.AssistantName = strings.TrimSpace(cfg.DisplayName)
 			}
 		}
+		// 业务建模助手不是操作助手:只让它看到页面上下文(域/页签),
+		// 不授予 find_operations/run_operation。
+		if req.CustomAgent != nil && req.CustomAgent.ID == types.BuiltinBusinessModelingAssistantID {
+			agentConfig.PageContextAssistant = true
+		}
 		if agentConfig.AssistantAccess == types.AssistantAccessReadOnly {
 			// Wiki tools write outside the catalog; read-only covers them too.
 			agentConfig.WritableKBIDs = nil
