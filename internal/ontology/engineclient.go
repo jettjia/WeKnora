@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +21,7 @@ import (
 type EngineClient struct {
 	baseURL string
 	http    *http.Client
+	apiKey  string
 
 	mu        sync.RWMutex
 	offlineAt *time.Time // last failed health probe, surfaced as degradation
@@ -26,9 +29,15 @@ type EngineClient struct {
 
 // NewEngineClient builds a client for the engine base URL (no trailing slash).
 func NewEngineClient(baseURL string, timeout time.Duration) *EngineClient {
+	return NewEngineClientWithAPIKey(baseURL, timeout, "")
+}
+
+// NewEngineClientWithAPIKey keeps deployment credentials in the client only.
+// Redirects are refused even without a key: model payloads must not be forwarded.
+func NewEngineClientWithAPIKey(baseURL string, timeout time.Duration, apiKey string) *EngineClient {
 	return &EngineClient{
-		baseURL: strings.TrimRight(baseURL, "/"),
-		http:    &http.Client{Timeout: timeout},
+		baseURL: strings.TrimRight(baseURL, "/"), apiKey: apiKey,
+		http: &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 }
 
@@ -58,32 +67,43 @@ func (c *EngineClient) do(ctx context.Context, method, path string, in, out any)
 	if in != nil {
 		raw, err := json.Marshal(in)
 		if err != nil {
-			return fmt.Errorf("ontology engine: encode request: %w", err)
+			return errors.New("ontology engine: request encoding failed")
 		}
 		body = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
 	if err != nil {
-		return fmt.Errorf("ontology engine: build request: %w", err)
+		return errors.New("ontology engine: request invalid")
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.http.Do(req)
+	if c.apiKey != "" {
+		req.Header.Set("X-API-Key", c.apiKey)
+	}
+	client := *c.http
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
 		c.markOffline()
-		return fmt.Errorf("ontology engine: %s %s: %w", method, path, err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errors.New("ontology engine: transport unavailable")
 	}
 	defer resp.Body.Close()
 	c.markOnline()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
-	if err != nil {
-		return fmt.Errorf("ontology engine: read response: %w", err)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return &EngineProtocolError{StatusCode: resp.StatusCode}
 	}
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("ontology engine: %s %s: HTTP %d: %s", method, path, resp.StatusCode, truncate(raw, 300))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, engineProtocolBodyLimit+1))
+	if err != nil {
+		return errors.New("ontology engine: response read failed")
+	}
+	if len(raw) > engineProtocolBodyLimit {
+		return errors.New("ontology engine: response too large")
 	}
 	if out != nil {
 		if err := json.Unmarshal(raw, out); err != nil {
-			return fmt.Errorf("ontology engine: decode response: %w", err)
+			return errors.New("ontology engine: response invalid")
 		}
 	}
 	return nil
@@ -94,6 +114,124 @@ func truncate(b []byte, n int) string {
 		return string(b[:n]) + "…"
 	}
 	return string(b)
+}
+
+// ErrEngineProtocolUnsupported identifies an engine without the isolated protocol.
+var ErrEngineProtocolUnsupported = errors.New("ontology engine: isolated protocol unsupported")
+
+// EngineProtocolError exposes only an HTTP status, never the response or request.
+type EngineProtocolError struct{ StatusCode int }
+
+func (e *EngineProtocolError) Error() string {
+	return fmt.Sprintf("ontology engine: isolated protocol HTTP %d", e.StatusCode)
+}
+
+func (e *EngineProtocolError) Is(target error) bool {
+	return target == ErrEngineProtocolUnsupported && (e.StatusCode == http.StatusNotFound || e.StatusCode == http.StatusNotImplemented)
+}
+
+const engineProtocolBodyLimit = 32 << 20
+
+// doIsolated deliberately does not change legacy calls. All failure messages are
+// fixed: transports and decoders may embed URLs, credentials or model content.
+func (c *EngineClient) doIsolated(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return errors.New("ontology engine: isolated request encoding failed")
+		}
+		if len(raw) > engineProtocolBodyLimit {
+			return errors.New("ontology engine: isolated request too large")
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
+	if err != nil {
+		return errors.New("ontology engine: isolated request invalid")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.apiKey != "" {
+		req.Header.Set("X-API-Key", c.apiKey)
+	}
+	// Do not follow redirects with unpublished workspace/model payloads.
+	client := *c.http
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
+	if err != nil {
+		c.markOffline()
+		return errors.New("ontology engine: isolated transport unavailable")
+	}
+	defer resp.Body.Close()
+	c.markOnline()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return &EngineProtocolError{StatusCode: resp.StatusCode}
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, engineProtocolBodyLimit+1))
+	if err != nil {
+		return errors.New("ontology engine: isolated response read failed")
+	}
+	if len(raw) > engineProtocolBodyLimit {
+		return errors.New("ontology engine: isolated response too large")
+	}
+	if out != nil {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return errors.New("ontology engine: isolated response invalid")
+		}
+	}
+	return nil
+}
+
+// PublishedCapabilities explicitly reports old engines as unsupported, never
+// falling back to /api/ontology/load or any shared registry.
+func (c *EngineClient) PublishedCapabilities(ctx context.Context) (bool, error) {
+	var out map[string]bool
+	if err := c.doIsolated(ctx, http.MethodGet, "/api/weknora/published/capabilities", nil, &out); err != nil {
+		if errors.Is(err, ErrEngineProtocolUnsupported) {
+			return false, nil
+		}
+		return false, err
+	}
+	return out[publishedProjectionCapability], nil
+}
+
+func (c *EngineClient) ReplacePublished(ctx context.Context, pkg *ProjectionPackage) (*ProjectionReceipt, error) {
+	var out ProjectionReceipt
+	if err := c.doIsolated(ctx, http.MethodPost, "/api/weknora/published/replace", pkg, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *EngineClient) PublishedStatus(ctx context.Context, key string) (*ProjectionReceipt, error) {
+	var out ProjectionReceipt
+	if err := c.doIsolated(ctx, http.MethodGet, "/api/weknora/published/status?key="+url.QueryEscape(key), nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *EngineClient) QueryPublished(ctx context.Context, query *PublishedProjectionQuery) (*PublishedProjectionQueryResult, error) {
+	var out PublishedProjectionQueryResult
+	if err := c.doIsolated(ctx, http.MethodPost, "/api/weknora/published/query", query, &out); err != nil {
+		return nil, err
+	}
+	if out.Rows == nil {
+		out.Rows = []map[string]any{}
+	}
+	return &out, nil
+}
+
+func (c *EngineClient) ValidateWorkspace(ctx context.Context, req *WorkspaceValidationRequest) (*ShaclValidationResponse, error) {
+	var out ShaclValidationResponse
+	if err := c.doIsolated(ctx, http.MethodPost, "/api/weknora/workspace/validate", req, &out); err != nil {
+		return nil, err
+	}
+	out.ValidationMode = "model_only"
+	if req != nil && strings.TrimSpace(req.DataTTL) != "" {
+		out.ValidationMode = "data"
+	}
+	return &out, nil
 }
 
 // ---- 引擎契约（批次 0 实测校准，见 docker 镜像 semantica 0.7.0 explorer/routes）----
@@ -226,13 +364,14 @@ func (c *EngineClient) GenerateSHACL(ctx context.Context, uri, qualityTier strin
 
 // ShaclValidationResponse is POST /api/ontology/shacl/validate.
 type ShaclValidationResponse struct {
-	URI      string `json:"uri"`
-	Conforms bool   `json:"conforms"`
-	Status   string `json:"status"`
-	Message  string `json:"message"`
-	Source   string `json:"source,omitempty"` // engine(引擎级) | builtin(引擎离线,Go 降级)
-	Detail   string `json:"detail,omitempty"` // 降级原因(仅 source=builtin 且引擎在线时)
-	Results  []struct {
+	URI            string `json:"uri"`
+	ValidationMode string `json:"validationMode"` // model_only does not validate instance data
+	Conforms       bool   `json:"conforms"`
+	Status         string `json:"status"`
+	Message        string `json:"message"`
+	Source         string `json:"source,omitempty"` // engine(引擎级) | builtin(引擎离线,Go 降级)
+	Detail         string `json:"detail,omitempty"` // 降级原因(仅 source=builtin 且引擎在线时)
+	Results        []struct {
 		Severity  string `json:"severity"`
 		FocusNode string `json:"focus_node"`
 		Path      string `json:"path"`

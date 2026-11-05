@@ -40,31 +40,39 @@ func TestKGRunActionDomainGuard(t *testing.T) {
 	eng := newKGToolFixture(t)
 	const tenant = uint64(72)
 	ctx := callerCtx(tenant, "editor", types.TenantRoleContributor)
+	require.NoError(t, eng.Repo().DB().AutoMigrate(&types.User{}, &types.TenantMember{}))
+	require.NoError(t, eng.Repo().DB().Create(&types.User{ID: "editor", Username: "editor", Email: "editor@example.invalid", PasswordHash: "test", IsActive: true}).Error)
+	require.NoError(t, eng.Repo().DB().Create(&types.TenantMember{UserID: "editor", TenantID: tenant, Role: types.TenantRoleContributor, Status: types.TenantMemberStatusActive}).Error)
 
 	domA, err := eng.CreateDomain(ctx, tenant, "admin", &ontology.Domain{Name: "销售域", Status: ontology.StatusActive})
 	require.NoError(t, err)
 	domB, err := eng.CreateDomain(ctx, tenant, "admin", &ontology.Domain{Name: "物流域", Status: ontology.StatusActive})
 	require.NoError(t, err)
-	objB, err := eng.CreateObject(ctx, tenant, "admin", &ontology.Object{DomainID: domB.ID, Name: "发货单"})
+	_, err = eng.CreateGrant(ctx, tenant, "admin", &ontology.Grant{DomainID: domB.ID, SubjectType: ontology.SubjectUser, SubjectID: "editor", Role: ontology.GrantEditor})
+	require.NoError(t, err)
+	objB, err := eng.CreateObject(ctx, tenant, "admin", &ontology.Object{DomainID: domB.ID, Name: "发货单", Status: ontology.ObjectPublished})
 	require.NoError(t, err)
 	actB, err := eng.CreateAction(ctx, tenant, "admin", &ontology.Action{
 		DomainID: domB.ID, Name: "改派承运商", TargetObjectID: objB.ID,
-		Binding: ontology.ActionBindingAPI, Status: ontology.ObjectPublished,
+		Binding: ontology.ActionBindingAPI, Status: ontology.ObjectPublished, ApprovalRequired: true,
+		BindingConfig: types.JSON(`{"source":"inline","url":"http://example.invalid/action","method":"POST","authType":"none"}`),
+		ParamsSchema:  types.JSON(`[]`),
 	})
 	require.NoError(t, err)
 
-	tool := NewKgRunActionTool().WithDomainScope([]string{"销售域"})
+	tool := NewKgRunActionTool().WithWorkspace().WithDomainScope([]string{"销售域"})
 	res, err := tool.Execute(ctx, json.RawMessage(`{"action_id":"`+actB.ID+`","params":{}}`))
 	require.NoError(t, err)
 	require.False(t, res.Success)
 	require.Contains(t, res.Error, "不在本智能体绑定的业务域范围内")
 	_ = domA
 
-	toolB := NewKgRunActionTool().WithDomainScope([]string{"物流域"})
+	toolB := NewKgRunActionTool().WithWorkspace().WithDomainScope([]string{"物流域"})
 	res2, err := toolB.Execute(ctx, json.RawMessage(`{"action_id":"`+actB.ID+`","params":{}}`))
 	require.NoError(t, err)
 	require.True(t, res2.Success)
 	var out map[string]any
 	require.NoError(t, json.Unmarshal([]byte(res2.Output), &out))
-	require.Contains(t, []any{true, false}, out["ok"])
+	require.Equal(t, true, out["pending"])
+	require.NotEmpty(t, out["runId"])
 }

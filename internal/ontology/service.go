@@ -3,6 +3,7 @@ package ontology
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -21,6 +22,10 @@ type Engine struct {
 	cfg  Config
 	repo *Repository
 	ec   *EngineClient
+	// Narrow test seams; production resolves identities and source connections live.
+	actionIdentityResolver func(context.Context, uint64, string) (types.TenantRole, bool, error)
+	actionRulesOpen        actionRulesOpener
+	dbReadOpen             dbReadOpener
 	// sandboxSampleFn 沙盘世界克隆抽样钩子(nil=默认白名单下推);仅供测试注入。
 	sandboxSampleFn func(ctx context.Context, tenantID uint64, userID, objectName, domainID string, limit int) (*QueryResult, error)
 	// twinArtifacts 校验客户端提交的孪生产物确实属于调用者;测试可注入 fake。
@@ -40,7 +45,7 @@ func NewEngine(cfg Config, db *gorm.DB) (*Engine, error) {
 	return &Engine{
 		cfg:            cfg,
 		repo:           NewRepository(db),
-		ec:             NewEngineClient(cfg.EngineURL, cfg.Timeout),
+		ec:             NewEngineClientWithAPIKey(cfg.EngineURL, cfg.Timeout, cfg.EngineAPIKey),
 		twinArtifacts:  newTwinDBArtifactVerifier(db),
 		twinRunCancels: map[string]context.CancelFunc{},
 	}, nil
@@ -958,29 +963,20 @@ func ParseTermList(raw string) []string {
 
 // ---- 约束 ----
 
-// RegenerateShapes rebuilds NodeShapes for every object in the domain from the
-// attribute list (必填→minCount、类型→datatype、enum+词表→sh:in) and asks the
-// engine for its own derivation when reachable.
+// RegenerateShapes rebuilds workspace NodeShapes locally. Draft modeling never
+// loads or mutates the published engine graph.
 func (e *Engine) RegenerateShapes(ctx context.Context, tenantID uint64, userID, domainID, qualityTier string) ([]Shape, error) {
-	objs, err := e.repo.ListObjects(ctx, tenantID, domainID)
+	_, objs, attrsByObject, termsByVocab, _, _, err := e.assembleDomainProjection(ctx, tenantID, domainID)
 	if err != nil {
 		return nil, err
 	}
-	attrsByObject := map[string][]Attribute{}
-	for _, o := range objs {
-		attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
-		attrsByObject[o.ID] = attrs
-	}
-	termsByVocab := map[string][]VocabularyTerm{}
-	rels, _ := e.repo.ListRelations(ctx, tenantID, domainID)
-	shapes, _ := e.repo.ListShapes(ctx, tenantID, domainID)
 	if err := e.repo.DeleteShapesByDomain(ctx, tenantID, domainID); err != nil {
 		return nil, err
 	}
 	now := time.Now()
 	var out []Shape
 	for _, o := range objs {
-		constraints := constraintsFromAttrs(attrsByObject[o.ID], termsByVocab, termsLoader(e, tenantID))
+		constraints := constraintsFromAttrs(attrsByObject[o.ID], termsByVocab, func(id string) []VocabularyTerm { return termsByVocab[id] })
 		raw, _ := json.Marshal(constraints)
 		s := Shape{
 			ID: newID(), TenantID: tenantID, DomainID: domainID, TargetObjectID: o.ID,
@@ -991,22 +987,7 @@ func (e *Engine) RegenerateShapes(ctx context.Context, tenantID uint64, userID, 
 		}
 		out = append(out, s)
 	}
-	_ = rels
-	_ = shapes
-	// 引擎侧推导（best-effort）：先确保租户级投影(带 owl:Ontology 声明)已装载,
-	// 再对规范 IRI 生成引擎级 SHACL;失败仅记录降级,不影响 Go 侧 Shape 生成。
-	engineNote := ""
-	if !e.ec.Degraded() {
-		if err := e.pushToEngine(ctx, tenantID); err == nil {
-			if shacl, err := e.ec.GenerateSHACL(ctx, EngineOntologyIRI, qualityTier); err == nil && shacl != nil {
-				engineNote = fmt.Sprintf("；引擎级 SHACL %d shapes", shacl.ShapeCount)
-			}
-		}
-	}
-	if engineNote == "" {
-		logger.Warnf(ctx, "[ontology] engine SHACL generate degraded (regenerate shapes)")
-	}
-	e.logChange(ctx, tenantID, domainID, userID, "约束", "编辑", fmt.Sprintf("从本体重新生成 %d 个 NodeShape（%s）%s", len(out), qualityTier, engineNote), "")
+	e.logChange(ctx, tenantID, domainID, userID, "约束", "编辑", fmt.Sprintf("从本体本地重新生成 %d 个 NodeShape（%s）", len(out), qualityTier), "")
 	e.audit(ctx, tenantID, userID, AuditShapeRegenerate, "domain:"+domainID, map[string]any{"shapes": len(out)})
 	return out, nil
 }
@@ -1054,29 +1035,52 @@ func (e *Engine) assembleDomainProjection(ctx context.Context, tenantID uint64, 
 	if err != nil {
 		return nil, nil, nil, nil, nil, nil, err
 	}
-	objs, _ := e.repo.ListObjects(ctx, tenantID, domainID)
+	fail := func(err error) (*Domain, []Object, map[string][]Attribute, map[string][]VocabularyTerm, []Relation, []Shape, error) {
+		return nil, nil, nil, nil, nil, nil, err
+	}
+	objs, err := e.repo.ListObjects(ctx, tenantID, domainID)
+	if err != nil {
+		return fail(err)
+	}
 	attrs := map[string][]Attribute{}
 	terms := map[string][]VocabularyTerm{}
 	for _, o := range objs {
-		attrs[o.ID], _ = e.repo.ListAttributes(ctx, tenantID, o.ID)
+		attrs[o.ID], err = e.repo.ListAttributes(ctx, tenantID, o.ID)
+		if err != nil {
+			return fail(err)
+		}
 		for _, a := range attrs[o.ID] {
-			if a.VocabID != "" && terms[a.VocabID] == nil {
-				terms[a.VocabID], _ = e.repo.ListTerms(ctx, tenantID, a.VocabID)
+			if a.VocabID != "" {
+				if _, loaded := terms[a.VocabID]; !loaded {
+					terms[a.VocabID], err = e.repo.ListTerms(ctx, tenantID, a.VocabID)
+					if err != nil {
+						return fail(err)
+					}
+				}
 			}
 		}
 	}
-	// Export every vocabulary owned by the domain, not just the ones an
-	// attribute happens to reference. Previously an unbound controlled
-	// vocabulary silently disappeared from TTL/RDF exports while the JSON
-	// export still listed it.
-	vocabs, _ := e.repo.ListVocabularies(ctx, tenantID, domainID)
+	// Include unbound vocabularies without silently dropping read failures.
+	vocabs, err := e.repo.ListVocabularies(ctx, tenantID, domainID)
+	if err != nil {
+		return fail(err)
+	}
 	for _, v := range vocabs {
-		if terms[v.ID] == nil {
-			terms[v.ID], _ = e.repo.ListTerms(ctx, tenantID, v.ID)
+		if _, loaded := terms[v.ID]; !loaded {
+			terms[v.ID], err = e.repo.ListTerms(ctx, tenantID, v.ID)
+			if err != nil {
+				return fail(err)
+			}
 		}
 	}
-	rels, _ := e.repo.ListRelations(ctx, tenantID, domainID)
-	shapes, _ := e.repo.ListShapes(ctx, tenantID, domainID)
+	rels, err := e.repo.ListRelations(ctx, tenantID, domainID)
+	if err != nil {
+		return fail(err)
+	}
+	shapes, err := e.repo.ListShapes(ctx, tenantID, domainID)
+	if err != nil {
+		return fail(err)
+	}
 	return d, objs, attrs, terms, rels, shapes, nil
 }
 
@@ -1114,32 +1118,43 @@ func (e *Engine) DomainTTL(ctx context.Context, tenantID uint64, domainID string
 	return "", ErrNotFound
 }
 
-// ValidateDomain asks the engine to validate the domain's SHACL; when offline
-// it returns the Go-side blocker count as a degraded stand-in.
+// ValidateDomain validates an ephemeral workspace model, never the published
+// graph. There is no instance data in this entry point: even success is model_only.
 func (e *Engine) ValidateDomain(ctx context.Context, tenantID uint64, userID, domainID string) (*ShaclValidationResponse, error) {
-	objs, _ := e.repo.ListObjects(ctx, tenantID, domainID)
-	attrs := map[string][]Attribute{}
-	for _, o := range objs {
-		attrs[o.ID], _ = e.repo.ListAttributes(ctx, tenantID, o.ID)
+	d, objs, attrs, terms, rels, shapes, err := e.assembleDomainProjection(ctx, tenantID, domainID)
+	if err != nil {
+		return nil, err
 	}
-	rels, _ := e.repo.ListRelations(ctx, tenantID, domainID)
 	blockers := ComputeBlockers(objs, attrs, rels)
-	resp := &ShaclValidationResponse{URI: EngineOntologyIRI, Conforms: len(blockers) == 0, Source: "builtin"}
-	// 链路:装载租户投影(幂等) → 引擎生成 SHACL → 引擎校验;任一步失败即 builtin 降级(原因落日志,不再静默)
-	if e.ec.Degraded() {
-		resp.Detail = "引擎离线(降级模式)"
-	} else if err := e.pushToEngine(ctx, tenantID); err != nil {
-		logger.Warnf(ctx, "[ontology] validate: engine load degraded: %v", err)
-		resp.Detail = truncStr(err.Error(), 300)
-	} else if shacl, err := e.ec.GenerateSHACL(ctx, EngineOntologyIRI, "strict"); err != nil {
-		logger.Warnf(ctx, "[ontology] validate: engine SHACL generate degraded: %v", err)
-		resp.Detail = truncStr(err.Error(), 300)
-	} else if vr, err := e.ec.ValidateSHACL(ctx, EngineOntologyIRI, shacl.ShaclTurtle, ""); err != nil {
-		logger.Warnf(ctx, "[ontology] validate: engine SHACL validate degraded: %v", err)
-		resp.Detail = truncStr(err.Error(), 300)
+	resp := &ShaclValidationResponse{
+		URI: EngineOntologyIRI, Conforms: len(blockers) == 0, Source: "builtin",
+		ValidationMode: "model_only", Status: "degraded",
+		Message: "仅模型检查，未校验实例数据",
+	}
+	// Derive temporary shapes even when the user has not persisted NodeShapes.
+	have := map[string]bool{}
+	for _, s := range shapes {
+		have[s.TargetObjectID] = true
+	}
+	for _, o := range objs {
+		if !have[o.ID] {
+			shapes = append(shapes, Shape{TargetObjectID: o.ID})
+		}
+	}
+	req := &WorkspaceValidationRequest{
+		SchemaTTL: ProjectTTL(d, objs, attrs, terms, rels, nil),
+		ShapesTTL: ProjectTTL(d, objs, attrs, terms, rels, shapes),
+	}
+	if vr, err := e.ec.ValidateWorkspace(ctx, req); err != nil {
+		resp.Detail = "workspace_validation_unavailable: 仅内置模型检查，未校验实例数据"
+		if errors.Is(err, ErrEngineProtocolUnsupported) {
+			resp.Detail = "workspace_validation_unsupported: 引擎不支持隔离校验；仅内置模型检查，未校验实例数据"
+		}
 	} else {
 		vr.Source = "engine"
+		vr.ValidationMode = "model_only"
 		vr.Conforms = vr.Conforms && len(blockers) == 0
+		vr.Detail = "仅模型检查，未校验实例数据"
 		resp = vr
 	}
 	if len(blockers) > 0 {
@@ -1147,7 +1162,7 @@ func (e *Engine) ValidateDomain(ctx context.Context, tenantID uint64, userID, do
 		raw, _ := json.Marshal(blockers)
 		resp.Message = string(raw)
 	}
-	e.audit(ctx, tenantID, userID, AuditShapeValidate, "domain:"+domainID, map[string]any{"conforms": resp.Conforms})
+	e.audit(ctx, tenantID, userID, AuditShapeValidate, "domain:"+domainID, map[string]any{"conforms": resp.Conforms, "validationMode": resp.ValidationMode, "source": resp.Source})
 	return resp, nil
 }
 
@@ -1156,6 +1171,9 @@ func (e *Engine) ValidateDomain(ctx context.Context, tenantID uint64, userID, do
 func (e *Engine) CreateCQ(ctx context.Context, tenantID uint64, userID string, c *CompetencyQuestion) (*CompetencyQuestion, error) {
 	if strings.TrimSpace(c.Question) == "" {
 		return nil, invalidInput("能力问题不能为空")
+	}
+	if err := e.validateCQSpecSave(ctx, tenantID, userID, c, false); err != nil {
+		return nil, err
 	}
 	c.ID = newID()
 	c.TenantID = tenantID
@@ -1175,6 +1193,20 @@ func (e *Engine) UpdateCQ(ctx context.Context, tenantID uint64, userID string, c
 	if strings.TrimSpace(c.Question) == "" {
 		return nil, invalidInput("能力问题不能为空")
 	}
+	oldCQ, err := e.repo.GetCQ(ctx, tenantID, c.ID)
+	if err != nil {
+		return nil, err
+	}
+	if c.DomainID != oldCQ.DomainID {
+		return nil, invalidInput("能力问题不能跨域移动")
+	}
+	if len(c.VerificationSpec) == 0 {
+		c.VerificationSpec = oldCQ.VerificationSpec
+	}
+	if err := e.validateCQSpecSave(ctx, tenantID, userID, c, len(oldCQ.VerificationSpec) > 0); err != nil {
+		return nil, err
+	}
+	c.TenantID = tenantID
 	hits, status := e.traceCQ(ctx, tenantID, c.DomainID, c.Question)
 	// 保留此前的语义采纳项:重算只覆盖关键词命中,旧 trace 里非关键词命中的项(用户采纳的
 	// 语义建议)原样保留,避免每次编辑都清空采纳(实测 bug,2026-10-12)
@@ -1307,98 +1339,16 @@ func (e *Engine) DeleteGrant(ctx context.Context, tenantID uint64, userID, id st
 
 // PublishResult is the publish wizard outcome.
 type PublishResult struct {
-	Version   string    `json:"version"`
-	Semver    string    `json:"semverKind"`
-	Hash      string    `json:"contentHash"`
-	Blockers  []Blocker `json:"blockers"`
-	Published bool      `json:"published"`
-	ProjectOK bool      `json:"projected"`
-}
-
-// Publish runs the four-step wizard's backend half: 变更集 → 破坏性检测判级 →
-// 兼容性验证（BLOCKER 一票否决）→ 落不可变快照 + 引擎投影。
-func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog string) (*PublishResult, error) {
-	// 变更集（草稿区 pending）
-	changes, err := e.repo.ListChanges(ctx, tenantID, "", ChangePending)
-	if err != nil {
-		return nil, err
-	}
-	// BLOCKER 判定按域
-	domains, err := e.repo.ListDomains(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	var blockers []Blocker
-	for _, d := range domains {
-		objs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
-		attrs := map[string][]Attribute{}
-		for _, o := range objs {
-			attrs[o.ID], _ = e.repo.ListAttributes(ctx, tenantID, o.ID)
-		}
-		rels, _ := e.repo.ListRelations(ctx, tenantID, d.ID)
-		blockers = append(blockers, ComputeBlockers(objs, attrs, rels)...)
-	}
-	latest, _ := e.latestVersion(ctx, tenantID)
-	sem, bucket := nextSemver(latest, changes)
-	result := &PublishResult{Blockers: blockers}
-	if len(blockers) > 0 {
-		result.Semver = bucket
-		e.audit(ctx, tenantID, userID, AuditPublishBlocked, "version:"+sem, map[string]any{"blockers": len(blockers)})
-		return result, nil // BLOCKER 一票否决：不产生版本
-	}
-
-	snap, err := e.repo.snapshotTenant(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	raw, _ := json.Marshal(snap)
-	version := &Version{
-		ID: newID(), TenantID: tenantID, Version: sem, SemverKind: bucket,
-		Kind: VersionRelease, Changelog: changelog, Snapshot: types.JSON(raw),
-		ContentHash: ContentHash(raw), PublishedBy: userID, PublishedAt: time.Now(),
-	}
-	if err := e.repo.CreateVersion(ctx, version); err != nil {
-		return nil, err
-	}
-	// 草稿 → 已发布
-	e.publishDrafts(ctx, snap)
-	if err := e.repo.PublishChanges(ctx, tenantID); err != nil {
-		logger.Warnf(ctx, "[ontology] publish changes flip failed: %v", err)
-	}
-	result.Version = version.Version
-	result.Hash = version.ContentHash
-	result.Published = true
-	// 引擎投影（best-effort；引擎离线仅降级）:本体 schema + 词表 SKOS 双文档
-	if err := e.pushToEngine(ctx, tenantID); err != nil {
-		logger.Warnf(ctx, "[ontology] engine projection degraded: %v", err)
-	} else {
-		result.ProjectOK = true
-	}
-	e.audit(ctx, tenantID, userID, AuditVersionPublish, "version:"+version.Version,
-		map[string]any{"hash": version.ContentHash, "changes": len(changes)})
-	return result, nil
-}
-
-func (e *Engine) publishDrafts(ctx context.Context, snap *elementState) {
-	db := e.repo.DB().WithContext(ctx)
-	for i := range snap.Objects {
-		if snap.Objects[i].Status == ObjectDraft {
-			snap.Objects[i].Status = ObjectPublished
-			_ = db.Model(&Object{}).Where("id = ?", snap.Objects[i].ID).Update("status", ObjectPublished).Error
-		}
-	}
-	for i := range snap.Relations {
-		if snap.Relations[i].Status == ObjectDraft {
-			snap.Relations[i].Status = ObjectPublished
-			_ = db.Model(&Relation{}).Where("id = ?", snap.Relations[i].ID).Update("status", ObjectPublished).Error
-		}
-	}
-	for i := range snap.Actions {
-		if snap.Actions[i].Status == ObjectDraft {
-			snap.Actions[i].Status = ObjectPublished
-			_ = db.Model(&Action{}).Where("id = ?", snap.Actions[i].ID).Update("status", ObjectPublished).Error
-		}
-	}
+	Version          string    `json:"version"`
+	Semver           string    `json:"semverKind"`
+	Hash             string    `json:"contentHash"`
+	Blockers         []Blocker `json:"blockers"`
+	Published        bool      `json:"published"`
+	ProjectOK        bool      `json:"projected"`
+	BindingWarnings  []string  `json:"bindingWarnings,omitempty"`
+	ProjectionStatus string    `json:"projectionStatus,omitempty"`
+	ProjectionError  string    `json:"projectionError,omitempty"`
+	Generation       int64     `json:"generation,omitempty"`
 }
 
 // projectTenantTTL renders all domains into one Turtle document.
@@ -1432,23 +1382,6 @@ func (e *Engine) projectVocabTTL(ctx context.Context, tenantID uint64) string {
 	return b.String()
 }
 
-// pushToEngine 把租户投影推给引擎:①本体 schema ②词表 SKOS(独立文档)。
-// 引擎 load 是按名合并进图、不回收已消失三元组(实测 0.7.0:删除文档也只摘注册表,
-// 图三元组保留)。内容只增时幂等;内容缩小(回滚/删除域)后需重建引擎容器
-// (make dev-engine / docker recreate)由 StartupReproject 按 PG 权威回填。
-// kg_* 问数工具全部读 PG,不读引擎图,智能体正确性不受该限制影响。
-func (e *Engine) pushToEngine(ctx context.Context, tenantID uint64) error {
-	if err := e.ec.ProjectTTL(ctx, "weknora-ontology", "WeKnora 本体投影", e.projectTenantTTL(ctx, tenantID)); err != nil {
-		return err
-	}
-	if vttl := e.projectVocabTTL(ctx, tenantID); vttl != "" {
-		if err := e.ec.ProjectTTL(ctx, "weknora-vocabularies", "WeKnora 词表 SKOS", vttl); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // ontologyVersion 取最新已发布版本号(投影 versionInfo 用,无则时间戳)。
 func (e *Engine) ontologyVersion(ctx context.Context, tenantID uint64) string {
 	if v, err := e.latestVersion(ctx, tenantID); err == nil && v != nil && v.Version != "" {
@@ -1466,36 +1399,12 @@ func truncStr(s string, n int) string {
 	return string(r[:n]) + "…"
 }
 
-// StartupReproject 把各租户当前投影重推到引擎。引擎是无状态计算节点:
-// 重启会清空内嵌图而 PG 始终权威;引擎可达时幂等补推一次(Register 启动协程调用)。
-func (e *Engine) StartupReproject(ctx context.Context) int {
-	if _, err := e.ec.Health(ctx); err != nil {
-		return 0
-	}
-	var ids []uint64
-	if err := e.repo.DB().WithContext(ctx).Model(&Version{}).Distinct().Pluck("tenant_id", &ids).Error; err != nil || len(ids) == 0 {
-		return 0
-	}
-	pushed := 0
-	for _, tid := range ids {
-		if e.projectTenantTTL(ctx, tid) == "" {
-			continue
-		}
-		if err := e.pushToEngine(ctx, tid); err != nil {
-			logger.Warnf(ctx, "[ontology] startup re-projection failed: %v", err)
-			continue
-		}
-		pushed++
-	}
-	return pushed
-}
-
 func (e *Engine) latestVersion(ctx context.Context, tenantID uint64) (*Version, error) {
-	vs, err := e.repo.ListVersions(ctx, tenantID)
-	if err != nil || len(vs) == 0 {
+	v, err := e.repo.latestVersionMetadata(ctx, tenantID)
+	if err != nil || v == nil {
 		return nil, err
 	}
-	return &vs[0], nil
+	return e.repo.GetVersion(ctx, tenantID, v.ID)
 }
 
 // nextSemver computes vMAJOR.MINOR.PATCH: the first publish is v1.0.0
@@ -1528,39 +1437,6 @@ func nextSemver(latest *Version, changes []Change) (string, string) {
 		patch++
 	}
 	return fmt.Sprintf("v%d.%d.%d", major, minor, patch), kind
-}
-
-// Rollback republishes an old snapshot as a rollback-kind version (历史不可变,
-// 回滚 = 新增 rollback 版本并重放状态).
-func (e *Engine) Rollback(ctx context.Context, tenantID uint64, userID, versionID string) (*Version, error) {
-	src, err := e.repo.GetVersion(ctx, tenantID, versionID)
-	if err != nil {
-		return nil, err
-	}
-	latest, _ := e.latestVersion(ctx, tenantID)
-	major, minor, patch := 1, 0, 0
-	if latest != nil {
-		fmt.Sscanf(latest.Version, "v%d.%d.%d", &major, &minor, &patch)
-	}
-	rollback := &Version{
-		ID: newID(), TenantID: tenantID, Version: fmt.Sprintf("v%d.%d.%d-r%d", major, minor, patch, time.Now().Unix()%1000),
-		SemverKind: SemverMajor, Kind: VersionRollback, Changelog: "回滚到 " + src.Version,
-		Snapshot: src.Snapshot, ContentHash: src.ContentHash, PublishedBy: userID, PublishedAt: time.Now(),
-	}
-	if err := e.repo.CreateVersion(ctx, rollback); err != nil {
-		return nil, err
-	}
-	var snap elementState
-	if err := json.Unmarshal(src.Snapshot, &snap); err == nil {
-		_ = e.repo.restoreTenant(ctx, tenantID, &snap)
-	}
-	e.audit(ctx, tenantID, userID, AuditVersionRollback, "version:"+rollback.Version, map[string]any{"from": src.Version})
-	// 回滚同样改变已发布内容:引擎必须随之重投影,否则引擎图停留在回滚前
-	// 的本体上(端到端实测踩过:回滚后 kg_search 仍能搜到已回滚的对象)。
-	if err := e.pushToEngine(ctx, tenantID); err != nil {
-		logger.Warnf(ctx, "[ontology] rollback: engine re-projection degraded: %v", err)
-	}
-	return rollback, nil
 }
 
 // Overview is the 总览 payload (§5.1; stats only this phase).
@@ -2010,20 +1886,40 @@ func (e *Engine) AiDraft(ctx context.Context, tenantID uint64, userID, domainID,
 	for _, o := range existing {
 		have[strings.ToLower(o.Name)] = true
 	}
-	// 选表建模:只生成勾选的表(销售域只挑 销售订单/客户/商品,不是全部表);空 = 全量 AI 起草
-	if len(tables) > 0 {
-		want := map[string]bool{}
-		for _, n := range tables {
-			want[n] = true
+	// Validate every selection against current local metadata before any draft
+	// writes. A stale client must not turn one bare name into multiple schemas.
+	selected := make([]SnapshotTable, 0, len(tables))
+	seen := map[string]bool{}
+	for _, name := range tables {
+		if name == "" || seen[name] {
+			return nil, invalidInput("选表名称为空或重复")
 		}
-		filtered := snap[:0]
-		for _, t := range snap {
-			if want[t.Name] {
-				filtered = append(filtered, t)
+		seen[name] = true
+		var match *SnapshotTable
+		for i := range snap {
+			if snap[i].Name != name {
+				continue
+			}
+			if match != nil {
+				return nil, invalidInput("选表名称在结构快照中不唯一，请先解决命名空间歧义")
+			}
+			match = &snap[i]
+		}
+		if match == nil {
+			return nil, invalidInput("所选表已不在当前结构快照中，请刷新后重试")
+		}
+		if conn.Kind == ConnKindDB {
+			attrs := make([]Attribute, 0, len(match.Columns))
+			for _, col := range match.Columns {
+				attrs = append(attrs, Attribute{ObjectID: "selected-table", Bind: conn.Name + "." + name + "." + col.Name})
+			}
+			if _, err := resolveDBReadTarget(conn, attrs); err != nil {
+				return nil, err
 			}
 		}
-		snap = filtered
+		selected = append(selected, *match)
 	}
+	snap = selected
 	origin := OriginExtract
 	srcNote := "AI 起草候选"
 	if len(tables) > 0 {

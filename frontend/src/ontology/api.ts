@@ -272,7 +272,19 @@ export interface ActionRun {
   domainId: string
   binding: string
   params: Record<string, unknown> | null
-  status: 'pending' | 'approved' | 'rejected' | 'success' | 'failed'
+  status: 'pending' | 'approved' | 'rejected' | 'success' | 'failed' | 'executing' | 'unknown'
+  contractVersion?: number
+  contractHash?: string
+  modelVersionId?: string
+  modelVersion?: string
+  contractSource?: string
+  attemptId?: string
+  attemptCount?: number
+  outcome?: string
+  retryable?: boolean
+  canApprove?: boolean
+  canRetry?: boolean
+  executionBlockReason?: string
   requestVia: string
   requestedBy: string
   approverName: string
@@ -282,6 +294,30 @@ export interface ActionRun {
   createdAt: string
 }
 
+// Run previews never expose a raw execution contract, credentials or target URL.
+export interface RunPreview {
+  binding?: string
+  targetSummary?: string
+  definitionSource?: string
+  dataSource?: string
+  currentData?: boolean
+  modelVersionId?: string
+  modelVersion?: string
+  contractHash?: string
+  params?: Record<string, unknown> | null
+  conditions?: ActionCondition[] | null
+  impact?: string
+  riskPolicy?: RiskTypePolicy | null
+  executable?: boolean
+  blockReason?: string
+  error?: string
+  method?: string
+  before?: Record<string, unknown>
+  after?: Record<string, unknown>
+}
+
+export const getActionRun = (id: string) => get<ActionRun>(`${BASE}/action-runs/${id}`)
+export const previewRun = (id: string) => get<RunPreview>(`${BASE}/action-runs/${id}/preview`)
 export const listActionRuns = (status?: string, actionId?: string) => {
   const qs = new URLSearchParams()
   if (status) qs.set('status', status)
@@ -359,7 +395,7 @@ export const listShapes = (domainId: string) => get<Shape[]>(`${BASE}/domains/${
 export const regenerateShapes = (domainId: string, qualityTier = 'strict') =>
   post<Shape[]>(`${BASE}/domains/${domainId}/shapes/regenerate?quality_tier=${qualityTier}`, {})
 export const validateDomain = (domainId: string) =>
-  post<{ uri: string; conforms: boolean; message?: string; source?: string }>(`${BASE}/domains/${domainId}/validate`, {})
+  post<{ uri: string; conforms: boolean; validationMode: 'model_only' | 'data'; message?: string; source?: string; detail?: string; status?: string }>(`${BASE}/domains/${domainId}/validate`, {})
 
 // ---- 能力问题 ----
 
@@ -367,6 +403,62 @@ export interface TraceHit {
   kind: string
   name: string
 }
+
+export interface CQVerificationSpec {
+  format: 1
+  kind: 'object_query'
+  objectId: string
+  filters: { attributeId: string; value: string }[]
+  limit: number
+  assertions: { kind: 'non_empty' | 'column_present' | 'sample_min_rows'; attributeId?: string; minimum?: number }[]
+}
+
+export type CapabilityReadiness = 'ready' | 'blocked' | 'unsupported' | 'unconfirmed' | 'not_configured'
+export interface CapabilityItem {
+  id: string
+  kind: string
+  name: string
+  defined: boolean
+  readiness: CapabilityReadiness
+  code: string
+  detail: string
+  objectId?: string
+  identity?: string
+}
+export interface CapabilityReport {
+  source: 'workspace' | 'published'
+  domainId: string
+  modelVersionId?: string
+  modelVersion?: string
+  items: CapabilityItem[]
+  checkedAt: string
+}
+export interface CQValidationRun {
+  id: string
+  cqId: string
+  domainId: string
+  objectId: string
+  specHash: string
+  modelVersionId: string
+  modelVersion: string
+  dependencyHash: string
+  status: 'passed' | 'assertion_failed' | 'unsupported' | 'blocked' | 'source_error' | 'stale'
+  errorCode?: string
+  checks: { kind: string; attributeId?: string; passed: boolean; code: string }[]
+  sampleRows: number
+  sampleLimit: number
+  elapsedMs: number
+  requestedBy: string
+  createdAt: string
+  applicable: boolean
+  staleReason?: string
+}
+export const getCapabilities = (domainId: string, source: CapabilityReport['source'] = 'workspace', versionId?: string) =>
+  get<CapabilityReport>(`${BASE}/domains/${encodeURIComponent(domainId)}/capabilities?${new URLSearchParams({ source, ...(source === 'published' && versionId ? { versionId } : {}) })}`)
+// The server chooses the latest published specification. Never submit a workspace plan here.
+export const verifyCQ = (id: string) => post<CQValidationRun>(`${BASE}/cqs/${encodeURIComponent(id)}/verify`, {})
+export const listCQValidationRuns = (id: string, limit = 20, offset = 0) =>
+  get<{ items: CQValidationRun[]; total: number }>(`${BASE}/cqs/${encodeURIComponent(id)}/validation-runs?limit=${limit}&offset=${offset}`)
 
 export interface CQ {
   id: string
@@ -377,6 +469,7 @@ export interface CQ {
   status: 'ok' | 'part' | 'no'
   trace: TraceHit[]
   note: string
+  verificationSpec?: CQVerificationSpec | null
 }
 
 export const listCQs = (domainId: string) => get<CQ[]>(`${BASE}/domains/${domainId}/cqs`)
@@ -435,8 +528,34 @@ export const listChanges = (params: { domainId?: string; status?: string } = {})
   return get<Change[]>(`${BASE}/changes?${qs}`)
 }
 export const listVersions = () => get<Version[]>(`${BASE}/versions`)
+export interface ProjectionState {
+  key: string
+  generation: number
+  versionId: string
+  version: string
+  snapshotHash: string
+  payloadHash: string
+  confirmedGeneration: number
+  confirmedVersionId: string
+  status: 'synced' | 'degraded' | 'pending' | 'unsupported'
+  errorCode?: string
+  updatedAt: string
+}
+export interface PublishResult {
+  version: string
+  semverKind: string
+  contentHash: string
+  blockers: unknown[]
+  published: boolean
+  projected: boolean
+  projectionStatus?: ProjectionState['status']
+  projectionError?: string
+  generation?: number
+}
+export const projectionStatus = () => get<ProjectionState>(`${BASE}/projection/status`)
+export const retryProjection = () => post<ProjectionState>(`${BASE}/projection/retry`, {})
 export const publishVersion = (changelog: string) =>
-  post<{ version: string; semverKind: string; contentHash: string; blockers: unknown[]; projected: boolean }>(
+  post<PublishResult>(
     `${BASE}/versions/publish`, { changelog },
   )
 export const rollbackVersion = (id: string) => post<Version>(`${BASE}/versions/${id}/rollback`, {})
@@ -507,8 +626,18 @@ export interface StructureDiff {
 }
 
 export const listConnections = () => get<Connection[]>(`${BASE}/connections`)
+export interface PickerConnection {
+  id: string
+  name: string
+  kind: string
+  status: string
+  dbType: string
+  database: string
+  structure: SnapshotTable[] | null
+}
+
 export const connectionsForPicker = () =>
-  get<{ id: string; name: string; kind: string; status: string; structure: SnapshotTable[] }[]>(`${BASE}/connections/for-picker`)
+  get<PickerConnection[]>(`${BASE}/connections/for-picker`)
 export const connectionTypes = () => get<{ guided: string[] }>(`${BASE}/connections/types`)
 export const listKBs = () => get<{ id: string; name: string; description: string; documents: number }[]>(`${BASE}/kb-list`)
 export const uploadFileStructure = (file: File) => {
@@ -592,7 +721,7 @@ export const submitProposal = (title: string) => post<Proposal>(`${BASE}/proposa
 export const approveProposal = (id: string) => post<Proposal>(`${BASE}/proposals/${id}/approve`, {})
 export const rejectProposal = (id: string) => post<Proposal>(`${BASE}/proposals/${id}/reject`, {})
 export const publishProposal = (id: string) =>
-  post<{ version: string; published: boolean }>(`${BASE}/proposals/${id}/publish`, {})
+  post<PublishResult>(`${BASE}/proposals/${id}/publish`, {})
 export const aiDraft = (domainId: string, connectionId: string, tables?: string[]) =>
   post<{ count: number }>(`${BASE}/domains/${domainId}/ai-draft`, { connectionId, tables })
 

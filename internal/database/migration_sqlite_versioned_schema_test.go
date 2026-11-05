@@ -52,20 +52,23 @@ var versionedSQLiteTables = []string{
 	"notifications",
 	"session_sandbox_assignments",
 	"sandbox_user_machines",
+	"ontology_cq_validation_runs", // fork 000024: runtime evidence, not model state
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
 // versioned migrations add and the SQLite baseline was missing.
 var versionedSQLiteColumns = map[string][]string{
-	"automations":           {"model_id"},                                                  // 000049
-	"automation_runs":       {"execution_duration_ms"},                                     // 000048
-	"model_catalog_configs": {"version", "overlay", "history", "updated_by", "updated_at"}, // 000031
-	"memory_subjects":       {"extraction_state"},                                          // 000094
-	"memory_items":          {"replaces_id"},                                               // 000094
-	"tenants":               {"api_principal_config"},                                      // 000064
-	"users":                 {"is_system_admin"},                                           // 000053
-	"knowledges":            {"pending_subtasks_count", "profile"},                         // 000056, 000101
-	"knowledge_bases":       {"profile_config", "generated_profile"},                       // 000101
+	"ontology_competency_questions": {"verification_spec"},
+	"ontology_cq_validation_runs":   {"tenant_id", "domain_id", "cq_id", "object_id", "spec_hash", "model_version_id", "model_version", "dependency_hash", "status", "error_code", "checks", "sample_rows", "sample_limit", "elapsed_ms", "requested_by", "created_at"},
+	"automations":                   {"model_id"},                                                  // 000049
+	"automation_runs":               {"execution_duration_ms"},                                     // 000048
+	"model_catalog_configs":         {"version", "overlay", "history", "updated_by", "updated_at"}, // 000031
+	"memory_subjects":               {"extraction_state"},                                          // 000094
+	"memory_items":                  {"replaces_id"},                                               // 000094
+	"tenants":                       {"api_principal_config"},                                      // 000064
+	"users":                         {"is_system_admin"},                                           // 000053
+	"knowledges":                    {"pending_subtasks_count", "profile"},                         // 000056, 000101
+	"knowledge_bases":               {"profile_config", "generated_profile"},                       // 000101
 	// 000034/085/097/105/119
 	"messages": {"attachments", "usage", "sandbox_checkpoint", "context_checkpoint", "run_state"},
 	"sessions": {
@@ -98,7 +101,7 @@ const expectedSQLiteMigrationVersion = 51
 // The fork sequence (migrations/fork-sqlite) books against its own watermark
 // table; 000001-000004 stay reserved for the feat/jett-0.8.2 line (semantic /
 // automation), this branch's module migrations start at 000005.
-const expectedForkSQLiteMigrationVersion = 21 // 000003(automation)已被官方 000128 收编移除,序列号保留空洞;版本=最大文件号
+const expectedForkSQLiteMigrationVersion = 24 // 000003(automation)已被官方 000128 收编移除,序列号保留空洞;版本=最大文件号
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -26,6 +27,7 @@ func TestMCPExecution(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		var body struct {
+			ID     int64           `json:"id"`
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
 		}
@@ -45,7 +47,7 @@ func TestMCPExecution(t *testing.T) {
 			_ = json.Unmarshal(body.Params, &p)
 			gotTool = p.Name
 			_ = json.Unmarshal(p.Arguments, &gotArgs)
-			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"改派已受理"}],"isError":false}}`))
+			_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": body.ID, "result": map[string]any{"content": []map[string]string{{"type": "text", "text": "改派已受理"}}, "isError": false}})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -76,19 +78,26 @@ func TestMCPExecution(t *testing.T) {
 	require.Equal(t, "SESS-7", gotSession, "会话 ID 应透传")
 	require.Equal(t, "reassign_shipment", gotTool)
 	require.Equal(t, "SF-77", gotArgs["shipment_no"])
-	require.Contains(t, res.Response, "改派已受理")
+	require.NotEmpty(t, res.ContractHash)
+	require.NotEmpty(t, res.RunID)
 
 	// 直执行链路必须落审计:此前 mcp/rules 分支提前 return 绕过了统一审计块
 	var audits []AuditLog
 	require.NoError(t, repo.DB().WithContext(ctx).
 		Where("tenant_id = ? AND action = ? AND target = ?", tenant, "kg.action", "action:改派承运商").
 		Find(&audits).Error)
-	require.Len(t, audits, 1, "成功执行应有且仅有一条审计")
-	require.Equal(t, user, audits[0].UserID)
-	require.Contains(t, string(audits[0].Detail), `"run":"success"`)
-	require.Contains(t, string(audits[0].Detail), `"binding":"mcp"`)
-	require.Contains(t, string(audits[0].Detail), `"via":"agent"`)
-	require.NotContains(t, string(audits[0].Detail), `"latencyMs":0`, "MCP 审计应带真实耗时")
+	require.Len(t, audits, 2, "即时执行也先落单,记录提交与结果")
+	var completed *AuditLog
+	for i := range audits {
+		require.Equal(t, user, audits[i].UserID)
+		if strings.Contains(string(audits[i].Detail), `"run":"success"`) {
+			completed = &audits[i]
+		}
+	}
+	require.NotNil(t, completed)
+	require.Contains(t, string(completed.Detail), `"binding":"mcp"`)
+	require.Contains(t, string(completed.Detail), `"via":"agent"`)
+	require.Contains(t, string(completed.Detail), `"contractHash"`)
 	require.Greater(t, res.LatencyMS, int64(0), "MCP 执行应记录耗时")
 
 	// 未绑定工具 → 明确拒绝
@@ -97,14 +106,9 @@ func TestMCPExecution(t *testing.T) {
 		BindingConfig: types.JSON(`{"serviceId":"MCP-TEST-1"}`)})
 	require.NoError(t, err)
 	res2, err := eng.RunAction(ctx, tenant, user, nt.ID, nil, "rest")
-	require.NoError(t, err)
-	require.False(t, res2.OK)
-	require.Contains(t, res2.Detail, "未绑定工具")
-
-	// 失败执行同样留痕(便于追溯被拒绝的写请求)
-	require.NoError(t, repo.DB().WithContext(ctx).
-		Where("tenant_id = ? AND action = ? AND target = ?", tenant, "kg.action", "action:无工具行动").
-		Find(&audits).Error)
-	require.Len(t, audits, 1, "失败执行也应写审计")
-	require.Contains(t, string(audits[0].Detail), `"run":"failed"`)
+	require.ErrorIs(t, err, ErrInvalid)
+	require.Nil(t, res2)
+	var invalidRuns int64
+	require.NoError(t, repo.DB().Model(&ActionRun{}).Where("action_id = ?", nt.ID).Count(&invalidRuns).Error)
+	require.Zero(t, invalidRuns, "不可执行契约不生成伪执行单")
 }

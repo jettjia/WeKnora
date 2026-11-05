@@ -31,11 +31,12 @@
             </div>
             <div class="ov-card" @click="$emit('goto', { view: 'domains' })">
                 <div class="ov-card__label">{{ t('kg.ov.cqRate') }}
-                    <t-tag v-if="data?.cqTotal" size="small" theme="success" variant="light">
+                    <t-tag v-if="data?.cqTotal" size="small" theme="primary" variant="light">
                         {{ t('kg.ov.cqDetail', { n: data?.cqTotal, m: Math.round(((data?.cqAnswerRate ?? 0) * (data?.cqTotal)) / 100) }) }}
                     </t-tag>
                 </div>
-                <b>{{ data?.cqAnswerRate ?? 0 }}%</b>
+                <b>{{ data?.cqTotal ? (data.cqAnswerRate ?? 0) + '%' : '—' }}</b>
+                <small v-if="!data?.cqTotal">{{ t('kg.c1.noCoverage') }}</small>
             </div>
             <div class="ov-card">
                 <div class="ov-card__label">{{ t('kg.ov.queries7d') }}</div>

@@ -112,8 +112,11 @@ type AgentConfig struct {
 	// 空 = 未绑定(整组 kg_* 工具不注册,不是"全部可见")。
 	// 这是智能体的能力范围,不是提问者的权限边界:运行时还会按提问者本人
 	// 在目标域的授权裁剪(ONTOLOGY_ENFORCE_DOMAIN_GRANTS,默认开启)。
-	KgDomains    []string `json:"kg_domains,omitempty"`
-	SystemPrompt string   `json:"system_prompt,omitempty"` // Unified system prompt (uses web_search_status placeholder for dynamic behavior)
+	KgDomains []string `json:"kg_domains,omitempty"`
+	// KgPublished is selected by the server once per run, never by stored
+	// agent settings, user JSON or tool arguments. Nil means a new run.
+	KgPublished  *AgentPublishedModel `json:"-"`
+	SystemPrompt string               `json:"system_prompt,omitempty"` // Unified system prompt (uses web_search_status placeholder for dynamic behavior)
 	// 语义模型 (Cube 语义层) 范围: 编排里圈定本智能体可查询的语义模型。
 	// Mode: "none"(默认, 不注册查询工具) | "all"(全部已发布模型) | "selected"。
 	// 与 AllowedTools 解耦: 工具随编排自动注册, 不占工具勾选位。

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -19,7 +20,16 @@ func newTestEngine(t *testing.T) (*Engine, *Repository) {
 	cfg := Config{Enabled: true, EngineURL: "http://127.0.0.1:1", Timeout: 0, AuditLimit: 50}
 	eng, err := NewEngine(cfg, db)
 	require.NoError(t, err)
+	eng.actionIdentityResolver = testActionIdentity
 	return eng, eng.repo
+}
+
+// Tests that exercise live identity resolution override this narrow fixture.
+func testActionIdentity(_ context.Context, _ uint64, userID string) (types.TenantRole, bool, error) {
+	if userID == "admin" || userID == "approver" {
+		return types.TenantRoleAdmin, false, nil
+	}
+	return types.TenantRoleContributor, false, nil
 }
 
 // TestModuleLifecycle walks 建域 → 建对象 → 绑定 → 关系 → 词表 → 约束 → CQ →

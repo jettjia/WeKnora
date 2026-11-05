@@ -292,7 +292,14 @@ function propTheme(s: string) {
 async function review(p: Proposal, action: 'approve' | 'reject' | 'publish') {
     if (action === 'approve') await api.approveProposal(p.id)
     else if (action === 'reject') await api.rejectProposal(p.id)
-    else await api.publishProposal(p.id)
+    else {
+        const result = await api.publishProposal(p.id)
+        if (result.projectionStatus === 'synced' && result.projected) {
+            MessagePlugin.success(t('kg.dw.publishOK', { v: result.version }))
+        } else {
+            MessagePlugin.warning(t(result.projectionStatus === 'unsupported' ? 'kg.dw.publishUnsupported' : 'kg.dw.publishDegraded', { v: result.version }))
+        }
+    }
     proposals.value = (await api.listProposals()) || []
 }
 

@@ -3,18 +3,62 @@ package ontology
 // 数据出口脱敏回归:
 //  1. helper 单测:按物理列/业务属性名命中,拒绝 masked filter/order;
 //  2. KB 挂载路径:kg_query_sql、ObjectLiveSample、实例浏览均不得返回明文;
-//  3. 真实 MySQL(不可达则跳过):DB 下推、源库预览、实例筛选/排序的 oracle 拒绝。
+//  3. 本地 SQL mock:固定 MySQL 命名空间的 DB 下推及实例筛选/排序的 oracle 拒绝。
 
 import (
 	"context"
+	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/Tencent/WeKnora/internal/ontology/dbinspector"
 	"github.com/stretchr/testify/require"
 	gormmysql "gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
+
+// Keep default package tests from silently probing a developer's MySQL. Literal
+// TCP DSNs must live inside an explicitly gated disposable-integration function.
+func TestMySQLIntegrationDSNsRequireExplicitIsolationGate(t *testing.T) {
+	paths, err := filepath.Glob("*_test.go")
+	require.NoError(t, err)
+	for _, path := range paths {
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		require.NoError(t, err)
+		for _, declaration := range file.Decls {
+			fn, ok := declaration.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			hasGate, hasDSN := false, false
+			ast.Inspect(fn.Body, func(node ast.Node) bool {
+				literal, ok := node.(*ast.BasicLit)
+				if !ok || literal.Kind != token.STRING {
+					return true
+				}
+				value, err := strconv.Unquote(literal.Value)
+				if err != nil {
+					return true
+				}
+				hasGate = hasGate || value == "ONTOLOGY_TEST_MYSQL_ISOLATED"
+				hasDSN = hasDSN || strings.Contains(value, "@tcp(")
+				return true
+			})
+			if hasDSN {
+				require.True(t, hasGate, "%s/%s contains a real MySQL DSN without an isolation gate", path, fn.Name.Name)
+			}
+		}
+	}
+}
 
 func TestMaskedAttrPlan(t *testing.T) {
 	attrs := []Attribute{
@@ -164,35 +208,19 @@ func TestKBQueryMasksAndRejectsMaskedFilters(t *testing.T) {
 	require.Equal(t, MaskMask, titleMask, "实例列元数据应标出脱敏态")
 }
 
-// 真实源库路径。MySQL 不可达时跳过;可达时覆盖 DB 下推/预览/实例查询。
+// Local source handles only: this regression never probes or mutates real MySQL.
+// Successful preview/instance masking is covered by TestKBQueryMasksAndRejectsMaskedFilters.
 func TestDBQueryMasksAndRejectsMaskedFilters(t *testing.T) {
-	probe, err := gorm.Open(gormmysql.Open("root:cube123@tcp(127.0.0.1:13306)/mysql?timeout=2s"), &gorm.Config{})
-	if err != nil {
-		t.Skip("本机 MySQL 不可达,跳过脱敏集成测试")
-	}
-	sqlDB, err := probe.DB()
-	if err != nil {
-		t.Skip("本机 MySQL 不可达,跳过脱敏集成测试")
-	}
-	if err := sqlDB.Ping(); err != nil {
-		t.Skip("本机 MySQL 不可达,跳过脱敏集成测试")
-	}
-	_, _ = sqlDB.Exec("DROP DATABASE IF EXISTS ontology_mask_test")
-	_, _ = sqlDB.Exec("CREATE DATABASE ontology_mask_test")
-	defer func() { _, _ = sqlDB.Exec("DROP DATABASE IF EXISTS ontology_mask_test") }()
-	_, _ = sqlDB.Exec("CREATE TABLE ontology_mask_test.customers (id VARCHAR(36) PRIMARY KEY, name VARCHAR(64), phone VARCHAR(32))")
-	_, _ = sqlDB.Exec("INSERT INTO ontology_mask_test.customers VALUES ('C1','张三','13812345678')")
-
 	ctx := context.Background()
 	eng, repo := newTestEngineSecret(t, "mask-secret")
 	const tenant = uint64(121)
 	const user = "tester"
 	dom, err := eng.CreateDomain(ctx, tenant, user, &Domain{Name: "客户域", Status: StatusActive})
 	require.NoError(t, err)
-	enc, err := encryptSecret("mask-secret", "cube123")
+	structure, err := json.Marshal([]SnapshotTable{{Schema: "ontology_mask_test", Name: "customers", Columns: []dbinspector.ColumnSchema{{Name: "name"}, {Name: "phone"}}}})
 	require.NoError(t, err)
 	conn := &Connection{ID: newID(), TenantID: tenant, Name: "maskconn", Kind: ConnKindDB, DBType: "mysql",
-		Host: "127.0.0.1", Port: 13306, Database: "ontology_mask_test", Username: "root", PasswordEnc: enc}
+		Database: "ontology_mask_test", StructureSnapshot: structure, Status: ConnOK}
 	require.NoError(t, repo.CreateConnection(ctx, conn))
 	obj, err := eng.CreateObject(ctx, tenant, user, &Object{DomainID: dom.ID, Name: "客户", Status: ObjectPublished})
 	require.NoError(t, err)
@@ -204,6 +232,30 @@ func TestDBQueryMasksAndRejectsMaskedFilters(t *testing.T) {
 		ObjectID: obj.ID, Name: "手机号", Type: AttrString, Bind: "maskconn.customers.phone", Mask: MaskMask,
 	})
 	require.NoError(t, err)
+
+	opens, closes := 0, 0
+	eng.dbReadOpen = func(context.Context, *Connection) (*gorm.DB, func(), error) {
+		opens++
+		pool, mock, err := sqlmock.New()
+		require.NoError(t, err)
+		db, err := gorm.Open(gormmysql.New(gormmysql.Config{Conn: pool, SkipInitializeWithVersion: true}), &gorm.Config{DisableAutomaticPing: true})
+		require.NoError(t, err)
+		sqlText := "SELECT `name`, `phone` FROM `ontology_mask_test`.`customers`"
+		if opens == 2 {
+			sqlText += " WHERE `name` = ?"
+		}
+		expect := mock.ExpectQuery(regexp.QuoteMeta(sqlText + " LIMIT 10"))
+		if opens == 2 {
+			expect.WithArgs("张三")
+		}
+		expect.WillReturnRows(sqlmock.NewRows([]string{"name", "phone"}).AddRow("张三", "13812345678")).RowsWillBeClosed()
+		mock.ExpectClose()
+		return db, func() {
+			closes++
+			require.NoError(t, pool.Close())
+			require.NoError(t, mock.ExpectationsWereMet())
+		}, nil
+	}
 
 	// DB 下推:手机号必须已脱敏
 	res, err := eng.ExecuteObjectQueryScoped(ctx, tenant, "tester", "客户", nil, 10, nil)
@@ -224,12 +276,6 @@ func TestDBQueryMasksAndRejectsMaskedFilters(t *testing.T) {
 	require.Len(t, res.Rows, 1)
 	require.Equal(t, "1****8", res.Rows[0]["phone"])
 
-	// 源库预览原先直接返回原始行
-	sample, err := eng.ObjectLiveSample(ctx, tenant, obj.ID, 10)
-	require.NoError(t, err)
-	require.Len(t, sample.Rows, 1)
-	require.Equal(t, "1****8", sample.Rows[0]["phone"])
-
 	// 实例浏览:筛选/排序脱敏列是 oracle,必须拒绝
 	_, err = eng.ObjectInstances(ctx, tenant, obj.ID, InstancesQuery{
 		Limit: 10, FilterCol: "phone", FilterOp: "like", FilterVal: "138",
@@ -242,11 +288,6 @@ func TestDBQueryMasksAndRejectsMaskedFilters(t *testing.T) {
 	_, err = eng.ObjectInstances(ctx, tenant, obj.ID, InstancesQuery{Limit: 10, OrderBy: "phone"})
 	require.ErrorContains(t, err, "已脱敏")
 
-	// 未脱敏列筛选仍可用,行内手机号保持脱敏
-	page, err := eng.ObjectInstances(ctx, tenant, obj.ID, InstancesQuery{
-		Limit: 10, FilterCol: "name", FilterOp: "eq", FilterVal: "张三",
-	})
-	require.NoError(t, err)
-	require.Len(t, page.Rows, 1)
-	require.Equal(t, "1****8", page.Rows[0]["手机号"])
+	require.Equal(t, 2, opens, "masked filters/orders must not open an extra source handle")
+	require.Equal(t, opens, closes)
 }

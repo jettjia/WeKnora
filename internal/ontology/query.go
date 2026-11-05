@@ -9,9 +9,6 @@ import (
 	"time"
 
 	_ "github.com/duckdb/duckdb-go/v2"
-	"gorm.io/gorm"
-
-	"github.com/Tencent/WeKnora/internal/ontology/dbinspector"
 )
 
 // 语义问数供给侧(§5.5):本体映射 / 绑定取数路径 / 白名单 SQL / 追溯。
@@ -259,23 +256,36 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 		}
 		domains = filterDomainsByNameOrID(domains, authorized)
 	}
-	var target *Object
-	var targetDomainID string
-	var attrs []Attribute
-	var conn *Connection
+	var target, idTarget *Object
+	matches := map[string]Object{}
 	for _, d := range domains {
-		objs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
+		objs, err := e.repo.ListObjects(ctx, tenantID, d.ID)
+		if err != nil {
+			return nil, err
+		}
 		for i := range objs {
-			o := &objs[i]
-			if o.Status == ObjectPublished && (strings.EqualFold(o.Name, objectName) || aliasEquals(o.Alias, objectName)) {
-				target = o
-				targetDomainID = d.ID
-				attrs, _ = e.repo.ListAttributes(ctx, tenantID, o.ID)
-				break
+			o := objs[i]
+			if o.Status != ObjectPublished {
+				continue
+			}
+			if o.ID == objectName {
+				copy := o
+				idTarget = &copy
+			}
+			if strings.EqualFold(o.Name, objectName) || aliasEquals(o.Alias, objectName) {
+				matches[o.ID] = o
 			}
 		}
-		if target != nil {
-			break
+	}
+	if idTarget != nil {
+		target = idTarget
+	} else {
+		if len(matches) > 1 {
+			return nil, invalidInput("对象名称或别名存在歧义，请使用稳定对象 ID 或缩小业务域范围")
+		}
+		for _, o := range matches {
+			copy := o
+			target = &copy
 		}
 	}
 	if target == nil {
@@ -283,22 +293,93 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 			"本体中没有已发布的对象「%s」：请确认智能体已绑定该对象所属的业务域，且对象已发布（不是草稿）",
 			objectName)
 	}
+	targetDomainID := target.DomainID
 	if err := e.AuthorizeDomainAccess(ctx, tenantID, userID, targetDomainID, GrantViewer); err != nil {
 		return nil, err
 	}
+	attrs, err := e.repo.ListAttributes(ctx, tenantID, target.ID)
+	if err != nil {
+		return nil, err
+	}
+	// Freeze effective masks, including aliases of the same physical column.
+	maskView := &PublishedReadView{attributes: map[string][]Attribute{target.ID: attrs}}
+	attrs, err = e.publishedQueryAttributes(ctx, tenantID, maskView, target.ID)
+	if err != nil {
+		return nil, err
+	}
+	result, queryErr := e.executeResolvedObjectQuery(ctx, tenantID, objectName, attrs, filters, limit, nil)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// The source can be slow. Discard rows and source errors when the exact
+	// original domain disappears or its live grant is revoked. Disabled grant
+	// enforcement preserves compatibility, but never makes deleted domains live.
+	if _, err := e.repo.GetDomain(ctx, tenantID, targetDomainID); err != nil {
+		return nil, forbidden("查询期间目标业务域已删除，结果已丢弃")
+	}
+	if err := e.AuthorizeDomainAccess(ctx, tenantID, userID, targetDomainID, GrantViewer); err != nil {
+		return nil, err
+	}
+	maskView.attributes[target.ID] = attrs
+	currentAttrs, err := e.publishedQueryAttributes(ctx, tenantID, maskView, target.ID)
+	if err != nil {
+		return nil, err
+	}
+	for i, a := range currentAttrs {
+		before, err := publishedMaskRank(attrs[i].Mask)
+		if err != nil {
+			return nil, err
+		}
+		after, err := publishedMaskRank(a.Mask)
+		if err != nil {
+			return nil, err
+		}
+		if after > before {
+			return nil, invalidInput("查询期间脱敏规则已收紧，结果已丢弃，请重试")
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return result, queryErr
+}
+
+// objectQueryConnectionResolver is the execution seam between workspace name
+// resolution and immutable-publication stable-ID/target resolution. A supplied
+// resolver is authoritative: the executor must never replace it by name.
+type resolvedObjectQueryConnection struct {
+	Connection   *Connection
+	DBReadTarget *DBReadTarget
+}
+
+type objectQueryConnectionResolver func(context.Context, uint64, string, []Attribute) (*resolvedObjectQueryConnection, error)
+
+// executeResolvedObjectQuery shares whitelist, masking, row cap and read-only
+// executors after model resolution; it does not resolve objects or attributes.
+func (e *Engine) executeResolvedObjectQuery(ctx context.Context, tenantID uint64, objectName string, attrs []Attribute, filters map[string]string, limit int, resolve objectQueryConnectionResolver) (*QueryResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	bindCols := map[string]Attribute{} // 列名/属性名(lower) -> 绑定
-	var bindParts []string             // conn.table.column
+	ambiguousFilters := map[string]bool{}
+	var bindParts []string // conn.table.column
+	boundAttrs := make([]Attribute, 0, len(attrs))
 	for _, a := range attrs {
 		if a.Bind == "" {
 			continue
 		}
 		parts := strings.SplitN(a.Bind, ".", 3)
-		if len(parts) != 3 {
-			continue
+		if len(parts) != 3 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" || strings.TrimSpace(parts[2]) == "" {
+			return nil, invalidInput("属性「%s」的物理绑定格式无效", a.Name)
 		}
+		boundAttrs = append(boundAttrs, a)
 		bindParts = append(bindParts, a.Bind)
-		bindCols[strings.ToLower(parts[2])] = a
-		bindCols[strings.ToLower(a.Name)] = a
+		for _, key := range []string{strings.ToLower(parts[2]), strings.ToLower(a.Name)} {
+			if previous, ok := bindCols[key]; ok && previous.Bind != a.Bind {
+				ambiguousFilters[key] = true
+			}
+			bindCols[key] = a
+		}
 	}
 	if len(bindCols) == 0 {
 		return nil, fmt.Errorf(
@@ -311,17 +392,25 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 		return nil, err
 	}
 	// 白名单:SELECT 列与 WHERE 列必须来自绑定集合
-	selectCols := bindParts
-	where := []string{}
-	args := []any{}
+	physicalFilters := make(map[string]string, len(filters))
 	for col, val := range filters {
+		if ambiguousFilters[strings.ToLower(col)] {
+			return nil, invalidInput("筛选字段存在歧义")
+		}
 		a, ok := bindCols[strings.ToLower(col)]
 		if !ok {
 			return nil, fmt.Errorf("列「%s」不在白名单(该对象绑定的列之外)", col)
 		}
 		parts := strings.SplitN(a.Bind, ".", 3)
-		where = append(where, fmt.Sprintf("%s = ?", quoteIdent(parts[2])))
-		args = append(args, val)
+		if previous, exists := physicalFilters[parts[2]]; exists && previous != val {
+			return nil, invalidInput("同一物理列的筛选条件冲突")
+		}
+		physicalFilters[parts[2]] = val
+	}
+	// An unmasked alias must not bypass another attribute's mask on the same
+	// physical column, including in the direct SQL executor.
+	if err := masked.checkFilters(physicalFilters); err != nil {
+		return nil, err
 	}
 	if limit <= 0 || limit > 50 {
 		limit = 50
@@ -338,108 +427,91 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 		}
 	}
 	refParts := strings.SplitN(tableRef, ".", 2)
-	connName, tableName := refParts[0], refParts[1]
-	conn, err := e.repo.GetConnectionByName(ctx, tenantID, connName)
-	if err != nil {
-		return nil, fmt.Errorf("绑定引用的连接「%s」不存在：请检查数据连接是否已被删除或改名", connName)
+	connName := refParts[0]
+	var resolved *resolvedObjectQueryConnection
+	var err error
+	if resolve != nil {
+		resolved, err = resolve(ctx, tenantID, connName, boundAttrs)
+	} else {
+		var conn *Connection
+		conn, err = e.repo.GetConnectionByName(ctx, tenantID, connName)
+		if err != nil {
+			return nil, fmt.Errorf("绑定引用的连接「%s」不可用：请检查数据连接是否已被删除或改名: %w", connName, err)
+		}
+		resolved = &resolvedObjectQueryConnection{Connection: conn}
+		if conn != nil && conn.Kind == ConnKindDB {
+			resolved.DBReadTarget, err = resolveDBReadTarget(conn, boundAttrs)
+		}
 	}
-	// 知识库挂载连接:走 knowledges 元数据白名单下推(gorm 直查平台库)
+	if err != nil {
+		return nil, err
+	}
+	if resolved == nil || resolved.Connection == nil {
+		return nil, invalidInput("取数连接无效")
+	}
+	conn := resolved.Connection
+	if conn.TenantID != tenantID {
+		return nil, invalidInput("取数连接无效")
+	}
+	if conn.Status == ConnOff {
+		return nil, forbidden("取数连接已停用")
+	}
+	// 知识库挂载连接:复用现有执行器,但只输出模型白名单绑定的列。
 	if conn.Kind == ConnKindKB {
-		return e.KBDocumentQuery(ctx, tenantID, conn, attrs, filters, limit)
+		result, err := e.KBDocumentQuery(ctx, tenantID, conn, boundAttrs, physicalFilters, limit)
+		if err != nil {
+			return nil, err
+		}
+		allowed := make(map[string]bool, len(boundAttrs))
+		for _, a := range boundAttrs {
+			allowed[bindColumnOf(a.Bind)] = true
+		}
+		columns := make([]string, 0, len(result.Columns))
+		for _, col := range result.Columns {
+			if allowed[col] {
+				columns = append(columns, col)
+			}
+		}
+		for _, row := range result.Rows {
+			for col := range row {
+				if !allowed[col] {
+					delete(row, col)
+				}
+			}
+		}
+		result.Columns = columns
+		return result, nil
 	}
 
 	// API 连接:调用 API 并解析 JSON 响应
 	if conn.Kind == ConnKindAPI {
-		return e.APIQuery(ctx, tenantID, conn, attrs, filters, limit)
+		return e.APIQuery(ctx, tenantID, conn, boundAttrs, physicalFilters, limit)
 	}
 
 	// DuckDB 连接:直接查询 DuckDB 文件
 	if conn.Kind == ConnKindDuckDB {
-		return e.DuckDBQuery(ctx, tenantID, conn, attrs, filters, limit)
+		return e.DuckDBQuery(ctx, tenantID, conn, boundAttrs, physicalFilters, limit)
 	}
 
-	_ = tableName
-	// 文件连接没有 SQL 下推通道,给出可读指引而不是密码学报错。
+	// Only DB reads use the frozen exact namespace and the read-specific opener.
 	if conn.Kind != ConnKindDB {
 		return nil, fmt.Errorf("对象「%s」绑定的是 %s 连接(%s),不支持 SQL 下推;请通过受治理行动或关系路径获取该数据", objectName, conn.Kind, conn.Name)
 	}
-	cfg, err := e.connectionConfig(conn)
-	if err != nil {
-		return nil, err
-	}
-	adapter, ok := dbinspector.Get(conn.DBType)
-	if !ok {
-		return nil, fmt.Errorf("连接类型 %s 不支持 SQL 下推", conn.DBType)
-	}
-	if cfg.Port == 0 {
-		cfg.Port = adapter.DefaultPort()
-	}
-	dial, err := adapter.Dialector(cfg)
-	if err != nil {
-		return nil, err
-	}
-	colList := make([]string, 0, len(selectCols))
-	for _, bp := range selectCols {
-		colList = append(colList, quoteIdent(strings.SplitN(bp, ".", 3)[2]))
-	}
-	sqlText := fmt.Sprintf("SELECT %s FROM %s", strings.Join(colList, ", "), quoteIdent(tableName))
-	if len(where) > 0 {
-		sqlText += " WHERE " + strings.Join(where, " AND ")
-	}
-	sqlText += fmt.Sprintf(" LIMIT %d", limit)
-
-	db, err := gorm.Open(dial, &gorm.Config{DisableAutomaticPing: true})
-	if err != nil {
-		return nil, fmt.Errorf("下推连接失败（数据源不可达或凭据无效）: %w", err)
-	}
-	sqlDB, _ := db.DB()
-	if sqlDB != nil {
-		sqlDB.SetMaxOpenConns(100)
-		sqlDB.SetMaxIdleConns(10)
-		sqlDB.SetConnMaxLifetime(time.Hour)
-		defer sqlDB.Close()
-	}
-	start := time.Now()
-	rows, err := db.Raw(sqlText, args...).Rows()
-	if err != nil {
-		return nil, fmt.Errorf("下推查询失败（源库执行 SQL 失败，非平台数据库故障）: %w", err)
-	}
-	defer rows.Close()
-	cols, _ := rows.Columns()
-	result := &QueryResult{
-		SQL:     sqlText,
-		Columns: cols,
-		Rows:    []map[string]any{},
-		Source:  fmt.Sprintf("%s · 只读 · 数据不出域", conn.Name),
-	}
-	for rows.Next() {
-		values := make([]any, len(cols))
-		ptrs := make([]any, len(cols))
-		for i := range values {
-			ptrs[i] = &values[i]
-		}
-		if err := rows.Scan(ptrs...); err != nil {
-			return nil, err
-		}
-		row := map[string]any{}
-		for i, c := range cols {
-			v := values[i]
-			if b, ok := v.([]byte); ok {
-				v = string(b)
-			}
-			row[c] = v
-		}
-		result.Rows = append(result.Rows, row)
-	}
-	masked.maskRows(result.Rows)
-	result.Elapsed = time.Since(start).String()
-	return result, nil
+	return e.executeDBReadQuery(ctx, tenantID, resolved, boundAttrs, physicalFilters, limit)
 }
 
 // APIQuery executes a query against an API connection and returns the results
 // as a QueryResult. It calls the API, parses the JSON response, and extracts
-// the fields based on the object's attribute bindings.
+// the fields based on the object's attribute bindings. This is a bounded sample:
+// only the first limit source entries (at most 50) are inspected, then filtered
+// locally; it is not a full-source search, count or server-side pagination.
 func (e *Engine) APIQuery(ctx context.Context, tenantID uint64, conn *Connection, attrs []Attribute, filters map[string]string, limit int) (*QueryResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 50 {
+		limit = 50
+	}
 	// Build the API URL with query parameters
 	apiURL := conn.URL
 	if apiURL == "" {
@@ -528,6 +600,25 @@ func (e *Engine) APIQuery(ctx context.Context, tenantID uint64, conn *Connection
 		return nil, fmt.Errorf("不支持的数据格式")
 	}
 
+	// JSON has no independent result-set schema. Only advertise bound fields
+	// actually observed in the bounded sample (explicit null still counts).
+	// Derive this before filtering: a filtered-empty result retains its observed
+	// schema, while an empty API array cannot establish that any field exists.
+	observed := make(map[string]bool, len(columns))
+	for _, row := range rows {
+		for col := range row {
+			observed[col] = true
+		}
+	}
+	observedColumns := make([]string, 0, len(columns))
+	for _, col := range columns {
+		if observed[col] {
+			observedColumns = append(observedColumns, col)
+			delete(observed, col)
+		}
+	}
+	columns = observedColumns
+
 	// Apply filters
 	if len(filters) > 0 {
 		filteredRows := []map[string]any{}
@@ -557,6 +648,9 @@ func (e *Engine) APIQuery(ctx context.Context, tenantID uint64, conn *Connection
 		sqlText += " (filtered)"
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	masked.maskRows(rows)
 	return &QueryResult{
 		SQL:     sqlText,
@@ -602,6 +696,12 @@ func quoteIdent(s string) string {
 
 // DuckDBQuery queries data from a DuckDB connection.
 func (e *Engine) DuckDBQuery(ctx context.Context, tenantID uint64, conn *Connection, attrs []Attribute, filters map[string]string, limit int) (*QueryResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 50 {
+		limit = 50
+	}
 	start := time.Now()
 
 	// Extract table name from the first attribute's bind path
@@ -708,6 +808,9 @@ func (e *Engine) DuckDBQuery(ctx context.Context, tenantID uint64, conn *Connect
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("遍历结果失败: %w", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	masked.maskRows(resultRows)
 	return &QueryResult{
@@ -776,7 +879,10 @@ func (e *Engine) GetSubgraphScoped(ctx context.Context, tenantID uint64, centerO
 	// 一次点查替代「域×对象」全表扫描;排序保持旧扫描顺序。
 	centerObj, err := e.repo.FindPublishedObjectByNameOrID(ctx, tenantID, centerObject, allowedDomainIDs)
 	if err != nil {
-		return nil, fmt.Errorf("未找到已发布的对象: %s", centerObject)
+		if err == ErrNotFound {
+			return nil, fmt.Errorf("未找到已发布的对象: %s", centerObject)
+		}
+		return nil, err
 	}
 	var centerDomain *Domain
 	for i := range domains {
@@ -800,15 +906,18 @@ func (e *Engine) GetSubgraphScoped(ctx context.Context, tenantID uint64, centerO
 	nodes := []SubgraphNode{}
 	edges := []SubgraphEdge{}
 	visited := map[string]bool{centerObj.ID: true}
-	addedEdges := map[string]bool{}
+	seenEdges := map[string]bool{}
 
 	// 添加中心节点
-	centerAttrs, _ := e.repo.ListAttributes(ctx, tenantID, centerObj.ID)
+	centerAttrs, err := e.repo.ListAttributes(ctx, tenantID, centerObj.ID)
+	if err != nil {
+		return nil, err
+	}
 	nodes = append(nodes, SubgraphNode{
 		Kind:       "对象",
 		ID:         centerObj.ID,
 		Name:       centerObj.Name,
-		DomainID:   centerDomain.ID,
+		DomainID:   centerObj.DomainID,
 		DomainName: centerDomain.Name,
 		Attributes: hitAttrsOf(centerAttrs),
 		Depth:      0,
@@ -821,9 +930,14 @@ func (e *Engine) GetSubgraphScoped(ctx context.Context, tenantID uint64, centerO
 		for _, o := range level {
 			levelIDs = append(levelIDs, o.ID)
 		}
-		// 关系始终按中心对象所在域限定(不跨域展开)。
-		rels, _ := e.repo.ListRelationsByObjectIDs(ctx, tenantID, centerDomain.ID, levelIDs)
+		// 关系所属域和端点所属域都必须等于中心域,不能借外域端点继续展开。
+		rels, err := e.repo.ListRelationsByObjectIDs(ctx, tenantID, centerDomain.ID, levelIDs)
+		if err != nil {
+			return nil, err
+		}
 
+		// 暂存边以保留原 BFS 顺序;验证端点并添加节点后才输出。
+		levelEdges := make([]SubgraphEdge, 0, len(rels))
 		candidates := make([]string, 0, len(rels))
 		seenCandidate := map[string]bool{}
 		for _, cur := range level {
@@ -836,11 +950,11 @@ func (e *Engine) GetSubgraphScoped(ctx context.Context, tenantID uint64, centerO
 				} else {
 					continue
 				}
-				if addedEdges[rel.ID] {
+				if seenEdges[rel.ID] {
 					continue
 				}
-				addedEdges[rel.ID] = true
-				edges = append(edges, SubgraphEdge{From: cur.ID, To: neighborID, Relation: rel.Name})
+				seenEdges[rel.ID] = true
+				levelEdges = append(levelEdges, SubgraphEdge{From: cur.ID, To: neighborID, Relation: rel.Name})
 				if visited[neighborID] || seenCandidate[neighborID] {
 					continue
 				}
@@ -848,17 +962,26 @@ func (e *Engine) GetSubgraphScoped(ctx context.Context, tenantID uint64, centerO
 				candidates = append(candidates, neighborID)
 			}
 		}
-		if len(candidates) == 0 {
-			break
+		objs, err := e.repo.ListObjectsByIDs(ctx, tenantID, candidates)
+		if err != nil {
+			return nil, err
 		}
-
-		objs, _ := e.repo.ListObjectsByIDs(ctx, tenantID, candidates)
 		objByID := make(map[string]*Object, len(objs))
+		validIDs := make([]string, 0, len(objs))
 		for i := range objs {
-			objByID[objs[i].ID] = &objs[i]
+			obj := &objs[i]
+			if obj.Status != ObjectPublished || obj.DomainID != centerObj.DomainID {
+				continue
+			}
+			objByID[obj.ID] = obj
+			validIDs = append(validIDs, obj.ID)
 		}
-		attrs, _ := e.repo.ListAttributesByObjectIDs(ctx, tenantID, candidates)
-		attrsByObj := make(map[string][]Attribute, len(candidates))
+		// 只读取已确认属于中心域的有效端点属性,草稿/外域/孤儿属性不进入结果。
+		attrs, err := e.repo.ListAttributesByObjectIDs(ctx, tenantID, validIDs)
+		if err != nil {
+			return nil, err
+		}
+		attrsByObj := make(map[string][]Attribute, len(validIDs))
 		for _, a := range attrs {
 			attrsByObj[a.ObjectID] = append(attrsByObj[a.ObjectID], a)
 		}
@@ -866,7 +989,7 @@ func (e *Engine) GetSubgraphScoped(ctx context.Context, tenantID uint64, centerO
 		next := make([]*Object, 0, len(candidates))
 		for _, id := range candidates {
 			obj := objByID[id]
-			if obj == nil || obj.Status != ObjectPublished || visited[id] {
+			if obj == nil || visited[id] {
 				continue
 			}
 			visited[id] = true
@@ -874,7 +997,7 @@ func (e *Engine) GetSubgraphScoped(ctx context.Context, tenantID uint64, centerO
 				Kind:       "对象",
 				ID:         id,
 				Name:       obj.Name,
-				DomainID:   centerDomain.ID,
+				DomainID:   obj.DomainID,
 				DomainName: centerDomain.Name,
 				Attributes: hitAttrsOf(attrsByObj[id]),
 				Depth:      depth + 1,
@@ -882,6 +1005,11 @@ func (e *Engine) GetSubgraphScoped(ctx context.Context, tenantID uint64, centerO
 			next = append(next, obj)
 			if depth+1 > actualDepth {
 				actualDepth = depth + 1
+			}
+		}
+		for _, edge := range levelEdges {
+			if visited[edge.From] && visited[edge.To] {
+				edges = append(edges, edge)
 			}
 		}
 		level = next

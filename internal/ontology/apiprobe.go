@@ -8,9 +8,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -28,25 +30,34 @@ type ProbeAPIResult struct {
 }
 
 // ProbeAPI issues a GET with the chosen auth injected. 认证通过 = HTTP 2xx。
+// Authentication and response reads share one bounded caller context. Redirects
+// are refused, including same-host redirects, so injected credentials never move
+// to another endpoint. Samples over 1 MiB fail closed rather than parsing a prefix.
 func ProbeAPI(ctx context.Context, rawURL, authType string, authData map[string]string) (*ProbeAPIResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if rawURL == "" {
 		return nil, fmt.Errorf("API 连接需要 URL")
 	}
-	body, headers, query, err := applyAuth(authType, authData)
+	body, headers, query, err := applyAuthWithContext(ctx, authType, authData)
 	if err != nil {
 		return nil, err
 	}
 	// query 认证(API Key in query)拼到 URL
 	if len(query) > 0 {
-		sep := "?"
-		if strings.Contains(rawURL, "?") {
-			sep = "&"
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			return nil, fmt.Errorf("API URL 无效")
 		}
-		pairs := make([]string, 0, len(query))
+		params := u.Query()
 		for k, v := range query {
-			pairs = append(pairs, k+"="+v)
+			params.Set(k, v)
 		}
-		rawURL = rawURL + sep + strings.Join(pairs, "&")
+		u.RawQuery = params.Encode()
+		rawURL = u.String()
 	}
 	var reqBody io.Reader
 	if body != nil {
@@ -54,7 +65,7 @@ func ProbeAPI(ctx context.Context, rawURL, authType string, authData map[string]
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, reqBody)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("API URL 无效")
 	}
 	req.Header.Set("Accept", "application/json")
 	for k, v := range headers {
@@ -63,25 +74,75 @@ func ProbeAPI(ctx context.Context, rawURL, authType string, authData map[string]
 	start := time.Now()
 	resp, err := probeClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("请求失败: %w", err)
+		return nil, safeProbeError(ctx, "请求失败", err)
 	}
 	defer resp.Body.Close()
-	latency := time.Since(start).Milliseconds()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("HTTP %d: %s", resp.StatusCode, truncate(raw, 160))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// Never include a response body: it can echo credentials or source data.
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	raw, err := readProbeBody(ctx, resp.Body)
+	if err != nil {
+		return nil, err
 	}
 	var sample any
 	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &sample)
+		if err := json.Unmarshal(raw, &sample); err != nil {
+			return nil, fmt.Errorf("API 返回无效 JSON")
+		}
 	}
-	return &ProbeAPIResult{StatusCode: resp.StatusCode, LatencyMS: latency, Sample: sample}, nil
+	return &ProbeAPIResult{StatusCode: resp.StatusCode, LatencyMS: time.Since(start).Milliseconds(), Sample: sample}, nil
 }
 
-var probeClient = &http.Client{Timeout: 20 * time.Second}
+var probeClient = &http.Client{
+	Timeout: 20 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
 
-// applyAuth renders the six auth modes (§5.2 表:无鉴权/API Key/Bearer/Basic/OAuth2/HMAC).
+// safeProbeError preserves cancellation identity without exposing URLs (which
+// may carry query credentials), response bodies or arbitrary transport errors.
+func safeProbeError(ctx context.Context, message string, err error) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("%s: %w", message, ctx.Err())
+	}
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, cause) {
+			return fmt.Errorf("%s: %w", message, cause)
+		}
+	}
+	return errors.New(message)
+}
+
+func readProbeBody(ctx context.Context, body io.Reader) ([]byte, error) {
+	const maxBody = 1 << 20
+	raw, err := io.ReadAll(io.LimitReader(body, maxBody+1))
+	if err != nil {
+		return nil, safeProbeError(ctx, "读取 API 响应失败", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(raw) > maxBody {
+		return nil, fmt.Errorf("API 响应超过 1 MiB 上限")
+	}
+	return raw, nil
+}
+
+// applyAuth keeps the context-free helper for existing callers; source queries
+// use applyAuthWithContext so OAuth acquisition is canceled with the query.
 func applyAuth(authType string, authData map[string]string) (body []byte, headers map[string]string, query map[string]string, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return applyAuthWithContext(ctx, authType, authData)
+}
+
+// applyAuthWithContext renders the six auth modes (§5.2 表:无鉴权/API Key/Bearer/Basic/OAuth2/HMAC).
+func applyAuthWithContext(ctx context.Context, authType string, authData map[string]string) (body []byte, headers map[string]string, query map[string]string, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, nil, err
+	}
 	get := func(k string) string { return strings.TrimSpace(authData[k]) }
 	headers = map[string]string{}
 	switch strings.ToLower(authType) {
@@ -124,26 +185,32 @@ func applyAuth(authType string, authData map[string]string) (body []byte, header
 		if tokenURL == "" || clientID == "" || secret == "" {
 			return nil, nil, nil, fmt.Errorf("OAuth2 需要 Token URL / Client ID / Secret")
 		}
-		form := strings.NewReader("grant_type=client_credentials")
+		form := url.Values{"grant_type": {"client_credentials"}}
 		if scope := get("scope"); scope != "" {
-			form = strings.NewReader("grant_type=client_credentials&scope=" + scope)
+			form.Set("scope", scope)
 		}
-		req, err := http.NewRequest(http.MethodPost, tokenURL, form)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, fmt.Errorf("OAuth2 Token URL 无效")
 		}
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.SetBasicAuth(clientID, secret)
 		resp, err := probeClient.Do(req)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("换取 access_token 失败: %w", err)
+			return nil, nil, nil, safeProbeError(ctx, "换取 access_token 失败", err)
 		}
 		defer resp.Body.Close()
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, nil, nil, fmt.Errorf("OAuth2 换取 token 失败: HTTP %d", resp.StatusCode)
+		}
+		raw, err := readProbeBody(ctx, resp.Body)
+		if err != nil {
+			return nil, nil, nil, err
+		}
 		var tok struct {
 			AccessToken string `json:"access_token"`
 		}
-		if resp.StatusCode >= 300 || json.Unmarshal(raw, &tok) != nil || tok.AccessToken == "" {
+		if json.Unmarshal(raw, &tok) != nil || tok.AccessToken == "" {
 			return nil, nil, nil, fmt.Errorf("OAuth2 换取 token 失败: HTTP %d", resp.StatusCode)
 		}
 		headers["Authorization"] = "Bearer " + tok.AccessToken

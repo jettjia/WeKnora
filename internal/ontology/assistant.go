@@ -47,11 +47,12 @@ type AssistantConnectionRef struct {
 }
 
 type AssistantSnapshot struct {
-	Domain      *AssistantDomainRef      `json:"domain,omitempty"`
-	Domains     []AssistantDomainRef     `json:"domains,omitempty"`
-	Objects     []AssistantObjectRef     `json:"objects,omitempty"`
-	Connections []AssistantConnectionRef `json:"connections,omitempty"`
-	Blockers    []ViolationRow           `json:"blockers,omitempty"`
+	Domain       *AssistantDomainRef      `json:"domain,omitempty"`
+	Domains      []AssistantDomainRef     `json:"domains,omitempty"`
+	Objects      []AssistantObjectRef     `json:"objects,omitempty"`
+	Connections  []AssistantConnectionRef `json:"connections,omitempty"`
+	Blockers     []ViolationRow           `json:"blockers,omitempty"`
+	Capabilities *CapabilityReport        `json:"capabilities,omitempty"`
 }
 
 type AssistantColumn struct {
@@ -107,6 +108,12 @@ func (e *Engine) AssistantSnapshot(ctx context.Context, tenantID uint64, userID,
 	}
 	if out.Blockers == nil {
 		out.Blockers = []ViolationRow{}
+	}
+	// Capability readiness is metadata-only and never supplies verification
+	// evidence or gives the modeling assistant an execution side effect.
+	out.Capabilities, err = e.DomainCapabilities(ctx, tenantID, userID, domainID, "workspace", "")
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }

@@ -13,6 +13,8 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/ontology/dbinspector"
 	"github.com/xuri/excelize/v2"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 // 连接语义（§0.4）：连接 = 只读链接。本文件只有三个动作——保存配置（加密）、
@@ -551,6 +553,7 @@ type ConnectionPickerPayload struct {
 	ID        string          `json:"id"`
 	Name      string          `json:"name"`
 	Kind      string          `json:"kind"`
+	DBType    string          `json:"dbType"`
 	Status    string          `json:"status"`
 	Structure []SnapshotTable `json:"structure"`
 	Database  string          `json:"database"`
@@ -568,7 +571,7 @@ func (e *Engine) ConnectionsForPicker(ctx context.Context, tenantID uint64) ([]C
 		if len(c.StructureSnapshot) > 0 {
 			_ = json.Unmarshal(c.StructureSnapshot, &st)
 		}
-		out = append(out, ConnectionPickerPayload{ID: c.ID, Name: c.Name, Kind: c.Kind, Status: c.Status, Structure: st, Database: c.Database})
+		out = append(out, ConnectionPickerPayload{ID: c.ID, Name: c.Name, Kind: c.Kind, DBType: c.DBType, Status: c.Status, Structure: st, Database: c.Database})
 	}
 	return out, nil
 }
@@ -623,6 +626,9 @@ func (e *Engine) KBDocumentQuery(ctx context.Context, tenantID uint64, conn *Con
 // kbDocumentQuery 是 KBDocumentQuery 的实例层入口:实例浏览只有 boundAttr,
 // 不需要为脱敏伪造 Bind 字符串。
 func (e *Engine) kbDocumentQuery(ctx context.Context, tenantID uint64, conn *Connection, masked *maskedAttrPlan, filters map[string]string, limit int) (*QueryResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	kbID := conn.Database // 挂载时把 KB ID 存 Database 字段
 	if kbID == "" {
 		// 兼容:老记录从快照推断不可行,直接报错
@@ -648,7 +654,13 @@ func (e *Engine) kbDocumentQuery(ctx context.Context, tenantID uint64, conn *Con
 	sqlText := fmt.Sprintf(`SELECT %s FROM knowledges WHERE %s LIMIT %d`,
 		strings.Join(cols, ", "), strings.Join(where, " AND "), limit)
 	rows := []map[string]any{}
-	if err := e.repo.DB().WithContext(ctx).Raw(sqlText, args...).Scan(&rows).Error; err != nil {
+	// Keep source filters/errors out of SQL traces without mutating the shared
+	// repository logger. Scan propagates driver and rows.Err failures.
+	db := e.repo.DB().Session(&gorm.Session{Logger: gormlogger.Discard}).WithContext(ctx)
+	if err := db.Raw(sqlText, args...).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	masked.maskRows(rows)

@@ -41,6 +41,10 @@ skills-lock.json
 
 web/
 
+# Playwright 截图/报告产物（可用 npm run test:ontology-browser 重新生成）
+test-results/
+playwright-report/
+
 **/__pycache__
 /scripts/scale_dev_jobs.sh
 /server

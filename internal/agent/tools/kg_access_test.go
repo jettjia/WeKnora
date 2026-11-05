@@ -44,7 +44,7 @@ func TestKgSearchEnforcesQuestionerGrant(t *testing.T) {
 	require.NoError(t, err)
 
 	raw, _ := json.Marshal(map[string]any{"query": "客户"})
-	tool := NewKgSearchTool().WithDomainScope([]string{dom.Name})
+	tool := NewKgSearchTool().WithWorkspace().WithDomainScope([]string{dom.Name})
 
 	// 能使用该智能体,但没有域授权 → 工具拒绝,不能靠智能体绑定域越权
 	res, err := tool.Execute(callerCtx(tenant, "stranger", types.TenantRoleContributor), raw)

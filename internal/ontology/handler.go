@@ -946,12 +946,12 @@ func callerNameOf(c *gin.Context, userID string) string {
 }
 
 func (h *Handler) ListActionRuns(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	runs, err := h.engine.ListRuns(c.Request.Context(), tenantID, c.Query("status"), c.Query("actionId"))
+	runs, err := h.engine.ListRunsForUser(c.Request.Context(), tenantID, userID, c.Query("status"), c.Query("actionId"))
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -960,17 +960,31 @@ func (h *Handler) ListActionRuns(c *gin.Context) {
 }
 
 func (h *Handler) GetActionRun(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	run, err := h.engine.repo.GetRun(c.Request.Context(), tenantID, pathID(c))
+	run, err := h.engine.GetRunView(c.Request.Context(), tenantID, userID, pathID(c))
 	if err != nil {
-		h.fail(c, ErrNotFound)
+		h.fail(c, err)
 		return
 	}
 	h.ok(c, run)
+}
+
+func (h *Handler) PreviewActionRun(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	preview, err := h.engine.PreviewRun(c.Request.Context(), tenantID, userID, pathID(c))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, preview)
 }
 
 func (h *Handler) ApproveActionRun(c *gin.Context) {
@@ -1216,11 +1230,12 @@ func (h *Handler) ValidateDomain(c *gin.Context) {
 }
 
 type CQRequest struct {
-	DomainID string `json:"domainId"`
-	Question string `json:"question"`
-	Priority string `json:"priority"`
-	Category string `json:"category"`
-	Note     string `json:"note"`
+	DomainID         string     `json:"domainId"`
+	Question         string     `json:"question"`
+	Priority         string     `json:"priority"`
+	Category         string     `json:"category"`
+	Note             string     `json:"note"`
+	VerificationSpec types.JSON `json:"verificationSpec"`
 	// ExtraTrace 语义追溯建议采纳(§5.5):追加到关键词命中之后,按 kind+name 去重
 	ExtraTrace []struct {
 		Kind string `json:"kind"`
@@ -1254,7 +1269,7 @@ func (h *Handler) CreateCQ(c *gin.Context) {
 		return
 	}
 	cq := &CompetencyQuestion{DomainID: req.DomainID, Question: req.Question,
-		Priority: req.Priority, Category: req.Category, Note: req.Note}
+		Priority: req.Priority, Category: req.Category, Note: req.Note, VerificationSpec: req.VerificationSpec}
 	created, err := h.engine.CreateCQ(c.Request.Context(), tenantID, userID, cq)
 	if err != nil {
 		h.fail(c, err)
@@ -1284,6 +1299,9 @@ func (h *Handler) UpdateCQ(c *gin.Context) {
 	cq.Priority = req.Priority
 	cq.Category = req.Category
 	cq.Note = req.Note
+	if len(req.VerificationSpec) > 0 {
+		cq.VerificationSpec = req.VerificationSpec
+	}
 	updated, err := h.engine.UpdateCQ(ctx, tenantID, userID, cq)
 	if err != nil {
 		h.fail(c, err)
@@ -1358,6 +1376,44 @@ func (h *Handler) ListVersions(c *gin.Context) {
 		return
 	}
 	h.ok(c, versions)
+}
+
+// ProjectionStatus returns tenant-scoped release metadata, never domain content.
+func (h *Handler) ProjectionStatus(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	state, err := h.engine.ProjectionStatus(c.Request.Context(), tenantID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			h.fail(c, err)
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "projection_status_unavailable"})
+		}
+		return
+	}
+	h.ok(c, state)
+}
+
+// RetryProjection is protected by the admin route middleware.
+func (h *Handler) RetryProjection(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	state, err := h.engine.RetryProjection(c.Request.Context(), tenantID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			h.fail(c, err)
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "projection_retry_unavailable"})
+		}
+		return
+	}
+	h.ok(c, state)
 }
 
 type PublishRequest struct {

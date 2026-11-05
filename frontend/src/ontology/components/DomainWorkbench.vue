@@ -85,6 +85,7 @@
                         <p v-else class="dw-hint">{{ t('kg.dw.giEmpty') }}</p>
                     </div>
                 </div>
+                <CapabilityPanel :domain-id="domainId" :versions="versions" :refresh-key="capabilityRefresh" @locate="locateCapability" />
                 <div class="dw-cols2">
                     <div class="dw-panel">
                         <div class="dw-panel__hd">
@@ -109,6 +110,7 @@
                             <div class="dw-rowitem">
                                 <t-tag size="small" theme="success" variant="light">{{ t('kg.dw.currentPub') }} {{ currentVersion || '—' }}</t-tag>
                                 <span class="dw-rowitem__t">{{ t('kg.dw.fullSnap') }}</span>
+                                <t-tag v-if="currentVersion" size="small" :theme="projection?.status === 'synced' ? 'success' : 'warning'" variant="light">{{ projectionLabel }}</t-tag>
                             </div>
                             <div class="dw-rowitem">
                                 <t-tag size="small" theme="warning" variant="light">{{ t('kg.dw.draftChanges') }} {{ pendingChanges.length }} {{ t('kg.dw.items') }}</t-tag>
@@ -131,7 +133,7 @@
                             {{ selObj.status === 'published' ? t('kg.common.published') : t('kg.common.draft') }}
                         </t-tag>
                     </div>
-                    <ObjectWorkbench :key="wbObjectId" :object-id="wbObjectId" :can-edit="canEdit"
+                    <ObjectWorkbench :key="wbObjectId" :object-id="wbObjectId" :can-edit="canEdit" :versions="versions"
                         :object-names="objNames" :domain-name="domain?.name || ''" :refresh-key="objRefresh"
                         @reload="reload" @edit="editSelected" @deleted="wbObjectId = ''"
                         @goto-tab="switchFromObj"
@@ -303,7 +305,8 @@
                     <div class="dw-panel__bd">
                         <p class="dw-hint">{{ t('kg.dw.cqHint') }}</p>
                         <div v-for="c in cqs" :key="c.id" class="dw-cq">
-                            <t-tag size="small" :theme="cqTheme(c.status)">{{ cqLabel(c.status) }}</t-tag>
+                            <span>{{ t('kg.c1.coverage') }}: <t-tag size="small" :theme="cqTheme(c.status)">{{ cqLabel(c.status) }}</t-tag></span>
+                            <CQEvidence :cq="c" :can-edit="canEdit" :readiness="cqReadiness(c.id)" :refresh-key="capabilityRefresh" @verified="refreshCapabilities" />
                             <t-tag size="small" variant="outline">{{ c.priority }}</t-tag>
                             <span class="dw-cq__q">{{ c.question }}</span>
                             <t-tag v-for="(h, i) in c.trace" :key="i" size="small" class="dw-trace">{{ h.kind }}:{{ h.name }}</t-tag>
@@ -323,6 +326,8 @@
                 <p class="dw-hint">{{ t('kg.dw.verTip') }}</p>
                 <div v-if="currentVersion" class="dw-verhead">
                     <t-tag size="small" theme="success" variant="light">{{ t('kg.dw.currentPub') }} {{ currentVersion }}</t-tag>
+                    <t-tag size="small" :theme="projection?.status === 'synced' ? 'success' : 'warning'" variant="light">{{ projectionLabel }}</t-tag>
+                    <span v-if="projectionMeta" class="dw-verhead__meta" aria-live="polite">{{ projectionMeta }}</span>
                     <span class="dw-verhead__meta">{{ versions[0]?.publishedBy }} · {{ fmtTime(versions[0]?.publishedAt) }} · {{ t('kg.dw.pubSnap') }} <code>{{ versions[0]?.contentHash }}</code> · {{ t('kg.dw.pubImmutableShort') }}</span>
                 </div>
                 <div class="dw-actions" style="margin-bottom: 12px">
@@ -502,12 +507,12 @@
 
         <!-- 从连接选对象(勾选需要的表/端点/工作表 → 生成对象+属性建议,草稿) -->
         <t-dialog v-model:visible="fromConnVisible" :header="t('kg.obj.fromConn')" width="680px"
-            :confirm-btn="{ content: t('kg.obj.createSelected', { n: pickedTables.length }), disabled: !pickedTables.length || fromConnBusy, loading: fromConnBusy }"
+            :confirm-btn="{ content: t('kg.obj.createSelected', { n: pickedTables.length }), disabled: !canCreateFromConn || fromConnBusy, loading: fromConnBusy }"
             @confirm="createFromConn">
             <p class="dw-hint">{{ t('kg.obj.fromConnTip') }}</p>
             <t-form label-width="88px">
                 <t-form-item :label="t('kg.picker.conn')">
-                    <t-select v-model="fromConnId" @change="pickedTables = []">
+                    <t-select v-model="fromConnId" :disabled="fromConnLoading || fromConnBusy" @change="pickedTables = []">
                         <t-option v-for="c in pickerConnsAll" :key="c.id" :value="c.id" :label="`${c.name}（${c.kind}）`" />
                     </t-select>
                 </t-form-item>
@@ -516,9 +521,9 @@
                 <p class="dw-hint">{{ t('kg.obj.pickTables', { n: fromConn.structure?.length ?? 0 }) }}</p>
                 <t-checkbox-group v-model="pickedTables">
                     <div class="dw-tablerows">
-                        <label v-for="tb in fromConn.structure" :key="tb.name" class="dw-tablerow">
-                            <t-checkbox :value="tb.name">{{ tb.name }}</t-checkbox>
-                            <span class="dw-tablerow__meta">{{ tb.columns?.length ?? 0 }} {{ t('kg.gx.attrs') }}</span>
+                        <label v-for="tb in fromConnTables" :key="tb.key" class="dw-tablerow">
+                            <t-checkbox :value="tb.key" :disabled="tb.disabled || fromConnBusy">{{ tb.label }}</t-checkbox>
+                            <span class="dw-tablerow__meta">{{ tb.table.columns?.length ?? 0 }} {{ t('kg.gx.attrs') }}<template v-if="tb.reason"> — {{ t('kg.c1.reasons.' + tb.reason) }}</template></span>
                         </label>
                     </div>
                     <p v-if="!fromConn.structure?.length" class="dw-empty">{{ t('kg.obj.noStructure') }}</p>
@@ -792,7 +797,7 @@
         </t-dialog>
 
         <!-- CQ 编辑 -->
-        <t-dialog v-model:visible="cqVisible" :header="t('kg.cq.create')" width="520px" @confirm="saveCQ">
+        <t-dialog v-model:visible="cqVisible" :header="t('kg.cq.create')" width="760px" :confirm-btn="{ disabled: cqSaving, loading: cqSaving }" @confirm="saveCQ">
             <t-form label-width="88px">
                 <t-form-item :label="t('kg.cq.create')"><t-textarea v-model="cqForm.question" :autosize="{ minRows: 2 }" /></t-form-item>
                 <t-form-item :label="t('kg.cq.pri')">
@@ -807,6 +812,7 @@
                 </t-form-item>
                 <t-form-item :label="t('kg.common.desc')"><t-input v-model="cqForm.note" /></t-form-item>
             </t-form>
+            <CQSpecEditor v-model="cqForm.verificationSpec" :objects="objects" :attributes="cqAttributes" />
         </t-dialog>
 
         <!-- 授权添加 -->
@@ -1017,6 +1023,11 @@ import PermissionMatrix from './PermissionMatrix.vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import ObjectWorkbench from './ObjectWorkbench.vue'
+import CapabilityPanel from './CapabilityPanel.vue'
+import CQEvidence from './CQEvidence.vue'
+import CQSpecEditor from './CQSpecEditor.vue'
+import { verificationSpecError } from '../cqVerification'
+import { canImportTables, tableCandidates } from '../tableCandidates'
 import * as api from '../api'
 import type { Action, ActionCondition, ActionParam, Attribute, Change, CQ, DomainStats, Grant, OntObject, Relation, Shape, Version, VocabularyWithTerms } from '../api'
 import { fetchAllTenantMembers } from '@/api/tenant/members'
@@ -1042,6 +1053,16 @@ const versions = ref<Version[]>([])
 const grants = ref<Grant[]>([])
 const pendingChanges = ref<Change[]>([])
 const currentVersion = ref('')
+const projection = ref<api.ProjectionState | null>(null)
+const projectionLabel = computed(() => {
+    const status = projection.value?.status
+    return t(status === 'synced' ? 'kg.dw.projectionSynced'
+        : status === 'unsupported' ? 'kg.dw.projectionUnsupported'
+        : status === 'pending' ? 'kg.dw.projectionPending'
+        : status === 'degraded' ? 'kg.dw.projectionDegraded' : 'kg.dw.projectionUnknown')
+})
+const projectionMeta = computed(() => projection.value
+    ? t('kg.dw.projectionMeta', { v: projection.value.version, g: projection.value.generation, c: projection.value.confirmedGeneration }) : '')
 const qualityTier = ref('strict')
 const graph = ref<api.DomainGraph | null>(null)
 const objDetails = ref<Record<string, api.ObjectDetail>>({})
@@ -1125,7 +1146,7 @@ const healthDims = computed(() => {
     const objs = objects.value
     const withReq = objs.filter((o) => (objDetails.value[o.id]?.attributes || []).some((a) => a.required))
     const complete = withReq.filter((o) => (objDetails.value[o.id]?.attributes || []).every((a) => !a.required || a.bind)).length
-    const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 100)
+    const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0)
     return [
         { key: 'completeness', label: t('kg.hl.completeness'), score: pct(complete, withReq.length), ok: pct(complete, withReq.length) >= 80 },
         { key: 'rel', label: t('kg.hl.rel'), score: pct(relations.value.filter((r) => r.viaType && r.viaNote).length, relations.value.length), ok: relations.value.every((r) => r.viaType && r.viaNote) },
@@ -1166,9 +1187,15 @@ const selObj = computed(() => objects.value.find((o) => o.id === wbObjectId.valu
 const fromConnVisible = ref(false)
 const fromConnId = ref('')
 const fromConnBusy = ref(false)
+const fromConnLoading = ref(false)
+let fromConnRequest = 0
 const pickedTables = ref<string[]>([])
-const pickerConnsAll = ref<{ id: string; name: string; kind: string; status: string; structure: { name: string; columns: { name: string }[] }[] }[]>([])
+const pickerConnsAll = ref<api.PickerConnection[]>([])
 const fromConn = computed(() => pickerConnsAll.value.find((c) => c.id === fromConnId.value) || null)
+const fromConnTables = computed(() => tableCandidates(fromConn.value))
+const selectedImportTables = computed(() => pickedTables.value.map(key => fromConnTables.value.find(table => table.key === key)))
+const canCreateFromConn = computed(() => !fromConnLoading.value && selectedImportTables.value.every(table => !!table && !table.disabled) &&
+    canImportTables(fromConn.value, selectedImportTables.value.map(table => table?.name || '')))
 const objRefreshBump = () => (objRefresh.value++)
 const relVisible = ref(false)
 const relForm = reactive<Partial<Relation>>({})
@@ -1197,7 +1224,7 @@ async function loadDbConns() {
     try {
         if (!connPickerCache.value.length) {
             const all = await api.connectionsForPicker()
-            connPickerCache.value = (all || []).map((c: any) => ({ id: c.id, name: c.name, kind: c.kind, structure: c.structure || [] }))
+            connPickerCache.value = (all || []).map(c => ({ ...c, structure: c.structure || [] }))
         }
         dbConns.value = connPickerCache.value.filter((c) => c.kind === 'db')
     } catch { dbConns.value = [] }
@@ -1231,6 +1258,30 @@ const vocabVisible = ref(false)
 const vocabForm = reactive({ name: '', purpose: '', initialRaw: '' })
 const cqVisible = ref(false)
 const cqForm = reactive<Partial<CQ>>({})
+const cqSaving = ref(false)
+const cqAttributes = computed(() => Object.values(objDetails.value).flatMap(d => d.attributes || []))
+const capabilityRefresh = ref(0)
+const workspaceCapabilities = ref<api.CapabilityReport | null>(null)
+let capabilityRequest = 0
+async function refreshCapabilities() {
+    capabilityRefresh.value++
+    const seq = ++capabilityRequest
+    workspaceCapabilities.value = null
+    try {
+        const report = await api.getCapabilities(props.domainId, 'workspace')
+        if (seq === capabilityRequest) workspaceCapabilities.value = report
+    } catch { /* unavailable is unconfirmed, never ready */ }
+}
+function cqReadiness(id: string) {
+    return workspaceCapabilities.value?.items.find(i => i.kind === 'cq' && i.id === id)?.readiness
+}
+function locateCapability(item: api.CapabilityItem) {
+    if (item.kind === 'cq') { tab.value = 'cqs'; return }
+    const objectId = item.objectId || (item.kind === 'object' ? item.id : '')
+    if (objectId) { tab.value = 'objects'; wbObjectId.value = objectId; return }
+    if (item.kind === 'relation') tab.value = 'relations'
+    else if (item.kind === 'action') tab.value = 'actions'
+}
 const grantVisible = ref(false)
 const grantForm = reactive({ subjectType: 'user', subjectId: '', subjectName: '', role: 'viewer' })
 // 授权主体接 WeKnora 空间成员(批次B1):用户=成员下拉(不再手输 id);用户组保留手输
@@ -1321,9 +1372,9 @@ async function pubNext() {
             try {
                 const r = await api.validateDomain(props.domainId)
                 pubConforms.value = !!r.conforms
-                pubValidateMsg.value = (r.conforms ? '✓ ' + t('kg.shape.conforms') : '✗ ' + t('kg.shape.notConforms')) + '\n\n' + (r.message || '') + '\n[' + (r.source === 'engine' ? t('kg.shape.srcEngine') : t('kg.shape.srcBuiltin')) + ']'
+                pubValidateMsg.value = (r.conforms ? t('kg.shape.conforms') : t('kg.shape.notConforms')) + '\n' + t(r.validationMode === 'data' ? 'kg.dw.validationData' : 'kg.dw.validationModelOnly') + '\n\n' + (r.message || '') + '\n[' + (r.source === 'engine' ? t('kg.shape.srcEngine') : t('kg.shape.srcBuiltin')) + ']'
             } catch (e: any) {
-                pubValidateMsg.value = e?.message || String(e)
+                pubValidateMsg.value = t('kg.dw.validationUnavailable')
             } finally {
                 pubValidating.value = false
             }
@@ -1550,11 +1601,11 @@ const grantCols = [
 
 async function reload() {
     if (!props.domainId) return
-    const [d, st, objs, rels, acts, vb, sh, cqs_, vers, gr, chg] = await Promise.all([
+    const [d, st, objs, rels, acts, vb, sh, cqs_, vers, gr, chg, projectionState] = await Promise.all([
         api.listDomains(), api.domainStats(props.domainId), api.listObjects(props.domainId),
         api.listRelations(props.domainId), api.listActions(props.domainId), api.listVocabularies(props.domainId),
         api.listShapes(props.domainId), api.listCQs(props.domainId), api.listVersions(),
-        api.listGrants(props.domainId), api.listChanges(),
+        api.listGrants(props.domainId), api.listChanges(), api.projectionStatus().catch(() => null),
     ])
     domain.value = (d || []).find((x) => x.id === props.domainId) || null
     stats.value = st
@@ -1566,7 +1617,10 @@ async function reload() {
     vocabs.value = vb || []
     shapes.value = sh || []
     cqs.value = cqs_ || []
+    void refreshCapabilities()
+    objRefresh.value++
     versions.value = vers || []
+    projection.value = projectionState
     grants.value = gr || []
     changesAll.value = chg || []
     pendingChanges.value = (chg || []).filter((c) => c.status === 'pending' && (!c.domainId || c.domainId === props.domainId))
@@ -1665,24 +1719,54 @@ function switchFromObj(tabKey: string) {
     tab.value = tabKey
 }
 
+watch(fromConnVisible, visible => {
+    if (!visible) { ++fromConnRequest; fromConnLoading.value = false }
+})
+
 async function openFromConn() {
-    if (!pickerConnsAll.value.length) {
-        try {
-            pickerConnsAll.value = await api.connectionsForPicker()
-        } catch {
-            pickerConnsAll.value = []
-        }
-    }
-    fromConnId.value = fromConnId.value || pickerConnsAll.value[0]?.id || ''
+    if (fromConnBusy.value) return
+    const seq = ++fromConnRequest
     pickedTables.value = []
+    pickerConnsAll.value = []
+    fromConnLoading.value = true
     fromConnVisible.value = true
+    try {
+        const connections = await api.connectionsForPicker()
+        if (seq !== fromConnRequest || !fromConnVisible.value) return
+        pickerConnsAll.value = connections
+        if (!connections.some(c => c.id === fromConnId.value)) fromConnId.value = connections[0]?.id || ''
+    } catch {
+        if (seq === fromConnRequest) pickerConnsAll.value = []
+    } finally {
+        if (seq === fromConnRequest) fromConnLoading.value = false
+    }
 }
 
 async function createFromConn() {
-    if (!fromConnId.value || !pickedTables.value.length) return
+    if (!fromConnId.value || !canCreateFromConn.value || fromConnBusy.value) return
+    const connectionId = fromConnId.value
+    const domainId = props.domainId
+    const tableNames = selectedImportTables.value.map(table => table!.name)
+    const selectionKeys = [...pickedTables.value]
+    const previous = fromConn.value!
+    const seq = ++fromConnRequest
     fromConnBusy.value = true
     try {
-        const r = await api.aiDraft(props.domainId, fromConnId.value, pickedTables.value)
+        // Revalidate the entire selection against authoritative metadata before
+        // issuing any draft request. Never import a valid subset of a stale set.
+        const connections = await api.connectionsForPicker()
+        if (seq !== fromConnRequest || !fromConnVisible.value || connectionId !== fromConnId.value || domainId !== props.domainId ||
+            JSON.stringify(selectionKeys) !== JSON.stringify(pickedTables.value)) return
+        const current = connections.find(c => c.id === connectionId)
+        const sameSource = current && ['name', 'kind', 'dbType', 'database'].every(key =>
+            current[key as keyof api.PickerConnection] === previous[key as keyof api.PickerConnection])
+        pickerConnsAll.value = connections
+        pickedTables.value = []
+        if (!sameSource || !canImportTables(current, tableNames)) {
+            MessagePlugin.warning(t('kg.picker.selectionChanged'))
+            return
+        }
+        const r = await api.aiDraft(domainId, connectionId, tableNames)
         MessagePlugin.success(t('kg.obj.createdOK', { n: r.count }))
         fromConnVisible.value = false
         await reload()
@@ -1754,7 +1838,7 @@ function openAct(a?: Action, lockedTarget?: string) {
 async function loadBindingRefs() {
     try {
         const conns = await api.connectionsForPicker()
-        connPickerCache.value = (conns || []).map((c: any) => ({ id: c.id, name: c.name, kind: c.kind, structure: c.structure || [] }))
+        connPickerCache.value = (conns || []).map(c => ({ ...c, structure: c.structure || [] }))
         apiConns.value = connPickerCache.value.filter((x) => x.kind === 'api')
         dbConns.value = connPickerCache.value.filter((x) => x.kind === 'db')
     } catch { apiConns.value = []; dbConns.value = [] }
@@ -1903,7 +1987,7 @@ async function regen() {
 }
 async function validate() {
     const r = await api.validateDomain(props.domainId)
-    ttlText.value = `${r.conforms ? '✓ ' + t('kg.shape.conforms') : '✗ ' + t('kg.shape.notConforms')}\n\n${r.message || ''}\n[${r.source === 'engine' ? t('kg.shape.srcEngine') : t('kg.shape.srcBuiltin')}]`
+    ttlText.value = `${r.conforms ? t('kg.shape.conforms') : t('kg.shape.notConforms')}\n${t(r.validationMode === 'data' ? 'kg.dw.validationData' : 'kg.dw.validationModelOnly')}\n\n${r.message || ''}\n[${r.source === 'engine' ? t('kg.shape.srcEngine') : t('kg.shape.srcBuiltin')}]`
     ttlVisible.value = true
 }
 async function openTTL() {
@@ -1913,19 +1997,28 @@ async function openTTL() {
 
 // ---- CQ ----
 function openCQ(c?: CQ) {
-    Object.assign(cqForm, c || { domainId: props.domainId, question: '', priority: 'P2', category: 'aggregate', note: '' })
+    // Clear old reactive keys and clone the specification; cancelling must not mutate the list.
+    Object.keys(cqForm).forEach(key => delete (cqForm as Record<string, unknown>)[key])
+    Object.assign(cqForm, c ? JSON.parse(JSON.stringify(c)) : { domainId: props.domainId, question: '', priority: 'P2', category: 'aggregate', note: '', verificationSpec: null })
     cqVisible.value = true
 }
 async function saveCQ() {
+    if (!canEdit.value || cqSaving.value) return
     if (!(cqForm.question || '').trim()) {
         MessagePlugin.error(t('kg.common.questionRequired'))
         return
     }
-    if (cqForm.id) await api.updateCQ(cqForm.id, cqForm)
-    else await api.createCQ(cqForm)
-    cqVisible.value = false
-    await reload()
-    MessagePlugin.success(t('kg.common.save'))
+    const error = verificationSpecError(cqForm.verificationSpec, objects.value, cqAttributes.value)
+    if (error) { MessagePlugin.error(t('kg.c1.' + error)); return }
+    cqSaving.value = true
+    try {
+        if (cqForm.id) await api.updateCQ(cqForm.id, cqForm)
+        else await api.createCQ(cqForm)
+        cqVisible.value = false
+        await reload()
+        MessagePlugin.success(t('kg.common.save'))
+    } catch { MessagePlugin.error(t('kg.c1.saveFailed')) }
+    finally { cqSaving.value = false }
 }
 async function removeCQ(c: CQ) {
     await api.deleteCQ(c.id)
@@ -2014,7 +2107,11 @@ async function publish() {
         const r = await api.publishVersion(changelog.value)
         pubVisible.value = false
         changelog.value = ''
-        MessagePlugin.success(t('kg.dw.publishOK', { v: r.version }))
+        if (r.projectionStatus === 'synced' && r.projected) {
+            MessagePlugin.success(t('kg.dw.publishOK', { v: r.version }))
+        } else {
+            MessagePlugin.warning(t(r.projectionStatus === 'unsupported' ? 'kg.dw.publishUnsupported' : 'kg.dw.publishDegraded', { v: r.version }))
+        }
     } catch (e: unknown) {
         const payload = (e as { response?: { data?: { blockers?: unknown[] } } })?.response?.data
         if (payload?.blockers) MessagePlugin.warning(t('kg.dw.publishBlocked'))

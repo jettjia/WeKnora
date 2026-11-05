@@ -97,6 +97,12 @@ func (r *Repository) SaveDomain(ctx context.Context, d *Domain) error {
 
 func (r *Repository) DeleteDomain(ctx context.Context, tenantID uint64, id string) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 先按对象归属删除属性/指标,否则对象硬删除后子查询无法定位孤儿。
+		for _, model := range []any{&Attribute{}, &Metric{}} {
+			if err := tx.Where("tenant_id = ? AND object_id IN (SELECT id FROM ontology_objects WHERE tenant_id = ? AND domain_id = ?)", tenantID, tenantID, id).Delete(model).Error; err != nil {
+				return err
+			}
+		}
 		// 域删除 = 级联清单（§5.3.0 第 6 点：对象/关系/行动/词表/约束/能力问题/授权），审计保留（决策回放按审计重建 PROV-O 投影）。
 		for _, model := range []any{&Object{}, &Relation{}, &Action{}, &Shape{}, &CompetencyQuestion{}, &Grant{}, &Change{}} {
 			if err := tx.Where("tenant_id = ? AND domain_id = ?", tenantID, id).Delete(model).Error; err != nil {
@@ -107,12 +113,6 @@ func (r *Repository) DeleteDomain(ctx context.Context, tenantID uint64, id strin
 			return err
 		}
 		if err := tx.Where("tenant_id = ? AND domain_id = ?", tenantID, id).Delete(&Vocabulary{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("tenant_id = ? AND object_id IN (SELECT id FROM ontology_objects WHERE tenant_id = ? AND domain_id = ?)", tenantID, tenantID, id).Delete(&Attribute{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("tenant_id = ? AND object_id IN (SELECT id FROM ontology_objects WHERE tenant_id = ? AND domain_id = ?)", tenantID, tenantID, id).Delete(&Metric{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(&Domain{}, "tenant_id = ? AND id = ?", tenantID, id).Error
@@ -511,20 +511,52 @@ func (r *Repository) ListChanges(ctx context.Context, tenantID uint64, domainID 
 
 func (r *Repository) CreateChange(ctx context.Context, c *Change) error { return r.create(ctx, c) }
 
-// PublishChanges flips pending changes to published after a successful publish.
-func (r *Repository) PublishChanges(ctx context.Context, tenantID uint64) error {
+// PublishChanges marks only the change set captured by this publication.
+func (r *Repository) PublishChanges(ctx context.Context, tenantID uint64, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
 	return r.db.WithContext(ctx).Model(&Change{}).
-		Where("tenant_id = ? AND status = ?", tenantID, ChangePending).
+		Where("tenant_id = ? AND status = ? AND id IN ?", tenantID, ChangePending, ids).
 		Update("status", ChangePublished).Error
 }
 
 func (r *Repository) ListVersions(ctx context.Context, tenantID uint64) ([]Version, error) {
-	return listT[Version](r, ctx, tenantID, "published_at DESC")
+	versions, err := listT[Version](r, ctx, tenantID, "published_at DESC, created_at DESC, id DESC")
+	if err != nil {
+		return nil, err
+	}
+	for i := range versions {
+		versions[i].Snapshot, err = sanitizeVersionSnapshot(versions[i].Snapshot)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return versions, nil
+}
+
+// latestVersionMetadata never decodes old snapshots just to allocate a version number.
+func (r *Repository) latestVersionMetadata(ctx context.Context, tenantID uint64) (*Version, error) {
+	var v Version
+	err := r.db.WithContext(ctx).Omit("snapshot").Where("tenant_id = ?", tenantID).
+		Order("published_at DESC, created_at DESC, id DESC").First(&v).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &v, nil
 }
 
 func (r *Repository) GetVersion(ctx context.Context, tenantID uint64, id string) (*Version, error) {
 	var v Version
 	if err := firstT(r, ctx, tenantID, id, &v); err != nil {
+		return nil, err
+	}
+	var err error
+	v.Snapshot, err = sanitizeVersionSnapshot(v.Snapshot)
+	if err != nil {
 		return nil, err
 	}
 	return &v, nil
@@ -545,117 +577,6 @@ func (r *Repository) SaveAudit(ctx context.Context, a *AuditLog) {
 	if err := r.CreateAudit(ctx, a); err != nil {
 		logger.Warnf(ctx, "[ontology] audit write failed: %v", err)
 	}
-}
-
-// elementStates 是版本快照/回滚使用的最小元素状态集。
-// attributes 自 2026-09 起进入快照(版本对比);旧快照该字段为空,读取端兼容。
-type elementState struct {
-	Objects    []Object    `json:"objects"`
-	Attributes []Attribute `json:"attributes,omitempty"`
-	Relations  []Relation  `json:"relations"`
-	Actions    []Action    `json:"actions"`
-}
-
-// snapshotTenant serialises every domain's publishable element state.
-func (r *Repository) snapshotTenant(ctx context.Context, tenantID uint64) (*elementState, error) {
-	objs, err := listT[Object](r, ctx, tenantID, "created_at ASC")
-	if err != nil {
-		return nil, err
-	}
-	rels, err := listT[Relation](r, ctx, tenantID, "created_at ASC")
-	if err != nil {
-		return nil, err
-	}
-	acts, err := listT[Action](r, ctx, tenantID, "created_at ASC")
-	if err != nil {
-		return nil, err
-	}
-	var attrs []Attribute
-	for i := range objs {
-		oa, _ := listT[Attribute](r, ctx, tenantID, "sort_order ASC", func(q *gorm.DB) *gorm.DB {
-			return q.Where("object_id = ?", objs[i].ID)
-		})
-		attrs = append(attrs, oa...)
-	}
-	return &elementState{Objects: objs, Attributes: attrs, Relations: rels, Actions: acts}, nil
-}
-
-// restoreTenant replays a snapshot's element states (回滚 = 状态重投影)：
-// 快照内的元素恢复当时状态；快照之后新建、不在快照里的元素按级联删除。
-func (r *Repository) restoreTenant(ctx context.Context, tenantID uint64, st *elementState) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		inSnapshot := func(ids []string, id string) bool {
-			for _, v := range ids {
-				if v == id {
-					return true
-				}
-			}
-			return false
-		}
-		objIDs := make([]string, 0, len(st.Objects))
-		for i := range st.Objects {
-			objIDs = append(objIDs, st.Objects[i].ID)
-			if err := tx.Save(&st.Objects[i]).Error; err != nil {
-				return err
-			}
-		}
-		relIDs := make([]string, 0, len(st.Relations))
-		for i := range st.Relations {
-			relIDs = append(relIDs, st.Relations[i].ID)
-			if err := tx.Save(&st.Relations[i]).Error; err != nil {
-				return err
-			}
-		}
-		actIDs := make([]string, 0, len(st.Actions))
-		for i := range st.Actions {
-			actIDs = append(actIDs, st.Actions[i].ID)
-			if err := tx.Save(&st.Actions[i]).Error; err != nil {
-				return err
-			}
-		}
-		// 快照后新建的元素不在快照里 → 删除（对象级联其属性/口径）
-		var extra []Object
-		if err := tx.Where("tenant_id = ?", tenantID).Find(&extra).Error; err != nil {
-			return err
-		}
-		for _, o := range extra {
-			if inSnapshot(objIDs, o.ID) {
-				continue
-			}
-			if err := tx.Where("tenant_id = ? AND object_id = ?", tenantID, o.ID).Delete(&Attribute{}).Error; err != nil {
-				return err
-			}
-			if err := tx.Where("tenant_id = ? AND object_id = ?", tenantID, o.ID).Delete(&Metric{}).Error; err != nil {
-				return err
-			}
-			if err := tx.Where("tenant_id = ? AND id = ?", tenantID, o.ID).Delete(&Object{}).Error; err != nil {
-				return err
-			}
-		}
-		var extraRels []Relation
-		if err := tx.Where("tenant_id = ?", tenantID).Find(&extraRels).Error; err != nil {
-			return err
-		}
-		for _, e := range extraRels {
-			if !inSnapshot(relIDs, e.ID) {
-				if err := tx.Where("tenant_id = ? AND id = ?", tenantID, e.ID).Delete(&Relation{}).Error; err != nil {
-					return err
-				}
-			}
-		}
-		var extraActs []Action
-		if err := tx.Where("tenant_id = ?", tenantID).Find(&extraActs).Error; err != nil {
-			return err
-		}
-		for _, a := range extraActs {
-			if !inSnapshot(actIDs, a.ID) {
-				if err := tx.Where("tenant_id = ? AND id = ?", tenantID, a.ID).Delete(&Action{}).Error; err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	})
 }
 
 // ---- 数据连接（批次 2）----

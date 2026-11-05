@@ -31,7 +31,7 @@ func TestAssistantSnapshotAndDrafts(t *testing.T) {
 	dom, err := eng.CreateDomain(ctx, tenant, "owner", &Domain{Name: "供应链域", Status: StatusActive})
 	require.NoError(t, err)
 	conn := &Connection{
-		ID: newID(), TenantID: tenant, Name: "supply", Kind: ConnKindDB, DBType: "mysql",
+		ID: newID(), TenantID: tenant, Name: "supply", Kind: ConnKindDB, DBType: "mysql", Database: "demo",
 		StructureSnapshot: types.JSON(`[{"schema":"demo","name":"supplier","columns":[
 			{"name":"supplier_code","data_type":"varchar","primary_key":true,"nullable":false},
 			{"name":"supplier_name","data_type":"varchar","nullable":false},

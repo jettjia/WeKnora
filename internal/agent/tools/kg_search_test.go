@@ -59,7 +59,7 @@ func kgSearchFixture(t *testing.T) *ontology.Engine {
 func runKgSearch(t *testing.T, domScope []string, args map[string]any) map[string]any {
 	t.Helper()
 	raw, _ := json.Marshal(args)
-	res, err := NewKgSearchTool().WithDomainScope(domScope).Execute(callerCtx(81, "tester", types.TenantRoleContributor), raw)
+	res, err := NewKgSearchTool().WithWorkspace().WithDomainScope(domScope).Execute(callerCtx(81, "tester", types.TenantRoleContributor), raw)
 	require.NoError(t, err)
 	require.NotNil(t, res)
 	require.True(t, res.Success, "output: %s", res.Output)
@@ -109,7 +109,7 @@ func TestKgSearchVectorMode(t *testing.T) {
 
 	// ④ 非法 mode → 工具报错(不是静默换路)
 	raw, _ := json.Marshal(map[string]any{"query": "客户", "mode": "bogus"})
-	res, err := NewKgSearchTool().Execute(callerCtx(81, "tester", types.TenantRoleContributor), raw)
+	res, err := NewKgSearchTool().WithWorkspace().Execute(callerCtx(81, "tester", types.TenantRoleContributor), raw)
 	require.NoError(t, err)
 	require.False(t, res.Success)
 	require.Contains(t, res.Error, "keyword|vector")

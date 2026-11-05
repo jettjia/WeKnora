@@ -268,8 +268,11 @@
                         <code class="run-params">{{ paramsSummary(row) }}</code>
                     </template>
                     <template #op="{ row }">
-                        <t-button size="small" theme="primary" variant="outline" @click="actRun(row, 'approve')">{{ t('kg.gov.runApprove') }}</t-button>
-                        <t-button size="small" theme="danger" variant="outline" style="margin-left: 6px" @click="actRun(row, 'reject')">{{ t('kg.gov.runReject') }}</t-button>
+                        <t-button size="small" theme="primary" variant="outline" :disabled="row.canApprove !== true || !!actingRun"
+                            @click="actRun(row, 'approve')">{{ t('kg.gov.runApprove') }}</t-button>
+                        <t-button size="small" theme="danger" variant="outline" style="margin-left: 6px" :disabled="!!actingRun"
+                            @click="actRun(row, 'reject')">{{ t('kg.gov.runReject') }}</t-button>
+                        <div v-if="row.canApprove !== true" class="cn-note">{{ runBlockReason(row) }}</div>
                     </template>
                 </t-table>
                 <p v-else class="gv-empty">{{ t('kg.gov.runEmpty') }}</p>
@@ -286,8 +289,11 @@
                     </template>
                     <template #result="{ row }">{{ resultSummary(row) }}</template>
                     <template #op="{ row }">
-                        <t-button v-if="row.status === 'failed' && row.approverName" size="small" variant="text"
-                            theme="primary" :loading="retryingId === row.id" @click="retryRun(row)">{{ t('kg.gov.runRetry') }}</t-button>
+                        <t-button v-if="row.canRetry === true || row.status === 'failed' || row.status === 'unknown'" size="small" variant="text"
+                            theme="primary" :disabled="row.canRetry !== true || !!retryingId" :loading="retryingId === row.id"
+                            @click="retryRun(row)">{{ t('kg.gov.runRetry') }}</t-button>
+                        <div v-if="row.canRetry !== true && (row.executionBlockReason || row.status === 'failed' || row.status === 'unknown' || row.status === 'executing')"
+                            class="cn-note">{{ runBlockReason(row) }}</div>
                     </template>
                 </t-table>
             </div>
@@ -334,8 +340,14 @@
     </t-dialog>
 
     <!-- 审批弹窗:冻结入参明细 + 意见(正式弹窗,替代 prompt) -->
-    <t-dialog v-model:visible="actVisible" :header="(actKind === 'approve' ? t('kg.gov.runApprove') : t('kg.gov.runReject')) + ' · ' + (actTarget?.actionName || '')" width="560px" @confirm="actConfirm">
+    <t-dialog v-model:visible="actVisible" :header="(actKind === 'approve' ? t('kg.gov.runApprove') : t('kg.gov.runReject')) + ' · ' + (actTarget?.actionName || '')" width="560px"
+        :confirm-btn="{ disabled: actConfirmDisabled, loading: !!actingRun }" @confirm="actConfirm">
         <div class="act-appr">
+            <p v-if="actTarget" class="cn-note">{{ t('kg.gov.runIdentity') }}: {{ actTarget.id }}</p>
+            <p v-if="actTarget?.modelVersionId" class="cn-note">{{ t('kg.gov.runModelVersion') }}: {{ actTarget.modelVersion || actTarget.modelVersionId }}</p>
+            <p v-if="actTarget?.contractHash" class="cn-note">{{ t('kg.gov.runContractHash') }}: {{ actTarget.contractHash }}</p>
+            <p v-if="actPreviewLoading" class="cn-note" role="status">{{ t('kg.gov.runPreviewLoading') }}</p>
+            <p v-if="actPreviewIssue" class="cn-note" role="alert">{{ actPreviewIssue }}</p>
             <div v-if="actTarget?.actionImpact" class="act-appr__sect">{{ t('kg.gov.runImpact') }}</div>
             <p v-if="actTarget?.actionImpact" class="act-appr__impact">{{ actTarget.actionImpact }}</p>
             <template v-if="actTarget?.riskPolicy">
@@ -355,6 +367,9 @@
                 </tbody>
             </table>
             <template v-if="actPreview">
+                <p v-if="actPreview.definitionSource === 'frozen_contract'" class="cn-note">{{ t('kg.gov.runFrozenDefinition') }}</p>
+                <p v-if="actPreview.currentData === true || actPreview.dataSource === 'live'" class="cn-note">{{ t('kg.gov.runLiveData') }}</p>
+                <p v-else-if="actPreview.dataSource === 'none'" class="cn-note">{{ t('kg.gov.runNoDataPreview') }}</p>
                 <div v-if="actPreview.binding === 'rules'" class="act-appr__sect">{{ t('kg.gov.runPreview') }}</div>
                 <table v-if="actPreview.binding === 'rules' && previewRows.length" class="act-appr__params">
                     <tbody>
@@ -368,9 +383,8 @@
                         </tr>
                     </tbody>
                 </table>
-                <div v-else-if="actPreview.binding === 'api'" class="act-appr__sect">{{ t('kg.gov.runPreviewReq') }}</div>
-                <code v-if="actPreview.binding === 'api'" class="act-appr__req">{{ actPreview.method }} {{ actPreview.url }}</code>
-                <div v-if="actPreview.error" class="act-appr__hint">{{ actPreview.error }}</div>
+                <div v-if="actPreview.targetSummary" class="act-appr__sect">{{ t('kg.gov.runPreviewTarget') }}</div>
+                <code v-if="actPreview.targetSummary" class="act-appr__req">{{ actPreview.method }} {{ actPreview.targetSummary }}</code>
             </template>
             <div class="act-appr__sect">{{ t('kg.gov.runComment') }}</div>
             <t-textarea v-model="actComment" :autosize="{ minRows: 2, maxRows: 4 }" :placeholder="t('kg.gov.runCommentPh')" />
@@ -506,7 +520,21 @@ function resultSummary(run: api.ActionRun) {
 }
 
 function runTheme(status: string) {
-    return status === 'success' ? 'success' : status === 'failed' ? 'danger' : status === 'rejected' ? 'default' : 'warning'
+    return status === 'success' ? 'success' : status === 'failed' || status === 'unknown' ? 'danger' : status === 'rejected' ? 'default' : 'warning'
+}
+
+function runBlockReason(run: api.ActionRun) {
+    if (run.executionBlockReason) return run.executionBlockReason
+    if (run.status === 'unknown') return t('kg.gov.runUnknownReason')
+    if (run.status === 'executing') return t('kg.gov.runExecutingReason')
+    if (!run.contractVersion) return t('kg.gov.runLegacyReason')
+    return t('kg.gov.runNotAllowed')
+}
+
+function notifyRunResult(run: api.ActionRun) {
+    if (run.status === 'success') MessagePlugin.success(t('kg.gov.runSuccess'))
+    else if (run.status === 'failed') MessagePlugin.error(t('kg.gov.runFailed'))
+    else MessagePlugin.warning(run.executionBlockReason || t('kg.gov.run' + cap(run.status)))
 }
 
 function cap(s: string) {
@@ -520,7 +548,25 @@ const actTarget = ref<api.ActionRun | null>(null)
 const actComment = ref('')
 const REJECT_REASONS = ['信息不全,退回补充', '不符合业务规则', '重复提交', '审批权限存疑']
 
-const actPreview = ref<api.ActionPreview | null>(null)
+const actPreview = ref<api.RunPreview | null>(null)
+const actPreviewLoading = ref(false)
+const actPreviewError = ref('')
+let actPreviewRequest = 0
+const actPreviewIssue = computed(() => {
+    if (actPreviewError.value) return actPreviewError.value
+    const preview = actPreview.value
+    if (preview?.blockReason || preview?.error) return preview.blockReason || preview.error || ''
+    if (actKind.value !== 'approve') return ''
+    if (actTarget.value && actTarget.value.canApprove !== true) return runBlockReason(actTarget.value)
+    if (preview && (preview.executable !== true || preview.definitionSource !== 'frozen_contract')) return t('kg.gov.runPreviewBlocked')
+    return ''
+})
+const actConfirmDisabled = computed(() => {
+    if (!actTarget.value || actingRun.value) return true
+    // Reject remains available for legacy contracts and unavailable previews.
+    if (actKind.value === 'reject') return false
+    return actTarget.value.canApprove !== true || actPreviewLoading.value || !actPreview.value || !!actPreviewIssue.value
+})
 const previewRows = computed(() => {
     const pv = actPreview.value
     if (!pv?.before && !pv?.after) return []
@@ -528,16 +574,28 @@ const previewRows = computed(() => {
     return [...keys].map((k) => ({ key: k, before: String((pv.before || {})[k] ?? '—'), after: String((pv.after || {})[k] ?? '—') }))
 })
 
-function actRun(run: api.ActionRun, kind: 'approve' | 'reject') {
+async function actRun(run: api.ActionRun, kind: 'approve' | 'reject') {
+    if (actingRun.value || (kind === 'approve' && run.canApprove !== true)) return
+    const request = ++actPreviewRequest
     actTarget.value = run
     actKind.value = kind
     actComment.value = ''
     actVisible.value = true
     actPreview.value = null
-    // 变更预览:rules=before→after;api=将发送的请求(审批人批准前所见)
-    void api.previewAction(run.actionId, run.params || {}).then((pv) => {
-        if (actTarget.value?.id === run.id) actPreview.value = pv
-    }).catch(() => { /* 预览失败不阻塞审批 */ })
+    actPreviewError.value = ''
+    actPreviewLoading.value = true
+    // Both reads address the durable run, never a mutable workspace action.
+    // A generation token also prevents stale responses after reopening one run.
+    try {
+        const [detail, preview] = await Promise.all([api.getActionRun(run.id), api.previewRun(run.id)])
+        if (request !== actPreviewRequest || !actVisible.value) return
+        actTarget.value = detail
+        actPreview.value = preview
+    } catch {
+        if (request === actPreviewRequest && actVisible.value) actPreviewError.value = t('kg.gov.runPreviewFailed')
+    } finally {
+        if (request === actPreviewRequest) actPreviewLoading.value = false
+    }
 }
 
 const actParamRows = computed(() => {
@@ -546,12 +604,16 @@ const actParamRows = computed(() => {
 })
 
 async function actConfirm() {
-    if (!actTarget.value) return
+    if (!actTarget.value || actConfirmDisabled.value) return
     actingRun.value = actTarget.value.id
     try {
-        if (actKind.value === 'approve') await api.approveActionRun(actTarget.value.id, actComment.value)
-        else await api.rejectActionRun(actTarget.value.id, actComment.value)
-        MessagePlugin.success(t(actKind.value === 'approve' ? 'kg.gov.runApproveOK' : 'kg.gov.runRejectOK'))
+        if (actKind.value === 'approve') {
+            const result = await api.approveActionRun(actTarget.value.id, actComment.value)
+            notifyRunResult(result)
+        } else {
+            await api.rejectActionRun(actTarget.value.id, actComment.value)
+            MessagePlugin.success(t('kg.gov.runRejectOK'))
+        }
         actVisible.value = false
     } catch (e) {
         const msg = String((e as Error)?.message || e)
@@ -562,13 +624,14 @@ async function actConfirm() {
     }
 }
 
-// 重跑:失败且曾获批准的审批单,复用冻结入参再次执行
+// 重跑资格由服务端结合冻结契约、执行结果和当前授权计算,不按审批人/状态猜测。
 const retryingId = ref('')
 async function retryRun(run: api.ActionRun) {
+    if (run.canRetry !== true || retryingId.value) return
     retryingId.value = run.id
     try {
-        await api.retryActionRun(run.id)
-        MessagePlugin.success(t('kg.gov.runRetryOK'))
+        const result = await api.retryActionRun(run.id)
+        notifyRunResult(result)
     } catch (e) {
         const msg = String((e as Error)?.message || e)
         MessagePlugin.error(msg.includes('审批权限') ? t('kg.gov.runNoPerm') : msg)

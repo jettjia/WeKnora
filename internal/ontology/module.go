@@ -31,8 +31,8 @@ var (
 func ModuleModels() []any {
 	return []any{
 		&Domain{}, &Object{}, &Attribute{}, &Metric{}, &Relation{}, &Action{},
-		&Vocabulary{}, &VocabularyTerm{}, &Shape{}, &CompetencyQuestion{},
-		&Grant{}, &Change{}, &Version{}, &AuditLog{}, &RiskType{},
+		&Vocabulary{}, &VocabularyTerm{}, &Shape{}, &CompetencyQuestion{}, &CQValidationRun{},
+		&Grant{}, &Change{}, &Version{}, &ProjectionState{}, &AuditLog{}, &RiskType{},
 		&Connection{}, &Proposal{}, &ProposalComment{}, &ActionRun{}, &OntologyEmbedding{},
 		&SimulationWorld{}, &SimulationEntity{}, &SimulationEvent{}, &SimulationEffect{},
 		&SimulationCheckpoint{}, &SimulationRule{}, &SimulationKpiHist{},
@@ -60,11 +60,12 @@ func Enabled() bool { return Default() != nil }
 // Config carries the module settings from ONTOLOGY_* environment variables
 // (see .env.example section C3).
 type Config struct {
-	Enabled    bool
-	EngineURL  string
-	Timeout    time.Duration
-	AuditLimit int
-	SecretKey  string
+	Enabled      bool
+	EngineURL    string
+	EngineAPIKey string `json:"-"`
+	Timeout      time.Duration
+	AuditLimit   int
+	SecretKey    string
 	// RunRetentionDays 行动审批运行记录保留天数(0/负 = 永久保留)。
 	RunRetentionDays int
 	// EnforceDomainGrants 开启后,kg_* 工具与源库下推按提问者的域授权裁剪;
@@ -77,6 +78,7 @@ func LoadConfig() Config {
 	return Config{
 		Enabled:          envBool("ONTOLOGY_ENABLE", false),
 		EngineURL:        strings.TrimRight(os.Getenv("ONTOLOGY_ENGINE_URL"), "/"),
+		EngineAPIKey:     os.Getenv("ONTOLOGY_ENGINE_API_KEY"),
 		Timeout:          time.Duration(envInt("ONTOLOGY_ENGINE_TIMEOUT", 60)) * time.Second,
 		AuditLimit:       envInt("ONTOLOGY_AUDIT_LIMIT", 100),
 		SecretKey:        os.Getenv("ONTOLOGY_SECRET_KEY"),
@@ -183,6 +185,7 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	// 行动审批(批次B 审批闭环):队列/详情读=viewer;批准/驳回=contributor(服务端再校验域owner或空间admin)
 	og.GET("/action-runs", h.ListActionRuns)
 	og.GET("/action-runs/:id", h.GetActionRun)
+	og.GET("/action-runs/:id/preview", h.PreviewActionRun)
 	og.POST("/action-runs/:id/approve", contributor, h.ApproveActionRun)
 	og.POST("/action-runs/:id/reject", contributor, h.RejectActionRun)
 	og.POST("/action-runs/:id/retry", contributor, h.RetryActionRun)
@@ -200,12 +203,17 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/domains/:id/validate", contributor, h.ValidateDomain)
 	// 能力问题
 	og.GET("/domains/:id/cqs", h.ListCQs)
+	og.GET("/domains/:id/capabilities", h.DomainCapabilities)
+	og.POST("/cqs/:id/verify", contributor, h.VerifyCQ)
+	og.GET("/cqs/:id/validation-runs", h.ListCQValidationRuns)
 	og.POST("/cqs", contributor, h.CreateCQ)
 	og.PUT("/cqs/:id", contributor, h.UpdateCQ)
 	og.DELETE("/cqs/:id", contributor, h.DeleteCQ)
 	// 变更 / 版本（发布 admin）
 	og.GET("/changes", h.ListChanges)
 	og.GET("/versions", h.ListVersions)
+	og.GET("/projection/status", h.ProjectionStatus)
+	og.POST("/projection/retry", admin, h.RetryProjection)
 	og.POST("/versions/publish", admin, h.Publish)
 	og.POST("/versions/:id/rollback", admin, h.Rollback)
 	// 数据连接（读 viewer；写 contributor；删除 admin）

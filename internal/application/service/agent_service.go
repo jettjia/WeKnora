@@ -311,6 +311,7 @@ func (s *agentService) CreateAgentEngine(
 		systemPromptTemplate,
 	)
 	engine.SetAppConfig(s.cfg)
+	engine.SetRunNote(agentPublishedRunNote(config.KgPublished))
 	pinnedMCP := s.resolvePinnedMCPServiceInfos(ctx, config)
 	s.attachPinnedMCPToolNames(toolRegistry, pinnedMCP)
 	engine.SetPinnedMentions(
@@ -1397,9 +1398,11 @@ func (s *agentService) registerTools(
 	for _, n := range kgToolSet {
 		allowedTools = withoutString(allowedTools, n)
 	}
-	if len(config.KgDomains) > 0 {
+	kgPublished := bindAgentPublishedTools(ctx, config)
+	if kgPublished.Available() {
 		allowedTools = append(allowedTools, kgToolSet...)
-		logger.Infof(ctx, "KG capabilities enabled via bound domains %v (%d tools)", config.KgDomains, len(kgToolSet))
+		logger.Infof(ctx, "KG capabilities pinned to published version %s via bound domains %v (%d tools)",
+			config.KgPublished.VersionID, config.KgDomains, len(kgToolSet))
 	}
 
 	// Tool capability sets — used by the hard safety nets below to drop tools
@@ -1529,21 +1532,11 @@ func (s *agentService) registerTools(
 			toolToRegister = tools.NewSearchMemoryTool(s.memoryService)
 		case tools.ToolDatabaseQuery:
 			toolToRegister = tools.NewDatabaseQueryTool(s.db, config.SearchTargets)
-		// 知识图谱·语义问数工具族(§8):模块未启用时工具 Execute 返回不可用提示。
-		case tools.ToolKgSearch:
-			toolToRegister = tools.NewKgSearchTool().WithDomainScope(config.KgDomains)
-		case tools.ToolKgQuerySQL:
-			toolToRegister = tools.NewKgQuerySQLTool().WithDomainScope(config.KgDomains)
-		case tools.ToolKgTracePath:
-			toolToRegister = tools.NewKgTracePathTool().WithDomainScope(config.KgDomains)
-		case tools.ToolKgGetSubgraph:
-			toolToRegister = tools.NewKgGetSubgraphTool().WithDomainScope(config.KgDomains)
-		case tools.ToolKgEnhanceRAG:
-			toolToRegister = tools.NewKgEnhanceRAGTool().WithDomainScope(config.KgDomains)
-		case tools.ToolKgListActions:
-			toolToRegister = tools.NewKgListActionsTool().WithDomainScope(config.KgDomains)
-		case tools.ToolKgRunAction:
-			toolToRegister = tools.NewKgRunActionTool().WithDomainScope(config.KgDomains)
+		// All ontology readers share the one view loaded at registry creation.
+		// Workspace constructors are never used here; actions are definitions/guard only.
+		case tools.ToolKgSearch, tools.ToolKgQuerySQL, tools.ToolKgTracePath,
+			tools.ToolKgGetSubgraph, tools.ToolKgEnhanceRAG, tools.ToolKgListActions, tools.ToolKgRunAction:
+			toolToRegister = kgPublished.Tool(toolName)
 		case tools.ToolOntologyModeling:
 			toolToRegister = tools.NewOntologyModelingTool()
 		case tools.ToolWebSearch:

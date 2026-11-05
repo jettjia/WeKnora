@@ -367,8 +367,8 @@ func TestAiDraftTableSelection(t *testing.T) {
 	const user = "tester"
 
 	dom, _ := eng.CreateDomain(ctx, tenant, user, &Domain{Name: "销售域", Status: StatusActive})
-	conn := &Connection{ID: newID(), TenantID: tenant, Name: "销售主库", Kind: "db", DBType: "mysql",
-		StructureSnapshot: types.JSON(`[{"name":"sales_order","columns":[{"name":"order_no"},{"name":"amount"}]},{"name":"customer","columns":[{"name":"cust_name"}]},{"name":"goods","columns":[{"name":"sku"}]}]`)}
+	conn := &Connection{ID: newID(), TenantID: tenant, Name: "销售主库", Kind: "db", DBType: "mysql", Database: "sales",
+		StructureSnapshot: types.JSON(`[{"schema":"sales","name":"sales_order","columns":[{"name":"order_no"},{"name":"amount"}]},{"schema":"sales","name":"customer","columns":[{"name":"cust_name"}]},{"schema":"sales","name":"goods","columns":[{"name":"sku"}]}]`)}
 	require.NoError(t, eng.repo.CreateConnection(ctx, conn))
 
 	// 只勾 sales_order + customer → goods 不建对象

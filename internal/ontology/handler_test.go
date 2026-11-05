@@ -30,6 +30,7 @@ func newTestRouter(t *testing.T) (*gin.Engine, *Engine) {
 	cfg := Config{Enabled: true, EngineURL: "http://127.0.0.1:1", Timeout: 0, AuditLimit: 50}
 	eng, err := NewEngine(cfg, db)
 	require.NoError(t, err)
+	eng.actionIdentityResolver = testActionIdentity
 
 	r := gin.New()
 	auth := func(c *gin.Context) {

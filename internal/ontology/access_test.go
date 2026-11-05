@@ -175,10 +175,9 @@ func TestRunActionRequiresEditorGrant(t *testing.T) {
 		SubjectName: "editor", Role: GrantEditor,
 	})
 	require.NoError(t, err)
-	res, err := eng.RunAction(ctx, tenant, "editor", a.ID, nil, "test")
-	require.NoError(t, err)
-	require.False(t, res.OK)
-	require.Contains(t, res.Detail, "未知执行绑定")
+	_, err = eng.RunAction(ctx, tenant, "editor", a.ID, nil, "test")
+	require.ErrorIs(t, err, ErrInvalid, "editor 通过权限门后仍须满足冻结契约")
+	require.NotErrorIs(t, err, ErrForbidden)
 }
 
 func TestCreateGrantRejectsUnsupportedSubjects(t *testing.T) {

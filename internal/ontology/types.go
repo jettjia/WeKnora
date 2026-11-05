@@ -240,40 +240,57 @@ type ActionCondition struct {
 
 // 行动审批运行状态机(批次B 审批闭环)。
 const (
-	RunPending  = "pending"  // 待审批(冻结入参)
-	RunApproved = "approved" // 已批准(进入执行)
-	RunRejected = "rejected" // 已驳回
-	RunSuccess  = "success"  // 执行成功
-	RunFailed   = "failed"   // 执行失败
+	RunPending   = "pending"   // 待审批(冻结入参)
+	RunApproved  = "approved"  // 已批准(进入执行)
+	RunRejected  = "rejected"  // 已驳回
+	RunSuccess   = "success"   // 执行成功
+	RunFailed    = "failed"    // 执行失败
+	RunExecuting = "executing" // 已原子领取执行权,不可重复领取
+	RunUnknown   = "unknown"   // 可能产生副作用,须人工核对
 )
 
 // ActionRun 一次行动执行的完整记录:审批单 + 冻结入参 + 执行结果。
 // 审批语义:需审批行动在提交时冻结参数,批准后按冻结参数自动执行(所见即所执行);
 // 审批人 = 域管理员(授权矩阵 owner)或空间管理员及以上。
 type ActionRun struct {
-	ID             string     `gorm:"type:varchar(36);primaryKey" json:"id"`
-	TenantID       uint64     `gorm:"index" json:"tenantId"`
-	ActionID       string     `gorm:"type:varchar(36);index" json:"actionId"`
-	ActionName     string     `gorm:"type:varchar(128)" json:"actionName"`
-	DomainID       string     `gorm:"type:varchar(36);index" json:"domainId"`
-	Binding        string     `gorm:"type:varchar(16)" json:"binding"`
-	Params         types.JSON `gorm:"type:jsonb" json:"params"`
-	TargetObjectID string     `gorm:"type:varchar(36)" json:"targetObjectId"`
-	Status         string     `gorm:"type:varchar(16);index;default:pending" json:"status"`
-	RequestVia     string     `gorm:"type:varchar(16)" json:"requestVia"` // agent | rest
-	RequestedBy    string     `gorm:"type:varchar(64)" json:"requestedBy"`
-	ApproverID     string     `gorm:"type:varchar(64)" json:"approverId"`
-	ApproverName   string     `gorm:"type:varchar(128)" json:"approverName"`
-	ApproveComment string     `gorm:"type:text" json:"approveComment"`
-	ApprovedAt     *time.Time `json:"approvedAt"`
-	ExecutedAt     *time.Time `json:"executedAt"`
-	Result         types.JSON `gorm:"type:jsonb" json:"result"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	UpdatedAt      time.Time  `json:"updatedAt"`
+	ID              string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID        uint64     `gorm:"index" json:"tenantId"`
+	ActionID        string     `gorm:"type:varchar(36);index" json:"actionId"`
+	ActionName      string     `gorm:"type:varchar(128)" json:"actionName"`
+	DomainID        string     `gorm:"type:varchar(36);index" json:"domainId"`
+	Binding         string     `gorm:"type:varchar(16)" json:"binding"`
+	Params          types.JSON `gorm:"type:jsonb" json:"-"`
+	TargetObjectID  string     `gorm:"type:varchar(36)" json:"targetObjectId"`
+	Status          string     `gorm:"type:varchar(16);index;default:pending" json:"status"`
+	RequestVia      string     `gorm:"type:varchar(16)" json:"requestVia"` // agent | rest
+	RequestedBy     string     `gorm:"type:varchar(64)" json:"requestedBy"`
+	ApproverID      string     `gorm:"type:varchar(64)" json:"approverId"`
+	ApproverName    string     `gorm:"type:varchar(128)" json:"approverName"`
+	ApproveComment  string     `gorm:"type:text" json:"approveComment"`
+	ApprovedAt      *time.Time `json:"approvedAt"`
+	ExecutedAt      *time.Time `json:"executedAt"`
+	Result          types.JSON `gorm:"type:jsonb" json:"-"`
+	ContractVersion int        `gorm:"default:0" json:"contractVersion"`
+	Contract        types.JSON `gorm:"type:jsonb" json:"-"`
+	ContractHash    string     `gorm:"type:varchar(64)" json:"contractHash,omitempty"`
+	ModelVersionID  string     `gorm:"type:varchar(36)" json:"modelVersionId,omitempty"`
+	ModelVersion    string     `gorm:"type:varchar(32)" json:"modelVersion,omitempty"`
+	ContractSource  string     `gorm:"type:varchar(32)" json:"contractSource,omitempty"`
+	AttemptID       string     `gorm:"type:varchar(36)" json:"attemptId,omitempty"`
+	AttemptCount    int        `gorm:"default:0" json:"attemptCount"`
+	Outcome         string     `gorm:"type:varchar(24)" json:"outcome,omitempty"`
+	Retryable       bool       `gorm:"default:false" json:"retryable"`
+	CreatedAt       time.Time  `json:"createdAt"`
+	UpdatedAt       time.Time  `json:"updatedAt"`
 
-	// 展示字段(不入库):审批/详情页用,由 ListRuns 按行动补齐
-	ActionImpact string          `gorm:"-" json:"actionImpact,omitempty"`
-	RiskPolicy   *RiskTypePolicy `gorm:"-" json:"riskPolicy,omitempty"`
+	// 展示字段来自冻结契约;原始参数/结果不直接序列化。
+	DisplayParams        types.JSON      `gorm:"-" json:"params"`
+	DisplayResult        types.JSON      `gorm:"-" json:"result"`
+	ActionImpact         string          `gorm:"-" json:"actionImpact,omitempty"`
+	RiskPolicy           *RiskTypePolicy `gorm:"-" json:"riskPolicy,omitempty"`
+	CanApprove           bool            `gorm:"-" json:"canApprove"`
+	CanRetry             bool            `gorm:"-" json:"canRetry"`
+	ExecutionBlockReason string          `gorm:"-" json:"executionBlockReason,omitempty"`
 }
 
 // ActionBindingConfig 行动执行绑定配置(批次A2,对齐既有交互资产):
@@ -424,6 +441,7 @@ type CompetencyQuestion struct {
 	Category  string     `gorm:"type:varchar(16)" json:"category"` // aggregate|relation|metric|value|temporal
 	Status    string     `gorm:"type:varchar(8);default:no" json:"status"`
 	Trace     types.JSON `gorm:"type:jsonb" json:"trace"` // [{kind,name}] 命中的概念/属性/关系
+	VerificationSpec types.JSON `gorm:"type:jsonb" json:"verificationSpec"`
 	Note      string     `gorm:"type:text" json:"note"`
 	CreatedBy string     `gorm:"type:varchar(64)" json:"createdBy"`
 	CreatedAt time.Time  `json:"createdAt"`
@@ -472,6 +490,8 @@ type Version struct {
 	PublishedBy string     `gorm:"type:varchar(64)" json:"publishedBy"`
 	PublishedAt time.Time  `json:"publishedAt"`
 	CreatedAt   time.Time  `json:"createdAt"`
+	// ProjectOK is the immediate rollback projection result, not stored history.
+	ProjectOK *bool `gorm:"-" json:"projected,omitempty"`
 }
 
 // AuditLog 模块自有操作审计（语义模块同款：不汇入平台审计，避免上游耦合）。

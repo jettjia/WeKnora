@@ -54,6 +54,7 @@ type KgSearchInput struct {
 type KgSearchTool struct {
 	BaseTool
 	domainScope []string
+	workspace   bool // explicit legacy/test opt-in; production uses KgPublishedTools
 }
 
 func NewKgSearchTool() *KgSearchTool { return &KgSearchTool{BaseTool: kgSearchTool} }
@@ -65,6 +66,9 @@ func (t *KgSearchTool) WithDomainScope(domains []string) *KgSearchTool {
 }
 
 func (t *KgSearchTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
+	if !t.workspace {
+		return kgUnpinned(), nil
+	}
 	eng := ontology.Default()
 	if eng == nil {
 		return kgUnavailable(), nil
@@ -136,6 +140,7 @@ type KgQuerySQLInput struct {
 type KgQuerySQLTool struct {
 	BaseTool
 	domainScope []string
+	workspace   bool // explicit legacy/test opt-in; production uses KgPublishedTools
 }
 
 func NewKgQuerySQLTool() *KgQuerySQLTool { return &KgQuerySQLTool{BaseTool: kgQuerySQLTool} }
@@ -147,6 +152,9 @@ func (t *KgQuerySQLTool) WithDomainScope(domains []string) *KgQuerySQLTool {
 }
 
 func (t *KgQuerySQLTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
+	if !t.workspace {
+		return kgUnpinned(), nil
+	}
 	eng := ontology.Default()
 	if eng == nil {
 		return kgUnavailable(), nil
@@ -197,6 +205,7 @@ type KgTracePathInput struct {
 type KgTracePathTool struct {
 	BaseTool
 	domainScope []string
+	workspace   bool // explicit legacy/test opt-in; production uses KgPublishedTools
 }
 
 func NewKgTracePathTool() *KgTracePathTool { return &KgTracePathTool{BaseTool: kgTracePathTool} }
@@ -208,6 +217,9 @@ func (t *KgTracePathTool) WithDomainScope(domains []string) *KgTracePathTool {
 }
 
 func (t *KgTracePathTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
+	if !t.workspace {
+		return kgUnpinned(), nil
+	}
 	eng := ontology.Default()
 	if eng == nil {
 		return kgUnavailable(), nil
@@ -252,6 +264,7 @@ type KgGetSubgraphInput struct {
 type KgGetSubgraphTool struct {
 	BaseTool
 	domainScope []string
+	workspace   bool // explicit legacy/test opt-in; production uses KgPublishedTools
 }
 
 func NewKgGetSubgraphTool() *KgGetSubgraphTool {
@@ -264,6 +277,9 @@ func (t *KgGetSubgraphTool) WithDomainScope(domains []string) *KgGetSubgraphTool
 }
 
 func (t *KgGetSubgraphTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
+	if !t.workspace {
+		return kgUnpinned(), nil
+	}
 	eng := ontology.Default()
 	if eng == nil {
 		return kgUnavailable(), nil
@@ -313,6 +329,7 @@ type KgEnhanceRAGInput struct {
 type KgEnhanceRAGTool struct {
 	BaseTool
 	domainScope []string
+	workspace   bool // explicit legacy/test opt-in; production uses KgPublishedTools
 }
 
 func NewKgEnhanceRAGTool() *KgEnhanceRAGTool { return &KgEnhanceRAGTool{BaseTool: kgEnhanceRAGTool} }
@@ -323,6 +340,9 @@ func (t *KgEnhanceRAGTool) WithDomainScope(domains []string) *KgEnhanceRAGTool {
 }
 
 func (t *KgEnhanceRAGTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
+	if !t.workspace {
+		return kgUnpinned(), nil
+	}
 	eng := ontology.Default()
 	if eng == nil {
 		return kgUnavailable(), nil
@@ -379,8 +399,8 @@ func KgDomainToolNames() []string {
 func KgDomainToolHint(name string) string {
 	for _, candidate := range KgDomainToolNames() {
 		if candidate == name {
-			return "该工具随智能体的业务域绑定整组启用；当前未绑定任何业务域，或业务建模未启用。" +
-				"请在智能体配置的「关联业务域」中绑定已发布业务域，不要把缺少绑定误报为数据库连接失败"
+			return "该工具仅在关联业务域已绑定且本轮已固定可用发布版本时启用；缺少绑定、无可用发布版本、业务建模未启用或旧运行无版本标识恢复时都会禁用。" +
+				"请以本轮能力说明为准；可检查智能体的「关联业务域」和发布版本并发起新一轮。不得读取工作区或重选 latest，也不要将能力禁用误报为数据库连接失败"
 		}
 	}
 	return ""

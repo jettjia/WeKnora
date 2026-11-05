@@ -116,6 +116,10 @@ func (s *sessionService) AgentQA(
 	// Ensure defaults are set
 	req.CustomAgent.EnsureDefaults()
 
+	// Recover the original server-side publication selection before any registry
+	// can be created. New requests cannot supply this runtime-only marker.
+	restoreAgentPublishedSelection(req)
+
 	// Build AgentConfig from custom agent and tenant info
 	agentConfig, err := s.buildAgentConfig(ctx, req, tenantInfo, agentTenantID)
 	if err != nil {
@@ -128,6 +132,12 @@ func (s *sessionService) AgentQA(
 		if agentConfig.AssistantAccess == types.AssistantAccessReadOnly {
 			agentConfig.WritableKBIDs = nil
 		}
+	}
+	agentConfig.KgPublished = req.KgPublished
+	if req.Resume != nil {
+		// Persisted effective domains win even when empty; do not widen a
+		// resumed turn to the agent's newly edited default binding.
+		agentConfig.KgDomains = append([]string(nil), req.KgDomains...)
 	}
 	ctx = types.WithAccessLevel(ctx, agentConfig.AssistantAccess)
 	if _, scoped := types.GrantScopeFromContext(ctx); !scoped {
@@ -336,6 +346,11 @@ func (s *sessionService) AgentQA(
 		return err
 	}
 
+	// The registry has selected exactly one view (or a frozen unavailable
+	// state). Keep that server result in every subsequent suspension snapshot.
+	req.KgPublished = agentConfig.KgPublished
+	req.KgDomains = append([]string(nil), agentConfig.KgDomains...)
+
 	// Recall long-term memory for this turn. Like the RAG path this is a
 	// no-model read, and an agent may opt out of it entirely.
 	memoryCtx := types.ApplyAgentMemoryPreference(ctx, agentConfig.MemoryEnabled)
@@ -363,9 +378,13 @@ func (s *sessionService) AgentQA(
 	}
 
 	engine.SetRunMode(req.Mode)
-	if req.RunNote != "" {
+	runNote := req.RunNote
+	if note := agentPublishedRunNote(req.KgPublished); note != "" {
+		runNote = strings.TrimSpace(runNote + "\n\n" + note)
+	}
+	if runNote != "" {
 		if noted, ok := engine.(interface{ SetRunNote(string) }); ok {
-			noted.SetRunNote(req.RunNote)
+			noted.SetRunNote(runNote)
 		}
 	}
 	collaborating := false
@@ -513,6 +532,8 @@ func resumableAgentRequest(ctx context.Context, req *types.QARequest) types.Resu
 		TagScopes:           req.TagScopes,
 		MCPServiceIDs:       req.MCPServiceIDs,
 		SkillNames:          req.SkillNames,
+		KgDomains:           append([]string(nil), req.KgDomains...),
+		KgPublished:         req.KgPublished,
 		WebSearchEnabled:    req.WebSearchEnabled,
 		QuestionOrigin:      req.QuestionOrigin,
 		PageContext:         req.PageContext,
@@ -632,13 +653,14 @@ func (s *sessionService) buildAgentConfig(
 	isSharedAgent := req.SharedAgentReadOnly
 	applyPerRequestSkillScope(ctx, agentConfig, customAgent.Config.SkillsSelectionMode, req.SkillNames)
 	// 业务建模(§8 对话即选择):本条消息 @ 了业务域 → 会话级覆盖智能体的默认域绑定
-	if len(req.KgDomains) > 0 {
-		agentConfig.KgDomains = req.KgDomains
+	if req.Resume != nil || len(req.KgDomains) > 0 {
+		agentConfig.KgDomains = append([]string(nil), req.KgDomains...)
 		logger.Infof(ctx, "KgDomains overridden per-request: %v", req.KgDomains)
 	}
 	// 未绑定业务域 = 本体能力整体关闭。显式写进系统提示,避免模型把「没有 kg 工具」
 	// 误判成权限不足/数据不存在,或回退到旧 cube 行动工具后给出错误归因(回归报告 O-1)。
-	if note := kgDomainRunNote(agentConfig.KgDomains); note != "" {
+	if note := kgDomainRunNote(agentConfig.KgDomains); note != "" &&
+		(req.KgPublished == nil || req.KgPublished.State == types.AgentPublishedUnbound) {
 		if existing := strings.TrimSpace(req.RunNote); existing != "" {
 			req.RunNote = existing + "\n\n" + note
 		} else {

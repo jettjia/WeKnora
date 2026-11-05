@@ -185,16 +185,19 @@ type QARequest struct {
 	SkillNames          []string     // Per-request skill names from @mentions
 	// KgDomains 会话级业务建模域(§8 对话即选择):非空时覆盖智能体默认绑定,
 	// 决定本次对话 kg_* 工具是否注入与作用范围。
-	KgDomains           []string           // Per-request business-modeling domains from @mentions
-	ImageURLs           []string           // Image URLs for multimodal input
-	ImageDescription    string             // VLM-generated image description (fallback for non-vision models)
-	UserMessageID       string             // Created user message ID
-	LocalBrowserEnabled bool               // Explicit browser source preference for this request
-	WebSearchEnabled    bool               // Whether web search is enabled for this request
-	QuotedContext       string             // Quoted message content from IM quote-reply (appended at LLM prompt stage, not used for retrieval)
-	Attachments         MessageAttachments // File attachments (processed and ready for prompt injection)
-	QuestionOrigin      *QuestionOrigin    // Source of a picked suggested question; a retrieval hint only
-	PageContext         *PageContext       // Page the user has open; a hint inside the resolved scope only
+	KgDomains []string // Per-request business-modeling domains from @mentions
+	// KgPublished is server-selected runtime state. Resume restores it only
+	// from the durable run snapshot, never from a request payload.
+	KgPublished         *AgentPublishedModel `json:"-"`
+	ImageURLs           []string             // Image URLs for multimodal input
+	ImageDescription    string               // VLM-generated image description (fallback for non-vision models)
+	UserMessageID       string               // Created user message ID
+	LocalBrowserEnabled bool                 // Explicit browser source preference for this request
+	WebSearchEnabled    bool                 // Whether web search is enabled for this request
+	QuotedContext       string               // Quoted message content from IM quote-reply (appended at LLM prompt stage, not used for retrieval)
+	Attachments         MessageAttachments   // File attachments (processed and ready for prompt injection)
+	QuestionOrigin      *QuestionOrigin      // Source of a picked suggested question; a retrieval hint only
+	PageContext         *PageContext         // Page the user has open; a hint inside the resolved scope only
 	// AssistantAccess is the access level the user picked for the WeKnora
 	// assistant; the workspace ceiling still caps it. Ignored by other agents.
 	AssistantAccess AssistantAccessLevel

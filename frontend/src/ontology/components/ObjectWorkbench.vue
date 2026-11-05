@@ -31,6 +31,8 @@
             </div>
         </div>
 
+        <CapabilityPanel :domain-id="detail.domainId" :object-id="objectId" :versions="versions || []" :refresh-key="capabilityRefreshKey" @loaded="capabilityReport = $event" @locate="locateCapability" />
+        <p class="dw-hint">{{ t('kg.c1.assistantStatic') }}</p>
         <div class="dw-panel" style="padding: 0">
             <div class="ow-tabs">
                 <button v-for="ct in innerTabs" :key="ct.key" class="ow-tab" :class="{ on: tab === ct.key }" @click="tab = ct.key">{{ ct.label }}</button>
@@ -49,7 +51,7 @@
                             <span v-else class="ow-muted">{{ t('kg.object.reqNo') }}</span>
                         </template>
                         <template #bind="{ row }">
-                            <code class="ow-bindcode" :title="t('kg.picker.doctrine')" @click="openBind(row)">
+                            <code class="ow-bindcode" :title="t('kg.picker.doctrine')" :aria-disabled="!canEdit" @click="canEdit && openBind(row)">
                                 <template v-if="row.bind">{{ row.bind }}</template>
                                 <span v-else class="ow-unbound">⚠ {{ t('kg.object.unbound') }}</span>
                             </code>
@@ -70,7 +72,7 @@
 
                     <h4 class="dw-sectitle">{{ t('kg.object.metrics') }} <span class="dw-pill">{{ detail.metrics.length }}</span></h4>
                     <div v-for="m in detail.metrics" :key="m.id" class="dw-rowitem">
-                        <t-tag size="small" theme="success" variant="light">{{ t('kg.object.metricTag') }}</t-tag>
+                        <t-tag size="small" variant="outline">{{ t('kg.c1.metricDefined') }}</t-tag>
                         <span class="dw-rowitem__t"><b>{{ m.name }}</b> = <code>{{ m.expr }}</code></span>
                         <span class="ow-muted">{{ m.window }}</span>
                         <t-button variant="text" theme="danger" size="small" :disabled="!canEdit" @click="removeMetric(m)">×</t-button>
@@ -149,7 +151,7 @@
                     <t-drawer v-model:visible="runDrawer" :header="t('kg.gov.runHistory') + ' · ' + (runTarget?.name || '')" size="480px" :footer="false">
                         <t-table row-key="id" size="small" :data="runRows" :columns="runCols" :loading="runLoading">
                             <template #status="{ row }">
-                                <t-tag size="small" variant="light" :theme="row.status === 'success' ? 'success' : row.status === 'failed' ? 'danger' : row.status === 'pending' ? 'warning' : 'default'">{{ runStatusLabel(row.status) }}</t-tag>
+                                <t-tag size="small" variant="light" :theme="row.status === 'success' ? 'success' : row.status === 'failed' || row.status === 'unknown' ? 'danger' : row.status === 'pending' || row.status === 'executing' ? 'warning' : 'default'">{{ runStatusLabel(row.status) }}</t-tag>
                             </template>
                             <template #result="{ row }">
                                 <span class="ow-run-result">{{ runResultText(row) }}</span>
@@ -226,6 +228,7 @@
                         <t-tag size="small" :theme="cqTheme(c.status)" variant="light">{{ cqLabel(c.status) }}</t-tag>
                         <div class="ow-cqmain">
                             <div>{{ c.question }}</div>
+                            <CQEvidence :cq="c" :can-edit="canEdit" :readiness="cqReadiness(c.id)" :refresh-key="evidenceRefreshKey" @verified="capabilityRefreshKey++" />
                             <div v-if="c.trace?.length" class="ow-trace">
                                 <t-tag v-for="(h, i) in c.trace" :key="i" size="small" variant="outline">{{ h.kind }}:{{ h.name }}</t-tag>
                             </div>
@@ -283,6 +286,8 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import FieldPicker from './FieldPicker.vue'
+import CapabilityPanel from './CapabilityPanel.vue'
+import CQEvidence from './CQEvidence.vue'
 import {
     createAttribute, createMetric, deleteAction, deleteAttribute, deleteMetric, deleteObject,
     getObject, listActions, listCQs, listShapes, listVocabularies, updateAttribute,
@@ -292,7 +297,7 @@ import {
 import * as api from '../api'
 import { openOntologyAssistant, setOntologyAssistantContext } from '../assistant/state'
 
-const props = defineProps<{ objectId: string; canEdit: boolean; objectNames: Record<string, string>; domainName: string; refreshKey: number }>()
+const props = defineProps<{ objectId: string; canEdit: boolean; objectNames: Record<string, string>; domainName: string; refreshKey: number; versions?: api.Version[] }>()
 const emit = defineEmits<{
     (e: 'reload'): void
     (e: 'edit'): void
@@ -311,13 +316,31 @@ const detail = ref<ObjectDetail | null>(null)
 const shapes = ref<Shape[]>([])
 const cqs = ref<CQ[]>([])
 const vocabularies = ref<VocabularyWithTerms[]>([])
+const capabilityReport = ref<api.CapabilityReport | null>(null)
+const capabilityRefreshKey = ref(0)
+const evidenceRefreshKey = ref(0)
+function invalidateEvidence() {
+    capabilityReport.value = null
+    capabilityRefreshKey.value++
+    evidenceRefreshKey.value++
+}
+watch(() => props.refreshKey, invalidateEvidence)
+function cqReadiness(id: string) {
+    return capabilityReport.value?.source === 'workspace' ? capabilityReport.value.items.find(i => i.kind === 'cq' && i.id === id)?.readiness : undefined
+}
+function locateCapability(item: api.CapabilityItem) {
+    if (item.kind === 'cq') emit('gotoTab', 'cqs')
+    else if (item.kind === 'relation') tab.value = 'rel'
+    else if (item.kind === 'action') tab.value = 'act'
+    else tab.value = 'model'
+}
 
 // 对象内联入口:把当前对象带进业务建模助手，先生成建议再决定是否落草稿。
 function askAssistant() {
     const name = detail.value?.name || props.objectId
     setOntologyAssistantContext({ objectId: props.objectId, objectName: detail.value?.name || '', tab: tab.value })
     openOntologyAssistant(
-        `当前对象：${name}（ID: ${props.objectId}）。请检查它的属性完整性、物理绑定和关系，列出可改进的草稿建议；先说明将创建什么，不要直接写入。`,
+        `当前对象：${name}（ID: ${props.objectId}）。请仅做静态能力检查，说明定义、执行准备和实际验证证据的区别；不要自动运行 CQ、读取业务数据或声称已验证。检查属性完整性、物理绑定和关系，列出可改进的草稿建议；先说明将创建什么，不要直接写入。`,
     )
 }
 
@@ -331,7 +354,7 @@ const objName = (id: string) => props.objectNames[id] || id
 const parentName = computed(() => (detail.value?.parentId ? objName(detail.value.parentId) : ''))
 const outRels = computed(() => (detail.value?.relations || []).filter((r) => r.fromObjectId === detail.value?.id))
 const inRels = computed(() => (detail.value?.relations || []).filter((r) => r.toObjectId === detail.value?.id))
-const relatedCQs = computed(() => cqs.value.filter((c) => JSON.stringify(c.trace).includes(detail.value?.name || '___')))
+const relatedCQs = computed(() => cqs.value.filter((c) => c.verificationSpec?.objectId === props.objectId || JSON.stringify(c.trace || []).includes(detail.value?.name || '___')))
 const actions = computed(() => actionsAll.value.filter((a) => a.targetObjectId === detail.value?.id))
 const actionsAll = ref<Action[]>([])
 const innerTabs = computed(() => [
@@ -361,6 +384,7 @@ const actCols = [
 
 async function load() {
     if (!props.objectId) return
+    invalidateEvidence()
     detail.value = await getObject(props.objectId)
     const domainId = detail.value.domainId
     const [sh, cq, vb, acts] = await Promise.all([
@@ -391,15 +415,18 @@ function maskTitle(m: string) {
 async function cycleMask(row: Attribute) {
     row.mask = maskNext(row.mask)
     await updateAttribute(row.id, row)
+    invalidateEvidence()
     emit('reload')
 }
 
 function openAttr(row?: Attribute) {
+    if (!props.canEdit) return
     Object.assign(attrForm, row || { objectId: props.objectId, type: 'string', required: false, bind: '', mask: '', vocabId: '', note: '' })
     attrVisible.value = true
 }
 
 function openBind(row: Attribute) {
+    if (!props.canEdit) return
     openAttr(row)
     pickerVisible.value = true
 }
@@ -409,6 +436,7 @@ function onBind(v: string) {
 }
 
 async function saveAttr() {
+    if (!props.canEdit) return
     if (!(attrForm.name || '').trim()) {
         MessagePlugin.error(t('kg.common.nameRequired'))
         return
@@ -485,7 +513,7 @@ async function openRunHistory(a: Action) {
     }
 }
 function runStatusLabel(s: string) {
-    const map: Record<string, string> = { pending: t('kg.gov.runPending'), approved: t('kg.gov.runApproved'), rejected: t('kg.gov.runRejected'), success: t('kg.gov.runSuccess'), failed: t('kg.gov.runFailed') }
+    const map: Record<string, string> = { pending: t('kg.gov.runPending'), approved: t('kg.gov.runApproved'), rejected: t('kg.gov.runRejected'), success: t('kg.gov.runSuccess'), failed: t('kg.gov.runFailed'), executing: t('kg.gov.runExecuting'), unknown: t('kg.gov.runUnknown') }
     return map[s] || s
 }
 function runResultText(run: api.ActionRun) {
@@ -493,6 +521,7 @@ function runResultText(run: api.ActionRun) {
     const bits: string[] = []
     if (r.detail) bits.push(String(r.detail))
     if (r.httpStatus) bits.push(`HTTP ${r.httpStatus}`)
+    if (run.executionBlockReason) bits.push(run.executionBlockReason)
     return bits.join(' · ') || '—'
 }
 

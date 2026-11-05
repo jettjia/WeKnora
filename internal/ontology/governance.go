@@ -280,10 +280,7 @@ func (e *Engine) MergeObjects(ctx context.Context, tenantID uint64, userID, keep
 		fmt.Sprintf("对象「%s」并入「%s」(属性/口径/关系端点迁移)", merge.Name, keep.Name), OriginManual)
 	e.audit(ctx, tenantID, userID, AuditObjectUpdate, "object:"+keep.Name,
 		map[string]any{"merge": merge.Name, "domain": keep.DomainID})
-	// 引擎侧同步合并(best-effort):重投影以 PG 为准,此处保持引擎图即时一致
-	if err := e.ec.EngineMerge(ctx, classIRI(keep.Name), []string{classIRI(merge.Name)}); err != nil {
-		logger.Warnf(ctx, "[ontology] engine merge degraded: %v", err)
-	}
+	// This is a workspace change only; published graphs move at release time.
 	return keep, nil
 }
 
@@ -576,6 +573,17 @@ func parseImport(format, content string) (*DomainPackage, error) {
 		if len(pkg.Objects) == 0 && len(pkg.Relations) == 0 && len(pkg.Vocabularies) == 0 {
 			return nil, fmt.Errorf("包里没有可导入的本体元素")
 		}
+		// Validate package-local stable references before any draft writes. Runtime
+		// evidence is not a package field and is never imported.
+		for _, cq := range pkg.CQs {
+			spec, err := parseCQVerificationSpec(cq.VerificationSpec)
+			if err != nil {
+				return nil, err
+			}
+			if err := validateCQVerificationSpec(spec, pkg.Domain.ID, pkg.Objects, pkg.Attributes); err != nil {
+				return nil, err
+			}
+		}
 		return &pkg, nil
 	case "ttl":
 		pkg, err := parseTTLImport(content)
@@ -726,6 +734,13 @@ func (e *Engine) ApplyImport(ctx context.Context, tenantID uint64, userID, domai
 	d, err := e.repo.GetDomain(ctx, tenantID, domainID)
 	if err != nil {
 		return nil, err
+	}
+	for _, cq := range pkg.CQs {
+		if len(cq.VerificationSpec) > 0 {
+			if err := e.cqAuthorizeEditor(ctx, tenantID, userID, domainID); err != nil {
+				return nil, err
+			}
+		}
 	}
 	prev := e.buildImportPreview(ctx, tenantID, d, pkg)
 	if mode == "preview" {
@@ -960,11 +975,18 @@ func (e *Engine) ApplyImport(ctx context.Context, tenantID uint64, userID, domai
 		if existCQ[strings.ToLower(strings.TrimSpace(c.Question))] {
 			continue
 		}
-		_ = e.repo.CreateCQ(ctx, &CompetencyQuestion{
-			ID: newID(), TenantID: tenantID, DomainID: d.ID, Question: c.Question,
+		specRaw, err := e.remapImportedCQSpec(ctx, tenantID, d.ID, pkg, c.VerificationSpec)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := e.CreateCQ(ctx, tenantID, userID, &CompetencyQuestion{
+			DomainID: d.ID, Question: c.Question, VerificationSpec: specRaw,
 			Priority: c.Priority, Category: c.Category, Status: CQUnanswerable,
 			Note: c.Note, CreatedBy: userID,
-		})
+		}); err != nil {
+			return nil, err
+		}
+		existCQ[strings.ToLower(strings.TrimSpace(c.Question))] = true
 	}
 	e.audit(ctx, tenantID, userID, "domain.import", "domain:"+d.Name,
 		map[string]any{"objects": len(oldToNew), "attributes": attrCount, "relations": relCount,
@@ -975,6 +997,80 @@ func (e *Engine) ApplyImport(ctx context.Context, tenantID uint64, userID, domai
 	prev.Metrics.New = metCount
 	prev.Actions.New = actCount
 	return prev, nil
+}
+
+// remapImportedCQSpec resolves only package-local IDs by the same object and
+// attribute names used by the idempotent importer. Never retain foreign IDs.
+func (e *Engine) remapImportedCQSpec(ctx context.Context, tenantID uint64, domainID string, pkg *DomainPackage, raw types.JSON) (types.JSON, error) {
+	spec, err := parseCQVerificationSpec(raw)
+	if err != nil || spec == nil {
+		return raw, err
+	}
+	objects, err := e.repo.ListObjects(ctx, tenantID, domainID)
+	if err != nil {
+		return nil, err
+	}
+	objectName := objNameOf(pkg.Objects, spec.ObjectID)
+	objectID := ""
+	for _, o := range objects {
+		if strings.EqualFold(o.Name, objectName) {
+			if objectID != "" {
+				return nil, invalidInput("CQ import object reference is ambiguous")
+			}
+			objectID = o.ID
+		}
+	}
+	if objectID == "" {
+		return nil, invalidInput("CQ import object reference could not be resolved")
+	}
+	attrs, err := e.repo.ListAttributes(ctx, tenantID, objectID)
+	if err != nil {
+		return nil, err
+	}
+	remapAttribute := func(oldID string) (string, error) {
+		name := ""
+		for _, a := range pkg.Attributes {
+			if a.ID == oldID && a.ObjectID == spec.ObjectID {
+				name = a.Name
+			}
+		}
+		id := ""
+		for _, a := range attrs {
+			if name != "" && strings.EqualFold(a.Name, name) {
+				if id != "" {
+					return "", invalidInput("CQ import attribute reference is ambiguous")
+				}
+				id = a.ID
+			}
+		}
+		if id == "" {
+			return "", invalidInput("CQ import attribute reference could not be resolved")
+		}
+		return id, nil
+	}
+	for i := range spec.Filters {
+		spec.Filters[i].AttributeID, err = remapAttribute(spec.Filters[i].AttributeID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for i := range spec.Assertions {
+		if spec.Assertions[i].Kind == "column_present" {
+			spec.Assertions[i].AttributeID, err = remapAttribute(spec.Assertions[i].AttributeID)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	spec.ObjectID = objectID
+	if err := validateCQVerificationSpec(spec, domainID, objects, attrs); err != nil {
+		return nil, err
+	}
+	if spec.Filters == nil {
+		spec.Filters = []CQFilter{}
+	}
+	encoded, err := json.Marshal(spec)
+	return types.JSON(encoded), err
 }
 
 // ImportNewDomain 一步建域+导入(新环境的域交接入口):先解析包,域名缺省取包内域名,
@@ -2036,19 +2132,14 @@ func (e *Engine) builtinSuggestionFor(o *Object, d *Domain) *AlignmentSuggestion
 	return nil
 }
 
-// AdoptAlignment 采纳对齐建议:对象说明追加 owl:equivalentClass 备注(草稿区可评审),
-// 落变更与审计。幂等:同 IRI 重复采纳不重复追加。
+// AdoptAlignment records a reviewable workspace note, not an OWL axiom or
+// engine registry mutation. Repeated adoption of the same IRI is idempotent.
 func (e *Engine) AdoptAlignment(ctx context.Context, tenantID uint64, userID, objectID, targetIRI string) (*Object, error) {
 	o, err := e.repo.GetObject(ctx, tenantID, objectID)
 	if err != nil {
 		return nil, err
 	}
-	note := "对齐 owl:equivalentClass " + targetIRI
-	// 引擎侧登记先行(幂等,引擎按 source+relation+target 去重):
-	// PG 已有对齐记录时早退会跳过这里,导致引擎注册表缺失
-	if err := e.ec.RecordAlignment(ctx, classIRI(o.Name), targetIRI, "owl:equivalentClass"); err != nil {
-		logger.Warnf(ctx, "[ontology] engine record alignment degraded: %v", err)
-	}
+	note := "对齐建议（仅说明，非等价公理） " + targetIRI
 	if strings.Contains(o.Description, targetIRI) {
 		return o, nil
 	}
@@ -2072,13 +2163,12 @@ func (e *Engine) AdoptAlignment(ctx context.Context, tenantID uint64, userID, ob
 
 // VersionSnapshot loads one version's immutable snapshot for download.
 func (e *Engine) VersionSnapshot(ctx context.Context, tenantID uint64, versionID string) (*Version, error) {
-	var v Version
-	if err := e.repo.DB().WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, versionID).
-		First(&v).Error; err != nil {
-		return nil, fmt.Errorf("版本不存在")
+	v, err := e.repo.GetVersion(ctx, tenantID, versionID)
+	if err != nil {
+		return nil, err
 	}
 	if len(v.Snapshot) == 0 {
 		return nil, fmt.Errorf("该版本没有快照数据")
 	}
-	return &v, nil
+	return v, nil
 }

@@ -36,6 +36,7 @@ type KgListActionsInput struct{}
 type KgListActionsTool struct {
 	BaseTool
 	domainScope []string
+	workspace   bool // explicit legacy/test opt-in; production uses KgPublishedTools
 }
 
 func NewKgListActionsTool() *KgListActionsTool {
@@ -48,6 +49,9 @@ func (t *KgListActionsTool) WithDomainScope(domains []string) *KgListActionsTool
 }
 
 func (t *KgListActionsTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
+	if !t.workspace {
+		return kgUnpinned(), nil
+	}
 	eng := ontology.Default()
 	if eng == nil {
 		return kgUnavailable(), nil
@@ -86,6 +90,7 @@ type KgRunActionInput struct {
 type KgRunActionTool struct {
 	BaseTool
 	domainScope []string
+	workspace   bool // explicit legacy/test opt-in; production uses KgPublishedTools
 }
 
 func NewKgRunActionTool() *KgRunActionTool { return &KgRunActionTool{BaseTool: kgRunActionTool} }
@@ -96,6 +101,9 @@ func (t *KgRunActionTool) WithDomainScope(domains []string) *KgRunActionTool {
 }
 
 func (t *KgRunActionTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
+	if !t.workspace {
+		return kgUnpinned(), nil
+	}
 	eng := ontology.Default()
 	if eng == nil {
 		return kgUnavailable(), nil

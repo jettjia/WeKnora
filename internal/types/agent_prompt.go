@@ -165,6 +165,23 @@ func (p *AgentPrompt) TimelineView() *PendingPromptView {
 	}
 }
 
+// AgentPublishedModel freezes the ontology selection, including failure, for
+// one run. This is durable server state, not a user-selectable model version.
+// VersionID must be nonempty for the published state; resume never picks latest.
+type AgentPublishedModel struct {
+	State       string `json:"state"`
+	VersionID   string `json:"version_id,omitempty"`
+	VersionName string `json:"version_name,omitempty"`
+}
+
+const (
+	AgentPublishedReady       = "published"
+	AgentPublishedNone        = "no_published_version"
+	AgentPublishedUnavailable = "unavailable"
+	AgentPublishedLegacy      = "legacy_unpinned"
+	AgentPublishedUnbound     = "unbound"
+)
+
 // ResumableAgentRequest is the part of a QARequest needed to rebuild the run
 // on another replica. It holds the original query and durable request settings.
 type ResumableAgentRequest struct {
@@ -174,18 +191,20 @@ type ResumableAgentRequest struct {
 	Query     string `json:"query,omitempty"`
 	// AgentTenantID is the agent owner's workspace; it differs from the
 	// session's when the agent is shared.
-	AgentTenantID       uint64          `json:"agent_tenant_id,omitempty"`
-	SummaryModelID      string          `json:"summary_model_id,omitempty"`
-	ReasoningEffort     string          `json:"reasoning_effort,omitempty"`
-	SharedAgentReadOnly bool            `json:"shared_agent_read_only,omitempty"`
-	KnowledgeBaseIDs    []string        `json:"knowledge_base_ids,omitempty"`
-	KnowledgeIDs        []string        `json:"knowledge_ids,omitempty"`
-	TagScopes           []TagScope      `json:"tag_scopes,omitempty"`
-	MCPServiceIDs       []string        `json:"mcp_service_ids,omitempty"`
-	SkillNames          []string        `json:"skill_names,omitempty"`
-	WebSearchEnabled    bool            `json:"web_search_enabled,omitempty"`
-	QuestionOrigin      *QuestionOrigin `json:"question_origin,omitempty"`
-	PageContext         *PageContext    `json:"page_context,omitempty"`
+	AgentTenantID       uint64               `json:"agent_tenant_id,omitempty"`
+	SummaryModelID      string               `json:"summary_model_id,omitempty"`
+	ReasoningEffort     string               `json:"reasoning_effort,omitempty"`
+	SharedAgentReadOnly bool                 `json:"shared_agent_read_only,omitempty"`
+	KnowledgeBaseIDs    []string             `json:"knowledge_base_ids,omitempty"`
+	KnowledgeIDs        []string             `json:"knowledge_ids,omitempty"`
+	TagScopes           []TagScope           `json:"tag_scopes,omitempty"`
+	MCPServiceIDs       []string             `json:"mcp_service_ids,omitempty"`
+	SkillNames          []string             `json:"skill_names,omitempty"`
+	KgDomains           []string             `json:"kg_domains,omitempty"`
+	KgPublished         *AgentPublishedModel `json:"kg_published,omitempty"`
+	WebSearchEnabled    bool                 `json:"web_search_enabled,omitempty"`
+	QuestionOrigin      *QuestionOrigin      `json:"question_origin,omitempty"`
+	PageContext         *PageContext         `json:"page_context,omitempty"`
 	// AssistantAccess is the level the user asked for; the ceiling is
 	// applied again on resume, so lowering it in between takes effect.
 	AssistantAccess AssistantAccessLevel `json:"assistant_access,omitempty"`
