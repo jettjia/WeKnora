@@ -18,17 +18,23 @@ type ClickHouseAdapter struct{}
 // Name returns the connection type this adapter serves.
 func (ClickHouseAdapter) Name() string { return "clickhouse" }
 
-// DefaultPort returns the default port when the user left it blank.
-func (ClickHouseAdapter) DefaultPort() int { return 8123 }
+// DefaultPort is the native clickhouse:// protocol port, not HTTP's 8123.
+// Previously saved explicit ports remain unchanged; HTTP endpoints must be
+// reconfigured explicitly for the native listener rather than auto-probed.
+func (ClickHouseAdapter) DefaultPort() int { return 9000 }
 
 // Dialector builds the GORM dialector for a stored config.
 func (a ClickHouseAdapter) Dialector(cfg *ConnectionConfig) (gorm.Dialector, error) {
 	if cfg.Host == "" || cfg.Database == "" {
 		return nil, fmt.Errorf("ClickHouse 连接需要 host 和 database")
 	}
+	port := cfg.Port
+	if port == 0 {
+		port = a.DefaultPort()
+	}
 	u := url.URL{
 		Scheme: "clickhouse",
-		Host:   fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
+		Host:   fmt.Sprintf("%s:%d", cfg.Host, port),
 	}
 	u.User = url.UserPassword(cfg.Username, cfg.Password)
 	q := u.Query()

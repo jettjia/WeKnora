@@ -55,7 +55,7 @@ func TestDefaultPorts(t *testing.T) {
 	cases := map[string]int{
 		"mysql":      3306,
 		"postgres":   5432,
-		"clickhouse": 8123,
+		"clickhouse": 9000,
 		"sqlserver":  1433,
 		"mariadb":    3306,
 		"tidb":       4000,
