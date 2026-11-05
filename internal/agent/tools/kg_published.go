@@ -1,0 +1,305 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/Tencent/WeKnora/internal/ontology"
+	"github.com/Tencent/WeKnora/internal/types"
+)
+
+// KgPublishedTools is one run's immutable ontology view, shared by every kg_*
+// tool. It retains no context or authorization decision: each Execute checks
+// the current caller against current grants. A failed selection is also final.
+type KgPublishedTools struct {
+	engine    *ontology.Engine
+	view      *ontology.PublishedReadView
+	tenantID  uint64
+	domains   []string
+	selection types.AgentPublishedModel
+}
+
+// NewKgPublishedTools selects latest only for a NEW run (selection == nil).
+// A resumed run supplies its durable selection, including no-version/failure.
+// There is deliberately no workspace fallback and no version tool parameter.
+func NewKgPublishedTools(ctx context.Context, tenantID uint64, domains []string, selection *types.AgentPublishedModel) *KgPublishedTools {
+	t := &KgPublishedTools{engine: ontology.Default(), tenantID: tenantID, domains: append([]string(nil), domains...)}
+	if selection != nil {
+		t.selection = *selection
+		if selection.State != types.AgentPublishedReady || selection.VersionID == "" {
+			if selection.State == types.AgentPublishedReady || selection.State == "" {
+				t.selection.State = types.AgentPublishedUnavailable
+			}
+			return t
+		}
+	}
+	if len(domains) == 0 {
+		t.selection.State = types.AgentPublishedUnbound
+		return t
+	}
+	if t.engine == nil {
+		t.selection.State = types.AgentPublishedUnavailable
+		return t
+	}
+	view, err := t.engine.LoadPublishedReadView(ctx, tenantID, t.selection.VersionID)
+	if err != nil || view == nil || view.VersionID() == "" {
+		t.selection.State = types.AgentPublishedUnavailable
+		if selection == nil && errors.Is(err, ontology.ErrNotFound) {
+			t.selection.State = types.AgentPublishedNone
+		}
+		return t
+	}
+	// A named historical version must never be silently redirected to latest.
+	if selection != nil && view.VersionID() != selection.VersionID {
+		t.selection.State = types.AgentPublishedUnavailable
+		return t
+	}
+	t.view = view
+	t.selection = types.AgentPublishedModel{
+		State: types.AgentPublishedReady, VersionID: view.VersionID(), VersionName: view.VersionName(),
+	}
+	return t
+}
+
+func (t *KgPublishedTools) Selection() types.AgentPublishedModel { return t.selection }
+func (t *KgPublishedTools) Available() bool                      { return t != nil && t.view != nil }
+
+// Tool returns only fixed-view implementations. Action submissions use the
+// published contract executor; no tool can fall back to workspace definitions.
+func (t *KgPublishedTools) Tool(name string) types.Tool {
+	var base BaseTool
+	switch name {
+	case ToolKgSearch:
+		base = kgSearchTool
+	case ToolKgQuerySQL:
+		base = kgQuerySQLTool
+	case ToolKgTracePath:
+		base = kgTracePathTool
+	case ToolKgGetSubgraph:
+		base = kgGetSubgraphTool
+	case ToolKgEnhanceRAG:
+		base = kgEnhanceRAGTool
+	case ToolKgListActions:
+		base = kgListActionsTool
+		base.description = "List business actions from this run's fixed published model, including each action's executable flag, executionBlockReason and approvalRequired. Only executable actions can be submitted with kg_run_action; follow executionBlockReason for blocked definitions, and republish when execution references are missing. No workspace fallback."
+	case ToolKgRunAction:
+		base = kgRunActionTool
+		base.description = "Submit an executable action from kg_list_actions using this run's fixed published model and params matching its schema. The server rechecks current scope and authorization and freezes the execution contract. pending=true means submitted for approval, NOT executed: report the runId and approval hint. Never retry an uncertain outcome or fall back to a workspace action."
+	default:
+		return nil
+	}
+	return &kgPublishedTool{BaseTool: base, run: t}
+}
+
+type kgPublishedTool struct {
+	BaseTool
+	run *KgPublishedTools
+}
+
+func (t *kgPublishedTool) result(payload any, note, problem string) (*types.ToolResult, error) {
+	body := map[string]any{}
+	if payload != nil {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &body); err != nil {
+			return nil, err
+		}
+	}
+	body["modelVersionId"] = t.run.selection.VersionID
+	body["modelVersion"] = t.run.selection.VersionName
+	body["modelSource"] = "published"
+	if note != "" {
+		body["note"] = note
+	}
+	if problem != "" {
+		body["note"] = problem
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	return &types.ToolResult{Success: problem == "", Error: problem, Output: string(raw), Data: map[string]any{"json": string(raw)}}, nil
+}
+
+func (t *kgPublishedTool) fail(err error) (*types.ToolResult, error) {
+	return t.result(nil, "", err.Error())
+}
+
+const kgPublishedActionNote = "固定发布版本缺少完整行动执行引用，暂不可执行；请重新发布，不会调用当前工作区行动"
+
+func (t *kgPublishedTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
+	if !t.run.Available() {
+		return t.result(nil, "", "本轮没有可用的固定发布版本，知识图谱能力已禁用；不会读取工作区或重新选择最新版本")
+	}
+	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
+	userID, _ := ctx.Value(types.UserIDContextKey).(string)
+	if tenantID != t.run.tenantID {
+		return t.result(nil, "", "当前执行上下文与固定发布版本不匹配")
+	}
+	eng, view := t.run.engine, t.run.view
+	scope, err := eng.PublishedDomainScope(ctx, tenantID, userID, view, t.run.domains)
+	if err != nil {
+		return t.fail(err)
+	}
+	var payload any
+	var note string
+	audit := map[string]any{}
+	start := time.Now()
+	switch t.Name() {
+	case ToolKgSearch:
+		var input KgSearchInput
+		if err := json.Unmarshal(args, &input); err != nil {
+			return t.fail(fmt.Errorf("parse args: %w", err))
+		}
+		if len(input.Query) > 8192 {
+			return t.result(nil, "", "查询文本过长,最大允许8192字符")
+		}
+		mode := strings.ToLower(strings.TrimSpace(input.Mode))
+		if mode == "" {
+			mode = "keyword"
+		}
+		if mode != "keyword" && mode != "vector" {
+			return t.result(nil, "", fmt.Sprintf("mode 仅支持 keyword|vector,收到 %q", input.Mode))
+		}
+		var hits []ontology.SearchHit
+		hits, note, err = eng.SearchPublishedView(ctx, tenantID, view, input.Query, mode, input.TopK, scope)
+		if mode == "vector" && note != "" {
+			mode = "keyword"
+		}
+		payload = map[string]any{"hits": hits, "count": len(hits), "mode": mode}
+		audit["summary"], audit["rows"] = "query="+input.Query, len(hits)
+	case ToolKgQuerySQL:
+		var input KgQuerySQLInput
+		if err := json.Unmarshal(args, &input); err != nil {
+			return t.fail(fmt.Errorf("parse args: %w", err))
+		}
+		var result *ontology.QueryResult
+		result, err = eng.QueryPublishedView(ctx, tenantID, userID, view, input.Object, input.Filters, input.Limit, scope)
+		payload = result
+		if result != nil {
+			audit["summary"], audit["object"], audit["rows"] = "对象="+input.Object, input.Object, len(result.Rows)
+			audit["sql"], audit["source"] = result.SQL, result.Source
+		}
+	case ToolKgTracePath:
+		var input KgTracePathInput
+		if err := json.Unmarshal(args, &input); err != nil {
+			return t.fail(fmt.Errorf("parse args: %w", err))
+		}
+		var paths [][]string
+		paths, err = eng.TracePublishedView(ctx, tenantID, view, input.FromObject, input.ToObject, scope)
+		payload = map[string]any{"paths": paths, "count": len(paths)}
+		audit["summary"], audit["rows"] = input.FromObject+" → "+input.ToObject, len(paths)
+	case ToolKgGetSubgraph:
+		var input KgGetSubgraphInput
+		if err := json.Unmarshal(args, &input); err != nil {
+			return t.fail(fmt.Errorf("parse args: %w", err))
+		}
+		if input.Depth <= 0 {
+			input.Depth = 2
+		}
+		if input.Depth > 5 {
+			input.Depth = 5
+		}
+		var graph *ontology.Subgraph
+		graph, err = eng.SubgraphPublishedView(ctx, tenantID, view, input.CenterObject, input.Depth, scope)
+		payload = graph
+		if graph != nil {
+			audit["summary"], audit["nodes"], audit["edges"] = "center="+input.CenterObject, len(graph.Nodes), len(graph.Edges)
+		}
+	case ToolKgEnhanceRAG:
+		var input KgEnhanceRAGInput
+		if err := json.Unmarshal(args, &input); err != nil {
+			return t.fail(fmt.Errorf("parse args: %w", err))
+		}
+		if len(input.Question) > 8192 {
+			return t.result(nil, "", "问题文本过长,最大允许8192字符")
+		}
+		var enhancement *ontology.RAGEnhancement
+		enhancement, note, err = eng.EnhancePublishedView(ctx, tenantID, view, input.Question, scope)
+		payload = enhancement
+		if enhancement != nil {
+			audit["summary"], audit["objects"] = "question="+input.Question[:min(100, len(input.Question))], len(enhancement.MentionedObjects)
+		}
+	case ToolKgListActions:
+		var actions []ontology.PublishedActionSummary
+		actions, err = eng.ActionsPublishedView(ctx, tenantID, view, scope)
+		payload = map[string]any{"actions": actions, "count": len(actions)}
+		audit["summary"], audit["rows"] = "发布行动定义及可执行性", len(actions)
+	case ToolKgRunAction:
+		var input KgRunActionInput
+		if err := json.Unmarshal(args, &input); err != nil {
+			return t.fail(fmt.Errorf("parse args: %w", err))
+		}
+		if strings.TrimSpace(input.ActionID) == "" {
+			return t.result(nil, "", "action_id 不能为空，请先使用 kg_list_actions 选择行动")
+		}
+		// Resolve only against the fixed view after checking current grants.
+		// Old snapshots without execution references remain read-only, even if
+		// the workspace now contains a runnable action with the same ID.
+		actions, err := eng.ActionsPublishedView(ctx, tenantID, view, scope)
+		if err != nil {
+			return t.fail(err)
+		}
+		var selected *ontology.PublishedActionSummary
+		for i := range actions {
+			if actions[i].ID == input.ActionID {
+				selected = &actions[i]
+				break
+			}
+		}
+		if selected == nil {
+			return t.result(map[string]any{"executable": false}, "", "该行动不在本轮固定发布版本及当前授权业务域范围内")
+		}
+		if !selected.Executable {
+			reason := selected.ExecutionBlockReason
+			if reason == "" {
+				reason = kgPublishedActionNote
+			}
+			return t.result(map[string]any{"executable": false, "executionBlockReason": reason}, "", reason)
+		}
+		res, err := eng.RunPublishedAction(ctx, tenantID, userID, view, input.ActionID, input.Params, scope)
+		if err != nil {
+			return t.fail(err)
+		}
+		if res == nil {
+			return t.result(nil, "", "行动提交未返回结果，请核对执行记录；不要自动重试")
+		}
+		// Submission and attempts are audited by the service with run/contract
+		// identity. Do not duplicate them as a kg.query audit.
+		problem := ""
+		if !res.OK && !res.Pending {
+			problem = res.Detail
+			if problem == "" {
+				problem = "行动执行未成功，请核对执行记录"
+			}
+		}
+		return t.result(res, "", problem)
+	}
+	if err != nil {
+		return t.fail(err)
+	}
+	audit["modelVersionId"], audit["modelVersion"], audit["modelSource"] = view.VersionID(), view.VersionName(), "published"
+	audit["duration_ms"], audit["note"] = time.Since(start).Milliseconds(), note
+	eng.RecordKGQuery(ctx, tenantID, userID, t.Name(), audit)
+	return t.result(payload, note, "")
+}
+
+// Legacy workspace implementations are opt-in for their focused tests only.
+// Default construction must not provide a back door around the fixed registry.
+func kgUnpinned() *types.ToolResult {
+	return &types.ToolResult{Success: false, Error: "知识图谱工具未绑定本轮发布版本，拒绝读取或执行当前工作区；请使用固定发布视图注册"}
+}
+
+func (t *KgSearchTool) WithWorkspace() *KgSearchTool           { t.workspace = true; return t }
+func (t *KgQuerySQLTool) WithWorkspace() *KgQuerySQLTool       { t.workspace = true; return t }
+func (t *KgTracePathTool) WithWorkspace() *KgTracePathTool     { t.workspace = true; return t }
+func (t *KgGetSubgraphTool) WithWorkspace() *KgGetSubgraphTool { t.workspace = true; return t }
+func (t *KgEnhanceRAGTool) WithWorkspace() *KgEnhanceRAGTool   { t.workspace = true; return t }
+func (t *KgListActionsTool) WithWorkspace() *KgListActionsTool { t.workspace = true; return t }
+func (t *KgRunActionTool) WithWorkspace() *KgRunActionTool     { t.workspace = true; return t }
