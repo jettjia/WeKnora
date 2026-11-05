@@ -1,7 +1,7 @@
 package ontology
 
-// TASK-2 回归:kg_get_subgraph 分层批量查询必须与旧逐节点 BFS 输出完全一致,
-// 且查询次数不随节点数增长。
+// TASK-2 回归:正常本域已发布图的分层批量查询必须与旧逐节点 BFS 输出一致,
+// 且查询次数不随节点数增长。异常端点的过滤语义由 subgraph_scope_test.go 单独断言。
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// legacyGetSubgraphScoped 是修复前的逐节点 BFS,仅用于等价性断言。
+// legacyGetSubgraphScoped 是修复前的逐节点 BFS,仅用于正常本域图的等价性断言。
 func legacyGetSubgraphScoped(ctx context.Context, e *Engine, tenantID uint64, centerObject string, maxDepth int, domainIDs []string) (*Subgraph, error) {
 	if maxDepth <= 0 || maxDepth > 5 {
 		maxDepth = 2
@@ -129,8 +129,13 @@ func TestGetSubgraphBatchEquivalent(t *testing.T) {
 	mkObj := func(name, status string) *Object {
 		o, err := eng.CreateObject(ctx, tenant, user, &Object{DomainID: dom.ID, Name: name, Status: status, CreatedAt: stamp()})
 		require.NoError(t, err)
-		_, err = eng.CreateAttribute(ctx, tenant, user, &Attribute{ObjectID: o.ID, Name: name + "属性", Type: AttrString, CreatedAt: stamp()})
-		require.NoError(t, err)
+		for i, order := range []int{2, 0, 1, 1} {
+			_, err = eng.CreateAttribute(ctx, tenant, user, &Attribute{
+				ObjectID: o.ID, Name: fmt.Sprintf("%s属性%d", name, i), Type: AttrString,
+				SortOrder: order, CreatedAt: stamp(),
+			})
+			require.NoError(t, err)
+		}
 		return o
 	}
 	center := mkObj("中心", ObjectPublished)
@@ -146,7 +151,6 @@ func TestGetSubgraphBatchEquivalent(t *testing.T) {
 	for i := 1; i <= 5; i++ {
 		layer3 = append(layer3, mkObj(fmt.Sprintf("K%d", i), ObjectPublished))
 	}
-	draft := mkObj("草稿邻居", ObjectDraft)
 
 	mkRel := func(from, to *Object, name string) {
 		_, err := eng.CreateRelation(ctx, tenant, user, &Relation{
@@ -165,9 +169,8 @@ func TestGetSubgraphBatchEquivalent(t *testing.T) {
 	}
 	mkRel(layer2[1], layer1[1], "M2回N2") // 环
 	mkRel(layer1[1], layer2[0], "N2到M1") // 菱形共享节点
-	mkRel(layer1[0], draft, "N1到草稿")     // 草稿邻居:边保留、节点不可见
 
-	for _, depth := range []int{1, 2, 3, 5} {
+	for _, depth := range []int{-1, 0, 1, 2, 3, 5, 6} {
 		want, err := legacyGetSubgraphScoped(ctx, eng, tenant, "中心", depth, nil)
 		require.NoError(t, err)
 		got, err := eng.GetSubgraphScoped(ctx, tenant, "中心", depth, nil)
