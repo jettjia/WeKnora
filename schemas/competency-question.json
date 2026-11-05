@@ -1,0 +1,24 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://weknora.dev/schemas/competency-question.json",
+  "title": "CompetencyQuestion",
+  "description": "CQ definition. Status/trace are conceptual coverage only; runtime validation evidence is never a definition field.",
+  "type": "object",
+  "properties": {
+    "id": {"type": "string", "maxLength": 36},
+    "tenantId": {"type": "integer", "minimum": 1},
+    "domainId": {"type": "string", "maxLength": 36},
+    "question": {"type": "string", "minLength": 1},
+    "priority": {"type": "string"},
+    "category": {"type": "string"},
+    "status": {"type": "string"},
+    "trace": {"type": ["array", "null"]},
+    "verificationSpec": {"$ref": "cq-verification-spec.json"},
+    "note": {"type": "string"},
+    "createdBy": {"type": "string"},
+    "createdAt": {"type": "string", "format": "date-time"},
+    "updatedAt": {"type": "string", "format": "date-time"}
+  },
+  "required": ["domainId", "question"],
+  "additionalProperties": false
+}
