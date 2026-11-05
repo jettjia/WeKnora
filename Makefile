@@ -389,6 +389,8 @@ dev-engine:
 	- docker rm -f weknora-semantica-engine-dev
 	docker run -d --name weknora-semantica-engine-dev -p 18000:8000 \
 		-e SEMANTICA_ALLOW_ANONYMOUS=true \
+		-e PUBLISHED_PROJECTION_DB=/data/published/projections.sqlite \
+		-v weknora-ontology-published-dev:/data/published \
 		--restart unless-stopped \
 		weknora-ontology/semantica-engine:0.7.0
 	@echo "semantica engine ready: http://127.0.0.1:18000/healthz"

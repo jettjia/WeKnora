@@ -7,7 +7,7 @@
 # 不加本 overlay = 模块完全不部署，官方部署行为零变化。
 # ONTOLOGY_* 配置：本文件 app 服务以 environment 插值读取，值来自 --env-file 链
 # （.env.docker > .env.local > .env）：docker 部署值放 .env.docker（服务名引擎），
-# 本地开发(.env.local + make dev-engine)不受影响。引擎无状态，可随时重建。
+# 本地开发(.env.local + make dev-engine)不受影响。发布区 SQLite 卷保留投影与 generation fence。
 services:
   semantica-engine:
     build:
@@ -19,10 +19,13 @@ services:
     expose:
       - "8000"
     environment:
-      # 引擎仅在内网可达且不发布宿主端口；批次 8 起如需更强鉴权可改设
-      # SEMANTICA_API_KEY 并让 BFF 以 ONTOLOGY_ENGINE_API_KEY 携带。
-      # 未开启匿名/未设 Key 时，受保护路由一律 503。
-      - SEMANTICA_ALLOW_ANONYMOUS=true
+      # 默认关闭匿名；同一配置分别注入引擎及BFF，不回显或写入模型快照。
+      # 未设Key且未显式开启匿名时，受保护路由拒绝服务，不能误判为部署完成。
+      - SEMANTICA_API_KEY=${ONTOLOGY_ENGINE_API_KEY:-}
+      - SEMANTICA_ALLOW_ANONYMOUS=${ONTOLOGY_ENGINE_ALLOW_ANONYMOUS:-false}
+      - PUBLISHED_PROJECTION_DB=/data/published/projections.sqlite
+    volumes:
+      - ontology-published-data:/data/published
     # 健康检查:官方镜像为 python:3.11-slim(无 curl),用内嵌 urllib 探活
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
@@ -42,6 +45,7 @@ services:
       - ONTOLOGY_ENABLE=${ONTOLOGY_ENABLE:-true}
       - ONTOLOGY_ENGINE_URL=${ONTOLOGY_ENGINE_URL:-http://semantica-engine:8000}
       - ONTOLOGY_ENGINE_TIMEOUT=${ONTOLOGY_ENGINE_TIMEOUT:-60}
+      - ONTOLOGY_ENGINE_API_KEY=${ONTOLOGY_ENGINE_API_KEY:-}
       - ONTOLOGY_AUDIT_LIMIT=${ONTOLOGY_AUDIT_LIMIT:-100}
       - ONTOLOGY_ENFORCE_DOMAIN_GRANTS=${ONTOLOGY_ENFORCE_DOMAIN_GRANTS:-true}
       - ONTOLOGY_SECRET_KEY=${ONTOLOGY_SECRET_KEY:-}
@@ -62,6 +66,9 @@ services:
     restart: unless-stopped
     networks:
       - WeKnora-network
+
+volumes:
+  ontology-published-data:
 
 networks:
   WeKnora-network:

@@ -1,0 +1,4 @@
+# Runtime RDF stack, also used by standalone tests (no Semantica required).
+rdflib==7.1.4
+pyshacl==0.30.1
+owlrl==7.1.4
