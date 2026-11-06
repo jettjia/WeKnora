@@ -55,6 +55,7 @@ var versionedSQLiteTables = []string{
 	"ontology_cq_validation_runs",   // fork 000024: runtime evidence, not model state
 	"ontology_cube_object_mappings", // fork 000025: explicit authoring opt-ins
 	"ontology_cube_read_policies",   // fork 000025: live principal policies
+	"credential_vault_items",
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
@@ -100,7 +101,7 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 51
+const expectedSQLiteMigrationVersion = 52
 
 // The fork sequence (migrations/fork-sqlite) books against its own watermark
 // table; 000001-000004 stay reserved for the feat/jett-0.8.2 line (semantic /

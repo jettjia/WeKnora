@@ -39,6 +39,7 @@ const (
 	ChannelIMA              = "ima"               // Tencent IMA (ima.qq.com)
 	ChannelSeafile          = "seafile"           // Seafile
 	ChannelPDS              = "pds"               // Alibaba Cloud PDS (Drive and Photo Service)
+	ChannelNextcloud        = "nextcloud"         // Nextcloud
 )
 
 // Knowledge parse status constants
