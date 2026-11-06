@@ -77,6 +77,8 @@ func (t *KgPublishedTools) Tool(name string) types.Tool {
 	switch name {
 	case ToolKgSearch:
 		base = kgSearchTool
+	case ToolKgCatalog:
+		base = kgCatalogTool
 	case ToolKgQuery:
 		base = kgQueryTool
 	case ToolKgQuerySQL:
@@ -171,13 +173,29 @@ func (t *kgPublishedTool) Execute(ctx context.Context, args json.RawMessage) (*t
 		if mode != "keyword" && mode != "vector" {
 			return t.result(nil, "", fmt.Sprintf("mode 仅支持 keyword|vector,收到 %q", input.Mode))
 		}
+		topK := input.TopK
+		if topK == 0 {
+			topK = input.TopKAlt
+		}
 		var hits []ontology.SearchHit
-		hits, note, err = eng.SearchPublishedView(ctx, tenantID, view, input.Query, mode, input.TopK, scope)
+		var counts map[string]int
+		hits, counts, note, err = eng.SearchPublishedViewDetailed(ctx, tenantID, view, input.Query, mode, topK, scope)
 		if mode == "vector" && note != "" {
 			mode = "keyword"
 		}
-		payload = map[string]any{"hits": hits, "count": len(hits), "mode": mode}
+		payload = map[string]any{"hits": hits, "count": len(hits), "mode": mode, "countsByKind": counts}
 		audit["summary"], audit["rows"] = "query="+input.Query, len(hits)
+	case ToolKgCatalog:
+		var input KgCatalogInput
+		if err := json.Unmarshal(args, &input); err != nil {
+			return t.fail(fmt.Errorf("parse args: %w", err))
+		}
+		catalog, err := eng.CatalogPublishedView(ctx, tenantID, view, t.run.domains, input.DomainID, input.ObjectID, input.Limit, input.Offset)
+		if err != nil {
+			return t.fail(err)
+		}
+		payload = catalog
+		audit["summary"] = "catalog"
 	case ToolKgQuery:
 		var input ontology.CubeBusinessQuery
 		// Fail closed on arbitrary Cube JSON, SQL, version overrides and unknown

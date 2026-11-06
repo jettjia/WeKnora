@@ -1,0 +1,201 @@
+package ontology
+
+import (
+	"context"
+	"sort"
+)
+
+// Published catalog DTOs are metadata only: no SQL, physical bindings, Cube
+// members or read-policy details. Everything is derived from one pinned view.
+type CatalogDomain struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	ObjectCount int    `json:"objectCount"`
+}
+
+type CatalogObject struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Description    string `json:"description,omitempty"`
+	AttributeCount int    `json:"attributeCount"`
+	MetricCount    int    `json:"metricCount"`
+	RelationCount  int    `json:"relationCount"`
+}
+
+type CatalogAttr struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Required bool   `json:"required"`
+	Mask     string `json:"mask,omitempty"`
+}
+
+type CatalogMetric struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type CatalogRelation struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	FromObjectID string `json:"fromObjectId"`
+	FromObject   string `json:"fromObject"`
+	ToObjectID   string `json:"toObjectId"`
+	ToObject     string `json:"toObject"`
+}
+
+type CatalogObjectDetail struct {
+	CatalogObject
+	Attributes []CatalogAttr     `json:"attributes"`
+	Metrics    []CatalogMetric   `json:"metrics"`
+	Relations  []CatalogRelation `json:"relations"`
+}
+
+type PublishedCatalog struct {
+	Domains []CatalogDomain      `json:"domains,omitempty"`
+	Objects []CatalogObject      `json:"objects,omitempty"`
+	Object  *CatalogObjectDetail `json:"object,omitempty"`
+	Total   int                  `json:"total"`
+	Counts  map[string]int       `json:"counts,omitempty"`
+}
+
+func catalogLimit(limit int) int {
+	if limit <= 0 {
+		return 20
+	}
+	if limit > 50 {
+		return 50
+	}
+	return limit
+}
+
+func (v *PublishedReadView) objectRelations(objectID string, allowed map[string]bool) []CatalogRelation {
+	out := []CatalogRelation{}
+	for _, r := range v.state.Relations {
+		if r.Status != ObjectPublished || (r.FromObjectID != objectID && r.ToObjectID != objectID) {
+			continue
+		}
+		from, fromOK := v.objects[r.FromObjectID]
+		to, toOK := v.objects[r.ToObjectID]
+		if !fromOK || !toOK || from.Status != ObjectPublished || to.Status != ObjectPublished {
+			continue
+		}
+		if !allowed[from.DomainID] || !allowed[to.DomainID] {
+			continue
+		}
+		out = append(out, CatalogRelation{ID: r.ID, Name: r.Name, FromObjectID: from.ID, FromObject: from.Name, ToObjectID: to.ID, ToObject: to.Name})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func (v *PublishedReadView) catalogObject(object Object, allowed map[string]bool) CatalogObject {
+	metrics := 0
+	for _, m := range v.state.Metrics {
+		if m.ObjectID == object.ID {
+			metrics++
+		}
+	}
+	return CatalogObject{ID: object.ID, Name: object.Name, Description: object.Description,
+		AttributeCount: len(v.attributes[object.ID]), MetricCount: metrics, RelationCount: len(v.objectRelations(object.ID, allowed))}
+}
+
+func (v *PublishedReadView) catalogObjectDetail(object Object, allowed map[string]bool) *CatalogObjectDetail {
+	detail := &CatalogObjectDetail{CatalogObject: v.catalogObject(object, allowed), Attributes: []CatalogAttr{}, Metrics: []CatalogMetric{}, Relations: v.objectRelations(object.ID, allowed)}
+	for _, a := range v.attributes[object.ID] {
+		detail.Attributes = append(detail.Attributes, CatalogAttr{ID: a.ID, Name: a.Name, Type: a.Type, Required: a.Required, Mask: a.Mask})
+	}
+	for _, m := range v.state.Metrics {
+		if m.ObjectID == object.ID {
+			detail.Metrics = append(detail.Metrics, CatalogMetric{ID: m.ID, Name: m.Name})
+		}
+	}
+	sort.SliceStable(detail.Metrics, func(i, j int) bool {
+		if detail.Metrics[i].Name != detail.Metrics[j].Name {
+			return detail.Metrics[i].Name < detail.Metrics[j].Name
+		}
+		return detail.Metrics[i].ID < detail.Metrics[j].ID
+	})
+	return detail
+}
+
+func (v *PublishedReadView) catalog(allowed map[string]bool, domainID, objectID string, limit, offset int) (*PublishedCatalog, error) {
+	limit = catalogLimit(limit)
+	if offset < 0 {
+		offset = 0
+	}
+	if objectID != "" {
+		object, ok := v.objects[objectID]
+		if !ok || object.Status != ObjectPublished || !allowed[object.DomainID] {
+			return nil, ErrNotFound
+		}
+		detail := v.catalogObjectDetail(object, allowed)
+		return &PublishedCatalog{Object: detail, Total: 1, Counts: map[string]int{
+			"attributes": len(detail.Attributes), "metrics": len(detail.Metrics), "relations": len(detail.Relations)}}, nil
+	}
+	if domainID != "" {
+		if !allowed[domainID] {
+			return nil, ErrNotFound
+		}
+		objects := make([]CatalogObject, 0, len(v.objects))
+		for _, object := range v.state.Objects {
+			if object.DomainID == domainID && object.Status == ObjectPublished && v.objects[object.ID].Status == ObjectPublished {
+				objects = append(objects, v.catalogObject(v.objects[object.ID], allowed))
+			}
+		}
+		sort.SliceStable(objects, func(i, j int) bool {
+			if objects[i].Name != objects[j].Name {
+				return objects[i].Name < objects[j].Name
+			}
+			return objects[i].ID < objects[j].ID
+		})
+		total := len(objects)
+		if offset > total {
+			offset = total
+		}
+		end := min(offset+limit, total)
+		return &PublishedCatalog{Objects: objects[offset:end], Total: total, Counts: map[string]int{"objects": total}}, nil
+	}
+	domains := make([]CatalogDomain, 0, len(allowed))
+	for id := range allowed {
+		domain, ok := v.domains[id]
+		if !ok {
+			continue
+		}
+		count := 0
+		for _, object := range v.state.Objects {
+			if object.DomainID == id && object.Status == ObjectPublished {
+				count++
+			}
+		}
+		domains = append(domains, CatalogDomain{ID: domain.ID, Name: domain.Name, Description: domain.Description, ObjectCount: count})
+	}
+	sort.SliceStable(domains, func(i, j int) bool {
+		if domains[i].Name != domains[j].Name {
+			return domains[i].Name < domains[j].Name
+		}
+		return domains[i].ID < domains[j].ID
+	})
+	total := len(domains)
+	if offset > total {
+		offset = total
+	}
+	end := min(offset+limit, total)
+	return &PublishedCatalog{Domains: domains[offset:end], Total: total, Counts: map[string]int{"domains": total}}, nil
+}
+
+// CatalogPublishedView returns a bounded, permission-filtered catalog of the
+// pinned publication. It never falls back to the workspace or another version.
+func (e *Engine) CatalogPublishedView(ctx context.Context, tenantID uint64, view *PublishedReadView, scope []string, domainID, objectID string, limit, offset int) (*PublishedCatalog, error) {
+	allowed, err := e.publishedAllowedDomains(ctx, tenantID, view, scope)
+	if err != nil {
+		return nil, err
+	}
+	return view.catalog(allowed, domainID, objectID, limit, offset)
+}

@@ -8,6 +8,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+
+	"github.com/Tencent/WeKnora/internal/searchutil"
 )
 
 const (
@@ -40,20 +43,122 @@ type publishedSearchElement struct {
 	name     string
 	detail   string
 	text     string
+
+	nameLower string
+	textLower string
+	tokens    []string
+	aliases   []string
+}
+
+// searchTokens keeps underscores inside identifiers so total_amount remains one
+// strong token, while also indexing its parts for queries like "amount". Other
+// punctuation and whitespace separate tokens; CJK uses jieba search mode.
+func searchTokens(text string) []string {
+	text = strings.ToLower(strings.TrimSpace(text))
+	if text == "" {
+		return nil
+	}
+	var normalized strings.Builder
+	normalized.Grow(len(text))
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+			normalized.WriteRune(r)
+		} else {
+			normalized.WriteRune(' ')
+		}
+	}
+	set := searchutil.TokenizeSimple(normalized.String())
+	out := make([]string, 0, len(set)*2)
+	for token := range set {
+		out = append(out, token)
+		if strings.Contains(token, "_") {
+			for _, part := range strings.Split(token, "_") {
+				if len([]rune(part)) > 1 {
+					out = append(out, part)
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	deduped := out[:0]
+	for _, token := range out {
+		if len(deduped) == 0 || deduped[len(deduped)-1] != token {
+			deduped = append(deduped, token)
+		}
+	}
+	return deduped
+}
+
+func (el *publishedSearchElement) prepare(aliases []string) {
+	el.nameLower = strings.ToLower(strings.TrimSpace(el.name))
+	el.textLower = strings.ToLower(el.text)
+	el.tokens = searchTokens(el.name + " " + el.text + " " + el.detail)
+	el.aliases = aliases
+}
+
+func tokenIn(tokens []string, token string) bool {
+	i := sort.SearchStrings(tokens, token)
+	return i < len(tokens) && tokens[i] == token
+}
+
+func allTokensInName(name string, tokens []string) bool {
+	if len(tokens) == 0 {
+		return false
+	}
+	for _, token := range tokens {
+		if !strings.Contains(name, token) {
+			return false
+		}
+	}
+	return true
+}
+
+func aliasMatches(aliases, queryTokens []string, query string) bool {
+	for _, alias := range aliases {
+		if alias == "" {
+			continue
+		}
+		if alias == query {
+			return true
+		}
+		aliasTokens := searchTokens(alias)
+		for _, token := range queryTokens {
+			if tokenIn(aliasTokens, token) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (v *PublishedReadView) searchElements() []publishedSearchElement {
 	out := make([]publishedSearchElement, 0, len(v.state.Objects)+len(v.state.Attributes))
 	published := func(id string) (Object, bool) { o, ok := v.objects[id]; return o, ok && o.Status == ObjectPublished }
+	termsByVocab := make(map[string][]string, len(v.state.Vocabularies))
+	for _, term := range v.state.Terms {
+		termsByVocab[term.VocabularyID] = append(termsByVocab[term.VocabularyID], term.Label)
+	}
+	for _, labels := range termsByVocab {
+		sort.Strings(labels)
+	}
 	for _, o := range v.state.Objects {
 		if o.Status != ObjectPublished {
 			continue
 		}
-		out = append(out, publishedSearchElement{id: o.ID, kind: "对象", domainID: o.DomainID, objectID: o.ID, name: o.Name, detail: o.Description,
-			text: fmt.Sprintf("对象 %s：%s（别名 %s）", o.Name, truncRunes(o.Description, 240), o.Alias)})
+		el := publishedSearchElement{id: o.ID, kind: "对象", domainID: o.DomainID, objectID: o.ID, name: o.Name, detail: o.Description,
+			text: fmt.Sprintf("对象 %s：%s（别名 %s）", o.Name, truncRunes(o.Description, 240), o.Alias)}
+		el.prepare(splitAlias(o.Alias))
+		out = append(out, el)
 		for _, a := range v.attributes[o.ID] {
-			out = append(out, publishedSearchElement{id: a.ID, kind: "属性", domainID: o.DomainID, objectID: o.ID, name: o.Name + "." + a.Name, detail: a.Bind,
-				text: fmt.Sprintf("%s 的属性 %s：%s（绑定 %s）", o.Name, a.Name, truncRunes(a.Note, 120), a.Bind)})
+			text := fmt.Sprintf("%s 的属性 %s：%s（绑定 %s）", o.Name, a.Name, truncRunes(a.Note, 120), a.Bind)
+			// Controlled vocabulary labels act as aliases for the bound attribute
+			// without becoming a second attribute row.
+			if labels := termsByVocab[a.VocabID]; len(labels) > 0 {
+				text += " 术语 " + strings.Join(labels, " ")
+			}
+			el := publishedSearchElement{id: a.ID, kind: "属性", domainID: o.DomainID, objectID: o.ID, name: o.Name + "." + a.Name, detail: a.Bind, text: text}
+			el.prepare(nil)
+			out = append(out, el)
 		}
 	}
 	for _, r := range v.state.Relations {
@@ -62,16 +167,20 @@ func (v *PublishedReadView) searchElements() []publishedSearchElement {
 		if r.Status != ObjectPublished || !fromOK || !toOK {
 			continue
 		}
-		out = append(out, publishedSearchElement{id: r.ID, kind: "关系", domainID: r.DomainID, objectID: from.ID, fromID: from.ID, toID: to.ID, name: r.Name,
-			detail: from.Name + " → " + to.Name, text: fmt.Sprintf("关系 %s：%s → %s %s", r.Name, from.Name, to.Name, truncRunes(r.Description, 120))})
+		el := publishedSearchElement{id: r.ID, kind: "关系", domainID: r.DomainID, objectID: from.ID, fromID: from.ID, toID: to.ID, name: r.Name,
+			detail: from.Name + " → " + to.Name, text: fmt.Sprintf("关系 %s：%s → %s %s", r.Name, from.Name, to.Name, truncRunes(r.Description, 120))}
+		el.prepare(nil)
+		out = append(out, el)
 	}
 	for _, m := range v.state.Metrics {
 		o, ok := published(m.ObjectID)
 		if !ok {
 			continue
 		}
-		out = append(out, publishedSearchElement{id: m.ID, kind: "口径", domainID: o.DomainID, objectID: o.ID, name: m.Name, detail: m.Expr,
-			text: fmt.Sprintf("%s 的口径 %s：%s %s", o.Name, m.Name, truncRunes(m.Expr, 160), m.Window)})
+		el := publishedSearchElement{id: m.ID, kind: "口径", domainID: o.DomainID, objectID: o.ID, name: m.Name, detail: m.Expr,
+			text: fmt.Sprintf("%s 的口径 %s：%s %s", o.Name, m.Name, truncRunes(m.Expr, 160), m.Window)}
+		el.prepare(nil)
+		out = append(out, el)
 	}
 	vocabs := make(map[string]Vocabulary, len(v.state.Vocabularies))
 	for _, vocabulary := range v.state.Vocabularies {
@@ -82,12 +191,16 @@ func (v *PublishedReadView) searchElements() []publishedSearchElement {
 		if !ok {
 			continue
 		}
-		out = append(out, publishedSearchElement{id: term.ID, kind: "词表术语", domainID: vocabulary.DomainID, name: term.Label, detail: vocabulary.Name,
-			text: fmt.Sprintf("词表 %s 的术语 %s", vocabulary.Name, term.Label)})
+		el := publishedSearchElement{id: term.ID, kind: "词表术语", domainID: vocabulary.DomainID, name: term.Label, detail: vocabulary.Name,
+			text: fmt.Sprintf("词表 %s 的术语 %s", vocabulary.Name, term.Label)}
+		el.prepare(nil)
+		out = append(out, el)
 	}
 	for _, q := range v.state.Questions {
-		out = append(out, publishedSearchElement{id: q.ID, kind: "能力问题", domainID: q.DomainID, name: q.Question, detail: q.Note,
-			text: "能力问题：" + truncRunes(q.Question, 400)})
+		el := publishedSearchElement{id: q.ID, kind: "能力问题", domainID: q.DomainID, name: q.Question, detail: q.Note,
+			text: "能力问题：" + truncRunes(q.Question, 400)}
+		el.prepare(nil)
+		out = append(out, el)
 	}
 	return out
 }
@@ -115,26 +228,103 @@ func (v *PublishedReadView) searchHit(el publishedSearchElement) SearchHit {
 	}
 	if el.kind == "对象" {
 		hit.Attributes = v.hitAttributes(el.objectID)
+		hit.Metrics = v.hitMetrics(el.objectID)
 	}
 	return hit
 }
 
-func (v *PublishedReadView) keywordSearch(query string, limit int, allowed map[string]bool) []SearchHit {
+func (v *PublishedReadView) hitMetrics(objectID string) []HitMetric {
+	out := []HitMetric{}
+	for _, m := range v.state.Metrics {
+		if m.ObjectID == objectID {
+			out = append(out, HitMetric{ID: m.ID, Name: m.Name})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+// keywordSearch uses deterministic rank buckets instead of raw substring order:
+// name match (or exact name/alias) > whole-word alias > description coverage.
+// Alias-only hits are capped so they cannot crowd out precise name matches.
+func (v *PublishedReadView) keywordSearch(query string, limit int, allowed map[string]bool) ([]SearchHit, map[string]int) {
 	query = strings.ToLower(strings.TrimSpace(query))
-	out := []SearchHit{}
-	for _, el := range v.search {
-		if !v.visibleSearchElement(el, allowed) {
+	counts := map[string]int{}
+	if query == "" || limit <= 0 {
+		return []SearchHit{}, counts
+	}
+	queryTokens := searchTokens(query)
+	type ranked struct {
+		index    int
+		bucket   int
+		coverage int
+		nameLen  int
+		name     string
+	}
+	rows := make([]ranked, 0, len(v.search))
+	for i := range v.search {
+		el := &v.search[i]
+		if !v.visibleSearchElement(*el, allowed) {
 			continue
 		}
-		if !strings.Contains(strings.ToLower(el.name+" "+el.text), query) {
+		exact := el.nameLower == query
+		nameHit := allTokensInName(el.nameLower, queryTokens)
+		aliasHit := !exact && aliasMatches(el.aliases, queryTokens, query)
+		coverage := 0
+		for _, token := range queryTokens {
+			if strings.Contains(el.nameLower, token) || strings.Contains(el.textLower, token) || tokenIn(el.tokens, token) {
+				coverage++
+			}
+		}
+		fullText := strings.Contains(el.textLower, query)
+		if !exact && !nameHit && !aliasHit && coverage == 0 && !fullText {
 			continue
 		}
-		out = append(out, v.searchHit(el))
+		bucket := 2
+		if exact || nameHit {
+			bucket = 0
+		} else if aliasHit {
+			bucket = 1
+		}
+		counts[el.kind]++
+		rows = append(rows, ranked{index: i, bucket: bucket, coverage: coverage, nameLen: len([]rune(el.name)), name: el.nameLower})
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.bucket != b.bucket {
+			return a.bucket < b.bucket
+		}
+		if a.coverage != b.coverage {
+			return a.coverage > b.coverage
+		}
+		if a.nameLen != b.nameLen {
+			return a.nameLen < b.nameLen
+		}
+		if a.name != b.name {
+			return a.name < b.name
+		}
+		return a.index < b.index
+	})
+	out := make([]SearchHit, 0, min(limit, len(rows)))
+	aliasSeats := 0
+	for _, row := range rows {
+		if row.bucket == 1 {
+			if aliasSeats >= 2 {
+				continue
+			}
+			aliasSeats++
+		}
+		out = append(out, v.searchHit(v.search[row.index]))
 		if len(out) == limit {
 			break
 		}
 	}
-	return out
+	return out, counts
 }
 
 func validPublishedVector(vector []float32, dimension int) bool {
@@ -281,40 +471,51 @@ func (v *PublishedReadView) rankSemantic(queryVector []float32, limit int, allow
 // Semantic failure falls back to keyword results from this same publication,
 // with a non-sensitive note rather than a misleading silent mode switch.
 func (e *Engine) SearchPublishedView(ctx context.Context, tenantID uint64, view *PublishedReadView, query string, mode string, topK int, scope []string) ([]SearchHit, string, error) {
+	hits, _, note, err := e.SearchPublishedViewDetailed(ctx, tenantID, view, query, mode, topK, scope)
+	return hits, note, err
+}
+
+// SearchPublishedViewDetailed additionally returns keyword match counts by kind
+// before top-K truncation. Counts describe discovery coverage, not a page size.
+func (e *Engine) SearchPublishedViewDetailed(ctx context.Context, tenantID uint64, view *PublishedReadView, query string, mode string, topK int, scope []string) ([]SearchHit, map[string]int, string, error) {
 	allowed, err := e.publishedAllowedDomains(ctx, tenantID, view, scope)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 	mode = strings.ToLower(strings.TrimSpace(mode))
 	if mode != "" && mode != "keyword" && mode != "vector" {
-		return nil, "", invalidInput("mode 仅支持 keyword|vector")
+		return nil, nil, "", invalidInput("mode 仅支持 keyword|vector")
 	}
 	query = strings.TrimSpace(query)
 	if len(query) > 8192 {
-		return nil, "", invalidInput("查询文本过长,最大允许8192字节")
+		return nil, nil, "", invalidInput("查询文本过长,最大允许8192字节")
 	}
 	if query == "" {
-		return []SearchHit{}, "", nil
+		return []SearchHit{}, map[string]int{}, "", nil
 	}
 	if topK <= 0 || topK > 50 {
 		topK = 8
 	}
 	queryVector, semErr := view.semanticQueryVector(ctx, query)
 	if err := ctx.Err(); err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 	// Revalidate after potentially slow embedding, then filter BEFORE top-K.
 	allowed, err = e.publishedAllowedDomains(ctx, tenantID, view, scope)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
-	keyword := view.keywordSearch(query, topK, allowed)
+	keyword, counts := view.keywordSearch(query, topK, allowed)
 	if semErr != nil {
-		return keyword, "发布版本语义检索不可用或超出预算，已回退同一发布快照的关键词匹配", nil
+		return keyword, counts, "发布版本语义检索不可用或超出预算，已回退同一发布快照的关键词匹配", nil
 	}
 	semantic := view.rankSemantic(queryVector, topK, allowed)
 	if mode == "vector" {
-		return semantic, "", nil
+		vectorCounts := map[string]int{}
+		for _, hit := range semantic {
+			vectorCounts[hit.Kind]++
+		}
+		return semantic, vectorCounts, "", nil
 	}
 	out := keyword
 	seen := make(map[string]bool, len(out))
@@ -331,7 +532,7 @@ func (e *Engine) SearchPublishedView(ctx context.Context, tenantID uint64, view 
 			seen[key(h)] = true
 		}
 	}
-	return out, "", nil
+	return out, counts, "", nil
 }
 
 func (e *Engine) EnhancePublishedView(ctx context.Context, tenantID uint64, view *PublishedReadView, question string, scope []string) (*RAGEnhancement, string, error) {

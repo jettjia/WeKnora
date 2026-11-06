@@ -1534,7 +1534,7 @@ func (s *agentService) registerTools(
 			toolToRegister = tools.NewDatabaseQueryTool(s.db, config.SearchTargets)
 		// All ontology readers share the one view loaded at registry creation.
 		// Workspace constructors are never used here; actions are definitions/guard only.
-		case tools.ToolKgSearch, tools.ToolKgQuery, tools.ToolKgQuerySQL, tools.ToolKgTracePath,
+		case tools.ToolKgCatalog, tools.ToolKgSearch, tools.ToolKgQuery, tools.ToolKgQuerySQL, tools.ToolKgTracePath,
 			tools.ToolKgGetSubgraph, tools.ToolKgEnhanceRAG, tools.ToolKgListActions, tools.ToolKgRunAction:
 			toolToRegister = kgPublished.Tool(toolName)
 		case tools.ToolOntologyModeling:

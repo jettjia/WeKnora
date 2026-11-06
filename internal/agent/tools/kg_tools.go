@@ -37,20 +37,23 @@ func kgUnavailable() *types.ToolResult {
 
 var kgSearchTool = BaseTool{
 	name: ToolKgSearch,
-	description: `Search the knowledge-graph ontology (published business objects, attributes and relations).
+	description: `Search the fixed published ontology (business objects, attributes, metrics and relations).
 - Use before kg_query / kg_query_sql / kg_trace_path to discover what the ontology can answer.
-- Returns matching objects (with their domain), attributes, metrics and relations with stable IDs.
-- For kg_query use object_id, attribute_id, metric_id, relation element_id and attributes[].id; never guess IDs or Cube members.
-- mode="keyword" (default) matches names/aliases and merges semantic recall;
-  mode="vector" ranks by semantic similarity — use it when the keyword phrasing may not
-  appear verbatim in object names (colloquial questions, synonyms).`,
+- Keyword mode tokenizes multi-word queries and ranks name matches first, then whole-word aliases/vocabulary terms, then description coverage; it merges semantic recall.
+- Object hits include their attributes and metrics, so one search can provide IDs for kg_query.
+- countsByKind reports matched elements before the topk page limit.
+- mode="vector" ranks purely by semantic similarity for colloquial phrasing.
+- For kg_query use object_id, attribute_id, metric_id, relation element_id and attributes[].id; never guess IDs or Cube members.`,
 	schema: utils.GenerateSchema[KgSearchInput](),
 }
 
 type KgSearchInput struct {
-	Query string `json:"query" jsonschema:"Keyword or natural-language phrase to search in the ontology"`
+	Query string `json:"query" jsonschema:"Keyword or natural-language phrase to search the published ontology; multi-word queries are tokenized and ranked by name, alias and description coverage"`
 	Mode  string `json:"mode,omitempty" jsonschema:"keyword (default) or vector (pure semantic similarity ranking)"`
-	TopK  int    `json:"topk,omitempty" jsonschema:"Max hits in vector mode (1-50, default 8)"`
+	TopK  int    `json:"topk,omitempty" jsonschema:"Max hits (1-50, default 8); top_k is accepted as an alias"`
+	// TopKAlt accepts the common SQL-style spelling. When both are present the
+	// non-zero topk wins; zero means "not supplied".
+	TopKAlt int `json:"top_k,omitempty" jsonschema:"Alias of topk"`
 }
 
 type KgSearchTool struct {
@@ -425,6 +428,7 @@ const (
 // the catalog and the editor agree on one list.
 func KgDomainToolNames() []string {
 	return []string{
+		ToolKgCatalog,
 		ToolKgSearch,
 		ToolKgQuerySQL,
 		ToolKgTracePath,

@@ -344,6 +344,66 @@ func TestKgPublishedSearchReturnsStableIDs(t *testing.T) {
 	}
 }
 
+func TestKgPublishedCatalogAndSearchCompatibility(t *testing.T) {
+	f := newKgPublishedFixture(t, false)
+	metric, err := f.eng.CreateMetric(f.ctx, kgPublishedTenant, "admin", &ontology.Metric{ObjectID: f.object.ID, Name: "订单数", Expr: "count(*)"})
+	require.NoError(t, err)
+	f.publish(t)
+	run := NewKgPublishedTools(f.ctx, kgPublishedTenant, []string{f.domain.ID}, nil)
+
+	search := publishedToolOutput(t, run.Tool(ToolKgSearch), f.ctx, `{"query":"订单","top_k":50}`)
+	require.NotNil(t, search["countsByKind"])
+	foundMetric := false
+	for _, raw := range search["hits"].([]any) {
+		hit := raw.(map[string]any)
+		if hit["kind"] != "对象" {
+			continue
+		}
+		for _, rawMetric := range hit["metrics"].([]any) {
+			if rawMetric.(map[string]any)["id"] == metric.ID {
+				foundMetric = true
+			}
+		}
+	}
+	require.True(t, foundMetric, "object hit must carry metric IDs")
+
+	domains := publishedToolOutput(t, run.Tool(ToolKgCatalog), f.ctx, `{}`)
+	foundDomain := false
+	for _, raw := range domains["domains"].([]any) {
+		if raw.(map[string]any)["id"] == f.domain.ID {
+			foundDomain = true
+		}
+	}
+	require.True(t, foundDomain)
+
+	objects := publishedToolOutput(t, run.Tool(ToolKgCatalog), f.ctx, `{"domainId":"`+f.domain.ID+`"}`)
+	require.EqualValues(t, 2, objects["total"])
+	var order map[string]any
+	for _, raw := range objects["objects"].([]any) {
+		object := raw.(map[string]any)
+		if object["id"] == f.object.ID {
+			order = object
+		}
+	}
+	require.NotNil(t, order)
+	require.EqualValues(t, 1, order["attributeCount"])
+	require.EqualValues(t, 1, order["metricCount"])
+	require.EqualValues(t, 1, order["relationCount"])
+
+	detail := publishedToolOutput(t, run.Tool(ToolKgCatalog), f.ctx, `{"objectId":"`+f.object.ID+`"}`)
+	object := detail["object"].(map[string]any)
+	require.Len(t, object["attributes"], 1)
+	require.Len(t, object["metrics"], 1)
+	require.Len(t, object["relations"], 1)
+	rendered := fmt.Sprint(object)
+	require.NotContains(t, rendered, "bind")
+	require.NotContains(t, rendered, "sql")
+
+	result, err := run.Tool(ToolKgCatalog).Execute(f.ctx, json.RawMessage(`{"domainId":"other"}`))
+	require.NoError(t, err)
+	require.False(t, result.Success, "domains outside the agent binding must not be listed")
+}
+
 func TestKgPublishedToolsPinAllReadersAtV1(t *testing.T) {
 	f := newKgPublishedFixture(t, false)
 	f.publishLegacy(t)

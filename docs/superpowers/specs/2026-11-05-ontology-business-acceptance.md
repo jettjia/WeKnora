@@ -124,6 +124,19 @@ Result: `top5-sales` 82.09s, `scope-boundaries` 106.93s, `policy-evidence` 13.11
 5. Empty `embedding_model_id` made the uploaded policy document fail parsing (`model ID cannot be empty`). The importer now resolves the tenant's Embedding model and waits (bounded) for parse completion; an existing KB missing a model is updated.
 6. The application restart initially lost its host-run environment; `scripts/dev.sh app` was used to restore DB/Redis/docreader host mappings. DB schema also needed two pre-existing repairs unrelated to this feature: 13 dangling vocabulary `parent_id` values were cleared, and the missing `sync_attempt_id` column from fork migration 23 was added to `ontology_projection_states`.
 
+### Discovery improvement (2026-11-06)
+
+Based on the observed search loops and the Auto-Ontology reference:
+
+- `kg_search` now tokenizes Chinese/English with jieba, preserves `_` inside identifiers (and indexes their parts), and ranks by deterministic buckets: exact/all-token name > whole-word object alias or vocabulary term > description coverage. Alias-only hits are capped at two seats; repeated queries are deterministic.
+- Object hits carry `metrics` (id/name) and the tool returns `countsByKind` before the `topk` page cap.
+- Attributes linked to a vocabulary index that vocabulary's term labels, so a term such as `已付款` reaches the bound status attribute.
+- `kg_search` accepts both `topk` and `top_k`.
+- New `kg_catalog` lists a bounded, permission-filtered catalog: domains -> published objects -> one object's attributes/metrics/relations. It contains no data rows, SQL, bindings, Cube members or workspace models.
+- Wired into the KG domain tool group, Agent registration, tool catalog definitions and model-context policy.
+
+Live rerun after restart: `top5-sales` 59.38s using `kg_catalog`/`kg_search`/`kg_query`; `scope-boundaries` 82.10s; `policy-evidence` 10.54s; **3/3 passed**, Top5 values unchanged. Race tests for published search and KG tools passed. Remaining discovery work: lexical/semantic RRF as an optional mode, a coverage/answerability preflight, and larger-catalog pagination tuning.
+
 ### Environment changes (reversible)
 
 - New container `WeKnora-cube-governed` (exact `cubejs/cube:v1.8.18`) on 4001, governed mode, read-only runtime mounts, generated API/admission secrets stored in `/tmp/weknora-governed-cube.env` (mode 0600).

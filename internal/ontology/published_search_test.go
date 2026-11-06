@@ -104,6 +104,89 @@ func TestPublishedSearchSnapshotOnlyAndScopeBeforeTopK(t *testing.T) {
 	require.EqualValues(t, 1, fake.batchCalls.Load())
 }
 
+func TestPublishedKeywordRankingBucketsAliasRescueAndCounts(t *testing.T) {
+	e, r, st := publishedTestEngine(t)
+	// Link the attribute to the existing vocabulary so the term label is also a
+	// searchable alias for the attribute.
+	st.Attributes[0].VocabID = "status"
+	// The existing attribute carries the published binding; use an underscored
+	// identifier to verify token preservation without adding an unbound attribute.
+	st.Attributes[0].Bind = "source.records.total_amount"
+	for _, name := range []string{"对象甲", "对象乙", "对象丙"} {
+		st.Objects = append(st.Objects, Object{ID: "alias-" + name, TenantID: publishedTestTenant,
+			DomainID: "sales", Name: name, Alias: "purchase", Status: ObjectPublished})
+	}
+	v := publishedTestVersion(t, r, st, "ranking-v1")
+	view, err := e.LoadPublishedReadView(context.Background(), publishedTestTenant, v.ID)
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	hits, counts, _, err := e.SearchPublishedViewDetailed(ctx, publishedTestTenant, view, "订单", "keyword", 10, []string{"sales"})
+	require.NoError(t, err)
+	require.NotEmpty(t, hits)
+	require.Equal(t, "订单", hits[0].Name, "object name must outrank its attributes")
+	require.Positive(t, counts["对象"])
+	require.Positive(t, counts["属性"])
+	var orderHit SearchHit
+	for _, hit := range hits {
+		if hit.Kind == "对象" && hit.Name == "订单" {
+			orderHit = hit
+		}
+	}
+	require.Equal(t, "total", orderHit.Metrics[0].ID, "object hit must carry metric IDs")
+
+	hits, _, _, err = e.SearchPublishedViewDetailed(ctx, publishedTestTenant, view, "订单总量", "keyword", 10, []string{"sales"})
+	require.NoError(t, err)
+	require.Equal(t, "订单总量", hits[0].Name, "exact metric name must rank first")
+
+	hits, _, _, err = e.SearchPublishedViewDetailed(ctx, publishedTestTenant, view, "purchase", "keyword", 10, []string{"sales"})
+	require.NoError(t, err)
+	aliasOnly := 0
+	for _, hit := range hits {
+		if hit.Kind == "对象" && hit.Name != "订单" {
+			aliasOnly++
+		}
+	}
+	require.LessOrEqual(t, aliasOnly, 2, "alias-only hits must be capped")
+
+	hits, _, _, err = e.SearchPublishedViewDetailed(ctx, publishedTestTenant, view, "已付款", "keyword", 10, []string{"sales"})
+	require.NoError(t, err)
+	foundLinkedAttr := false
+	for _, hit := range hits {
+		if hit.Kind == "属性" && hit.Name == "订单.标题" {
+			foundLinkedAttr = true
+		}
+	}
+	require.True(t, foundLinkedAttr, "vocabulary term must match its linked attribute")
+
+	for _, query := range []string{"total_amount", "amount"} {
+		hits, _, _, err = e.SearchPublishedViewDetailed(ctx, publishedTestTenant, view, query, "keyword", 10, []string{"sales"})
+		require.NoError(t, err)
+		found := false
+		for _, hit := range hits {
+			if hit.AttributeID == "title" {
+				found = true
+			}
+		}
+		require.True(t, found, "identifier token %q must match dotted/underscored bind", query)
+	}
+
+	first, _, _, err := e.SearchPublishedViewDetailed(ctx, publishedTestTenant, view, "订单 purchase", "keyword", 10, []string{"sales"})
+	require.NoError(t, err)
+	second, _, _, err := e.SearchPublishedViewDetailed(ctx, publishedTestTenant, view, "订单 purchase", "keyword", 10, []string{"sales"})
+	require.NoError(t, err)
+	require.Equal(t, hitNames(first), hitNames(second), "repeated queries must be deterministic")
+	require.Equal(t, "订单", first[0].Name)
+}
+
+func hitNames(hits []SearchHit) []string {
+	out := make([]string, len(hits))
+	for i, hit := range hits {
+		out[i] = hit.Kind + ":" + hit.Name
+	}
+	return out
+}
+
 func TestPublishedSearchConcurrentBuildAndDetachedVectors(t *testing.T) {
 	e, r, st := publishedTestEngine(t)
 	v := publishedTestVersion(t, r, st, "v1")

@@ -118,7 +118,8 @@ var toolHandlePolicies = map[string]toolHandlePolicy{
 	},
 	// 知识图谱·本体建模工具族(§8):kg_query_sql 的输出带合成 SQL 文本,
 	// 与 database_query 同策略;search/trace 输出为对象名与关系名,无持久句柄。
-	"kg_search": {},
+	"kg_catalog": {},
+	"kg_search":  {},
 	// Stable ontology IDs and bounded result rows, never source SQL.
 	"kg_query": {},
 	"kg_query_sql": {

@@ -26,20 +26,28 @@ type HitAttr struct {
 	Mask     string `json:"mask,omitempty"`
 }
 
+// HitMetric is a published metric attached to an object hit. It contains no
+// expression or Cube member, so discovery cannot be mistaken for execution.
+type HitMetric struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 // SearchHit is one kg_search result.
 type SearchHit struct {
-	ObjectID    string    `json:"object_id,omitempty"`
-	AttributeID string    `json:"attribute_id,omitempty"`
-	MetricID    string    `json:"metric_id,omitempty"`
-	ElementID   string    `json:"element_id,omitempty"`
-	Kind        string    `json:"kind"` // 对象|属性|关系
-	DomainID    string    `json:"domainId"`
-	DomainName  string    `json:"domainName"`
-	Object      string    `json:"object"`
-	Name        string    `json:"name"`
-	Detail      string    `json:"detail"`
-	Attributes  []HitAttr `json:"attributes,omitempty"`
-	Keywords    []string  `json:"keywords,omitempty"`
+	ObjectID    string      `json:"object_id,omitempty"`
+	AttributeID string      `json:"attribute_id,omitempty"`
+	MetricID    string      `json:"metric_id,omitempty"`
+	ElementID   string      `json:"element_id,omitempty"`
+	Kind        string      `json:"kind"` // 对象|属性|关系
+	DomainID    string      `json:"domainId"`
+	DomainName  string      `json:"domainName"`
+	Object      string      `json:"object"`
+	Name        string      `json:"name"`
+	Detail      string      `json:"detail"`
+	Attributes  []HitAttr   `json:"attributes,omitempty"`
+	Metrics     []HitMetric `json:"metrics,omitempty"`
+	Keywords    []string    `json:"keywords,omitempty"`
 }
 
 // aliasEquals reports whether objectName equals any comma-separated alias part.
