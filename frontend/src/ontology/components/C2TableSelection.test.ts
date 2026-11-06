@@ -26,7 +26,19 @@ function picker(t: TestContext, connections: PickerConnection[], initialBind = '
   return { vm: vm as any, binds, visibility }
 }
 
-function workbench(t: TestContext, connections: PickerConnection[] | (() => Promise<PickerConnection[]>), aiDraft: (...args: unknown[]) => Promise<unknown>) {
+const autoPlan = (extra: Record<string, unknown> = {}) => ({
+  connectionId: 'source', connectionName: 'source', domainId: 'domain', domainName: 'Domain',
+  tables: ['records'], objects: [], relations: [], issues: [],
+  counts: { tables: 1, objectsNew: 1, objectsExisting: 0, attributesNew: 1, attributesExisting: 0, relationsNew: 0, relationsExisting: 0, blockers: 0, warnings: 0 },
+  planHash: 'plan-hash', ...extra,
+})
+
+function workbench(
+  t: TestContext,
+  connections: PickerConnection[] | (() => Promise<PickerConnection[]>),
+  previewAutoDraft: (...args: unknown[]) => Promise<unknown> = async () => autoPlan(),
+  applyAutoDraft: (...args: unknown[]) => Promise<unknown> = async () => autoPlan(),
+) {
   const { vm } = fixture(t).component(new URL('./DomainWorkbench.vue', import.meta.url), {
     '../api': {
       listDomains: async () => [{ id: 'domain', name: 'Domain' }], domainStats: async () => ({}),
@@ -34,7 +46,8 @@ function workbench(t: TestContext, connections: PickerConnection[] | (() => Prom
       listVocabularies: async () => [], listShapes: async () => [], listCQs: async () => [],
       listVersions: async () => [], listGrants: async () => [], listChanges: async () => [],
       domainGraph: async () => ({ nodes: [], edges: [] }), projectionStatus: async () => ({}),
-      connectionsForPicker: typeof connections === 'function' ? connections : async () => connections, aiDraft,
+      connectionsForPicker: typeof connections === 'function' ? connections : async () => connections,
+      previewAutoDraft, applyAutoDraft,
     },
     'vue-i18n': i18n,
     'tdesign-vue-next': { MessagePlugin: { success() {}, warning() {}, error() {} } },
@@ -131,12 +144,16 @@ test('invalid columns, four-part bindings and duplicate connection names cannot 
   }
 })
 
-test('import rejects injected disabled keys and only sends unique bare names for a valid explicit selection', async t => {
-  const calls: unknown[][] = []
+test('preview rejects injected disabled keys and only sends unique bare names for a valid explicit selection', async t => {
+  const previewCalls: unknown[][] = []
+  const applyCalls: unknown[][] = []
   let finish!: (result: unknown) => void
   const vm = workbench(t, [connection({ structure: [table('app'), table('other'), table('app', 'customers')] })], async (...args) => {
-    calls.push(args)
+    previewCalls.push(args)
     return new Promise(resolve => { finish = resolve })
+  }, async (...args) => {
+    applyCalls.push(args)
+    return autoPlan()
   })
   await flush()
   await vm.openFromConn()
@@ -145,33 +162,41 @@ test('import rejects injected disabled keys and only sends unique bare names for
   for (const selection of [['0'], ['1'], ['unknown'], ['0', '2'], ['2', '2']]) {
     vm.pickedTables = selection
     assert.equal(vm.canCreateFromConn, false)
-    await vm.createFromConn()
+    await vm.previewFromConn()
   }
-  assert.equal(calls.length, 0)
+  assert.equal(previewCalls.length, 0)
   vm.pickedTables = ['2']
   assert.equal(vm.canCreateFromConn, true)
-  const first = vm.createFromConn()
-  await vm.createFromConn()
+  assert.equal(vm.fromConnStep, 'select')
+  const first = vm.previewFromConn()
+  await vm.previewFromConn()
   await flush()
-  assert.equal(calls.length, 1)
-  assert.deepEqual(Array.from(calls[0][2] as string[]), ['customers'])
+  assert.equal(previewCalls.length, 1)
+  assert.deepEqual(Array.from(previewCalls[0]), ['domain', 'source', ['customers']])
   assert.equal(vm.fromConnBusy, true)
-  finish({ count: 1 })
+  finish(autoPlan({ tables: ['customers'] }))
   await first
   assert.equal(vm.fromConnBusy, false)
+  assert.equal(vm.fromConnStep, 'preview')
+  assert.equal(vm.fromConnPlan.planHash, 'plan-hash')
+  // Preview itself never applies; apply carries the exact plan hash.
+  assert.equal(applyCalls.length, 0)
+  await vm.applyFromConn()
+  assert.equal(applyCalls.length, 1)
+  assert.deepEqual(Array.from(applyCalls[0]), ['domain', 'source', 'plan-hash', ['customers']])
 })
 
-test('import blocks missing or mismatched namespace evidence before any draft request', async t => {
+test('preview blocks missing or mismatched namespace evidence before any draft request', async t => {
   for (const c of [connection({ structure: [table('')] }), connection({ database: '' }), connection({ structure: [table('other')] })]) {
     await t.test(JSON.stringify(c.structure) + c.database, async sub => {
       let calls = 0
-      const vm = workbench(sub, [c], async () => { calls++; return { count: 1 } })
+      const vm = workbench(sub, [c], async () => { calls++; return autoPlan() })
       await flush()
       await vm.openFromConn()
       vm.pickedTables = ['0']
       assert.equal(vm.fromConnTables[0].disabled, true)
       assert.equal(vm.canCreateFromConn, false)
-      await vm.createFromConn()
+      await vm.previewFromConn()
       assert.equal(calls, 0)
     })
   }
@@ -185,17 +210,20 @@ test('raw namespace and DB type literals are never normalized into safe candidat
   ]) assert.equal(tableCandidates(c)[0].disabled, true)
 })
 
-test('reopening import refreshes metadata and stale unique selections cannot make a partial draft call', async t => {
+test('reopening preview refreshes metadata and stale unique selections cannot reach the server', async t => {
   let connections = [connection({ structure: [table(), table('app', 'customers')] })]
   const calls: unknown[][] = []
-  const vm = workbench(t, async () => connections, async (...args) => { calls.push(args); return { count: 1 } })
+  const vm = workbench(t, async () => connections, async (...args) => { calls.push(args); return autoPlan() })
   await flush()
   await vm.openFromConn()
   vm.pickedTables = ['0', '1']
   connections = [connection({ structure: [table(), table('app', 'customers'), table('other')] })]
-  await vm.createFromConn()
+  await vm.previewFromConn()
   assert.deepEqual(calls, [])
-  assert.equal(vm.pickedTables.length, 0)
+  // A stale selection is not silently rewritten; the user keeps the choice
+  // and sees the selection-changed notice.
+  assert.equal(vm.pickedTables.length, 2)
+  assert.equal(vm.fromConnStep, 'select')
   vm.fromConnVisible = false
   await flush()
   connections = [connection({ structure: [table('')] })]
@@ -205,10 +233,10 @@ test('reopening import refreshes metadata and stale unique selections cannot mak
   assert.equal(vm.canCreateFromConn, false)
 })
 
-test('newest import metadata request wins and closing during pre-submit refresh cancels import', async t => {
+test('newest preview metadata request wins and closing during pre-submit refresh cancels it', async t => {
   const pending: ((connections: PickerConnection[]) => void)[] = []
   const calls: unknown[][] = []
-  const vm = workbench(t, () => new Promise(resolve => pending.push(resolve)), async (...args) => { calls.push(args); return { count: 1 } })
+  const vm = workbench(t, () => new Promise(resolve => pending.push(resolve)), async (...args) => { calls.push(args); return autoPlan() })
   await flush()
   const first = vm.openFromConn()
   const second = vm.openFromConn()
@@ -221,7 +249,7 @@ test('newest import metadata request wins and closing during pre-submit refresh 
   pending[2]([connection()])
   await third
   vm.pickedTables = ['0']
-  const submit = vm.createFromConn()
+  const submit = vm.previewFromConn()
   assert.equal(vm.fromConnBusy, true)
   vm.fromConnVisible = false
   await flush()
@@ -248,7 +276,47 @@ test('loading metadata cannot confirm or emit a previous selection', async t => 
   assert.deepEqual(binds, [])
 })
 
-test('picker and import disabled state and schema labels compile without changing rules picker', () => {
+test('preview shows counts, changing selection resets the plan, and a stale apply returns to preview', async t => {
+  let applyError: { status: number } | null = null
+  const vm = workbench(t, [connection()], async () => autoPlan({
+    relations: [{ name: 'Records', fromObject: 'Records', toObject: 'Records', fromTable: 'records', toTable: 'records', cardinality: 'N:1', viaType: 'fk', viaNote: 'records.id → records.id', action: 'create' }],
+    issues: [{ level: 'blocker', code: 'table_has_no_columns', message: 'table has no columns', table: 'records' }],
+    counts: { tables: 1, objectsNew: 1, objectsExisting: 0, attributesNew: 1, attributesExisting: 0, relationsNew: 1, relationsExisting: 0, blockers: 1, warnings: 0 },
+  }), async () => {
+    if (applyError) throw applyError
+    return autoPlan()
+  })
+  await flush()
+  await vm.openFromConn()
+  vm.pickedTables = ['0']
+  await vm.previewFromConn()
+  assert.equal(vm.fromConnStep, 'preview')
+  assert.equal(vm.fromConnPlan.counts.objectsNew, 1)
+  assert.equal(vm.fromConnPreviewIssues.length, 1)
+  assert.equal(vm.canPreviewFromConn, true)
+
+  // Changing the table selection invalidates the reviewed plan.
+  vm.pickedTables = []
+  await flush()
+  assert.equal(vm.fromConnStep, 'select')
+  assert.equal(vm.fromConnPlan, null)
+
+  vm.pickedTables = ['0']
+  await vm.previewFromConn()
+  applyError = { status: 409 }
+  await vm.applyFromConn()
+  assert.equal(vm.fromConnStep, 'select')
+  assert.equal(vm.fromConnPlan, null)
+  assert.equal(vm.fromConnError, 'kg.obj.auto.stale')
+
+  applyError = null
+  await vm.previewFromConn()
+  await vm.applyFromConn()
+  assert.equal(vm.fromConnVisible, false)
+  assert.equal(vm.fromConnStep, 'select')
+})
+
+test('picker and preview dialog compile without changing rules picker', () => {
   for (const filename of ['FieldPicker.vue', 'DomainWorkbench.vue']) {
     const file = new URL(filename, import.meta.url)
     const { descriptor } = parse(readFileSync(file, 'utf8'))

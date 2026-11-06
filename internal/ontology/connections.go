@@ -62,7 +62,11 @@ type ConnectionInput struct {
 type SnapshotTable struct {
 	Schema  string                     `json:"schema"`
 	Name    string                     `json:"name"`
+	Comment string                     `json:"comment,omitempty"`
 	Columns []dbinspector.ColumnSchema `json:"columns"`
+	// ForeignKeys carries declared FK constraints when the adapter can read
+	// them. nil on legacy snapshots and engines without FK metadata.
+	ForeignKeys []dbinspector.ForeignKeySchema `json:"foreign_keys,omitempty"`
 }
 
 // StructureDiff is the "重新读取结构" conclusion (§5.2 交互契约): 平台只提示，绝不代改。
@@ -281,13 +285,35 @@ func (e *Engine) RefreshStructure(ctx context.Context, tenantID uint64, userID, 
 			return nil, nil, err
 		}
 		snap = make([]SnapshotTable, 0, len(tables))
+		fksByTable := map[string][]dbinspector.ForeignKeySchema{}
+		inspectedSchemas := map[string]bool{}
 		for _, t := range tables {
+			var fks []dbinspector.ForeignKeySchema
+			if !inspectedSchemas[t.Schema] {
+				inspectedSchemas[t.Schema] = true
+				// One FK query per schema: a per-table call would open a new
+				// connection for every table. Failure is non-fatal for the
+				// same reason a failed column read is: keep the snapshot
+				// usable and surface the gap in logs.
+				fks, err = dbinspector.ListForeignKeys(ctx, c.DBType, cfg, t.Schema)
+				if err != nil {
+					logger.Warnf(ctx, "[ontology] foreign key introspect failed for schema %s: %v", t.Schema, err)
+					fks = nil
+				}
+				for _, fk := range fks {
+					key := fk.Schema + "\x00" + fk.Table
+					fksByTable[key] = append(fksByTable[key], fk)
+				}
+			}
 			cols, err := dbinspector.ListColumns(ctx, c.DBType, cfg, t.Schema, t.Name)
 			if err != nil {
 				logger.Warnf(ctx, "[ontology] column introspect failed for %s.%s: %v", t.Schema, t.Name, err)
 				cols = nil
 			}
-			snap = append(snap, SnapshotTable{Schema: t.Schema, Name: t.Name, Columns: cols})
+			snap = append(snap, SnapshotTable{
+				Schema: t.Schema, Name: t.Name, Comment: t.Comment, Columns: cols,
+				ForeignKeys: fksByTable[t.Schema+"\x00"+t.Name],
+			})
 		}
 	case ConnKindAPI:
 		var authData map[string]string

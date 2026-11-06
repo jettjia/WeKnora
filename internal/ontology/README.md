@@ -21,6 +21,7 @@
 - Cube 请求携带服务端签发的两分钟 JWT（固定 issuer/audience），经独立服务准入端点核验精确版本、artifact、当前策略和连接版本。仅返回授权模型文件和确切数据源；缓存/编译/连接按这些边界分区，无同名/第一个数据源/latest 回退。
 - POST `/objects/:id/cube-mapping` 不存在；建模使用 **PUT** `/objects/:id/cube-mapping`，读取使用 GET。PUT/DELETE `/objects/:id/cube-policies/:userId` 由实时 owner 校验，删除立即撤销，无法继续使用旧令牌。
 - POST `/domains/:id/cube-query` 接受业务稳定 ID、detail/aggregate、受限条件、时间和排序。Agent 新工具 `kg_query` 使用本轮固定发布视图；`kg_query_sql` 保留旧接口，仅显式映射对象选择 Cube；Cube 对象不回退直接 SQL。治理模式关闭独立通用 Cube SQL 工具旁路。
+- `kg_search` 使用 jieba 分词、名称/别名/描述排名桶与别名救援；对象命中携带指标并返回 `countsByKind`。新增 `kg_catalog` 分页列出域/对象/属性/指标/关系，固定发布版本、按当前域授权裁剪，不含 SQL/物理绑定/Cube 成员。
 - POST `/versions/:id/cube-verify` **只检查编译元数据**；GET `/versions/:id/cube-status` 只读当前策略和审计，零源端探测。`compiled` 不是业务取数通过，也不是不可逆发布门禁。CQ 证据仍需单独显式验证。
 - 结果含 artifact/model/coverage/returnedRows/truncated/observedAt；coverage 为 unknown/partial，不等于源表总数或实时数据时间。返回和审计不包含生成 SQL、上游错误或凭据。`search_knowledge`/`read_document` 继续依据原知识库授权输出真实证据，不自动扩大文档范围。
 
@@ -33,6 +34,19 @@
 ### 业务场景验收（2026-11-05）
 
 正常建模/映射/策略 → `Publish` → 固定视图 → 真实Cube/MySQL的2026年10月客户销售Top5已通过，包含金额/订单数、同名客户、并列排序、时间边界、状态/软删除/组织排除及分页；新v2改变指标映射不影响已固定v1，缺关联对象策略/无授权/撤权均拒绝。另以脚本模型跑通实际Agent工具循环、SQLite FTS与真实chunk引用（此门禁Cube响应为合成，不是完整真实LLM端到端）。最终联合race通过。发现结构化`KnowledgeRefs`未汇总的P2缺口，影响导出/MCP等来源元数据，尚未修复；不能称证据持久化全闭环完成。完整命令、答案与范围见 `docs/superpowers/specs/2026-11-05-ontology-business-acceptance.md`。
+
+## 自动草稿（2026-11-06）
+
+从连接结构快照确定性生成对象/属性/关系草稿，先预览后应用；不调用 LLM、不发布、不读业务数据行。
+
+- 结构元数据升级：MySQL/PostgreSQL 读取列完整类型（`COLUMN_TYPE`/`format_type`）、列注释、表注释与声明外键；ClickHouse 读取表/列注释；SQL Server 暂不读取注释与外键。注释折叠空白并截断到 512 rune。`SnapshotTable` 新增 `comment`/`foreign_keys`，旧快照缺少这些字段仍可用。
+- `POST /domains/:id/auto-draft/preview`（viewer）返回计划：对象（表名→`pascal`）、属性（保留全部列，含外键列；类型映射到 `string/integer/decimal/date/boolean`）、关系（仅声明外键，`N:1`、`fk`、`ViaNote` 为 `table.column → table.column`）、blockers/warnings、`planHash`。预览零写入。
+- `POST /domains/:id/auto-draft/apply`（editor）必须携带最新 `planHash`；结构或草稿变化后旧哈希返回 409，要求重新预览。应用在单个事务内写草稿与变更日志（`origin=extract`），不发布。
+- 外键列同时保留为属性：Cube join 需要 `FromAttributeID`/`ToAttributeID`，实例图也依赖绑定；关系只是增量语义，不能替代属性。
+- 外键目标未选中/缺失、关联表、PII 未脱敏、同名对象/属性冲突都会进入 issues；PII 只标记 `sensitive` 并提示，不自动设置 `Mask`。
+- 旧 `POST /domains/:id/ai-draft` 保留为“选表直建”兼容路径，不做关系推断。
+- 能力指纹只投影执行相关字段（表/列名、窄类型、主键、可空），注释/外键变化不会使已有 CQ 证据失效。
+- 测试：`go test ./internal/ontology/dbinspector -run 'ListColumns|ListForeignKeys|Comment'`、`go test ./internal/ontology -run 'TestAutoDraft|TestSnapshotMetadata|TestCapabilityStructure'`；前端 `npx tsx --test src/ontology/components/C2TableSelection.test.ts`。
 
 ## C3 一次性数据库验收入口
 

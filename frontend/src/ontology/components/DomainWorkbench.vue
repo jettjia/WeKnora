@@ -505,10 +505,10 @@
             </t-form>
         </t-dialog>
 
-        <!-- 从连接选对象(勾选需要的表/端点/工作表 → 生成对象+属性建议,草稿) -->
+        <!-- 从连接选对象(勾选表 → 预览零写入 → 携带 planHash 应用,草稿) -->
         <t-dialog v-model:visible="fromConnVisible" :header="t('kg.obj.fromConn')" width="680px"
-            :confirm-btn="{ content: t('kg.obj.createSelected', { n: pickedTables.length }), disabled: !canCreateFromConn || fromConnBusy, loading: fromConnBusy }"
-            @confirm="createFromConn">
+            :confirm-btn="fromConnConfirm"
+            @confirm="confirmFromConn">
             <p class="dw-hint">{{ t('kg.obj.fromConnTip') }}</p>
             <t-form label-width="88px">
                 <t-form-item :label="t('kg.picker.conn')">
@@ -529,6 +529,39 @@
                     <p v-if="!fromConn.structure?.length" class="dw-empty">{{ t('kg.obj.noStructure') }}</p>
                 </t-checkbox-group>
             </template>
+            <template v-if="fromConnStep === 'preview' && fromConnPlan">
+                <t-divider />
+                <p class="dw-hint">{{ t('kg.obj.auto.previewTitle') }}</p>
+                <div class="dw-autoplan">
+                    <t-tag size="small" theme="primary" variant="light">{{ t('kg.obj.auto.objects', { n: fromConnPlan.counts.objectsNew }) }}</t-tag>
+                    <t-tag size="small" theme="primary" variant="light">{{ t('kg.obj.auto.attributes', { n: fromConnPlan.counts.attributesNew }) }}</t-tag>
+                    <t-tag size="small" theme="success" variant="light">{{ t('kg.obj.auto.relations', { n: fromConnPlan.counts.relationsNew }) }}</t-tag>
+                    <t-tag v-if="fromConnPlan.counts.objectsExisting" size="small" variant="light">{{ t('kg.obj.auto.existing', { n: fromConnPlan.counts.objectsExisting }) }}</t-tag>
+                    <t-tag v-if="fromConnPlan.counts.blockers" size="small" theme="danger" variant="light">{{ t('kg.obj.auto.blockers', { n: fromConnPlan.counts.blockers }) }}</t-tag>
+                    <t-tag v-if="fromConnPlan.counts.warnings" size="small" theme="warning" variant="light">{{ t('kg.obj.auto.warnings', { n: fromConnPlan.counts.warnings }) }}</t-tag>
+                </div>
+                <ul v-if="fromConnPreviewObjects.length" class="dw-autoplan__list">
+                    <li v-for="obj in fromConnPreviewObjects" :key="obj.table + obj.name">
+                        {{ obj.name }} <span class="dw-autoplan__meta">{{ obj.table }} · {{ obj.attributes.length }} {{ t('kg.gx.attrs') }} · {{ t('kg.obj.auto.' + (obj.action === 'existing' ? 'objectExisting' : 'objectNew')) }}</span>
+                    </li>
+                </ul>
+                <ul v-if="fromConnPlan.relations?.length" class="dw-autoplan__list">
+                    <li v-for="rel in (fromConnPlan.relations || [])" :key="rel.name">
+                        {{ rel.name }}：{{ rel.fromObject }} → {{ rel.toObject }} <code>{{ rel.viaNote }}</code>
+                    </li>
+                </ul>
+                <t-alert v-if="fromConnPreviewIssues.length" theme="warning" :message="t('kg.obj.auto.issues')">
+                    <ul class="dw-autoplan__issues">
+                        <li v-for="issue in fromConnPreviewIssues" :key="issue.level + issue.code + issue.table + issue.column">
+                            {{ issue.message }}
+                        </li>
+                    </ul>
+                </t-alert>
+                <p v-if="(fromConnPlan.issues || []).length > fromConnPreviewIssues.length" class="dw-hint">
+                    {{ t('kg.obj.auto.moreIssues', { n: (fromConnPlan.issues || []).length - fromConnPreviewIssues.length }) }}
+                </p>
+            </template>
+            <p v-if="fromConnError" class="dw-autoplan__error">{{ fromConnError }}</p>
         </t-dialog>
 
         <!-- 关系编辑 -->
@@ -1196,6 +1229,29 @@ const fromConnTables = computed(() => tableCandidates(fromConn.value))
 const selectedImportTables = computed(() => pickedTables.value.map(key => fromConnTables.value.find(table => table.key === key)))
 const canCreateFromConn = computed(() => !fromConnLoading.value && selectedImportTables.value.every(table => !!table && !table.disabled) &&
     canImportTables(fromConn.value, selectedImportTables.value.map(table => table?.name || '')))
+// 两步：选表 → 预览（零写入）→ 应用（携带 planHash）。预览后改选择会自动退
+// 回选表步，避免把旧预览应用到新的表集合。
+const fromConnStep = ref<'select' | 'preview'>('select')
+const fromConnPlan = ref<api.AutoDraftPlan | null>(null)
+const fromConnError = ref('')
+const canPreviewFromConn = computed(() => canCreateFromConn.value && !fromConnBusy.value)
+const fromConnConfirm = computed(() => fromConnStep.value === 'select'
+    ? { content: t('kg.obj.auto.preview'), disabled: !canPreviewFromConn.value, loading: fromConnBusy.value }
+    : { content: t('kg.obj.auto.apply'), disabled: !fromConnPlan.value || fromConnBusy.value, loading: fromConnBusy.value })
+const fromConnPreviewIssues = computed(() => (fromConnPlan.value?.issues || []).slice(0, 8))
+const fromConnPreviewObjects = computed(() => (fromConnPlan.value?.objects || []).slice(0, 12))
+watch([pickedTables, fromConnId], () => {
+    if (fromConnStep.value !== 'preview' || !fromConnPlan.value) return
+    // Replacing picker metadata can make the checkbox group emit an equal
+    // selection as a new array. Only a real selection change invalidates the
+    // reviewed plan.
+    const current = selectedImportTables.value.filter(Boolean).map(table => table!.name).sort()
+    const planned = [...fromConnPlan.value.tables].sort()
+    if (fromConnId.value === fromConnPlan.value.connectionId && JSON.stringify(current) === JSON.stringify(planned)) return
+    fromConnStep.value = 'select'
+    fromConnPlan.value = null
+    fromConnError.value = ''
+}, { flush: 'sync' })
 const objRefreshBump = () => (objRefresh.value++)
 const relVisible = ref(false)
 const relForm = reactive<Partial<Relation>>({})
@@ -1720,7 +1776,11 @@ function switchFromObj(tabKey: string) {
 }
 
 watch(fromConnVisible, visible => {
-    if (!visible) { ++fromConnRequest; fromConnLoading.value = false }
+    if (!visible) {
+        ++fromConnRequest
+        fromConnLoading.value = false
+        resetFromConnPreview()
+    }
 })
 
 async function openFromConn() {
@@ -1728,6 +1788,7 @@ async function openFromConn() {
     const seq = ++fromConnRequest
     pickedTables.value = []
     pickerConnsAll.value = []
+    resetFromConnPreview()
     fromConnLoading.value = true
     fromConnVisible.value = true
     try {
@@ -1742,38 +1803,95 @@ async function openFromConn() {
     }
 }
 
-async function createFromConn() {
-    if (!fromConnId.value || !canCreateFromConn.value || fromConnBusy.value) return
+// Revalidate the whole selection against authoritative metadata before any
+// preview or apply. Returns null when the selection went stale.
+async function revalidateFromConn(): Promise<{ connectionId: string; tableNames: string[] } | null> {
+    if (!fromConnId.value || !fromConn.value) return null
     const connectionId = fromConnId.value
     const domainId = props.domainId
     const tableNames = selectedImportTables.value.map(table => table!.name)
     const selectionKeys = [...pickedTables.value]
-    const previous = fromConn.value!
+    const previous = fromConn.value
     const seq = ++fromConnRequest
+    // Revalidate the entire selection against authoritative metadata before
+    // issuing any draft request. Never import a valid subset of a stale set.
+    const connections = await api.connectionsForPicker()
+    if (seq !== fromConnRequest || !fromConnVisible.value || connectionId !== fromConnId.value || domainId !== props.domainId ||
+        JSON.stringify(selectionKeys) !== JSON.stringify(pickedTables.value)) return null
+    const current = connections.find(c => c.id === connectionId)
+    const sameSource = current && ['name', 'kind', 'dbType', 'database'].every(key =>
+        current[key as keyof api.PickerConnection] === previous[key as keyof api.PickerConnection])
+    pickerConnsAll.value = connections
+    if (!sameSource || !canImportTables(current, tableNames)) {
+        MessagePlugin.warning(t('kg.picker.selectionChanged'))
+        return null
+    }
+    return { connectionId, tableNames }
+}
+
+function resetFromConnPreview() {
+    fromConnStep.value = 'select'
+    fromConnPlan.value = null
+    fromConnError.value = ''
+}
+
+async function previewFromConn() {
+    if (!fromConnId.value || !canPreviewFromConn.value) return
     fromConnBusy.value = true
+    fromConnError.value = ''
     try {
-        // Revalidate the entire selection against authoritative metadata before
-        // issuing any draft request. Never import a valid subset of a stale set.
-        const connections = await api.connectionsForPicker()
-        if (seq !== fromConnRequest || !fromConnVisible.value || connectionId !== fromConnId.value || domainId !== props.domainId ||
-            JSON.stringify(selectionKeys) !== JSON.stringify(pickedTables.value)) return
-        const current = connections.find(c => c.id === connectionId)
-        const sameSource = current && ['name', 'kind', 'dbType', 'database'].every(key =>
-            current[key as keyof api.PickerConnection] === previous[key as keyof api.PickerConnection])
-        pickerConnsAll.value = connections
-        pickedTables.value = []
-        if (!sameSource || !canImportTables(current, tableNames)) {
-            MessagePlugin.warning(t('kg.picker.selectionChanged'))
-            return
-        }
-        const r = await api.aiDraft(domainId, connectionId, tableNames)
-        MessagePlugin.success(t('kg.obj.createdOK', { n: r.count }))
-        fromConnVisible.value = false
-        await reload()
-        emit('reload')
+        const selection = await revalidateFromConn()
+        if (!selection) return
+        fromConnPlan.value = await api.previewAutoDraft(props.domainId, selection.connectionId, selection.tableNames)
+        fromConnStep.value = 'preview'
+    } catch (err) {
+        fromConnError.value = (err as { message?: string })?.message || String(err)
+        MessagePlugin.error(fromConnError.value)
     } finally {
         fromConnBusy.value = false
     }
+}
+
+async function applyFromConn() {
+    if (!fromConnPlan.value || fromConnBusy.value) return
+    fromConnBusy.value = true
+    fromConnError.value = ''
+    try {
+        const selection = await revalidateFromConn()
+        if (!selection) return
+        const plan = fromConnPlan.value
+        if (plan.connectionId !== selection.connectionId ||
+            JSON.stringify([...plan.tables].sort()) !== JSON.stringify([...selection.tableNames].sort())) {
+            resetFromConnPreview()
+            MessagePlugin.warning(t('kg.obj.auto.selectionChanged'))
+            return
+        }
+        const applied = await api.applyAutoDraft(props.domainId, selection.connectionId, plan.planHash, selection.tableNames)
+        MessagePlugin.success(t('kg.obj.auto.applied', {
+            o: applied.counts.objectsNew, a: applied.counts.attributesNew, r: applied.counts.relationsNew,
+        }))
+        fromConnVisible.value = false
+        resetFromConnPreview()
+        pickedTables.value = []
+        await reload()
+        emit('reload')
+    } catch (err) {
+        const status = (err as { status?: number })?.status
+        if (status === 409) {
+            resetFromConnPreview()
+            fromConnError.value = t('kg.obj.auto.stale')
+        } else {
+            fromConnError.value = (err as { message?: string })?.message || String(err)
+        }
+        MessagePlugin.error(fromConnError.value)
+    } finally {
+        fromConnBusy.value = false
+    }
+}
+
+function confirmFromConn() {
+    if (fromConnStep.value === 'select') return previewFromConn()
+    return applyFromConn()
 }
 
 // ---- 关系 ----
@@ -2335,6 +2453,45 @@ async function rollback(v: Version) {
         font-size: 11px;
         color: var(--td-text-color-secondary);
     }
+}
+
+.dw-autoplan {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.dw-autoplan__list {
+    margin: 0 0 8px;
+    padding-left: 18px;
+    font-size: 12px;
+    line-height: 1.8;
+
+    code {
+        margin-left: 6px;
+        font-size: 11px;
+        color: var(--td-text-color-secondary);
+    }
+}
+
+.dw-autoplan__meta {
+    margin-left: 6px;
+    font-size: 11px;
+    color: var(--td-text-color-secondary);
+}
+
+.dw-autoplan__issues {
+    margin: 4px 0 0;
+    padding-left: 18px;
+    font-size: 12px;
+    line-height: 1.8;
+}
+
+.dw-autoplan__error {
+    margin: 8px 0 0;
+    color: var(--td-error-color);
+    font-size: 12px;
 }
 
 /* gw-stat(原型 .gw-stats) */

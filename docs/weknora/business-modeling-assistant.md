@@ -19,8 +19,23 @@
 - `internal/ontology/assistant_agent.go`：隐藏的内置智能体
   `builtin-business-modeling-assistant`（不进入智能体列表，模型走工作区回退）。
 - `internal/agent/tools/ontology_modeling.go`：唯一工具 `ontology_modeling`，
-  action = `snapshot | inspect_table | draft_objects | draft_attribute |
-  draft_relation | draft_cq | validate`。
+  action = `snapshot | inspect_table | auto_draft_preview | auto_draft_apply |
+  draft_objects | draft_attribute | draft_relation | draft_cq | validate`。
+
+## 自动草稿（2026-11-06）
+
+`auto_draft_preview` / `auto_draft_apply` 把“从连接选对象”升级为确定性、可复核的两步流程：
+
+- 预览：读取连接结构快照（表/列/完整类型/注释/声明外键），生成对象、属性、关系草稿计划；
+  零写入，返回 `counts`、`issues`、`planHash`。助手必须先把数量和阻塞展示给用户。
+- 应用：只有用户明确确认后才调用，必须携带最新 `planHash`；结构或域内草稿变化后返回
+  409，要求重新预览。应用在一个事务内写草稿与变更日志（`origin=extract`），不发布。
+- 外键列仍保留为属性，关系是增量语义；Cube join 和实例图都依赖属性绑定。
+- 只使用声明外键，不按 `*_id` 猜测；目标表未选中时保留外键列并给出 warning。
+- PII 只标记 `sensitive` 并提示，不自动设置脱敏；同名对象/属性冲突进入 issues。
+- 前端 `DomainWorkbench.vue` 的“从连接选对象”同步改为“预览 → 应用”两步；
+  预览后改变表选择会自动退回选表步。
+- 旧 `draft_objects` 保留为直接建对象/属性的兼容路径，不生成关系。
 
 上游仅有少量增量接入点：
 

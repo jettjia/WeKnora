@@ -41,16 +41,41 @@ func (c *ConnectionConfig) ExtraString(key string) string {
 
 // TableRef is one browsable table.
 type TableRef struct {
-	Schema string `json:"schema"`
-	Name   string `json:"name"`
+	Schema  string `json:"schema"`
+	Name    string `json:"name"`
+	Comment string `json:"comment,omitempty"`
 }
 
 // ColumnSchema is one inspected column.
 type ColumnSchema struct {
-	Name       string `json:"name"`
-	DataType   string `json:"data_type"`
+	Name     string `json:"name"`
+	DataType string `json:"data_type"`
+	// ColumnType is the full physical type (varchar(255), tinyint(1),
+	// numeric(10,2)). DataType stays the narrow information_schema value so
+	// existing snapshot diffs and bind checks keep their meaning.
+	ColumnType string `json:"column_type,omitempty"`
+	Comment    string `json:"comment,omitempty"`
 	PrimaryKey bool   `json:"primary_key"`
 	Nullable   bool   `json:"nullable"`
+}
+
+// ForeignKeySchema is one declared foreign-key constraint. Composite keys use
+// parallel Columns/RefColumns slices in constraint order.
+type ForeignKeySchema struct {
+	Name       string   `json:"name"`
+	Schema     string   `json:"schema"`
+	Table      string   `json:"table"`
+	Columns    []string `json:"columns"`
+	RefSchema  string   `json:"ref_schema,omitempty"`
+	RefTable   string   `json:"ref_table"`
+	RefColumns []string `json:"ref_columns"`
+}
+
+// ForeignKeyAdapter is an optional capability: adapters that can read declared
+// foreign keys implement it. Adapter itself stays unchanged so engines without
+// foreign keys (ClickHouse) and older adapters keep working.
+type ForeignKeyAdapter interface {
+	ListForeignKeys(ctx context.Context, db *gorm.DB, schema string) ([]ForeignKeySchema, error)
 }
 
 // Adapter implements per-database introspection.
@@ -165,6 +190,50 @@ func ListColumns(
 		return nil, fmt.Errorf("读取表结构失败: %w", unwrapErr(err))
 	}
 	return cols, nil
+}
+
+// ListForeignKeys reads every declared foreign key in one schema. Adapters
+// without the optional capability return an empty list: unknown is treated as
+// "no relations", never as an error that blocks structure refresh.
+func ListForeignKeys(
+	ctx context.Context,
+	connType string,
+	cfg *ConnectionConfig,
+	schema string,
+) ([]ForeignKeySchema, error) {
+	db, adapter, cleanup, err := open(ctx, connType, cfg)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+	reader, ok := adapter.(ForeignKeyAdapter)
+	if !ok {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	fks, err := reader.ListForeignKeys(ctx, db, schema)
+	if err != nil {
+		return nil, fmt.Errorf("读取外键结构失败: %w", unwrapErr(err))
+	}
+	return fks, nil
+}
+
+// maxCommentRunes bounds free-text database comments kept in a structure
+// snapshot. Comments are schema metadata, but they are still arbitrary text.
+const maxCommentRunes = 512
+
+// cleanComment collapses whitespace and truncates a database comment.
+func cleanComment(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if s == "" {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) > maxCommentRunes {
+		runes = runes[:maxCommentRunes]
+	}
+	return string(runes)
 }
 
 func open(ctx context.Context, connType string, cfg *ConnectionConfig) (*gorm.DB, Adapter, func(), error) {

@@ -53,14 +53,25 @@ func (a ClickHouseAdapter) Dialector(cfg *ConnectionConfig) (gorm.Dialector, err
 
 // ListTables returns user tables (system schemas excluded).
 func (a ClickHouseAdapter) ListTables(ctx context.Context, db *gorm.DB) ([]TableRef, error) {
-	var rows []TableRef
+	var rows []struct {
+		Schema  string `gorm:"column:schema"`
+		Name    string `gorm:"column:name"`
+		Comment string `gorm:"column:comment"`
+	}
 	err := db.WithContext(ctx).Raw(`
-		SELECT database AS "schema", name AS "name"
+		SELECT database AS "schema", name AS "name", comment
 		FROM system.tables
 		WHERE database NOT IN ('system', 'INFORMATION_SCHEMA', 'information_schema')
 		  AND engine NOT LIKE '%View%'
 		ORDER BY database, name`).Scan(&rows).Error
-	return rows, err
+	if err != nil {
+		return nil, err
+	}
+	out := make([]TableRef, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, TableRef{Schema: r.Schema, Name: r.Name, Comment: cleanComment(r.Comment)})
+	}
+	return out, nil
 }
 
 // ListColumns returns the columns of one table.
@@ -68,10 +79,11 @@ func (a ClickHouseAdapter) ListColumns(ctx context.Context, db *gorm.DB, schema,
 	var rows []struct {
 		Name           string `gorm:"column:name"`
 		Type           string `gorm:"column:type"`
+		Comment        string `gorm:"column:comment"`
 		IsInPrimaryKey bool   `gorm:"column:is_in_primary_key"`
 	}
 	err := db.WithContext(ctx).Raw(`
-		SELECT name, type, is_in_primary_key
+		SELECT name, type, comment, is_in_primary_key
 		FROM system.columns
 		WHERE database = ? AND table = ?
 		ORDER BY position`, quoteIdent(schema), quoteIdent(table)).Scan(&rows).Error
@@ -90,6 +102,8 @@ func (a ClickHouseAdapter) ListColumns(ctx context.Context, db *gorm.DB, schema,
 		out = append(out, ColumnSchema{
 			Name:       r.Name,
 			DataType:   base,
+			ColumnType: r.Type,
+			Comment:    cleanComment(r.Comment),
 			PrimaryKey: r.IsInPrimaryKey,
 			Nullable:   nullable,
 		})

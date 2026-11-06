@@ -34,3 +34,6 @@ func (a aliasAdapter) ListTables(ctx context.Context, db *gorm.DB) ([]TableRef, 
 func (a aliasAdapter) ListColumns(ctx context.Context, db *gorm.DB, schema, table string) ([]ColumnSchema, error) {
 	return a.inner.ListColumns(ctx, db, schema, table)
 }
+func (a aliasAdapter) ListForeignKeys(ctx context.Context, db *gorm.DB, schema string) ([]ForeignKeySchema, error) {
+	return a.inner.ListForeignKeys(ctx, db, schema)
+}

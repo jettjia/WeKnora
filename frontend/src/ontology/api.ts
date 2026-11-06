@@ -645,14 +645,26 @@ export const rollbackVersion = (id: string) => post<Version>(`${BASE}/versions/$
 export interface SnapshotColumn {
   name: string
   data_type: string
+  column_type?: string
+  comment?: string
   primary_key: boolean
   nullable: boolean
+}
+
+export interface SnapshotForeignKey {
+  name: string
+  columns: string[]
+  ref_schema?: string
+  ref_table: string
+  ref_columns: string[]
 }
 
 export interface SnapshotTable {
   schema: string
   name: string
+  comment?: string
   columns: SnapshotColumn[]
+  foreign_keys?: SnapshotForeignKey[]
 }
 
 export interface Connection {
@@ -804,6 +816,88 @@ export const publishProposal = (id: string) =>
   post<PublishResult>(`${BASE}/proposals/${id}/publish`, {})
 export const aiDraft = (domainId: string, connectionId: string, tables?: string[]) =>
   post<{ count: number }>(`${BASE}/domains/${domainId}/ai-draft`, { connectionId, tables })
+
+export interface AutoDraftAttribute {
+  column: string
+  name: string
+  type: string
+  bind: string
+  note?: string
+  required: boolean
+  primaryKey?: boolean
+  sensitive?: boolean
+  attributeId?: string
+  existingAttributeId?: string
+  action: 'create' | 'existing' | 'skip'
+}
+
+export interface AutoDraftObject {
+  table: string
+  schema?: string
+  name: string
+  alias?: string
+  description?: string
+  objectId?: string
+  existingObjectId?: string
+  action: 'create' | 'existing' | 'skip'
+  attributes: AutoDraftAttribute[]
+}
+
+export interface AutoDraftRelation {
+  name: string
+  fromObject: string
+  toObject: string
+  fromObjectId?: string
+  toObjectId?: string
+  fromTable: string
+  toTable: string
+  cardinality: string
+  viaType: string
+  viaNote: string
+  description?: string
+  relationId?: string
+  existingRelationId?: string
+  action: 'create' | 'existing' | 'skip'
+}
+
+export interface AutoDraftIssue {
+  level: 'blocker' | 'warning'
+  code: string
+  message: string
+  table?: string
+  column?: string
+}
+
+export interface AutoDraftCounts {
+  tables: number
+  objectsNew: number
+  objectsExisting: number
+  attributesNew: number
+  attributesExisting: number
+  relationsNew: number
+  relationsExisting: number
+  blockers: number
+  warnings: number
+}
+
+export interface AutoDraftPlan {
+  connectionId: string
+  connectionName: string
+  domainId: string
+  domainName: string
+  tables: string[]
+  objects: AutoDraftObject[]
+  relations: AutoDraftRelation[]
+  issues: AutoDraftIssue[]
+  counts: AutoDraftCounts
+  planHash: string
+}
+
+export const previewAutoDraft = (domainId: string, connectionId: string, tables?: string[]) =>
+  post<AutoDraftPlan>(`${BASE}/domains/${domainId}/auto-draft/preview`, { connectionId, tables })
+
+export const applyAutoDraft = (domainId: string, connectionId: string, planHash: string, tables?: string[]) =>
+  post<AutoDraftPlan>(`${BASE}/domains/${domainId}/auto-draft/apply`, { connectionId, tables, planHash })
 
 // ---- 治理审计(§5.6):对齐合并/知识缺口/脱敏候选(批次收尾) ----
 

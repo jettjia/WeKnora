@@ -248,8 +248,11 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/proposals/:id/approve", contributor, h.ApproveProposal)
 	og.POST("/proposals/:id/reject", contributor, h.RejectProposal)
 	og.POST("/proposals/:id/publish", admin, h.PublishProposal)
-	// AI 起草（从连接结构归纳候选,落草稿区）
+	// 旧版选表直建（兼容保留）：只建对象+属性，不做关系/类型推断。
+	// 新流程走下面的 auto-draft：预览 → 携带 planHash 应用，仍只落草稿。
 	og.POST("/domains/:id/ai-draft", contributor, h.AiDraft)
+	og.POST("/domains/:id/auto-draft/preview", contributor, h.PreviewAutoDraft)
+	og.POST("/domains/:id/auto-draft/apply", contributor, h.ApplyAutoDraft)
 	// 治理审计（§5.6:对齐合并/知识缺口/脱敏候选）
 	og.GET("/governance/alignments", h.AlignmentCandidates)
 	og.GET("/governance/alignment-suggest", h.AlignmentSuggestions)

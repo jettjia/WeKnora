@@ -164,10 +164,21 @@ const zhCN = {
       modelTip: '模型 = 对象的字段（DataProperty):物理绑定指向连接结构快照(只读元数据 · 不含数据行,数据不搬家);治理列点击三态轮换。',
     },
     obj: {
-      fromConn: '从连接选对象', fromConnTip: '勾选需要的表 / 端点 / 工作表,按结构快照生成对象与属性建议（草稿,可编辑绑定）;不勾选的表不会建对象。数据库、API、Excel 文件连接都适用。',
-      pickTables: '该连接共 {n} 个表/端点,勾选后点「创建所选对象」',
+      fromConn: '从连接选对象', fromConnTip: '勾选需要的表 / 端点 / 工作表，先预览对象/属性/关系草稿，确认后再应用（仅落草稿，可编辑绑定）；不勾选的表不会建对象。数据库、API、Excel 文件连接都适用。',
+      pickTables: '该连接共 {n} 个表/端点,勾选后点「预览草稿」',
       createSelected: '创建所选对象（{n}）', createdOK: '已创建 {n} 个对象（草稿,含属性绑定建议）',
       noStructure: '该连接还没有结构快照,请先到数据连接页「重新读取结构」。',
+      auto: {
+        preview: '预览草稿', apply: '应用草稿',
+        previewTitle: '预览结果（尚未写入任何数据）',
+        objects: '新增对象 {n}', attributes: '新增属性 {n}', relations: '新增关系 {n}',
+        objectNew: '新建', objectExisting: '已存在',
+        existing: '已存在对象 {n}', blockers: '阻塞 {n}', warnings: '提示 {n}',
+        issues: '需要确认的项', moreIssues: '另有 {n} 项未显示',
+        applied: '已创建草稿：对象 {o} · 属性 {a} · 关系 {r}',
+        stale: '连接结构或草稿已变化，请重新预览后再应用',
+        selectionChanged: '表选择已变化，请重新预览',
+      },
     },
     picker: {
       title: '绑定物理字段', conn: '连接', table: '表 / 端点', field: '字段',
@@ -474,7 +485,7 @@ const zhCN = {
       instEmpty: '还没有可下推的实例',
       center: '当前对象',
     },
-    ai: { draftFrom: '当前模式：读取连接结构快照（表 / 字段 / 主键），归纳候选概念与关系——仅结构元数据，不含业务数据；全部落草稿区。' },
+    ai: { draftFrom: '当前模式：读取连接结构快照（表 / 字段 / 主键 / 外键 / 注释），先预览对象、属性、关系草稿，确认后才应用；仅结构元数据，不含业务数据，全部落草稿区。' },
   },
 }
 
@@ -641,10 +652,21 @@ const enUS: typeof zhCN = {
       modelTip: 'Model = the object\'s fields (DataProperty): physical bindings point to connection structure snapshots (read-only metadata · no data rows, no data movement); click the governance cell to cycle masks.',
     },
     obj: {
-      fromConn: 'Pick objects from connection', fromConnTip: 'Tick the tables / endpoints / sheets you need; objects and attribute suggestions are generated from the structure snapshot (drafts, bindings editable); unselected tables create nothing. Works for database, API and Excel file connections.',
-      pickTables: '{n} tables/endpoints in this connection — tick then click "Create selected"',
+      fromConn: 'Pick objects from connection', fromConnTip: 'Tick the tables / endpoints / sheets you need, preview object/attribute/relation drafts, then apply after confirming (drafts only, bindings editable); unselected tables create nothing. Works for database, API and Excel file connections.',
+      pickTables: '{n} tables/endpoints in this connection — tick then click "Preview drafts"',
       createSelected: 'Create selected ({n})', createdOK: 'Created {n} objects (drafts with binding suggestions)',
       noStructure: 'No structure snapshot yet — run "Re-read structure" on the connections page first.',
+      auto: {
+        preview: 'Preview drafts', apply: 'Apply drafts',
+        previewTitle: 'Preview (nothing written yet)',
+        objects: 'New objects {n}', attributes: 'New attributes {n}', relations: 'New relations {n}',
+        objectNew: 'new', objectExisting: 'existing',
+        existing: 'Existing objects {n}', blockers: 'Blockers {n}', warnings: 'Warnings {n}',
+        issues: 'Items to review', moreIssues: '{n} more not shown',
+        applied: 'Drafts created: objects {o} · attributes {a} · relations {r}',
+        stale: 'Connection structure or drafts changed — preview again before applying',
+        selectionChanged: 'Table selection changed — preview again',
+      },
     },
     picker: {
       title: 'Bind physical field', conn: 'Connection', table: 'Table / endpoint', field: 'Field',
@@ -951,7 +973,7 @@ const enUS: typeof zhCN = {
       instEmpty: 'No instances available for push-down yet',
       center: 'Current object',
     },
-    ai: { draftFrom: 'Current mode: reads the connection structure snapshot (tables / fields / keys) and induces candidate concepts and relations — structure metadata only, no business data; everything lands as drafts.' },
+    ai: { draftFrom: 'Current mode: reads the connection structure snapshot (tables / columns / keys / foreign keys / comments), previews object, attribute and relation drafts, and applies only after confirmation — structure metadata only, no business data; everything lands as drafts.' },
   },
 }
 

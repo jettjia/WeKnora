@@ -58,17 +58,29 @@ type AssistantSnapshot struct {
 type AssistantColumn struct {
 	Name       string `json:"name"`
 	Type       string `json:"type"`
+	ColumnType string `json:"columnType,omitempty"`
+	Comment    string `json:"comment,omitempty"`
 	Nullable   bool   `json:"nullable"`
 	PrimaryKey bool   `json:"primaryKey"`
 	Sensitive  bool   `json:"sensitive"`
 }
 
+type AssistantForeignKey struct {
+	Name       string   `json:"name"`
+	Columns    []string `json:"columns"`
+	RefSchema  string   `json:"refSchema,omitempty"`
+	RefTable   string   `json:"refTable"`
+	RefColumns []string `json:"refColumns"`
+}
+
 type AssistantTableInfo struct {
-	ConnectionID   string            `json:"connectionId"`
-	ConnectionName string            `json:"connectionName"`
-	Schema         string            `json:"schema,omitempty"`
-	Table          string            `json:"table"`
-	Columns        []AssistantColumn `json:"columns"`
+	ConnectionID   string                `json:"connectionId"`
+	ConnectionName string                `json:"connectionName"`
+	Schema         string                `json:"schema,omitempty"`
+	Table          string                `json:"table"`
+	Comment        string                `json:"comment,omitempty"`
+	Columns        []AssistantColumn     `json:"columns"`
+	ForeignKeys    []AssistantForeignKey `json:"foreignKeys,omitempty"`
 }
 
 // AssistantSnapshot 返回当前域（或用户可见域列表）的建模上下文。
@@ -202,12 +214,18 @@ func (e *Engine) AssistantInspectTable(ctx context.Context, tenantID uint64, use
 		if !strings.EqualFold(t.Name, table) {
 			continue
 		}
-		info := &AssistantTableInfo{ConnectionID: conn.ID, ConnectionName: conn.Name, Schema: t.Schema, Table: t.Name}
+		info := &AssistantTableInfo{ConnectionID: conn.ID, ConnectionName: conn.Name, Schema: t.Schema, Table: t.Name, Comment: t.Comment}
 		for _, c := range t.Columns {
-			level, _ := matchPII(c.Name, "", conn.Name+"."+t.Name+"."+c.Name)
+			level, _ := matchPII(c.Name, c.Comment, conn.Name+"."+t.Name+"."+c.Name)
 			info.Columns = append(info.Columns, AssistantColumn{
-				Name: c.Name, Type: c.DataType, Nullable: c.Nullable, PrimaryKey: c.PrimaryKey,
-				Sensitive: level != "",
+				Name: c.Name, Type: c.DataType, ColumnType: c.ColumnType, Comment: c.Comment,
+				Nullable: c.Nullable, PrimaryKey: c.PrimaryKey, Sensitive: level != "",
+			})
+		}
+		for _, fk := range t.ForeignKeys {
+			info.ForeignKeys = append(info.ForeignKeys, AssistantForeignKey{
+				Name: fk.Name, Columns: fk.Columns, RefSchema: fk.RefSchema, RefTable: fk.RefTable,
+				RefColumns: fk.RefColumns,
 			})
 		}
 		return info, nil

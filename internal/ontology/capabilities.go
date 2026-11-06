@@ -195,6 +195,35 @@ func (e *Engine) domainCapabilitiesView(ctx context.Context, tenantID uint64, us
 	return report, nil
 }
 
+// capabilityStructure projects a structure snapshot onto the fields that
+// actually constrain execution: schema/table names, column names, narrow data
+// types, primary keys and nullability. Column comments and foreign keys are
+// descriptive metadata; including them would invalidate every stored CQ
+// dependency hash on upgrade and again on every comment edit.
+func capabilityStructure(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 || !json.Valid(raw) {
+		return raw
+	}
+	var tables []struct {
+		Schema  string `json:"schema"`
+		Name    string `json:"name"`
+		Columns []struct {
+			Name       string `json:"name"`
+			DataType   string `json:"data_type"`
+			PrimaryKey bool   `json:"primary_key"`
+			Nullable   bool   `json:"nullable"`
+		} `json:"columns"`
+	}
+	if err := json.Unmarshal(raw, &tables); err != nil {
+		return raw
+	}
+	projected, err := json.Marshal(tables)
+	if err != nil {
+		return raw
+	}
+	return projected
+}
+
 func (e *Engine) capabilityAction(ctx context.Context, tenantID uint64, userID string, view *PublishedReadView, action *Action) (CapabilityItem, error) {
 	item := CapabilityItem{ID: action.ID, Kind: "action", Name: action.Name, ObjectID: action.TargetObjectID, Defined: true, Readiness: "blocked", Code: "action_preflight_blocked", Detail: "B2 静态行动检查未通过：请检查当前身份、编辑授权、生命周期、绑定和安全策略。未执行行动或探测外部服务。"}
 	var contract *ActionContract
@@ -390,7 +419,7 @@ func (e *Engine) capabilityObjectDependencies(ctx context.Context, tenantID uint
 		return finish("blocked", "connection_missing_or_ambiguous", "绑定连接不存在或无法唯一解析。")
 	}
 	conn := &connections[0]
-	structure := json.RawMessage(conn.StructureSnapshot)
+	structure := capabilityStructure(json.RawMessage(conn.StructureSnapshot))
 	if !json.Valid(structure) {
 		structure = nil
 	}

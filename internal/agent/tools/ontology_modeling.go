@@ -19,26 +19,29 @@ var ontologyModelingTool = BaseTool{
 	name: ToolOntologyModeling,
 	description: `Business-modeling copilot tool. It reads ontology structure and creates DRAFTS only.
 - action="snapshot": current domain summary, objects, connections and publish blockers. Omit domain_id to list domains you may view.
-- action="inspect_table": read one table's columns from the connection structure snapshot (no data rows).
-- action="draft_objects": create object/attribute drafts from tables the user explicitly selected.
+- action="inspect_table": read one table's columns, comments and declared foreign keys from the structure snapshot (no data rows).
+- action="auto_draft_preview": deterministically plan objects/attributes/relations from one connection (tables optional, empty = every snapshot table). Returns counts, issues and a plan_hash. Writes nothing.
+- action="auto_draft_apply": write a previously previewed plan. Requires plan_hash from the latest preview; stale hashes are rejected. Only DRAFTS are created.
+- action="draft_objects": create object/attribute drafts from tables the user explicitly selected (legacy direct path, no relations).
 - action="draft_attribute": add an attribute draft to an existing object.
 - action="draft_relation": add a relation draft between two objects in the same domain.
 - action="draft_cq": register a competency-question draft.
 - action="validate": list BLOCKERs for a domain.
 
-Never publishes, approves, runs actions, or writes free-form SQL. The user must review drafts in the change set/proposal flow.`,
+Workflow for automatic drafts: call auto_draft_preview, show the user the counts and blockers/warnings, and only call auto_draft_apply after the user explicitly confirms. Never publish, approve, run actions, or write free-form SQL.`,
 	schema: utils.GenerateSchema[OntologyModelingInput](),
 }
 
 type OntologyModelingInput struct {
-	Action       string   `json:"action" jsonschema:"snapshot|inspect_table|draft_objects|draft_attribute|draft_relation|draft_cq|validate"`
+	Action       string   `json:"action" jsonschema:"snapshot|inspect_table|auto_draft_preview|auto_draft_apply|draft_objects|draft_attribute|draft_relation|draft_cq|validate"`
 	DomainID     string   `json:"domain_id,omitempty" jsonschema:"Business domain ID (required for draft/validate)"`
 	ObjectID     string   `json:"object_id,omitempty" jsonschema:"Object ID for draft_attribute"`
-	ConnectionID string   `json:"connection_id,omitempty" jsonschema:"Connection ID for inspect_table/draft_objects"`
+	ConnectionID string   `json:"connection_id,omitempty" jsonschema:"Connection ID for inspect_table/draft_objects/auto_draft_*"`
 	Table        string   `json:"table,omitempty" jsonschema:"Table name for inspect_table"`
-	Tables       []string `json:"tables,omitempty" jsonschema:"Explicitly selected tables for draft_objects"`
+	Tables       []string `json:"tables,omitempty" jsonschema:"Explicitly selected tables for draft_objects/auto_draft_*; empty auto-draft means every snapshot table"`
+	PlanHash     string   `json:"plan_hash,omitempty" jsonschema:"planHash returned by auto_draft_preview; required by auto_draft_apply"`
 	Name         string   `json:"name,omitempty" jsonschema:"Attribute/relation name"`
-	Type         string   `json:"type,omitempty" jsonschema:"Attribute type (string|number|date|boolean|enum|...) default string"`
+	Type         string   `json:"type,omitempty" jsonschema:"Attribute type (string|decimal|integer|date|boolean|enum) default string"`
 	Bind         string   `json:"bind,omitempty" jsonschema:"Physical binding conn.table.column"`
 	Mask         string   `json:"mask,omitempty" jsonschema:"Mask mode: empty|mask|hash"`
 	Note         string   `json:"note,omitempty" jsonschema:"Attribute/relation/CQ note"`
@@ -85,6 +88,22 @@ func (t *OntologyModelingTool) Execute(ctx context.Context, args json.RawMessage
 			return toolErr(err), nil
 		}
 		return toolJSON(info), nil
+	case "auto_draft_preview":
+		plan, err := eng.PreviewAutoDraft(ctx, tenantID, userID, input.DomainID, ontology.AutoDraftRequest{
+			ConnectionID: input.ConnectionID, Tables: input.Tables,
+		})
+		if err != nil {
+			return toolErr(err), nil
+		}
+		return toolJSON(compactAutoDraftPlan(plan)), nil
+	case "auto_draft_apply":
+		plan, err := eng.ApplyAutoDraft(ctx, tenantID, userID, input.DomainID, ontology.AutoDraftRequest{
+			ConnectionID: input.ConnectionID, Tables: input.Tables, PlanHash: input.PlanHash,
+		})
+		if err != nil {
+			return toolErr(err), nil
+		}
+		return toolJSON(compactAutoDraftPlan(plan)), nil
 	case "draft_objects":
 		objs, err := eng.AssistantDraftObjects(ctx, tenantID, userID, input.DomainID, input.ConnectionID, input.Tables)
 		if err != nil {
@@ -142,6 +161,82 @@ func (t *OntologyModelingTool) Execute(ctx context.Context, args json.RawMessage
 
 func toolErr(err error) *types.ToolResult {
 	return &types.ToolResult{Success: false, Error: err.Error()}
+}
+
+// compactAutoDraftPlan keeps the tool response explainable without dumping
+// every column of a 200-table connection into the model context.
+type autoDraftPreviewResult struct {
+	ConnectionID   string                     `json:"connectionId"`
+	ConnectionName string                     `json:"connectionName"`
+	Tables         []string                   `json:"tables"`
+	Counts         ontology.AutoDraftCounts   `json:"counts"`
+	Objects        []autoDraftObjectSummary   `json:"objects"`
+	Relations      []autoDraftRelationSummary `json:"relations"`
+	Issues         []ontology.AutoDraftIssue  `json:"issues"`
+	IssuesTotal    int                        `json:"issuesTotal"`
+	PlanHash       string                     `json:"planHash"`
+}
+
+type autoDraftObjectSummary struct {
+	Table            string `json:"table"`
+	Name             string `json:"name"`
+	Action           string `json:"action"`
+	AttributeCount   int    `json:"attributeCount"`
+	AttributesNew    int    `json:"attributesNew"`
+	ExistingObjectID string `json:"existingObjectId,omitempty"`
+}
+
+type autoDraftRelationSummary struct {
+	Name       string `json:"name"`
+	FromObject string `json:"fromObject"`
+	ToObject   string `json:"toObject"`
+	ViaNote    string `json:"viaNote"`
+	Action     string `json:"action"`
+}
+
+func compactAutoDraftPlan(plan *ontology.AutoDraftPlan) autoDraftPreviewResult {
+	if plan == nil {
+		return autoDraftPreviewResult{}
+	}
+	const limit = 100
+	out := autoDraftPreviewResult{
+		ConnectionID: plan.ConnectionID, ConnectionName: plan.ConnectionName,
+		Tables: plan.Tables, Counts: plan.Counts, PlanHash: plan.PlanHash,
+		Objects: []autoDraftObjectSummary{}, Relations: []autoDraftRelationSummary{},
+		Issues: []ontology.AutoDraftIssue{}, IssuesTotal: len(plan.Issues),
+	}
+	for i, obj := range plan.Objects {
+		if i >= limit {
+			break
+		}
+		created := 0
+		for _, a := range obj.Attributes {
+			if a.Action == "create" {
+				created++
+			}
+		}
+		out.Objects = append(out.Objects, autoDraftObjectSummary{
+			Table: obj.Table, Name: obj.Name, Action: obj.Action,
+			AttributeCount: len(obj.Attributes), AttributesNew: created,
+			ExistingObjectID: obj.ExistingObjectID,
+		})
+	}
+	for i, rel := range plan.Relations {
+		if i >= limit {
+			break
+		}
+		out.Relations = append(out.Relations, autoDraftRelationSummary{
+			Name: rel.Name, FromObject: rel.FromObject, ToObject: rel.ToObject,
+			ViaNote: rel.ViaNote, Action: rel.Action,
+		})
+	}
+	for i, issue := range plan.Issues {
+		if i >= 50 {
+			break
+		}
+		out.Issues = append(out.Issues, issue)
+	}
+	return out
 }
 
 func toolJSON(v any) *types.ToolResult {

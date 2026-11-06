@@ -10,7 +10,7 @@ const allowedAPI = (method: string, path: string) => [
   ['GET', /^\/api\/v1\/ontology\/objects\/[^/]+$/],
   ['GET', /^\/api\/v1\/ontology\/cqs\/[^/]+\/validation-runs$/],
   ['PUT', /^\/api\/v1\/ontology\/(cqs|attributes)\/[^/]+$/],
-  ['POST', /^\/api\/v1\/ontology\/(versions\/publish|cqs\/[^/]+\/verify|domains\/[^/]+\/ai-draft)$/],
+  ['POST', /^\/api\/v1\/ontology\/(versions\/publish|cqs\/[^/]+\/verify|domains\/[^/]+\/auto-draft\/(preview|apply))$/],
 ].some(([m, pattern]) => m === method && (pattern as RegExp).test(path))
 let unexpected: string[] = []
 async function state(page: Page) {
@@ -157,9 +157,13 @@ test('C3 actual domain workbench saves CQ configuration and rejects stale table 
   // parent confirmation. No browser JS mutation or component-method injection.
   await control(page, 'metadata-stale')
   const posts: string[] = []
-  page.on('request', request => { if (request.method() === 'POST' && request.url().endsWith('/ai-draft')) posts.push(request.url()) })
-  await page.getByRole('button', { name: 'Create selected (2)', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Create selected (0)', exact: true })).toBeDisabled()
+  page.on('request', request => {
+    if (request.method() === 'POST' && /\/auto-draft\/(preview|apply)$/.test(new URL(request.url()).pathname)) posts.push(request.url())
+  })
+  await page.getByRole('button', { name: 'Preview drafts', exact: true }).click()
+  // Stale metadata aborts before the preview request; the selection is kept
+  // so the user can see the notice and re-pick against fresh evidence.
+  await expect(page.locator('.t-dialog:visible')).toHaveCount(1)
   expect(posts).toEqual([])
   const objects = await page.request.get(`/api/v1/ontology/domains/${fixture.domainId}/objects`, { headers: { 'X-C3-Token': fixture.token, 'X-C3-Identity': 'editor' } })
   expect((await objects.json()).map((o: { name: string }) => o.name)).toEqual(['Records'])
@@ -168,9 +172,14 @@ test('C3 actual domain workbench saves CQ configuration and rejects stale table 
   await page.locator('.t-dialog:visible').getByRole('button', { name: 'Cancel', exact: true }).click()
   await page.getByRole('button', { name: 'Pick objects from connection', exact: true }).click()
   await page.locator('.dw-tablerow .t-checkbox__label').filter({ hasText: /^main \/ good$/ }).click()
-  await page.getByRole('button', { name: 'Create selected (1)', exact: true }).click()
+  await page.getByRole('button', { name: 'Preview drafts', exact: true }).click()
+  await expect(page.locator('.dw-autoplan')).toContainText('New objects 1')
+  await page.getByRole('button', { name: 'Apply drafts', exact: true }).click()
   await expect(page.locator('.t-dialog:visible')).toHaveCount(0)
   await expect(page.locator('.dw')).toContainText('Good')
+  expect(posts).toHaveLength(2)
+  expect(posts[0]).toContain('/auto-draft/preview')
+  expect(posts[1]).toContain('/auto-draft/apply')
   expect((await state(page)).reads).toBe(before.reads + 1)
   await evidence(page, '13-real-parent-fresh-import')
   expect(unexpected).toEqual([]); expect(errors).toEqual([])

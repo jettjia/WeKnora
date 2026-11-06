@@ -44,8 +44,9 @@ func (a MySQLAdapter) Dialector(cfg *ConnectionConfig) (gorm.Dialector, error) {
 // ListTables returns user tables from the connected database only.
 func (a MySQLAdapter) ListTables(ctx context.Context, db *gorm.DB) ([]TableRef, error) {
 	var rows []struct {
-		TableSchema string `gorm:"column:TABLE_SCHEMA"`
-		TableName   string `gorm:"column:TABLE_NAME"`
+		TableSchema  string `gorm:"column:TABLE_SCHEMA"`
+		TableName    string `gorm:"column:TABLE_NAME"`
+		TableComment string `gorm:"column:TABLE_COMMENT"`
 	}
 
 	// 获取当前连接的数据库名
@@ -53,14 +54,14 @@ func (a MySQLAdapter) ListTables(ctx context.Context, db *gorm.DB) ([]TableRef, 
 	db.WithContext(ctx).Raw("SELECT DATABASE()").Scan(&dbName)
 
 	err := db.WithContext(ctx).Raw(`
-		SELECT TABLE_SCHEMA, TABLE_NAME
+		SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_COMMENT
 		FROM information_schema.tables
 		WHERE table_type = 'BASE TABLE'
 		  AND table_schema = ?
 		ORDER BY TABLE_SCHEMA, TABLE_NAME`, dbName).Scan(&rows).Error
 	out := make([]TableRef, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, TableRef{Schema: r.TableSchema, Name: r.TableName})
+		out = append(out, TableRef{Schema: r.TableSchema, Name: r.TableName, Comment: cleanComment(r.TableComment)})
 	}
 	return out, err
 }
@@ -68,13 +69,15 @@ func (a MySQLAdapter) ListTables(ctx context.Context, db *gorm.DB) ([]TableRef, 
 // ListColumns returns the columns of one table.
 func (a MySQLAdapter) ListColumns(ctx context.Context, db *gorm.DB, schema, table string) ([]ColumnSchema, error) {
 	var rows []struct {
-		ColumnName string `gorm:"column:COLUMN_NAME"`
-		DataType   string `gorm:"column:DATA_TYPE"`
-		IsNullable string `gorm:"column:IS_NULLABLE"`
-		ColumnKey  string `gorm:"column:COLUMN_KEY"`
+		ColumnName    string `gorm:"column:COLUMN_NAME"`
+		DataType      string `gorm:"column:DATA_TYPE"`
+		ColumnType    string `gorm:"column:COLUMN_TYPE"`
+		ColumnComment string `gorm:"column:COLUMN_COMMENT"`
+		IsNullable    string `gorm:"column:IS_NULLABLE"`
+		ColumnKey     string `gorm:"column:COLUMN_KEY"`
 	}
 	err := db.WithContext(ctx).Raw(`
-		SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, COLUMN_KEY
+		SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, COLUMN_COMMENT, IS_NULLABLE, COLUMN_KEY
 		FROM information_schema.columns
 		WHERE table_schema = ? AND table_name = ?
 		ORDER BY ORDINAL_POSITION`, quoteIdent(schema), quoteIdent(table)).Scan(&rows).Error
@@ -83,9 +86,51 @@ func (a MySQLAdapter) ListColumns(ctx context.Context, db *gorm.DB, schema, tabl
 		out = append(out, ColumnSchema{
 			Name:       r.ColumnName,
 			DataType:   r.DataType,
+			ColumnType: r.ColumnType,
+			Comment:    cleanComment(r.ColumnComment),
 			PrimaryKey: r.ColumnKey == "PRI",
 			Nullable:   r.IsNullable == "YES",
 		})
 	}
 	return out, err
+}
+
+// ListForeignKeys returns every declared FK in the schema, grouped by
+// constraint so composite keys stay one relation.
+func (a MySQLAdapter) ListForeignKeys(ctx context.Context, db *gorm.DB, schema string) ([]ForeignKeySchema, error) {
+	var rows []struct {
+		ConstraintName string `gorm:"column:CONSTRAINT_NAME"`
+		TableSchema    string `gorm:"column:TABLE_SCHEMA"`
+		TableName      string `gorm:"column:TABLE_NAME"`
+		ColumnName     string `gorm:"column:COLUMN_NAME"`
+		RefSchema      string `gorm:"column:REFERENCED_TABLE_SCHEMA"`
+		RefTable       string `gorm:"column:REFERENCED_TABLE_NAME"`
+		RefColumn      string `gorm:"column:REFERENCED_COLUMN_NAME"`
+	}
+	err := db.WithContext(ctx).Raw(`
+		SELECT CONSTRAINT_NAME, TABLE_SCHEMA, TABLE_NAME, COLUMN_NAME,
+		       REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
+		FROM information_schema.key_column_usage
+		WHERE table_schema = ? AND referenced_table_name IS NOT NULL
+		ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION`, quoteIdent(schema)).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ForeignKeySchema, 0, len(rows))
+	index := map[string]int{}
+	for _, r := range rows {
+		key := r.TableSchema + "\x00" + r.TableName + "\x00" + r.ConstraintName
+		if i, ok := index[key]; ok {
+			out[i].Columns = append(out[i].Columns, r.ColumnName)
+			out[i].RefColumns = append(out[i].RefColumns, r.RefColumn)
+			continue
+		}
+		index[key] = len(out)
+		out = append(out, ForeignKeySchema{
+			Name: r.ConstraintName, Schema: r.TableSchema, Table: r.TableName,
+			Columns: []string{r.ColumnName}, RefSchema: r.RefSchema, RefTable: r.RefTable,
+			RefColumns: []string{r.RefColumn},
+		})
+	}
+	return out, nil
 }

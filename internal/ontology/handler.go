@@ -1677,7 +1677,7 @@ func (h *Handler) PublishProposal(c *gin.Context) {
 
 type AiDraftRequest struct {
 	ConnectionID string   `json:"connectionId"`
-	Tables       []string `json:"tables,omitempty"` // 选表建模:只勾选的表生成对象(空=全量 AI 起草)
+	Tables       []string `json:"tables,omitempty"` // 选表直建:只处理勾选的表;空值会被拒绝(自动草稿改走 auto-draft 预览/应用)
 }
 
 func (h *Handler) AiDraft(c *gin.Context) {
