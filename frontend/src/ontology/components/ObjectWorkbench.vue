@@ -209,6 +209,7 @@
                         </template>
                     </t-dialog>
                 </template>
+                <CubeWorkbench v-else-if="tab === 'cube'" :key="detail.id" :object="detail" :can-edit="canEdit" />
                 <!-- 约束·问题 -->
                 <template v-else>
                     <h4 class="dw-sectitle">{{ t('kg.object.shapesHit') }} <span class="dw-pill">{{ shapes.length }}</span></h4>
@@ -288,6 +289,7 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import FieldPicker from './FieldPicker.vue'
 import CapabilityPanel from './CapabilityPanel.vue'
 import CQEvidence from './CQEvidence.vue'
+import CubeWorkbench from './CubeWorkbench.vue'
 import {
     createAttribute, createMetric, deleteAction, deleteAttribute, deleteMetric, deleteObject,
     getObject, listActions, listCQs, listShapes, listVocabularies, updateAttribute,
@@ -362,6 +364,7 @@ const innerTabs = computed(() => [
     { key: 'rel', label: `${t('kg.dw.relations')} ${outRels.value.length + inRels.value.length}（${t('kg.object.outShort')}${outRels.value.length} · ${t('kg.object.inShort')}${inRels.value.length}）` },
     { key: 'act', label: `${t('kg.dw.actions')} ${actions.value.length}` },
     { key: 'inst', label: t('kg.inst.tab') },
+    { key: 'cube', label: t('kg.cube.title') },
     { key: 'gov', label: `${t('kg.object.govTab')} ${shapes.value.length + relatedCQs.value.length}` },
 ])
 const attrCols = [

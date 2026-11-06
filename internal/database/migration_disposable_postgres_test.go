@@ -28,7 +28,7 @@ func TestDisposablePostgresFullMigrationGate(t *testing.T) {
 	upstreamTip := disposableMigrationTip(t, filepath.Join(root, "migrations", "versioned"))
 	forkTip := disposableMigrationTip(t, filepath.Join(root, "migrations", "fork"))
 	require.EqualValues(t, 134, upstreamTip, "review precise prior-state boundary if upstream tip changes")
-	require.EqualValues(t, 24, forkTip, "review precise fork 23/24 rollback if fork tip changes")
+	require.EqualValues(t, 25, forkTip, "review precise fork 23/24/25 rollback if fork tip changes")
 	t.Logf("filesystem migration tips: upstream=%d fork=%d", upstreamTip, forkTip)
 	chdirAndRestore(t, root) // RunMigrationsWithOptions intentionally uses production relative paths.
 
@@ -70,7 +70,7 @@ func TestDisposablePostgresFullMigrationGate(t *testing.T) {
 	}
 
 	// Seed representative existing tenant/CQ data, then roll back ONLY upstream
-	// 134 and fork 24+23 inside this newly owned database. No Force and no direct
+	// 134 and fork 25+24+23 inside this newly owned database. No Force and no direct
 	// watermark edits: the historical down scripts construct the prior state.
 	_, err = pool.ExecContext(ctx, `INSERT INTO tenants (id,name,business) VALUES (700001,'disposable prior tenant','test'); INSERT INTO ontology_competency_questions (id,tenant_id,domain_id,question,trace,note) VALUES ('legacy-cq',700001,'legacy-domain','legacy question','["legacy-trace"]'::jsonb,'preserve legacy note')`)
 	require.NoError(t, err)
@@ -80,7 +80,7 @@ func TestDisposablePostgresFullMigrationGate(t *testing.T) {
 			return err
 		}
 		defer m.Close()
-		return m.Migrate(22) // Precisely down 24, then 23; preserve fork 22 and earlier.
+		return m.Migrate(22) // Precisely down 25, then 24, then 23; preserve fork 22 and earlier.
 	})
 	disposableMigrationCallback(t, ctx, f, func(dsn string) error {
 		m, err := migrate.New("file://migrations/versioned", dsn)
@@ -92,11 +92,11 @@ func TestDisposablePostgresFullMigrationGate(t *testing.T) {
 	})
 	disposableAssertWatermarks(t, ctx, pool, 133, 22)
 	var absent bool
-	require.NoError(t, pool.QueryRowContext(ctx, `SELECT to_regclass('public.ontology_projection_states') IS NULL AND to_regclass('public.ontology_cq_validation_runs') IS NULL AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND ((table_name='ontology_competency_questions' AND column_name='verification_spec') OR (table_name='tenants' AND column_name='default_settings')))`).Scan(&absent))
+	require.NoError(t, pool.QueryRowContext(ctx, `SELECT to_regclass('public.ontology_projection_states') IS NULL AND to_regclass('public.ontology_cq_validation_runs') IS NULL AND to_regclass('public.ontology_cube_object_mappings') IS NULL AND to_regclass('public.ontology_cube_read_policies') IS NULL AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND ((table_name='ontology_competency_questions' AND column_name='verification_spec') OR (table_name='tenants' AND column_name='default_settings')))`).Scan(&absent))
 	require.True(t, absent, "precise down must remove only the newly introduced features")
 	disposableAssertLegacyCQ(t, ctx, pool, false)
 
-	t.Run("prior_state_upgrade_and_fork23_24_preservation", func(t *testing.T) { runFull(t) })
+	t.Run("prior_state_upgrade_and_fork23_24_25_preservation", func(t *testing.T) { runFull(t) })
 	if t.Failed() {
 		return
 	}
@@ -119,11 +119,22 @@ func TestDisposablePostgresFullMigrationGate(t *testing.T) {
 	require.NoError(t, pool.QueryRowContext(ctx, `SELECT jsonb_typeof(checks) FROM ontology_cq_validation_runs WHERE id='run-1' AND checks='[]'::jsonb AND sample_rows=0 AND sample_limit=0`).Scan(&evidence))
 	require.Equal(t, "array", evidence)
 
+	// Cube opt-ins and live policies are independent native JSONB contracts.
+	_, err = pool.ExecContext(ctx, `INSERT INTO ontology_cube_object_mappings (object_id,tenant_id,domain_id,definition) VALUES ('cube-object',700001,'legacy-domain','{"primaryKeyAttributeIds":["id"],"metrics":[],"joins":[]}'::jsonb); INSERT INTO ontology_cube_read_policies (tenant_id,object_id,user_id,definition) VALUES (700001,'cube-object','reader','{"format":1,"attributeIds":["id"],"metricIds":[],"allowAll":true,"filters":[]}'::jsonb)`)
+	require.NoError(t, err)
+	var primaryKey, subject string
+	require.NoError(t, pool.QueryRowContext(ctx, `SELECT definition->'primaryKeyAttributeIds'->>0 FROM ontology_cube_object_mappings WHERE tenant_id=700001 AND object_id='cube-object'`).Scan(&primaryKey))
+	require.Equal(t, "id", primaryKey)
+
 	// A second production startup must be a clean no-op, preserving native data.
 	runFull(t)
+	require.NoError(t, pool.QueryRowContext(ctx, `SELECT user_id FROM ontology_cube_read_policies WHERE tenant_id=700001 AND object_id='cube-object' AND (definition->>'allowAll')::boolean`).Scan(&subject))
+	require.Equal(t, "reader", subject)
+	require.NoError(t, pool.QueryRowContext(ctx, `SELECT definition->'primaryKeyAttributeIds'->>0 FROM ontology_cube_object_mappings WHERE tenant_id=700001 AND object_id='cube-object'`).Scan(&primaryKey))
+	require.Equal(t, "id", primaryKey)
 	require.NoError(t, pool.QueryRowContext(ctx, `SELECT (verification_spec->>'version')::int FROM ontology_competency_questions WHERE id='legacy-cq'`).Scan(&version))
 	require.Equal(t, 1, version)
-	t.Log("PASS full chain, clean dual tips, precise 134 and fork23/24 down/up, legacy preservation, JSONB and idempotent startup")
+	t.Log("PASS full chain, clean dual tips, precise 134 and fork23/24/25 down/up, legacy preservation, JSONB and idempotent startup")
 }
 
 func disposableMigrationTip(t *testing.T, dir string) uint {
@@ -216,17 +227,17 @@ func disposableAssertLegacyCQ(t *testing.T, ctx context.Context, db *sql.DB, wit
 
 func disposableAssertPGSchema(t *testing.T, ctx context.Context, db *sql.DB) {
 	t.Helper()
-	for _, table := range []string{"tenants", "embeddings", "ontology_domains", "ontology_versions", "ontology_projection_states", "ontology_competency_questions", "ontology_cq_validation_runs", "ontology_action_runs"} {
+	for _, table := range []string{"tenants", "embeddings", "ontology_domains", "ontology_versions", "ontology_projection_states", "ontology_competency_questions", "ontology_cq_validation_runs", "ontology_action_runs", "ontology_cube_object_mappings", "ontology_cube_read_policies"} {
 		var exists bool
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT to_regclass('public.' || $1) IS NOT NULL`, table).Scan(&exists))
 		require.True(t, exists, table)
 	}
-	for _, tc := range [][2]string{{"tenants", "default_settings"}, {"ontology_competency_questions", "verification_spec"}, {"ontology_cq_validation_runs", "checks"}, {"ontology_action_runs", "contract"}, {"ontology_versions", "snapshot"}} {
+	for _, tc := range [][2]string{{"tenants", "default_settings"}, {"ontology_competency_questions", "verification_spec"}, {"ontology_cq_validation_runs", "checks"}, {"ontology_action_runs", "contract"}, {"ontology_versions", "snapshot"}, {"ontology_cube_object_mappings", "definition"}, {"ontology_cube_read_policies", "definition"}} {
 		var kind string
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT data_type FROM information_schema.columns WHERE table_schema='public' AND table_name=$1 AND column_name=$2`, tc[0], tc[1]).Scan(&kind))
 		require.Equal(t, "jsonb", kind, fmt.Sprint(tc))
 	}
-	for _, index := range []string{"idx_ontology_cq_runs_history", "ontology_projection_states_pkey", "ontology_projection_states_key_key", "embeddings_search_idx", "embeddings_embedding_idx_3584"} {
+	for _, index := range []string{"idx_ontology_cq_runs_history", "ontology_projection_states_pkey", "ontology_projection_states_key_key", "embeddings_search_idx", "embeddings_embedding_idx_3584", "ontology_cube_object_mappings_pkey", "ontology_cube_read_policies_pkey", "idx_ontology_cube_mappings_tenant_domain"} {
 		var valid bool
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT i.indisvalid AND i.indisready FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=$1`, index).Scan(&valid))
 		require.True(t, valid, index)

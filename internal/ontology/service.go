@@ -22,6 +22,7 @@ type Engine struct {
 	cfg  Config
 	repo *Repository
 	ec   *EngineClient
+	cube *cubeRuntime
 	// Narrow test seams; production resolves identities and source connections live.
 	actionIdentityResolver func(context.Context, uint64, string) (types.TenantRole, bool, error)
 	actionRulesOpen        actionRulesOpener
@@ -46,6 +47,7 @@ func NewEngine(cfg Config, db *gorm.DB) (*Engine, error) {
 		cfg:            cfg,
 		repo:           NewRepository(db),
 		ec:             NewEngineClientWithAPIKey(cfg.EngineURL, cfg.Timeout, cfg.EngineAPIKey),
+		cube:           newCubeRuntime(cfg.Cube),
 		twinArtifacts:  newTwinDBArtifactVerifier(db),
 		twinRunCancels: map[string]context.CancelFunc{},
 	}, nil

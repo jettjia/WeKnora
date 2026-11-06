@@ -25,6 +25,13 @@ type SecurityContext struct {
 	Sub      string   `json:"sub,omitempty"`
 	Groups   []string `json:"groups,omitempty"`
 	TenantID uint64   `json:"tenant_id,omitempty"`
+	// Governed identity fields are optional for legacy requests. GovernedLoad
+	// requires a model version, artifact, policy revision, binding revision and effective hash.
+	ModelVersionID  string `json:"model_version_id,omitempty"`
+	ArtifactID      string `json:"artifact_id,omitempty"`
+	PolicyRevision  string `json:"policy_revision,omitempty"`
+	BindingRevision string `json:"binding_revision,omitempty"`
+	EffectiveHash   string `json:"effective_hash,omitempty"`
 }
 
 // Client talks to the Cube REST API (base URL ending in /cubejs-api/v1).

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -11,7 +13,9 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/ontology"
+	"github.com/Tencent/WeKnora/internal/semantic"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -73,6 +77,53 @@ func serviceKGResume(t *testing.T, ctx context.Context, req *types.QARequest) *t
 	restored := &types.QARequest{Resume: &types.AgentResume{Snapshot: snapshot}}
 	restoreAgentPublishedSelection(restored)
 	return restored
+}
+
+func TestAgentOntologyBoundRunExcludesIndependentCubeTools(t *testing.T) {
+	// semantic.Register intentionally has no reset hook. Isolate module startup
+	// in a subprocess so this regression cannot leak a singleton into other tests.
+	const childKey = "WEKNORA_TEST_KG_CUBE_GATING_CHILD"
+	if os.Getenv(childKey) != "1" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestAgentOntologyBoundRunExcludesIndependentCubeTools$")
+		cmd.Env = append(os.Environ(), childKey+"=1")
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", output)
+		return
+	}
+	eng, ctx, object := servicePublishedFixture(t)
+	servicePublish(t, eng, ctx)
+	t.Setenv("CUBE_ENABLE", "true")
+	t.Setenv("CUBE_API_URL", "http://127.0.0.1:1")
+	t.Setenv("CUBEJS_API_SECRET", "test-only")
+	t.Setenv("CUBE_MODEL_DIR", filepath.Join(t.TempDir(), "model"))
+	t.Setenv("CUBE_DATASOURCES_FILE", filepath.Join(t.TempDir(), "datasources.yaml"))
+	noop := func(c *gin.Context) { c.Next() }
+	require.NoError(t, semantic.Register(gin.New().Group("/api"), eng.Repo().DB(), noop, noop, noop))
+	require.NotNil(t, semantic.Default())
+	for _, mode := range []string{"all", "selected"} {
+		for _, bound := range []bool{false, true} {
+			for _, unavailable := range []bool{false, true} {
+				cfg := &types.AgentConfig{SemanticModelMode: mode, SemanticModels: []string{"independent"},
+					AllowedTools: []string{tools.ToolCubeMeta, tools.ToolCubeQuery, tools.ToolCubeSQL, tools.ToolKgQuery}}
+				if bound {
+					cfg.KgDomains = []string{object.DomainID}
+				}
+				if unavailable {
+					cfg.KgPublished = &types.AgentPublishedModel{State: types.AgentPublishedUnavailable}
+				}
+				registry := serviceKGRegistry(t, ctx, cfg)
+				for _, name := range []string{tools.ToolCubeMeta, tools.ToolCubeQuery, tools.ToolCubeSQL} {
+					require.Equal(t, !bound, toolRegistered(registry, name), "mode=%s bound=%t unavailable=%t tool=%s", mode, bound, unavailable, name)
+				}
+				// Preserve the pre-existing independent semantic action mode.
+				require.True(t, toolRegistered(registry, tools.ToolActionMeta))
+				require.True(t, toolRegistered(registry, tools.ToolActionRun))
+				for _, name := range tools.KgDomainToolNames() {
+					require.Equal(t, bound && !unavailable, toolRegistered(registry, name), name)
+				}
+			}
+		}
+	}
 }
 
 func TestAgentPublishedRegistryAndPersistResume(t *testing.T) {

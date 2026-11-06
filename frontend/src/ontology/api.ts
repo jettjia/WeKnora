@@ -241,6 +241,86 @@ export const deleteAttribute = (id: string) => del(`${BASE}/attributes/${id}`)
 export const createMetric = (b: Partial<Metric>) => post<Metric>(`${BASE}/objects/${b.objectId}/metrics`, b)
 export const deleteMetric = (id: string) => del(`${BASE}/metrics/${id}`)
 
+// ---- Cube: stable-ID contracts only; never forward raw Cube arguments ----
+export interface CubeMetricMapping {
+  metricId: string
+  aggregation: 'count' | 'sum' | 'avg' | 'min' | 'max'
+  attributeId: string
+}
+export interface CubeJoinMapping {
+  relationId: string
+  toObjectId: string
+  fromAttributeId: string
+  toAttributeId: string
+  relationship: 'many_to_one' | 'one_to_many' | 'one_to_one'
+}
+export interface CubeMappingDefinition {
+  primaryKeyAttributeIds: string[]
+  metrics: CubeMetricMapping[]
+  joins: CubeJoinMapping[]
+}
+export interface CubeMappingResponse { objectId: string; definition: CubeMappingDefinition | null }
+export interface CubeRowFilter {
+  attributeId: string
+  operator: 'equals' | 'notEquals' | 'gt' | 'gte' | 'lt' | 'lte' | 'inDateRange'
+  values: string[]
+}
+export interface CubePolicyDefinition {
+  format: 1
+  attributeIds: string[]
+  metricIds: string[]
+  allowAll: boolean
+  filters: CubeRowFilter[]
+}
+export interface CubeBusinessQuery {
+  kind: 'detail' | 'aggregate'
+  objectId: string
+  attributeIds?: string[]
+  metricIds?: string[]
+  groupByIds?: string[]
+  filters?: CubeRowFilter[]
+  order?: { memberId: string; direction: 'asc' | 'desc' }[]
+  relationIds?: string[]
+  timeDimension?: { attributeId: string; dateRange?: string[]; granularity?: string }
+  limit?: number
+  offset?: number
+}
+export interface CubeCompileObservation {
+  modelVersionId: string
+  artifactId: string
+  policyRevision: string
+  bindingRevision: string
+  effectiveHash: string
+  status: 'static-ready' | 'compiled' | 'error'
+  code: 'not_observed' | 'metadata_match' | 'artifact_store_failed' | 'metadata_unavailable' | 'metadata_failed' | 'metadata_mismatch'
+  storeMode: 'publication_snapshot' | 'artifact_store'
+  modelCount: number
+  memberCount: number
+  evidence: 'metadata_only'
+  observedAt?: string
+}
+export const getCubePublicationStatus = (versionId: string) => get<CubeCompileObservation>(`${BASE}/versions/${encodeURIComponent(versionId)}/cube-status`)
+export const verifyCubePublication = (versionId: string) => post<CubeCompileObservation>(`${BASE}/versions/${encodeURIComponent(versionId)}/cube-verify`, {})
+
+export interface CubeQueryResult {
+  columns: string[]
+  rows: Record<string, unknown>[]
+  source: string
+  elapsed: string
+  metadata: {
+    executor: string; artifactId: string; modelVersionId: string
+    coverage: 'unknown' | 'partial'; returnedRows: number; truncated: boolean; observedAt: string
+  }
+}
+const cubeID = (id: string) => encodeURIComponent(id)
+export const getCubeObjectMapping = (objectId: string) => get<CubeMappingResponse>(`${BASE}/objects/${cubeID(objectId)}/cube-mapping`)
+export const saveCubeObjectMapping = (objectId: string, definition: CubeMappingDefinition) => put<CubeMappingResponse>(`${BASE}/objects/${cubeID(objectId)}/cube-mapping`, definition)
+export const saveCubeReadPolicy = (objectId: string, subjectUserId: string, definition: CubePolicyDefinition) =>
+  put<{ objectId: string; userId: string; definition: CubePolicyDefinition }>(`${BASE}/objects/${cubeID(objectId)}/cube-policies/${cubeID(subjectUserId)}`, definition)
+export const revokeCubeReadPolicy = (objectId: string, subjectUserId: string) =>
+  del<{ revoked: true }>(`${BASE}/objects/${cubeID(objectId)}/cube-policies/${cubeID(subjectUserId)}`)
+export const queryCubeDomain = (domainId: string, query: CubeBusinessQuery) => post<CubeQueryResult>(`${BASE}/domains/${cubeID(domainId)}/cube-query`, query)
+
 // ---- 关系 / 行动 ----
 
 export const listRelations = (domainId: string) => get<Relation[]>(`${BASE}/domains/${domainId}/relations`)

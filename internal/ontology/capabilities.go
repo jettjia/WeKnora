@@ -136,7 +136,11 @@ func (e *Engine) domainCapabilitiesView(ctx context.Context, tenantID uint64, us
 		if _, ok := objects[metric.ObjectID]; !ok {
 			continue
 		}
-		report.Items = append(report.Items, CapabilityItem{ID: metric.ID, Kind: "metric", Name: metric.Name, ObjectID: metric.ObjectID, Defined: true, Readiness: "unsupported", Code: "metric_executor_unbound", Detail: "已定义指标口径，但没有显式指标执行器或 Cube 绑定；不会解释或执行指标表达式。"})
+		item, err := e.cubeCapabilityMetric(ctx, tenantID, userID, view, metric, objects[metric.ObjectID])
+		if err != nil {
+			return nil, err
+		}
+		report.Items = append(report.Items, item)
 	}
 	for _, action := range state.Actions {
 		if action.DomainID != domainID {
@@ -259,6 +263,9 @@ func (e *Engine) capabilityObjectDependencies(ctx context.Context, tenantID uint
 	item.ID, item.Name, item.ObjectID = obj.ID, obj.Name, obj.ID
 	if err := e.capabilityAuthorize(ctx, tenantID, userID, obj.DomainID); err != nil {
 		return "", item, err
+	}
+	if dep, cubeItem, selected, cubeErr := e.cubeCapabilityObject(ctx, tenantID, userID, view, obj); selected || cubeErr != nil {
+		return dep, cubeItem, cubeErr
 	}
 	if view != nil {
 		attrs, err = e.publishedQueryAttributes(ctx, tenantID, view, obj.ID)

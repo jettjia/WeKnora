@@ -30,7 +30,7 @@ var (
 // exercised by internal/database's dual-sequence migration tests.
 func ModuleModels() []any {
 	return []any{
-		&Domain{}, &Object{}, &Attribute{}, &Metric{}, &Relation{}, &Action{},
+		&Domain{}, &Object{}, &Attribute{}, &Metric{}, &Relation{}, &Action{}, &CubeObjectMapping{}, &CubeReadPolicy{},
 		&Vocabulary{}, &VocabularyTerm{}, &Shape{}, &CompetencyQuestion{}, &CQValidationRun{},
 		&Grant{}, &Change{}, &Version{}, &ProjectionState{}, &AuditLog{}, &RiskType{},
 		&Connection{}, &Proposal{}, &ProposalComment{}, &ActionRun{}, &OntologyEmbedding{},
@@ -60,6 +60,7 @@ func Enabled() bool { return Default() != nil }
 // Config carries the module settings from ONTOLOGY_* environment variables
 // (see .env.example section C3).
 type Config struct {
+	Cube         CubeConfig
 	Enabled      bool
 	EngineURL    string
 	EngineAPIKey string `json:"-"`
@@ -76,6 +77,7 @@ type Config struct {
 // LoadConfig reads the module settings from the environment.
 func LoadConfig() Config {
 	return Config{
+		Cube:             loadCubeConfig(),
 		Enabled:          envBool("ONTOLOGY_ENABLE", false),
 		EngineURL:        strings.TrimRight(os.Getenv("ONTOLOGY_ENGINE_URL"), "/"),
 		EngineAPIKey:     os.Getenv("ONTOLOGY_ENGINE_API_KEY"),
@@ -163,6 +165,11 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.GET("/domains/:id/objects", h.ListObjects)
 	og.POST("/objects", contributor, h.CreateObject)
 	og.GET("/objects/:id", h.GetObject)
+	og.GET("/objects/:id/cube-mapping", h.GetCubeObjectMapping)
+	og.PUT("/objects/:id/cube-mapping", contributor, h.PutCubeObjectMapping)
+	og.PUT("/objects/:id/cube-policies/:userId", contributor, h.PutCubeReadPolicy)
+	og.DELETE("/objects/:id/cube-policies/:userId", contributor, h.DeleteCubeReadPolicy)
+	og.POST("/domains/:id/cube-query", h.QueryCubeDomain)
 	og.PUT("/objects/:id", contributor, h.UpdateObject)
 	og.DELETE("/objects/:id", admin, h.DeleteObject)
 	og.POST("/objects/:id/attributes", contributor, h.CreateAttribute)
@@ -216,6 +223,8 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/projection/retry", admin, h.RetryProjection)
 	og.POST("/versions/publish", admin, h.Publish)
 	og.POST("/versions/:id/rollback", admin, h.Rollback)
+	og.POST("/versions/:id/cube-verify", contributor, h.VerifyCubePublication)
+	og.GET("/versions/:id/cube-status", h.CubePublicationStatus)
 	// 数据连接（读 viewer；写 contributor；删除 admin）
 	og.GET("/connections", h.ListConnections)
 	og.GET("/connections/for-picker", h.ConnectionsForPicker)

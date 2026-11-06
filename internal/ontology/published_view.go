@@ -219,7 +219,7 @@ func (v *PublishedReadView) hitAttributes(objectID string) []HitAttr {
 	attrs := v.attributes[objectID]
 	out := make([]HitAttr, 0, len(attrs))
 	for _, a := range attrs {
-		out = append(out, HitAttr{Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask})
+		out = append(out, HitAttr{ID: a.ID, Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask})
 	}
 	return out
 }
@@ -241,6 +241,9 @@ func (e *Engine) QueryPublishedView(ctx context.Context, tenantID uint64, userID
 	}
 	if !ok {
 		return nil, fmt.Errorf("发布版本中没有可访问的对象「%s」: %w", object, ErrNotFound)
+	}
+	if cubeMappedObject(view, target.ID) {
+		return e.queryCubeObject(ctx, tenantID, userID, view, target, filters, limit, scope)
 	}
 	attrs, err := e.publishedQueryAttributes(ctx, tenantID, view, target.ID)
 	if err != nil {

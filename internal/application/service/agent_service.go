@@ -1534,7 +1534,7 @@ func (s *agentService) registerTools(
 			toolToRegister = tools.NewDatabaseQueryTool(s.db, config.SearchTargets)
 		// All ontology readers share the one view loaded at registry creation.
 		// Workspace constructors are never used here; actions are definitions/guard only.
-		case tools.ToolKgSearch, tools.ToolKgQuerySQL, tools.ToolKgTracePath,
+		case tools.ToolKgSearch, tools.ToolKgQuery, tools.ToolKgQuerySQL, tools.ToolKgTracePath,
 			tools.ToolKgGetSubgraph, tools.ToolKgEnhanceRAG, tools.ToolKgListActions, tools.ToolKgRunAction:
 			toolToRegister = kgPublished.Tool(toolName)
 		case tools.ToolOntologyModeling:
@@ -1621,23 +1621,32 @@ func (s *agentService) registerTools(
 			bound = nil
 		}
 		if config.SemanticModelMode == "all" || len(bound) > 0 {
-			if t := tools.NewCubeMetaTool(bound); t != nil {
-				registry.RegisterTool(t)
+			// Independently authored semantic models are a separate query mode,
+			// not a fallback for governed ontology runs. Even an unavailable pinned
+			// publication must not expose generic Cube JSON or SQL through this path.
+			// Use a separate, non-ontology-bound agent for independent Cube queries.
+			if len(config.KgDomains) == 0 {
+				if t := tools.NewCubeMetaTool(bound); t != nil {
+					registry.RegisterTool(t)
+				}
+				if t := tools.NewCubeQueryTool(bound); t != nil {
+					registry.RegisterTool(t)
+				}
+				if t := tools.NewCubeSQLTool(bound); t != nil {
+					registry.RegisterTool(t)
+				}
+			} else {
+				logger.Infof(ctx, "[semantic] independent Cube query tools disabled for ontology-bound run; use kg_query or a separate agent")
 			}
-			if t := tools.NewCubeQueryTool(bound); t != nil {
-				registry.RegisterTool(t)
-			}
-			if t := tools.NewCubeSQLTool(bound); t != nil {
-				registry.RegisterTool(t)
-			}
+			// Existing semantic action mode is independent and unchanged.
 			if t := tools.NewActionMetaTool(bound); t != nil {
 				registry.RegisterTool(t)
 			}
 			if t := tools.NewActionRunTool(bound); t != nil {
 				registry.RegisterTool(t)
 			}
-			logger.Infof(ctx, "[semantic] cube + action tools registered for agent (mode=%s, models=%d)",
-				config.SemanticModelMode, len(config.SemanticModels))
+			logger.Infof(ctx, "[semantic] independent semantic tools configured (mode=%s, models=%d, cube_queries=%t)",
+				config.SemanticModelMode, len(config.SemanticModels), len(config.KgDomains) == 0)
 		}
 	}
 

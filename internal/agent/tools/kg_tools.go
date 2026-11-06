@@ -21,6 +21,7 @@ import (
 // Tool names (kg 前缀,独立于上游定义常量).
 const (
 	ToolKgSearch    = "kg_search"
+	ToolKgQuery     = "kg_query"
 	ToolKgQuerySQL  = "kg_query_sql"
 	ToolKgTracePath = "kg_trace_path"
 )
@@ -37,8 +38,9 @@ func kgUnavailable() *types.ToolResult {
 var kgSearchTool = BaseTool{
 	name: ToolKgSearch,
 	description: `Search the knowledge-graph ontology (published business objects, attributes and relations).
-- Use before kg_query_sql / kg_trace_path to discover what the ontology can answer.
-- Returns matching objects (with their domain), bound attributes and relations.
+- Use before kg_query / kg_query_sql / kg_trace_path to discover what the ontology can answer.
+- Returns matching objects (with their domain), attributes, metrics and relations with stable IDs.
+- For kg_query use object_id, attribute_id, metric_id, relation element_id and attributes[].id; never guess IDs or Cube members.
 - mode="keyword" (default) matches names/aliases and merges semantic recall;
   mode="vector" ranks by semantic similarity — use it when the keyword phrasing may not
   appear verbatim in object names (colloquial questions, synonyms).`,
@@ -119,6 +121,45 @@ func (t *KgSearchTool) Execute(ctx context.Context, args json.RawMessage) (*type
 	return &types.ToolResult{Success: true, Output: string(raw), Data: map[string]any{"json": string(raw)}}, nil
 }
 
+// ---- kg_query ----
+
+var kgQueryTool = BaseTool{
+	name: ToolKgQuery,
+	description: `Query structured business data through this run's fixed published ontology and current domain/read-policy scope.
+- First use kg_search to discover publication-stable object, attribute, metric and relation IDs. Only published Cube mappings and explicitly permitted members are queryable; discovery is not a grant.
+- kind="detail" selects attributeIds (include the published primary-key attributes); kind="aggregate" selects metricIds with optional groupByIds/timeDimension. Use relationIds only for explicit published join paths.
+- Inputs are business IDs and typed filters/order, never SQL, physical names, Cube members or arbitrary Cube JSON. No workspace/latest fallback.
+- Results are structured data, NOT document evidence. Respect returned publication provenance and metadata coverage/truncated/observedAt; a page is not a full-source count.
+- For policy, definitions or context, separately use search_knowledge and read_document within their current knowledge-base scope when available. Cite only real document/chunk handles returned by those tools. No automatic evidence links are created; never invent citations or claim a structured row is document evidence.`,
+	schema: json.RawMessage(`{
+  "type":"object","additionalProperties":false,"required":["kind","objectId"],
+  "properties":{
+    "kind":{"type":"string","enum":["detail","aggregate"],"description":"detail requires attributeIds; aggregate requires metricIds and forbids attributeIds"},
+    "objectId":{"type":"string","minLength":1,"description":"Stable published object_id from kg_search"},
+    "attributeIds":{"type":"array","maxItems":32,"uniqueItems":true,"items":{"type":"string","minLength":1},"description":"Detail selection, including each involved object's primary-key attributes"},
+    "metricIds":{"type":"array","maxItems":32,"uniqueItems":true,"items":{"type":"string","minLength":1},"description":"Aggregate selection of published metric_id values"},
+    "groupByIds":{"type":"array","maxItems":32,"uniqueItems":true,"items":{"type":"string","minLength":1}},
+    "relationIds":{"type":"array","maxItems":32,"uniqueItems":true,"items":{"type":"string","minLength":1},"description":"Published relation element_id values for an explicit join path"},
+    "filters":{"type":"array","maxItems":32,"items":{"type":"object","additionalProperties":false,"required":["attributeId","operator"],"properties":{
+      "attributeId":{"type":"string","minLength":1},
+      "operator":{"type":"string","enum":["equals","in","notEquals","contains","gt","gte","lt","lte","set","notSet","inDateRange"],"description":"in is any-of and equivalent to equals with multiple values"},
+      "values":{"type":"array","maxItems":100,"items":{"type":"string","maxLength":1024},"description":"set/notSet take no values; comparisons take one; inDateRange takes two dates"}
+    }}},
+    "order":{"type":"array","maxItems":32,"items":{"type":"object","additionalProperties":false,"required":["memberId","direction"],"properties":{
+      "memberId":{"type":"string","minLength":1,"description":"Selected attribute or metric stable ID"},
+      "direction":{"type":"string","enum":["asc","desc"]}
+    }}},
+    "timeDimension":{"type":"object","additionalProperties":false,"required":["attributeId"],"properties":{
+      "attributeId":{"type":"string","minLength":1},
+      "dateRange":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"string"},"description":"Inclusive date/RFC3339 start and end"},
+      "granularity":{"type":"string","enum":["second","minute","hour","day","week","month","quarter","year"],"description":"Required for aggregate timeDimension; omit for detail"}
+    }},
+    "limit":{"type":"integer","minimum":1,"maximum":100,"default":100},
+    "offset":{"type":"integer","minimum":0,"maximum":10000,"default":0}
+  }
+}`),
+}
+
 // ---- kg_query_sql ----
 
 var kgQuerySQLTool = BaseTool{
@@ -127,7 +168,8 @@ var kgQuerySQLTool = BaseTool{
 - The object must be published AND have bound physical fields (see kg_search).
 - Whitelist: only the object's bound columns can be selected or filtered; LIMIT is capped at 50.
 - Data is pushed down to the source database in real time (read-only); no data is copied into the platform.
-- Filters keys accept the bound column name or the attribute name.`,
+- Filters keys accept the bound column name or the attribute name.
+- Legacy compatibility output uses physical column labels. A published Cube mapping runs through governed Cube execution with no raw SQL output; use kg_query for stable-ID detail/aggregate queries.`,
 	schema: utils.GenerateSchema[KgQuerySQLInput](),
 }
 
@@ -390,6 +432,7 @@ func KgDomainToolNames() []string {
 		ToolKgEnhanceRAG,
 		ToolKgListActions,
 		ToolKgRunAction,
+		ToolKgQuery,
 	}
 }
 

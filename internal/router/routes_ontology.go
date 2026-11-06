@@ -21,6 +21,20 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
+// RegisterOntologyCubeAdmission is service-authenticated, independently of user
+// sessions. Resolve the engine at request time because module registration occurs
+// later in router construction.
+func RegisterOntologyCubeAdmission(r *gin.Engine) {
+	r.POST("/internal/ontology/cube/admit", func(c *gin.Context) {
+		eng := ontology.Default()
+		if eng == nil {
+			c.AbortWithStatus(403)
+			return
+		}
+		eng.CubeAdmission(c)
+	})
+}
+
 // RegisterOntologyRoutes mounts /api/v1/ontology/* when ONTOLOGY_ENABLE is set.
 func RegisterOntologyRoutes(v1 *gin.RouterGroup, db *gorm.DB, g *rbacGuards, twinRunExecutor types.TwinRunExecutor) {
 	if err := ontology.Register(v1, db, g.Viewer(), g.Contributor(), g.Admin(), twinRunExecutor); err != nil {

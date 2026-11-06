@@ -207,7 +207,9 @@ func Logger() gin.HandlerFunc {
 		// Keep access metadata, but never read or buffer these request/response bodies.
 		browserTraffic := strings.HasPrefix(path, "/api/v1/local-browser/") ||
 			path == "/api/v1/me/browser" || strings.HasSuffix(path, "/local-browser")
-		skipBody := browserTraffic || isTwinRuntimeResponse(path)
+		ontologyCubeTraffic := path == "/internal/ontology/cube/admit" ||
+			(strings.HasPrefix(path, "/api/v1/ontology/") && (strings.HasSuffix(path, "/cube-query") || strings.Contains(path, "/cube-policies/")))
+		skipBody := browserTraffic || ontologyCubeTraffic || isTwinRuntimeResponse(path)
 		// 读取请求体（在Next之前读取，因为Next会消费body）
 		var requestBody string
 		if !skipBody && (c.Request.Method == "POST" || c.Request.Method == "PUT" || c.Request.Method == "PATCH") {

@@ -18,6 +18,7 @@ import (
 // HitAttr is one published attribute attached to an object hit, so the model
 // can answer "这个对象有哪些属性/绑定" from kg_search alone (批次B2 补强).
 type HitAttr struct {
+	ID       string `json:"id,omitempty"`
 	Name     string `json:"name"`
 	Type     string `json:"type"`
 	Required bool   `json:"required"`
@@ -27,14 +28,18 @@ type HitAttr struct {
 
 // SearchHit is one kg_search result.
 type SearchHit struct {
-	Kind       string    `json:"kind"` // 对象|属性|关系
-	DomainID   string    `json:"domainId"`
-	DomainName string    `json:"domainName"`
-	Object     string    `json:"object"`
-	Name       string    `json:"name"`
-	Detail     string    `json:"detail"`
-	Attributes []HitAttr `json:"attributes,omitempty"`
-	Keywords   []string  `json:"keywords,omitempty"`
+	ObjectID    string    `json:"object_id,omitempty"`
+	AttributeID string    `json:"attribute_id,omitempty"`
+	MetricID    string    `json:"metric_id,omitempty"`
+	ElementID   string    `json:"element_id,omitempty"`
+	Kind        string    `json:"kind"` // 对象|属性|关系
+	DomainID    string    `json:"domainId"`
+	DomainName  string    `json:"domainName"`
+	Object      string    `json:"object"`
+	Name        string    `json:"name"`
+	Detail      string    `json:"detail"`
+	Attributes  []HitAttr `json:"attributes,omitempty"`
+	Keywords    []string  `json:"keywords,omitempty"`
 }
 
 // aliasEquals reports whether objectName equals any comma-separated alias part.
@@ -228,11 +233,12 @@ func (e *Engine) TracePathScoped(ctx context.Context, tenantID uint64, fromName,
 
 // QueryResult is kg_query_sql's outcome.
 type QueryResult struct {
-	SQL     string           `json:"sql"`
-	Columns []string         `json:"columns"`
-	Rows    []map[string]any `json:"rows"`
-	Elapsed string           `json:"elapsed"`
-	Source  string           `json:"source"` // 连接名 · 只读 · 下推回源
+	SQL      string             `json:"sql"`
+	Columns  []string           `json:"columns"`
+	Rows     []map[string]any   `json:"rows"`
+	Elapsed  string             `json:"elapsed"`
+	Source   string             `json:"source"` // 连接名 · 只读 · 下推回源
+	Metadata *CubeQueryMetadata `json:"metadata,omitempty"`
 }
 
 // ExecuteObjectQuery synthesizes and executes a whitelisted SELECT against the

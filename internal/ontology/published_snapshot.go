@@ -144,6 +144,9 @@ func (r *Repository) extendPublishedSnapshot(ctx context.Context, tenantID uint6
 		}
 		st.Bindings = append(st.Bindings, b)
 	}
+	if err := r.captureCubePublication(ctx, tenantID, st, connections); err != nil {
+		return err
+	}
 	st.ActionCapability = publishedActionCapability
 	st.ActionBindings = make([]PublishedActionBinding, 0, len(st.Actions))
 	for i := range st.Actions {
@@ -389,6 +392,9 @@ func validatePublishedDefinitions(st *elementState, tenantID uint64) error {
 			return invalidInput("属性 %s 缺少发布绑定", a.Name)
 		}
 	}
+	if err := validateCubePublication(st, tenantID); err != nil {
+		return err
+	}
 	return validatePublishedActionBindings(st)
 }
 
@@ -428,7 +434,10 @@ func (r *Repository) restorePublishedDefinitions(ctx context.Context, tenantID u
 	for i := range questions {
 		questions[i].Status, questions[i].Trace = CQUnanswerable, nil
 	}
-	return restoreDefinitionRows(r, ctx, tenantID, questions, &CompetencyQuestion{}, func(v CompetencyQuestion) string { return v.ID })
+	if err := restoreDefinitionRows(r, ctx, tenantID, questions, &CompetencyQuestion{}, func(v CompetencyQuestion) string { return v.ID }); err != nil {
+		return err
+	}
+	return r.restoreCubeMappings(ctx, tenantID, st.Cube)
 }
 
 func restoreDefinitionRows[T any](r *Repository, ctx context.Context, tenantID uint64, rows []T, model any, idOf func(T) string) error {

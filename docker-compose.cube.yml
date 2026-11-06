@@ -10,31 +10,39 @@
 #   CUBE_MODEL_DIR=/cube-workspace/model
 #   CUBE_DATASOURCES_FILE=/cube-workspace/datasources.yaml
 #
-# 安全: Cube dev 模式无鉴权, 4000 端口刻意不映射宿主机, 仅容器网络内可达。
+# 安全: 禁用 dev/刷新任务, 所有数据请求验证 JWT; 不映射宿主机端口。
 # 业务库账号建议只读; deploy/cube/workspace/ 内含连接凭据 (已 gitignore),
 # 注意宿主机目录权限收窄。
 
 services:
   cube:
-    image: cubejs/cube:latest
+    # Release pin only: production acceptance additionally requires a verified
+    # registry digest for this exact release/platform (see deploy/cube/README.md).
+    image: cubejs/cube:v1.8.18
     container_name: WeKnora-cube
     environment:
-      CUBEJS_DEV_MODE: "true" # 模型文件热加载, 发布即生效
+      CUBEJS_DEV_MODE: "false"
       CUBEJS_TELEMETRY: "false"
-      CUBEJS_API_SECRET: ${CUBEJS_API_SECRET}
+      CUBEJS_REFRESH_WORKER: "false"
+      CUBEJS_PRE_AGGREGATIONS_BUILDER: "false"
+      CUBEJS_API_SECRET: ${CUBEJS_API_SECRET:?CUBEJS_API_SECRET is required}
+      # 只用于 legacy 内部 default 编译调用; 必须精确匹配已有连接 ID。
+      CUBE_DEFAULT_DATASOURCE: ${CUBE_DEFAULT_DATASOURCE:-}
+      # 设置后仅接受 governed JWT, 通过独立服务密钥获取准入生成模型; 无 legacy 回退。
+      CUBE_ONTOLOGY_ADMISSION_URL: ${CUBE_ONTOLOGY_ADMISSION_URL:-}
+      CUBE_ONTOLOGY_ADMISSION_KEY: ${CUBE_ONTOLOGY_ADMISSION_KEY:-}
       # cube.js 从这里读连接配置 (app 容器写入同一宿主机目录)
       CUBE_DATASOURCES_FILE: /cube-workspace/datasources.yaml
     # driverFactory 需要从容器内访问宿主机上的业务库 (如本地模拟 ERP 13306)
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    # 仅绑定本机回环: 本地开发时 app 在宿主机上跑, 需访问 127.0.0.1:${CUBE_PORT};
-    # 多机生产部署请删除此映射 (4000 dev 模式无鉴权, 只允许容器网络内访问)
-    ports:
-      - "127.0.0.1:${CUBE_PORT:-4000}:4000"
+    # 无宿主机端口: 仅 app 通过容器网络访问。
     volumes:
-      - ./deploy/cube/cube.js:/cube/conf/cube.js
+      - ./deploy/cube/cube.js:/cube/conf/cube.js:ro
+      - ./deploy/cube/runtime.js:/cube/conf/runtime.js:ro
+      - ./deploy/cube/runtime-ontology.js:/cube/conf/runtime-ontology.js:ro
       - ./deploy/cube/workspace:/cube-workspace:ro
-      - ./deploy/cube/workspace/model:/cube/conf/model
+      - ./deploy/cube/workspace/model:/cube/conf/model:ro
       - cube-store:/cube/conf/.cubestore
     networks:
       - WeKnora-network

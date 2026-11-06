@@ -9,6 +9,31 @@
 本扩展面向**单企业私有化部署**。`tenant_id` 延续宿主框架的作用域约定，
 不代表本轮建设多租户 SaaS。业务域用于企业内部建模、使用与权限边界。
 
+## Cube governed reads（2026-11-05，迁移中）
+
+数据库读执行新增显式 Cube 路径：Ontology 管业务定义、不可变发布、当前授权与证据；Cube 管数据库驱动与查询；Semantica 保留正式图/SHACL；文档仍走现有 RAG 工具。
+
+- 管理员/编辑者在对象工作台保存 Cube 映射（单主键、属性、受限指标、同源关系）；这是显式 opt-in，不自动改写现有绑定或旧版本。
+- fork/fork-sqlite **000025** 新增 `ontology_cube_object_mappings` 和 `ontology_cube_read_policies`。新读取端兼容旧 format=2；新能力发布后旧二进制不能消费，必须先升级读取端。回滚恢复映射，但不恢复历史读取授权。
+- 发布快照中的 `cubeCapability` 固定模型 SourceSpec 和内容摘要。`internal/cubemodel` 生成器版本 **2**，目标 Cube **1.8.18**；主键/成员/关系/指标只允许类型化白名单，不执行 `Metric.Expr`、模型 JS 或自由 SQL。
+- 显式的每对象/每用户读取策略独立于域 viewer/editor：没有策略即拒绝。策略明确允许成员，以及 allowAll 或服务端保存的行范围；域管理员不会自动解密或放开成员。现有 mask/hash 暂不能等价下推，相关输出、条件、排序、分组、关联和指标会 blocked，而非明文降级。
+- `ONTOLOGY_CUBE_ENABLE=true`、`ONTOLOGY_CUBE_API_URL`、`ONTOLOGY_CUBE_API_SECRET`、独立 `CUBE_ONTOLOGY_ADMISSION_KEY` 配置后才启用。URL/secret 未单独设置时兼容使用 `CUBE_API_URL`/`CUBEJS_API_SECRET`；独立 semantic 与 governed 运行时不能混用令牌，推荐迁移期间分开端点。Cube 侧同时设置 `CUBE_ONTOLOGY_ADMISSION_URL` 和该独立密钥；见 `deploy/cube/README.md`。可选 `ONTOLOGY_CUBE_ARTIFACT_DIR` 用于编译核验时保存 canonical 产物，不保存凭据或实时策略。未配置目录时从不可变发布快照精确重建。
+- Cube 请求携带服务端签发的两分钟 JWT（固定 issuer/audience），经独立服务准入端点核验精确版本、artifact、当前策略和连接版本。仅返回授权模型文件和确切数据源；缓存/编译/连接按这些边界分区，无同名/第一个数据源/latest 回退。
+- POST `/objects/:id/cube-mapping` 不存在；建模使用 **PUT** `/objects/:id/cube-mapping`，读取使用 GET。PUT/DELETE `/objects/:id/cube-policies/:userId` 由实时 owner 校验，删除立即撤销，无法继续使用旧令牌。
+- POST `/domains/:id/cube-query` 接受业务稳定 ID、detail/aggregate、受限条件、时间和排序。Agent 新工具 `kg_query` 使用本轮固定发布视图；`kg_query_sql` 保留旧接口，仅显式映射对象选择 Cube；Cube 对象不回退直接 SQL。治理模式关闭独立通用 Cube SQL 工具旁路。
+- POST `/versions/:id/cube-verify` **只检查编译元数据**；GET `/versions/:id/cube-status` 只读当前策略和审计，零源端探测。`compiled` 不是业务取数通过，也不是不可逆发布门禁。CQ 证据仍需单独显式验证。
+- 结果含 artifact/model/coverage/returnedRows/truncated/observedAt；coverage 为 unknown/partial，不等于源表总数或实时数据时间。返回和审计不包含生成 SQL、上游错误或凭据。`search_knowledge`/`read_document` 继续依据原知识库授权输出真实证据，不自动扩大文档范围。
+
+当前限制：单主键；MySQL/PostgreSQL 生成器及 MySQL 兼容协议别名；严格 ASCII 物理标识符；关系必须同源、明确键与基数且无歧义路径；无任意跨源 JOIN、事务写入、大导出。默认关闭预聚合/后台刷新；开启缓存/预聚合需要另外明确派生数据留存和隔离。现有独立 semantic 工作区模式未整体迁移到不可变产物。
+
+验收入口：`go test ./internal/cubemodel ./internal/semantic/cubeclient ./internal/testutil/disposablecube`；`node --test deploy/cube/runtime.test.js deploy/cube/runtime-ontology.test.js`；真实验收 `go test -tags=disposable_db ./internal/testutil/disposablecube ./internal/ontology -run '^TestDisposableCube' -count=1 -v`。
+
+**真实 MySQL+Cube 三道隔离门禁已通过（2026-11-05）**：使用本地核验的 `mysql:8.4.6` 与 `cubejs/cube:v1.8.18`（注意镜像 tag 的 `v` 前缀，npm 包版本为1.8.18），实测关联 fanout 不重复累计、orgA/orgB 行隔离及重复金额明细；精确 `cubeMaterialFor` 模型编译和执行通过；完整生产准入 HTTP → repositoryFactory → driverFactory → MySQL，以及 `QueryCubePublishedView` 明细通过。缓存预热后旧策略版本被拒绝，新的orgB策略返回900.99，撤销域授权仍拒绝。镜像ID/digest、入口及测试范围见 `deploy/cube/README.md`；每道门禁均创建并清理独立tmpfs资源，未部署现有服务。仍未验证真实ERP业务建模、Agent+LLM与文档引用、浏览器工作台或掩码等价表达；单进程内存缓存测试不是多副本缓存部署验收。
+
+### 业务场景验收（2026-11-05）
+
+正常建模/映射/策略 → `Publish` → 固定视图 → 真实Cube/MySQL的2026年10月客户销售Top5已通过，包含金额/订单数、同名客户、并列排序、时间边界、状态/软删除/组织排除及分页；新v2改变指标映射不影响已固定v1，缺关联对象策略/无授权/撤权均拒绝。另以脚本模型跑通实际Agent工具循环、SQLite FTS与真实chunk引用（此门禁Cube响应为合成，不是完整真实LLM端到端）。最终联合race通过。发现结构化`KnowledgeRefs`未汇总的P2缺口，影响导出/MCP等来源元数据，尚未修复；不能称证据持久化全闭环完成。完整命令、答案与范围见 `docs/superpowers/specs/2026-11-05-ontology-business-acceptance.md`。
+
 ## C3 一次性数据库验收入口
 
 普通 `go test` 不编译真实数据库验收；专用入口为：

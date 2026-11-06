@@ -103,7 +103,13 @@ func (v *PublishedReadView) visibleSearchElement(el publishedSearchElement, allo
 }
 
 func (v *PublishedReadView) searchHit(el publishedSearchElement) SearchHit {
-	hit := SearchHit{Kind: el.kind, DomainID: el.domainID, DomainName: v.domains[el.domainID].Name, Name: el.name, Detail: el.detail}
+	hit := SearchHit{Kind: el.kind, ElementID: el.id, ObjectID: el.objectID, DomainID: el.domainID, DomainName: v.domains[el.domainID].Name, Name: el.name, Detail: el.detail}
+	switch el.kind {
+	case "属性":
+		hit.AttributeID = el.id
+	case "口径":
+		hit.MetricID = el.id
+	}
 	if el.objectID != "" {
 		hit.Object = v.objects[el.objectID].Name
 	}
@@ -312,7 +318,7 @@ func (e *Engine) SearchPublishedView(ctx context.Context, tenantID uint64, view 
 	}
 	out := keyword
 	seen := make(map[string]bool, len(out))
-	key := func(h SearchHit) string { return h.Kind + "\x00" + h.DomainID + "\x00" + h.Object + "\x00" + h.Name }
+	key := func(h SearchHit) string { return h.Kind + "\x00" + h.ElementID }
 	for _, h := range out {
 		seen[key(h)] = true
 	}

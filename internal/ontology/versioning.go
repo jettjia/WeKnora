@@ -29,6 +29,7 @@ type elementState struct {
 	Bindings         []PublishedBinding       `json:"bindings"`
 	ActionCapability int                      `json:"actionCapability,omitempty"`
 	ActionBindings   []PublishedActionBinding `json:"actionBindings,omitempty"`
+	Cube             *CubePublication         `json:"cubeCapability,omitempty"`
 }
 
 func (r *Repository) snapshotTenant(ctx context.Context, tenantID uint64) (*elementState, error) {
@@ -221,7 +222,8 @@ func (r *Repository) versionTransaction(ctx context.Context, fn func(*Repository
 			if err := tx.Exec(`LOCK TABLE ontology_domains, ontology_objects, ontology_attributes,
 				ontology_relations, ontology_actions, ontology_changes, ontology_versions,
 				ontology_object_metrics, ontology_vocabularies, ontology_vocabulary_terms,
-				ontology_shapes, ontology_competency_questions, ontology_connections
+				ontology_shapes, ontology_competency_questions, ontology_connections,
+				ontology_cube_object_mappings
 				IN SHARE ROW EXCLUSIVE MODE NOWAIT`).Error; err != nil {
 				return fmt.Errorf("模型正在变更或发布,请稍后重试: %w", err)
 			}
@@ -247,6 +249,8 @@ func (r *Repository) restoreTenant(ctx context.Context, tenantID uint64, st *ele
 			if err := tr.restorePublishedDefinitions(ctx, tenantID, st); err != nil {
 				return err
 			}
+		} else if err := tr.restoreCubeMappings(ctx, tenantID, nil); err != nil {
+			return err
 		}
 		objIDs := make([]string, 0, len(st.Objects))
 		for i := range st.Objects {

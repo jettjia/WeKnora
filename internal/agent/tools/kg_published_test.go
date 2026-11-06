@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/ontology"
+	"github.com/Tencent/WeKnora/internal/ontology/dbinspector"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/stretchr/testify/require"
 )
@@ -166,6 +167,183 @@ func publishedToolOutput(t *testing.T, tool types.Tool, ctx context.Context, arg
 	return out
 }
 
+func TestKgPublishedCubeQueryPinnedAndLegacyCompatible(t *testing.T) {
+	f := newKgPublishedFixture(t, true)
+	var loads, sqlCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/load" {
+			sqlCalls.Add(1)
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		loads.Add(1)
+		var request struct {
+			Query struct {
+				Dimensions []string `json:"dimensions"`
+				Measures   []string `json:"measures"`
+			} `json:"query"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		row := map[string]any{"raw.sql": "never-return"}
+		for _, id := range request.Query.Dimensions {
+			row[id] = "published value"
+		}
+		for _, id := range request.Query.Measures {
+			row[id] = 3
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{row}, "sql": "select secret"})
+	}))
+	t.Cleanup(server.Close)
+	// Configure only this engine's Cube HTTP client; no real source or Cube is used.
+	var err error
+	f.eng, err = ontology.NewEngine(ontology.Config{Enabled: true, EnforceDomainGrants: true,
+		Cube: ontology.CubeConfig{Enabled: true, URL: server.URL, Secret: "test-only", AdmissionKey: "test-only"}}, f.eng.Repo().DB())
+	require.NoError(t, err)
+	ontology.SetDefault(f.eng)
+	structure, err := json.Marshal([]ontology.SnapshotTable{{Schema: "public", Name: "records", Columns: []dbinspector.ColumnSchema{{Name: "title"}}}})
+	require.NoError(t, err)
+	require.NoError(t, f.eng.Repo().CreateConnection(f.ctx, &ontology.Connection{ID: "cube-source", TenantID: kgPublishedTenant,
+		Name: "cube", Kind: ontology.ConnKindDB, DBType: "postgres", Database: "business", Status: ontology.ConnOK, StructureSnapshot: structure}))
+	f.attr.Bind = "cube.records.title"
+	require.NoError(t, f.eng.Repo().SaveAttribute(f.ctx, f.attr))
+	metric, err := f.eng.CreateMetric(f.ctx, kgPublishedTenant, "admin", &ontology.Metric{ObjectID: f.object.ID, Name: "订单数", Expr: "count(*)"})
+	require.NoError(t, err)
+	_, err = f.eng.SaveCubeObjectMapping(f.ctx, kgPublishedTenant, "admin", f.object.ID, ontology.CubeObjectMappingDefinition{
+		PrimaryKeyAttributeIDs: []string{f.attr.ID}, Metrics: []ontology.CubeMetricMapping{{MetricID: metric.ID, Aggregation: "count"}},
+	})
+	require.NoError(t, err)
+	grant, err := f.eng.CreateGrant(f.ctx, kgPublishedTenant, "admin", &ontology.Grant{DomainID: f.domain.ID, SubjectType: ontology.SubjectUser, SubjectID: "reader", Role: ontology.GrantViewer})
+	require.NoError(t, err)
+	_, err = f.eng.SaveCubeReadPolicy(f.ctx, kgPublishedTenant, "admin", f.object.ID, "reader", ontology.CubePolicyDefinition{
+		Format: 1, AttributeIDs: []string{f.attr.ID}, MetricIDs: []string{metric.ID}, AllowAll: true,
+	})
+	require.NoError(t, err)
+	f.publish(t)
+	run := NewKgPublishedTools(f.ctx, kgPublishedTenant, []string{f.domain.ID}, nil)
+	require.True(t, run.Available())
+	pinned := run.Selection()
+	f.object.Name = "新版订单"
+	require.NoError(t, f.eng.Repo().SaveObject(f.ctx, f.object))
+	f.publish(t)
+	require.NotEqual(t, pinned.VersionID, NewKgPublishedTools(f.ctx, kgPublishedTenant, []string{f.domain.ID}, nil).Selection().VersionID)
+	reader := callerCtx(kgPublishedTenant, "reader", types.TenantRoleViewer)
+	for _, tc := range []struct{ name, args, column string }{
+		{ToolKgQuery, `{"kind":"detail","objectId":"` + f.object.ID + `","attributeIds":["` + f.attr.ID + `"]}`, f.attr.ID},
+		{ToolKgQuery, `{"kind":"aggregate","objectId":"` + f.object.ID + `","metricIds":["` + metric.ID + `"]}`, metric.ID},
+		{ToolKgQuerySQL, `{"object":"订单","filters":{"标题":"x"}}`, "title"},
+	} {
+		out := publishedToolOutput(t, run.Tool(tc.name), reader, tc.args)
+		require.Equal(t, pinned.VersionID, out["modelVersionId"])
+		require.Equal(t, "published", out["modelSource"])
+		require.Equal(t, []any{tc.column}, out["columns"])
+		require.Contains(t, out["rows"].([]any)[0].(map[string]any), tc.column)
+		require.Empty(t, out["sql"])
+		meta := out["metadata"].(map[string]any)
+		require.Equal(t, "cube", meta["executor"])
+		require.Equal(t, pinned.VersionID, meta["modelVersionId"])
+		require.NotEmpty(t, meta["artifactId"])
+		require.Equal(t, "unknown", meta["coverage"])
+		require.NotContains(t, out["rows"].([]any)[0], "raw.sql")
+	}
+	require.EqualValues(t, 3, loads.Load())
+	require.NoError(t, f.eng.Repo().DeleteGrant(f.ctx, kgPublishedTenant, grant.ID))
+	result, err := run.Tool(ToolKgQuery).Execute(reader, json.RawMessage(`{"kind":"detail","objectId":"`+f.object.ID+`","attributeIds":["`+f.attr.ID+`"]}`))
+	require.NoError(t, err)
+	require.False(t, result.Success)
+	require.EqualValues(t, 3, loads.Load(), "current grant revocation denies a pinned run before loading data")
+	require.Zero(t, sqlCalls.Load(), "governed queries use load only, never Cube SQL/meta endpoints")
+	require.Zero(t, f.calls.Load(), "no fallback to legacy API source")
+}
+
+func TestKgPublishedQueryClosedBusinessSchema(t *testing.T) {
+	run := &KgPublishedTools{}
+	tool := run.Tool(ToolKgQuery)
+	require.NotNil(t, tool)
+	require.Contains(t, KgDomainToolNames(), ToolKgQuery)
+	var schema map[string]any
+	require.NoError(t, json.Unmarshal(tool.Parameters(), &schema))
+	require.Equal(t, false, schema["additionalProperties"])
+	require.ElementsMatch(t, []any{"kind", "objectId"}, schema["required"])
+	properties := schema["properties"].(map[string]any)
+	require.ElementsMatch(t, []any{"detail", "aggregate"}, properties["kind"].(map[string]any)["enum"])
+	for _, name := range []string{"objectId", "attributeIds", "metricIds", "groupByIds", "relationIds", "filters", "order", "timeDimension", "limit", "offset"} {
+		require.Contains(t, properties, name)
+	}
+	for _, name := range []string{"query", "sql", "measures", "dimensions", "modelVersionId"} {
+		require.NotContains(t, properties, name)
+	}
+	for _, name := range []string{"filters", "order"} {
+		require.Equal(t, false, properties[name].(map[string]any)["items"].(map[string]any)["additionalProperties"])
+	}
+	require.Equal(t, false, properties["timeDimension"].(map[string]any)["additionalProperties"])
+	for _, text := range []string{"NOT document evidence", "search_knowledge", "read_document", "current knowledge-base scope", "real document/chunk handles", "No automatic evidence links"} {
+		require.Contains(t, tool.Description(), text)
+	}
+	result, err := tool.Execute(context.Background(), json.RawMessage(`{"kind":"detail","objectId":"guessed"}`))
+	require.NoError(t, err)
+	require.False(t, result.Success, "unavailable view cannot select latest or use workspace")
+}
+
+func TestKgPublishedQueryRejectsArbitraryCubeArgs(t *testing.T) {
+	f := newKgPublishedFixture(t, false)
+	f.publish(t)
+	run := NewKgPublishedTools(f.ctx, kgPublishedTenant, []string{f.domain.ID}, nil)
+	for _, args := range []string{
+		`{"kind":"detail","objectId":"x","query":{"dimensions":["raw.member"]}}`,
+		`{"kind":"detail","objectId":"x","sql":"select secret"}`,
+		`{"kind":"detail","objectId":"x","modelVersionId":"latest"}`,
+		`{"kind":"detail","objectId":"x","filters":[{"attributeId":"x","operator":"equals","member":"raw.member"}]}`,
+		`{"kind":"detail","objectId":"x","order":[{"memberId":"x","direction":"asc","sql":"secret"}]}`,
+		`{} {}`,
+	} {
+		result, err := run.Tool(ToolKgQuery).Execute(f.ctx, json.RawMessage(args))
+		require.NoError(t, err)
+		require.False(t, result.Success, args)
+		require.Contains(t, result.Error, "parse args", args)
+		require.Contains(t, result.Output, run.Selection().VersionID)
+		require.Contains(t, result.Output, `"modelSource":"published"`)
+	}
+	result, err := run.Tool(ToolKgQuery).Execute(f.ctx, json.RawMessage(`{"kind":"detail","objectId":"`+f.object.ID+`","attributeIds":["`+f.attr.ID+`"]}`))
+	require.NoError(t, err)
+	require.False(t, result.Success, "a legacy physical object must not silently bypass Cube governance")
+	require.Contains(t, result.Error, "Cube mapping")
+	require.Zero(t, f.calls.Load(), "business queries never fall back to the API/physical executor")
+}
+
+func TestKgPublishedSearchReturnsStableIDs(t *testing.T) {
+	f := newKgPublishedFixture(t, false)
+	metric, err := f.eng.CreateMetric(f.ctx, kgPublishedTenant, "admin", &ontology.Metric{ObjectID: f.object.ID, Name: "订单数", Expr: "count(*)"})
+	require.NoError(t, err)
+	f.publish(t)
+	run := NewKgPublishedTools(f.ctx, kgPublishedTenant, []string{f.domain.ID}, nil)
+	for _, tc := range []struct{ query, kind, field, id string }{
+		{"订单", "对象", "object_id", f.object.ID},
+		{"标题", "属性", "attribute_id", f.attr.ID},
+		{"订单数", "口径", "metric_id", metric.ID},
+		{"属于", "关系", "element_id", f.relation.ID},
+	} {
+		out := publishedToolOutput(t, run.Tool(ToolKgSearch), f.ctx, `{"query":"`+tc.query+`","topk":50}`)
+		found := false
+		for _, raw := range out["hits"].([]any) {
+			hit := raw.(map[string]any)
+			if hit["kind"] != tc.kind {
+				continue
+			}
+			found = true
+			require.Equal(t, tc.id, hit[tc.field])
+			require.NotEmpty(t, hit["element_id"])
+			require.Equal(t, f.object.ID, hit["object_id"])
+			if tc.kind == "对象" {
+				require.Equal(t, f.attr.ID, hit["attributes"].([]any)[0].(map[string]any)["id"])
+			}
+		}
+		require.True(t, found, tc.kind)
+	}
+}
+
 func TestKgPublishedToolsPinAllReadersAtV1(t *testing.T) {
 	f := newKgPublishedFixture(t, false)
 	f.publishLegacy(t)
@@ -263,7 +441,7 @@ func TestKgPublishedToolsCheckCurrentExecutionContext(t *testing.T) {
 	run := NewKgPublishedTools(creation, kgPublishedTenant, []string{f.domain.ID}, nil)
 	cancel() // Tools must not retain the context that loaded the view.
 	reader := callerCtx(kgPublishedTenant, "reader", types.TenantRoleViewer)
-	for _, name := range []string{ToolKgSearch, ToolKgQuerySQL, ToolKgTracePath, ToolKgGetSubgraph, ToolKgEnhanceRAG, ToolKgListActions} {
+	for _, name := range []string{ToolKgSearch, ToolKgQuery, ToolKgQuerySQL, ToolKgTracePath, ToolKgGetSubgraph, ToolKgEnhanceRAG, ToolKgListActions} {
 		result, err := run.Tool(name).Execute(reader, json.RawMessage(`{}`))
 		require.NoError(t, err)
 		require.False(t, result.Success, name)

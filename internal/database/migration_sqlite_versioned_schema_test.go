@@ -52,12 +52,16 @@ var versionedSQLiteTables = []string{
 	"notifications",
 	"session_sandbox_assignments",
 	"sandbox_user_machines",
-	"ontology_cq_validation_runs", // fork 000024: runtime evidence, not model state
+	"ontology_cq_validation_runs",   // fork 000024: runtime evidence, not model state
+	"ontology_cube_object_mappings", // fork 000025: explicit authoring opt-ins
+	"ontology_cube_read_policies",   // fork 000025: live principal policies
 }
 
 // versionedSQLiteColumns maps each existing table to the columns that the
 // versioned migrations add and the SQLite baseline was missing.
 var versionedSQLiteColumns = map[string][]string{
+	"ontology_cube_object_mappings": {"object_id", "tenant_id", "domain_id", "definition", "created_at", "updated_at"},
+	"ontology_cube_read_policies":   {"tenant_id", "object_id", "user_id", "definition", "created_at", "updated_at"},
 	"ontology_competency_questions": {"verification_spec"},
 	"ontology_cq_validation_runs":   {"tenant_id", "domain_id", "cq_id", "object_id", "spec_hash", "model_version_id", "model_version", "dependency_hash", "status", "error_code", "checks", "sample_rows", "sample_limit", "elapsed_ms", "requested_by", "created_at"},
 	"automations":                   {"model_id"},                                                  // 000049
@@ -101,7 +105,7 @@ const expectedSQLiteMigrationVersion = 51
 // The fork sequence (migrations/fork-sqlite) books against its own watermark
 // table; 000001-000004 stay reserved for the feat/jett-0.8.2 line (semantic /
 // automation), this branch's module migrations start at 000005.
-const expectedForkSQLiteMigrationVersion = 24 // 000003(automation)已被官方 000128 收编移除,序列号保留空洞;版本=最大文件号
+const expectedForkSQLiteMigrationVersion = 25 // 000003(automation)已被官方 000128 收编移除,序列号保留空洞;版本=最大文件号
 
 func TestSQLiteMigrationsCreateVersionedSchema(t *testing.T) {
 	repoRoot := sqliteRepoRoot(t)

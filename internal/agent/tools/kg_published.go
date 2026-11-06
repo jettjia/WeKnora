@@ -1,10 +1,12 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -75,6 +77,8 @@ func (t *KgPublishedTools) Tool(name string) types.Tool {
 	switch name {
 	case ToolKgSearch:
 		base = kgSearchTool
+	case ToolKgQuery:
+		base = kgQueryTool
 	case ToolKgQuerySQL:
 		base = kgQuerySQLTool
 	case ToolKgTracePath:
@@ -174,6 +178,25 @@ func (t *kgPublishedTool) Execute(ctx context.Context, args json.RawMessage) (*t
 		}
 		payload = map[string]any{"hits": hits, "count": len(hits), "mode": mode}
 		audit["summary"], audit["rows"] = "query="+input.Query, len(hits)
+	case ToolKgQuery:
+		var input ontology.CubeBusinessQuery
+		// Fail closed on arbitrary Cube JSON, SQL, version overrides and unknown
+		// nested fields rather than silently ignoring unsupported instructions.
+		decoder := json.NewDecoder(bytes.NewReader(args))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&input); err != nil {
+			return t.fail(fmt.Errorf("parse args: %w", err))
+		}
+		if err := decoder.Decode(new(any)); err != io.EOF {
+			return t.fail(fmt.Errorf("parse args: expected one business query object"))
+		}
+		var result *ontology.QueryResult
+		result, err = eng.QueryCubePublishedView(ctx, tenantID, userID, view, input, scope)
+		payload = result
+		if result != nil {
+			audit["summary"], audit["object"], audit["rows"] = "kind="+input.Kind, input.ObjectID, len(result.Rows)
+			audit["source"], audit["metadata"] = result.Source, result.Metadata
+		}
 	case ToolKgQuerySQL:
 		var input KgQuerySQLInput
 		if err := json.Unmarshal(args, &input); err != nil {

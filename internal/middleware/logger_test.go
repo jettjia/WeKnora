@@ -247,6 +247,34 @@ func TestSanitizeQueryRedactsTwinShareToken(t *testing.T) {
 	}
 }
 
+func TestLoggerSkipsGovernedCubeBodies(t *testing.T) {
+	for _, path := range []string{"/internal/ontology/cube/admit", "/api/v1/ontology/domains/sales/cube-query", "/api/v1/ontology/objects/order/cube-policies/reader"} {
+		t.Run(path, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			r := gin.New()
+			r.Use(Logger())
+			counter := &countingBody{Reader: strings.NewReader(`{"token":"SYNTHETIC-ADMISSION-TOKEN","value":"BUSINESS-VALUE"}`)}
+			r.POST(path, func(c *gin.Context) {
+				if counter.read != 0 {
+					t.Fatal("logger read a governed request body")
+				}
+				if _, ok := c.Writer.(*loggerResponseBodyWriter); ok {
+					t.Fatal("logger buffered a governed response")
+				}
+				c.JSON(200, gin.H{"password": "SYNTHETIC-READER-SECRET"})
+			})
+			req := httptest.NewRequest(http.MethodPost, path, nil)
+			req.Body = counter
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+			if w.Code != 200 {
+				t.Fatalf("status = %d", w.Code)
+			}
+		})
+	}
+}
+
 func TestIsTwinRuntimeResponse(t *testing.T) {
 	cases := map[string]bool{
 		"/api/v1/ontology/twin/scenes/abc/render":    true,
