@@ -186,10 +186,13 @@ func TestPrepareIMAttachmentsDetectsImageMIMEFromContent(t *testing.T) {
 		fileName:             "platform-image.png",
 	}
 
-	attachments, imageURLs, _, err := (&Service{}).prepareIMAttachments(context.Background(), &IncomingMessage{
-		MessageType: MessageTypeImage,
-		FileName:    "platform-image.png",
-	}, adapter)
+	attachments, imageURLs, _, err := (&Service{}).prepareIMAttachments(
+		context.Background(), nil, nil,
+		&IncomingMessage{
+			MessageType: MessageTypeImage,
+			FileName:    "platform-image.png",
+		}, adapter,
+	)
 	if err != nil {
 		t.Fatalf("prepareIMAttachments() error = %v", err)
 	}
