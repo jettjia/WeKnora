@@ -44,6 +44,13 @@ FROM --platform=${TARGETPLATFORM:-linux/amd64} python:3.12-slim AS runtime
 # Fail the build when the rootfs is not the platform being built. No default:
 # BuildKit sets TARGETARCH per platform; the legacy builder leaves it empty.
 ARG TARGETARCH
+
+# Optional LibreOffice runtime for skills that recalculate spreadsheet formulas
+# (for example travel-expense-report's recalc.py). The "-nogui" packages are
+# enough for headless soffice and keep the image roughly 150 MB smaller than
+# the full libreoffice metapackage. Off by default so the base image stays
+# small; build with WITH_LIBREOFFICE=1 when a tenant installs such a skill.
+ARG WITH_LIBREOFFICE=0
 RUN arch="$(dpkg --print-architecture)"; \
     if [ -n "$TARGETARCH" ] && [ "$arch" != "$TARGETARCH" ]; then \
         echo "runtime rootfs is $arch but TARGETARCH=$TARGETARCH" >&2; \
@@ -86,6 +93,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/*
 
 # Add packages here when installed skills actually need them:
+
+# Headless LibreOffice for formula recalculation. libreoffice-common supplies
+# /usr/bin/soffice; the nogui core and calc packages avoid the GUI stack.
+RUN if [ "$WITH_LIBREOFFICE" = "1" ]; then \
+        apt-get update && \
+        (DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libreoffice-calc-nogui fonts-dejavu-core fonts-liberation || \
+         DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            libreoffice-calc fonts-dejavu-core fonts-liberation) && \
+        command -v soffice && \
+        rm -rf /var/lib/apt/lists/* /var/cache/apt/*; \
+    fi
 
 # Sandbox scripts run as root by default: each chat session owns its own
 # sandbox, so the in-container account is not a tenant boundary, and agents are

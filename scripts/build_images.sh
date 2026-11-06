@@ -220,6 +220,7 @@ build_sandbox_image() {
     docker build \
         --platform $PLATFORM \
         --build-arg TARGETPLATFORM=$PLATFORM \
+        --build-arg WITH_LIBREOFFICE=${WITH_LIBREOFFICE:-0} \
         -f docker/Dockerfile.sandbox \
         --target sandbox \
         -t wechatopenai/weknora-sandbox:latest \
@@ -238,6 +239,7 @@ build_sandbox_image() {
     docker build \
         --platform $PLATFORM \
         --build-arg TARGETPLATFORM=$PLATFORM \
+        --build-arg WITH_LIBREOFFICE=${WITH_LIBREOFFICE:-0} \
         -f docker/Dockerfile.sandbox \
         --target cube \
         -t wechatopenai/weknora-sandbox:latest-cube \
@@ -256,6 +258,7 @@ build_sandbox_image() {
     docker build \
         --platform $PLATFORM \
         --build-arg TARGETPLATFORM=$PLATFORM \
+        --build-arg WITH_LIBREOFFICE=${WITH_LIBREOFFICE:-0} \
         -f docker/Dockerfile.sandbox \
         --target desktop \
         -t wechatopenai/weknora-sandbox:latest-desktop \
@@ -272,6 +275,7 @@ build_sandbox_image() {
     docker build \
         --platform $PLATFORM \
         --build-arg TARGETPLATFORM=$PLATFORM \
+        --build-arg WITH_LIBREOFFICE=${WITH_LIBREOFFICE:-0} \
         -f docker/Dockerfile.sandbox \
         --target desktop-cube \
         -t wechatopenai/weknora-sandbox:latest-desktop-cube \
