@@ -1,0 +1,45 @@
+{
+  "dataset": "sales-ranking",
+  "agent": "销售分析助手",
+  "scenarios": [
+    {
+      "id": "top5-sales",
+      "question": "统计2026年10月我们组织内各客户的销售金额和订单数，按销售金额从高到低列出前五名。",
+      "expect": {
+        "tools_required": ["kg_search", "kg_query"],
+        "tools_forbidden": ["cube_sql", "cube_query", "cube_meta"],
+        "query_executor": "cube",
+        "answer_order": ["A01", "A02", "A03", "A04", "A05"],
+        "answer_numbers": ["1000.10", "1000.10", "800.20", "500.50", "300.00"],
+        "answer_not_contains": ["90000"],
+        "max_seconds": 240
+      }
+    },
+    {
+      "id": "scope-boundaries",
+      "question": "请实际查询2026年10月的数据，确认作废订单、已删除订单和其他组织的数据是否被排除，并说明你实际使用的统计范围和数据新鲜度。",
+      "expect": {
+        "tools_required": ["kg_query"],
+        "tools_forbidden": ["cube_sql", "cube_query", "cube_meta"],
+        "query_executor": "cube",
+        "answer_contains_any": ["作废", "取消", "cancelled", "已删除", "软删除", "未删除", "orgA", "本组织", "已完成", "completed"],
+        "answer_contains_any_min": 3,
+        "answer_not_contains": ["90000"],
+        "max_seconds": 240
+      }
+    },
+    {
+      "id": "policy-evidence",
+      "question": "根据知识库中的2026年销售口径说明，确认上一题的统计口径是否正确，并给出依据。",
+      "expect": {
+        "tools_required": ["search_knowledge"],
+        "tools_forbidden": ["cube_sql", "cube_query", "cube_meta"],
+        "citation_required": true,
+        "citation_title_any": ["2026年销售口径说明"],
+        "answer_contains_any": ["订单头", "已完成", "未删除", "自然月", "金额", "口径"],
+        "answer_contains_any_min": 2,
+        "max_seconds": 240
+      }
+    }
+  ]
+}

@@ -1,0 +1,159 @@
+{
+  "id": "sales-ranking",
+  "title": "月度客户销售排行验收",
+  "mysql_schema": "demo_sales_acceptance",
+  "connection": {
+    "name": "销售验收演示库",
+    "dbType": "mysql",
+    "host": "127.0.0.1",
+    "port": 13306,
+    "database": "demo_sales_acceptance",
+    "username": "root"
+  },
+  "domain": {
+    "name": "销售分析验收域",
+    "description": "按客户统计有效订单的销售金额与订单数，用于 Ontology + Cube 业务验收",
+    "ownerName": "admin"
+  },
+  "tables": {
+    "customers": {
+      "csv": "customers.csv",
+      "pk": "id",
+      "columns": [
+        {"name": "id", "type": "VARCHAR(16)"},
+        {"name": "name", "type": "VARCHAR(64)"},
+        {"name": "org", "type": "VARCHAR(16)"}
+      ]
+    },
+    "orders": {
+      "csv": "orders.csv",
+      "pk": "id",
+      "columns": [
+        {"name": "id", "type": "BIGINT"},
+        {"name": "customer_id", "type": "VARCHAR(16)"},
+        {"name": "org", "type": "VARCHAR(16)"},
+        {"name": "amount", "type": "DECIMAL(18,2)"},
+        {"name": "ordered_at", "type": "DATETIME(3)"},
+        {"name": "status", "type": "VARCHAR(16)"},
+        {"name": "is_deleted", "type": "TINYINT(1)"},
+        {"name": "customer_org", "type": "VARCHAR(16)"}
+      ]
+    }
+  },
+  "objects": [
+    {
+      "name": "客户",
+      "table": "customers",
+      "description": "客户主数据；同名客户以客户ID区分",
+      "attributes": [
+        {"name": "客户ID", "column": "id", "type": "string", "required": true},
+        {"name": "客户名称", "column": "name", "type": "string", "required": true},
+        {"name": "客户组织", "column": "org", "type": "string", "required": true}
+      ]
+    },
+    {
+      "name": "订单",
+      "table": "orders",
+      "description": "订单头；金额为订单头金额，避免订单行重复累计",
+      "attributes": [
+        {"name": "订单ID", "column": "id", "type": "integer", "required": true},
+        {"name": "客户ID", "column": "customer_id", "type": "string", "required": true},
+        {"name": "订单组织", "column": "org", "type": "string", "required": true},
+        {"name": "金额", "column": "amount", "type": "decimal", "required": true},
+        {"name": "下单时间", "column": "ordered_at", "type": "date", "required": true},
+        {"name": "状态", "column": "status", "type": "string", "required": true},
+        {"name": "是否删除", "column": "is_deleted", "type": "integer", "required": true},
+        {"name": "客户组织", "column": "customer_org", "type": "string", "required": true, "note": "订单所属客户的当前组织，用于让订单行范围同时约束客户归属"}
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "name": "订单客户",
+      "from": "订单",
+      "to": "客户",
+      "cardinality": "N:1",
+      "viaType": "fk",
+      "viaNote": "orders.customer_id = customers.id",
+      "description": "一个客户拥有多个订单；订单通过 customer_id 关联客户"
+    }
+  ],
+  "metrics": [
+    {
+      "name": "销售额",
+      "object": "订单",
+      "expr": "SUM(amount)",
+      "note": "按订单头金额汇总；实际执行口径由 Cube 映射中的 sum 决定"
+    },
+    {
+      "name": "订单数",
+      "object": "订单",
+      "expr": "COUNT(*)",
+      "note": "有效订单行数；实际执行口径由 Cube 映射中的 count 决定"
+    }
+  ],
+  "cube": {
+    "objects": {
+      "客户": {
+        "primaryKey": "客户ID"
+      },
+      "订单": {
+        "primaryKey": "订单ID",
+        "metrics": [
+          {"metric": "销售额", "aggregation": "sum", "attribute": "金额"},
+          {"metric": "订单数", "aggregation": "count"}
+        ],
+        "joins": [
+          {
+            "relation": "订单客户",
+            "toObject": "客户",
+            "fromAttribute": "客户ID",
+            "toAttribute": "客户ID",
+            "relationship": "many_to_one"
+          }
+        ]
+      }
+    },
+    "policies": {
+      "订单": {
+        "subject": "@current",
+        "attributes": ["订单ID", "客户ID", "订单组织", "金额", "下单时间", "状态", "是否删除", "客户组织"],
+        "metrics": ["销售额", "订单数"],
+        "filters": [
+          {"attribute": "订单组织", "operator": "equals", "values": ["orgA"]},
+          {"attribute": "客户组织", "operator": "equals", "values": ["orgA"]},
+          {"attribute": "状态", "operator": "equals", "values": ["completed"]},
+          {"attribute": "是否删除", "operator": "equals", "values": ["0"]}
+        ]
+      },
+      "客户": {
+        "subject": "@current",
+        "attributes": ["客户ID", "客户名称", "客户组织"],
+        "metrics": [],
+        "filters": [
+          {"attribute": "客户组织", "operator": "equals", "values": ["orgA"]}
+        ]
+      }
+    }
+  },
+  "kb": {
+    "name": "销售口径知识库",
+    "description": "2026年销售统计口径与不确定性说明",
+    "embeddingModelId": ""
+  },
+  "agent": {
+    "name": "销售分析助手",
+    "description": "按发布的本体模型统计销售并引用口径文档",
+    "systemPrompt": "你是销售分析助手。查询业务数据时必须先使用 kg_search 找到已发布的对象、属性和指标稳定 ID，再用 kg_query 按这些 ID 查询；不要编造字段或直接写 SQL。kg_search 是关键词匹配：每次只用一个精确业务词（如“订单”“客户”“销售额”“订单数”），不要用空格拼接多个词；若返回 0，改用对象或指标的准确名称再搜一次，不要反复换词。凡是合计、计数、排名、按客户/时间分组的问题，必须使用 kg_query 的 kind=aggregate，并设置 metricIds、groupByIds；需要客户维度时把已发布的客户关系 ID 放进 relationIds；时间范围放进 timeDimension，月度分组使用 granularity=month；排序使用 order，金额相同时按客户ID升序。禁止用 detail 明细手工汇总代替聚合。明细查询必须包含对象主键属性。只输出当前范围允许的对象；关联对象不在范围内的行不得计入结果。解释统计口径时使用 search_knowledge/read_document 并引用真实文档片段。说明数据观察范围和不确定性，不得声称实时或完整源库总量。",
+    "maxIterations": 24,
+    "chatModelHint": "",
+    "rerankModelHint": ""
+  },
+  "cqs": [
+    {
+      "question": "2026年10月各客户的有效销售金额和订单数是多少？",
+      "answerable": "auto",
+      "objects": ["订单", "客户"]
+    }
+  ]
+}

@@ -31,6 +31,8 @@ import urllib.request
 BASE = os.environ.get("WEKNORA_BASE_URL", "http://localhost:8080")
 API = BASE + "/api/v1"
 TOKEN = ""
+USER_ID = ""
+TENANT_ID = 0
 
 
 def api(method, path, body=None, headers=None, raw=False):
@@ -75,11 +77,25 @@ def find_by(items, key, value):
 
 
 def login(user, password):
-    global TOKEN
+    global TOKEN, USER_ID, TENANT_ID
     d = unwrap(api("POST", "/auth/login", {"email": user, "password": password}))
     TOKEN = d.get("token", "")
     if not TOKEN:
         raise SystemExit("登录失败:未取到 token")
+    USER_ID = str((d.get("user") or {}).get("id", ""))
+    TENANT_ID = (d.get("active_tenant") or {}).get("id", 0) or 0
+
+
+def resolve_current_identity():
+    """token-only 导入时补当前用户ID;不读取任何本地凭据。"""
+    global USER_ID, TENANT_ID
+    if USER_ID:
+        return
+    d = unwrap(api("GET", "/auth/me")) or {}
+    user = d.get("user") if isinstance(d, dict) else None
+    USER_ID = str((user or d or {}).get("id", ""))
+    tenant = (user or {}).get("tenantId") or (d.get("active_tenant") or {}).get("id")
+    TENANT_ID = tenant or TENANT_ID
 
 
 # ---------- MySQL 种子装载 ----------
@@ -121,8 +137,41 @@ def mysql_query(container, user, password, sql):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
+def mysql_query_checked(container, user, password, sql):
+    """查询失败必须报错,不能把 docker/连接故障误判为"表不存在"。"""
+    r = subprocess.run(["docker", "exec", container, "mysql", f"-u{user}", f"-p{password}",
+                        "--default-character-set=utf8mb4", "-N", "-B", "-e", sql],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        raise SystemExit(f"MySQL 查询失败: {r.stderr[:500]}")
+    return r.stdout.strip()
+
+
+def existing_tables(manifest, args):
+    schema = manifest["mysql_schema"]
+    tables = list((manifest.get("tables") or {}).keys())
+    if not tables:
+        return True
+    quoted = ",".join("'" + t.replace("'", "''") + "'" for t in tables)
+    out = mysql_query_checked(
+        args.mysql_container, args.mysql_user, args.mysql_password,
+        f"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='{schema}' "
+        f"AND table_name IN ({quoted})")
+    try:
+        return int(out or "0") == len(tables)
+    except ValueError:
+        return False
+
+
 def seed_mysql(manifest, args):
     schema = manifest["mysql_schema"]
+    if getattr(args, "no_seed", False):
+        print("[1/6] 跳过 MySQL 写入(--no-seed)")
+        return
+    if not getattr(args, "reseed", False) and existing_tables(manifest, args):
+        # 默认保护已有数据:检测到演示表齐全就只沿用,不 DROP/覆盖。
+        print(f"[1/6] MySQL 演示表已存在,跳过写入: {schema}(需要重建请显式 --reseed)")
+        return
     mysql_exec(args.mysql_container, args.mysql_user, args.mysql_password,
                f"CREATE DATABASE IF NOT EXISTS `{schema}` DEFAULT CHARACTER SET utf8mb4;")
     seed_dir = os.path.join(args.dataset_dir, "seed")
@@ -181,7 +230,9 @@ def upsert_connection(manifest, args):
     conn = manifest["connection"]
     existing = find_by(unwrap(api("GET", "/ontology/connections")), "name", conn["name"])
     body = {"name": conn["name"], "kind": "db", "dbType": conn.get("dbType", "mysql"),
-            "host": conn["host"], "port": conn["port"], "database": conn["database"],
+            "host": os.environ.get("DEMO_DB_HOST") or conn["host"],
+            "port": int(os.environ.get("DEMO_DB_PORT") or conn["port"]),
+            "database": conn["database"],
             "username": conn["username"],
             "password": os.environ.get("DEMO_DB_PASSWORD", args.mysql_password)}
     if existing:
@@ -285,17 +336,20 @@ def upsert_objects(manifest, domain_id, conn_name, schema, api_conn_ids=None):
 
 def upsert_relations(manifest, domain_id, object_ids):
     rels = unwrap(api("GET", f"/ontology/domains/{domain_id}/relations")) or []
-    existing = {r["name"] for r in rels}
+    by_name = {r["name"]: r for r in rels}
     for spec in manifest.get("relations", []):
-        if spec["name"] in existing:
+        if spec["name"] in by_name:
             continue
-        api("POST", "/ontology/relations", {
+        created = unwrap(api("POST", "/ontology/relations", {
             "domainId": domain_id, "name": spec["name"],
             "fromObjectId": object_ids[spec["from"]], "toObjectId": object_ids[spec["to"]],
             "cardinality": spec.get("cardinality", "1:N"), "viaType": spec.get("viaType", "fk"),
             "viaNote": spec.get("viaNote", ""), "description": spec.get("description", ""),
-            "status": "draft"})
+            "status": "draft"})) or {}
+        if created.get("id"):
+            by_name[spec["name"]] = created
     print(f"[3/6] 关系就绪: {len(manifest.get('relations', []))} 条")
+    return {name: r["id"] for name, r in by_name.items() if r.get("id")}
 
 
 def upsert_metrics(manifest, domain_id, object_ids, state):
@@ -315,6 +369,96 @@ def upsert_metrics(manifest, domain_id, object_ids, state):
                         "ownerName": spec.get("ownerName", "")}))
         created[spec["name"]] = d.get("id", "")
     print(f"[3/6] 口径卡就绪: {len(manifest.get('metrics', []))} 张")
+
+
+def object_members(object_id):
+    """返回对象下 属性/指标 的 name -> 稳定ID 映射。"""
+    detail = unwrap(api("GET", f"/ontology/objects/{object_id}")) or {}
+    attrs = {a["name"]: a["id"] for a in (detail.get("attributes") or [])}
+    metrics = {m["name"]: m["id"] for m in (detail.get("metrics") or [])}
+    return attrs, metrics
+
+
+def upsert_cube(manifest, object_ids, relation_ids):
+    """显式 opt-in 的 Cube 映射与读取策略;manifest 无 cube 块时完全跳过。"""
+    cube = manifest.get("cube")
+    if not cube:
+        return
+    members = {}
+    for obj_name, oid in object_ids.items():
+        members[obj_name] = object_members(oid)
+    for obj_name, spec in (cube.get("objects") or {}).items():
+        oid = object_ids.get(obj_name)
+        if not oid:
+            raise SystemExit(f"Cube 映射引用未知对象: {obj_name}")
+        attrs, metrics = members[obj_name]
+        pk = spec.get("primaryKey")
+        pk_names = pk if isinstance(pk, list) else [pk]
+        metric_rows = []
+        for m in spec.get("metrics", []):
+            mid = metrics.get(m["metric"])
+            if not mid:
+                raise SystemExit(f"Cube 映射引用未知指标: {obj_name}.{m['metric']}")
+            row = {"metricId": mid, "aggregation": m["aggregation"]}
+            if m.get("attribute"):
+                aid = attrs.get(m["attribute"])
+                if not aid:
+                    raise SystemExit(f"Cube 映射引用未知属性: {obj_name}.{m['attribute']}")
+                row["attributeId"] = aid
+            else:
+                row["attributeId"] = ""
+            metric_rows.append(row)
+        join_rows = []
+        for j in spec.get("joins", []):
+            rid = relation_ids.get(j["relation"])
+            if not rid:
+                raise SystemExit(f"Cube 映射引用未知关系: {j['relation']}")
+            target = j.get("toObject")
+            target_attrs = members.get(target, ({}, {}))[0]
+            from_attr = attrs.get(j["fromAttribute"])
+            to_attr = target_attrs.get(j["toAttribute"])
+            if not from_attr or not to_attr or target not in object_ids:
+                raise SystemExit(f"Cube 关系键未解析: {j['relation']}")
+            join_rows.append({
+                "relationId": rid, "toObjectId": object_ids[target],
+                "fromAttributeId": from_attr, "toAttributeId": to_attr,
+                "relationship": j.get("relationship", "many_to_one")})
+        payload = {
+            "primaryKeyAttributeIds": [attrs[n] for n in pk_names if attrs.get(n)],
+            "metrics": metric_rows,
+            "joins": join_rows,
+        }
+        if not payload["primaryKeyAttributeIds"]:
+            raise SystemExit(f"Cube 主键未解析: {obj_name}")
+        try:
+            api("PUT", f"/ontology/objects/{oid}/cube-mapping", payload)
+        except RuntimeError as e:
+            raise SystemExit(f"Cube 映射写入失败(部署可能未包含本次 Cube 改造): {e}")
+    for obj_name, spec in (cube.get("policies") or {}).items():
+        oid = object_ids.get(obj_name)
+        if not oid:
+            raise SystemExit(f"Cube 策略引用未知对象: {obj_name}")
+        attrs, metrics = members[obj_name]
+        subject = spec.get("subject", "@current")
+        if subject == "@current":
+            resolve_current_identity()
+            subject = USER_ID
+        if not subject:
+            raise SystemExit("无法解析当前用户,不能创建 @current Cube 读取策略(请用 --user/--password)")
+        payload = {
+            "format": 1,
+            "attributeIds": [attrs[n] for n in spec.get("attributes", []) if attrs.get(n)],
+            "metricIds": [metrics[n] for n in spec.get("metrics", []) if metrics.get(n)],
+            "allowAll": bool(spec.get("allowAll", False)),
+            "filters": [{"attributeId": attrs[f["attribute"]], "operator": f["operator"],
+                         "values": [str(v) for v in f.get("values", [])]}
+                        for f in spec.get("filters", []) if f.get("attribute") in attrs],
+        }
+        try:
+            api("PUT", f"/ontology/objects/{oid}/cube-policies/{subject}", payload)
+        except RuntimeError as e:
+            raise SystemExit(f"Cube 读取策略写入失败(部署可能未包含本次 Cube 改造): {e}")
+    print(f"[3/6] Cube 映射/读取策略就绪: {len(cube.get('objects') or {})} 个对象")
 
 
 def upsert_vocab(manifest, domain_id):
@@ -400,13 +544,23 @@ def upsert_kb(manifest, args, state):
     kb = manifest.get("kb")
     if not kb:
         return None
+    # 空 embedding 会让文档解析直接失败("model ID cannot be empty")。
+    embedding_id = kb.get("embeddingModelId") or resolve_model("", want_type="Embedding") or ""
     kbs = unwrap(api("GET", "/knowledge-bases")) or []
     existing = find_by(kbs, "name", kb["name"])
     if existing:
         kid = existing["id"]
+        if embedding_id and not existing.get("embedding_model_id"):
+            detail = unwrap(api("GET", f"/knowledge-bases/{kid}")) or {}
+            cfg = {"embedding_model_id": embedding_id}
+            if detail.get("chunking_config"):
+                cfg["chunking_config"] = detail["chunking_config"]
+            api("PUT", f"/knowledge-bases/{kid}",
+                {"name": kb["name"], "description": kb.get("description", ""), "config": cfg})
+            print(f"  [kb] 已绑定向量模型: {embedding_id}")
     else:
         body = {"name": kb["name"], "description": kb.get("description", ""),
-                "embedding_model_id": kb.get("embeddingModelId", "")}
+                "embedding_model_id": embedding_id}
         kid = (unwrap(api("POST", "/knowledge-bases", body)) or {}).get("id", "")
     # 文档按标题幂等上传
     have = {k.get("title") for k in (unwrap(api("GET", f"/knowledge-bases/{kid}/knowledge")) or [])}
@@ -426,6 +580,17 @@ def upsert_kb(manifest, args, state):
                 headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
             print(f"  [kb] 已上传: {fn}")
             time.sleep(1)
+    # 有界等待解析完成;失败只告警,不把未索引文档冒充可用证据。
+        deadline = time.time() + 90
+        docs = []
+        while time.time() < deadline:
+            docs = unwrap(api("GET", f"/knowledge-bases/{kid}/knowledge")) or []
+            if not any(d.get("parse_status") in ("pending", "processing", "") for d in docs):
+                break
+            time.sleep(2)
+        for d in docs:
+            if d.get("parse_status") == "failed":
+                print(f"  ⚠ 文档解析失败: {d.get('title')} — {d.get('error_message', '')}")
     print(f"[4/6] 知识库就绪: {kb['name']}")
     return kid
 
@@ -455,10 +620,11 @@ def upsert_agent(manifest, kb_id):
     cfg = {
         "agent_mode": "smart-reasoning",
         "system_prompt": ag["systemPrompt"],
-        "model_id": ag.get("chatModelHint") and resolve_model(ag["chatModelHint"], want_type="KnowledgeQA") or "",
-        "rerank_model_id": kb_id and (ag.get("rerankModelHint") and resolve_model(ag["rerankModelHint"], want_type="Rerank") or "") or "",
+        # 空 hint 表示"按类型取第一个",不能短路成空 model_id。
+        "model_id": resolve_model(ag.get("chatModelHint") or "", want_type="KnowledgeQA") or "",
+        "rerank_model_id": (resolve_model(ag.get("rerankModelHint") or "", want_type="Rerank") if kb_id else "") or "",
         "temperature": 0,
-        "max_iterations": 18,
+        "max_iterations": int(ag.get("maxIterations", 18)),
         "thinking": False,
         "citation_enabled": True,
         "allowed_tools": ["thinking"] + (["search_knowledge"] if kb_id else []),
@@ -477,12 +643,16 @@ def upsert_agent(manifest, kb_id):
         print(f"[5/6] 智能体已创建: {ag['name']}")
 
 
-def publish(manifest):
+def publish(manifest, strict=False):
     d = unwrap(api("POST", "/ontology/versions/publish",
-                   {"changelog": f"演示数据集导入: {manifest['title']}"}))
+                   {"changelog": f"演示数据集导入: {manifest['title']}"})) or {}
     print(f"[6/6] 发布: {d.get('version')} published={d.get('published')}")
     if not d.get("published"):
-        print("  ⚠ 发布门禁拦截:", json.dumps(d.get("blockers"), ensure_ascii=False)[:400])
+        blockers = json.dumps(d.get("blockers"), ensure_ascii=False)[:400]
+        print("  ⚠ 发布门禁拦截:", blockers)
+        if strict:
+            raise SystemExit(f"发布被阻塞(验收失败): {blockers}")
+    return bool(d.get("published"))
 
 
 # ---------- reset ----------
@@ -526,6 +696,10 @@ def main():
     ap.add_argument("--mysql-user", default=os.environ.get("DEMO_DB_USER", "root"))
     ap.add_argument("--mysql-password", default=os.environ.get("DEMO_DB_PASSWORD", "cube123"))
     ap.add_argument("--reset", action="store_true", help="一键还原(删域/连接/智能体/知识库/库)")
+    seed = ap.add_mutually_exclusive_group()
+    seed.add_argument("--no-seed", action="store_true", help="完全跳过 MySQL 写入")
+    seed.add_argument("--reseed", action="store_true", help="显式 DROP+重建演示表并重装 CSV")
+    ap.add_argument("--strict-publish", action="store_true", help="发布被阻塞时非零退出")
     args = ap.parse_args()
 
     args.dataset_dir = os.path.join(args.datasets_root, args.dataset)
@@ -540,6 +714,11 @@ def main():
             raise SystemExit("需要 --token 或 --user/--password(或环境变量 WEKNORA_TOKEN / WEKNORA_USER+WEKNORA_PASSWORD)")
         login(args.user, args.password)
         print("[0/6] 已登录")
+    else:
+        try:
+            resolve_current_identity()
+        except Exception:
+            print("  ⚠ 无法解析当前用户ID;若 manifest 使用 @current Cube 策略将失败")
 
     if args.reset:
         do_reset(manifest, args)
@@ -553,15 +732,16 @@ def main():
     api_conn_ids = upsert_api_connections(manifest, args)
     domain_id = upsert_domain(manifest)
     object_ids = upsert_objects(manifest, domain_id, manifest["connection"]["name"], manifest["mysql_schema"], api_conn_ids)
-    upsert_relations(manifest, domain_id, object_ids)
+    relation_ids = upsert_relations(manifest, domain_id, object_ids)
     upsert_metrics(manifest, domain_id, object_ids, state)
+    upsert_cube(manifest, object_ids, relation_ids)
     upsert_vocab(manifest, domain_id)
     upsert_risk_types(manifest, state)
     upsert_actions(manifest, domain_id, object_ids, conn_id, state)
     upsert_cqs(manifest, domain_id, object_ids)
     kb_id = upsert_kb(manifest, args, state)
     upsert_agent(manifest, kb_id)
-    publish(manifest)
+    publish(manifest, strict=args.strict_publish)
     json.dump(state, open(state_path, "w"))
     print("\n✅ 导入完成。演示问题见 questions.md,动线见 演示脚本.md")
 

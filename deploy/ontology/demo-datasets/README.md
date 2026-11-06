@@ -11,6 +11,7 @@
 | **supplychain-hd** | 供应链域 / 供应链决策助手 | 5000 台大单接单决策 → MRP 缺口 → 采购审批+生产直执行 | 12 对象/11 关系;BOM 展开决策链(种子为按 SKILL 生成) |
 | **mock_system** | 人力运营域 / 人力运营助手 | 入职三查 → 直执行;超编扩招 → 审批 | 5 对象/4 关系;轻量快演(种子为按 SKILL 生成) |
 | **warehouse-inventory** | 仓储管理域 / 仓储管理助手 | 低库存预警 → 在途查询 → 出库状态更新 | 5 对象/4 关系;轻量仓储场景(库存预警+出入库闭环) |
+| **sales-ranking** | 销售分析验收域 / 销售分析助手 | 2026年10月客户销售 Top5 → 口径边界 → 文档依据 | 2 对象/1 关系;显式 Cube 映射与读取策略,带精确断言 |
 
 ## 一键导入
 
@@ -40,6 +41,38 @@ python3 import_dataset.py exchange-recovery --reset
 # 删除:域(级联对象/关系/行动/口径/词表)、连接、智能体、知识库、MySQL 库
 ```
 
+## 自动化业务验收(真实 Agent)
+
+`sales-ranking` 带机器可读的 `acceptance.json`,可用一个命令完成:
+建模型/Agent(可选)→ 真实 agent-chat → 抓取工具调用 → 断言答案/引用 → 输出报告。
+
+```bash
+cd deploy/ontology/demo-datasets
+WEKNORA_BASE_URL=http://localhost:8080 \
+WEKNORA_USER=admin@example.com WEKNORA_PASSWORD=*** \
+python3 run_acceptance.py sales-ranking
+```
+
+- 默认先调用 `import_dataset.py` 幂等创建/更新域、对象、属性、关系、指标、Cube 映射/读取策略、知识库和 Agent,再逐个跑 `acceptance.json` 场景。
+- **MySQL 数据默认安全**:检测到演示表已存在就跳过写入;需要重建必须显式 `--reseed`;完全不碰数据用 `--no-seed`。
+- 已有 Agent 可直接测:`--no-import`。只跑一题:`--scenario top5-sales`。
+- 报告写到当前目录 `acceptance-report-<dataset>.json`(可用 `--json-out` 指定),包含每题答案、工具轨迹、失败原因和会话 ID。
+- 默认保留 Agent、数据与会话供人工复测;`--delete-session` 只删本次会话。**runner 不会调用 `--reset`,不会 DROP 数据库。**
+- 需要部署中已配置 KnowledgeQA 聊天模型;未配置时 runner 会明确报 setup error。若 WeKnora 在容器内访问 MySQL,可用 `DEMO_DB_HOST`/`DEMO_DB_PORT` 覆盖连接目标。
+
+断言覆盖:必需/禁止工具(`cube_sql/cube_query/cube_meta` 不得出现)、`kg_query` 由 `cube` 执行、期望数字(去千分位)、排序、禁止的干扰金额、知识库引用真实 `chunk_id`。真实模型可能换行或改写措辞,因此只断言业务事实与来源,不断言整段文案。
+
+离线自检(不需要服务/凭据):
+
+```bash
+cd deploy/ontology/demo-datasets
+python3 -I test_run_acceptance.py -v
+```
+
+它包含 SSE 解析、断言正负例、Cube 映射载荷契约、manifest 引用一致性,以及本地 mock 服务的端到端 runner 通过/失败用例。
+
+**真实部署结果(2026-11-05)**:`sales-ranking` 三题 **3/3 通过**,使用真实模型、governed Cube(v1.8.18,独立 4001 端点)与 MySQL,Top5 金额/订单数/同名客户/排序与答案卡一致,文档题引用真实 chunk。前提是应用进程已配置 `ONTOLOGY_CUBE_ENABLE/ONTOLOGY_CUBE_API_URL/ONTOLOGY_CUBE_API_SECRET/CUBE_ONTOLOGY_ADMISSION_KEY`,且数据连接地址同时可被宿主应用和 Cube 容器访问。详细缺陷与环境变更见 `docs/superpowers/specs/2026-11-05-ontology-business-acceptance.md`。
+
 ## 演示
 
 每个数据集的问答动线、备用问题、演示数据重置 SQL 见其 `questions.md`;
@@ -59,7 +92,10 @@ python3 import_dataset.py exchange-recovery --reset
 1. 建目录 `<id>/{seed,policies}`,写 `manifest.json`(照抄任一现有数据集的结构:
    `mysql_schema / connection / domain / tables+objects / relations / metrics / vocabularies / actions / cqs / kb / agent`);
 2. rules 行动的 `bindingConfig.connectionId` 填 `"@self"`(导入器替换为真实连接 ID);
-3. `python3 import_dataset.py <id>` 导入并按 questions.md 验证。
+3. 需要 Cube 执行时增加 `cube` 块(`objects` 主键/指标/关系映射,`policies` 成员与行范围);
+4. 需要自动验收时增加 `acceptance.json`(问题 + 期望工具/数字/排序/引用);
+5. `python3 import_dataset.py <id>` 导入并按 questions.md 验证;或
+   `python3 run_acceptance.py <id>` 导入并自动断言。
 
 ## 移植时对源包的修正
 
