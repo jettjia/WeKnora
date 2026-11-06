@@ -59,6 +59,9 @@ const (
 	maxIMAttachmentContentBytes = 32 << 10 // 32 KiB
 	// imAttachmentReadTimeout bounds downloading and parsing before the QA request runs.
 	imAttachmentReadTimeout = time.Minute
+	// imTemporaryDocumentWait bounds how long Quick Answer waits for the async
+	// parser before falling back to the inline preview.
+	imTemporaryDocumentWait = 30 * time.Second
 	// streamFlushInterval is how often buffered stream content is flushed to the IM platform.
 	// This prevents API rate-limiting while keeping perceived latency low.
 	streamFlushInterval = 300 * time.Millisecond
@@ -331,6 +334,12 @@ type Service struct {
 	documentReader  interfaces.DocumentReader
 	storageResolver interfaces.StorageBackendResolver
 	resourceCatalog interfaces.ResourceCatalog
+
+	// temporaryDocuments stores IM attachments as session-scoped documents so
+	// Agent mode can read the full file with read_file. May be nil in tests and
+	// in deployments without chat attachments; the inline preview is the
+	// fallback in that case.
+	temporaryDocuments interfaces.TemporaryDocumentService
 
 	// cmdRegistry holds all registered slash-commands.
 	cmdRegistry *CommandRegistry
@@ -621,9 +630,18 @@ type imDownloadedAttachment struct {
 }
 
 // prepareIMAttachments downloads an IM attachment and exposes its parsed text
-// (and, for images, a bounded data URI) to the QA pipeline. This is separate
-// from the optional background knowledge-base save.
-func (s *Service) prepareIMAttachments(ctx context.Context, msg *IncomingMessage, adapter Adapter) (types.MessageAttachments, []string, *imDownloadedAttachment, error) {
+// (and, for images, a bounded data URI) to the QA pipeline. Ordinary documents
+// are also stored as session-scoped temporary documents: Agent mode then reads
+// the full file through read_file instead of the truncated inline preview, and
+// Quick Answer resolves the parsed content against the question.
+// This is separate from the optional background knowledge-base save.
+func (s *Service) prepareIMAttachments(
+	ctx context.Context,
+	session *types.Session,
+	agent *types.CustomAgent,
+	msg *IncomingMessage,
+	adapter Adapter,
+) (types.MessageAttachments, []string, *imDownloadedAttachment, error) {
 	if msg.MessageType != MessageTypeFile && msg.MessageType != MessageTypeImage {
 		return nil, nil, nil, nil
 	}
@@ -659,27 +677,67 @@ func (s *Service) prepareIMAttachments(ctx context.Context, msg *IncomingMessage
 		return nil, nil, nil, fmt.Errorf("attachment has no file extension")
 	}
 	attachment := types.MessageAttachment{FileName: fileName, FileType: "." + ext, FileSize: int64(len(content))}
-	request := &types.ReadRequest{FileContent: content, FileName: fileName, FileType: ext}
-	var result *types.ReadResult
 	isImage := msg.MessageType == MessageTypeImage || docparser.IsImageFormat(ext)
-	if isImage && s.documentReader != nil {
-		result, err = s.documentReader.Read(attachmentCtx, request)
-		if err != nil {
-			logger.Warnf(ctx, "[IM] image OCR/document parsing failed, continuing with vision input: %v", err)
-			result, err = nil, nil
+	agentMode := agent != nil && agent.IsAgentMode()
+
+	// Store the full file as a session-scoped temporary document before
+	// parsing. Images keep the vision/OCR path below: they are already sent as
+	// a data URI, so read_file would add nothing for this turn.
+	var stored *types.TemporaryDocument
+	if !isImage {
+		var storeErr error
+		stored, storeErr = s.createIMTemporaryDocument(ctx, session, agent, fileName, content)
+		if storeErr != nil {
+			logger.Warnf(ctx, "[IM] temporary attachment unavailable, using inline preview: %v", storeErr)
+		}
+		if stored != nil {
+			attachment.ID = stored.ID
+			attachment.URL = stored.ResourceRef
 		}
 	}
-	if result == nil && docparser.IsSimpleFormat(attachment.FileType) {
-		result, err = (&docparser.SimpleFormatReader{}).Read(attachmentCtx, request)
-	} else if result == nil && !isImage && s.documentReader != nil {
-		result, err = s.documentReader.Read(attachmentCtx, request)
+
+	// Agent mode gets an on-demand manifest; only small, already parsed files
+	// are inlined. The synchronous parse below is skipped so a large worksheet
+	// is not parsed twice.
+	manifest := stored != nil && agentMode && s.applyIMAgentAttachment(ctx, session, stored, &attachment)
+
+	if !manifest {
+		request := &types.ReadRequest{FileContent: content, FileName: fileName, FileType: ext}
+		var result *types.ReadResult
+		if isImage && s.documentReader != nil {
+			result, err = s.documentReader.Read(attachmentCtx, request)
+			if err != nil {
+				logger.Warnf(ctx, "[IM] image OCR/document parsing failed, continuing with vision input: %v", err)
+				result, err = nil, nil
+			}
+		}
+		if result == nil && docparser.IsSimpleFormat(attachment.FileType) {
+			result, err = (&docparser.SimpleFormatReader{}).Read(attachmentCtx, request)
+		} else if result == nil && !isImage && s.documentReader != nil {
+			result, err = s.documentReader.Read(attachmentCtx, request)
+		}
+		if err != nil {
+			logger.Warnf(ctx, "[IM] attachment parsing failed, continuing with attachment metadata: %v", err)
+		}
+		if result != nil {
+			applyIMAttachmentTruncation(result.MarkdownContent, &attachment)
+		}
 	}
-	if err != nil {
-		logger.Warnf(ctx, "[IM] attachment parsing failed, continuing with attachment metadata: %v", err)
+
+	// When the manifest is unavailable, a complete synchronous result is still
+	// inlined by BuildAgentPrompt. Truncated results stay on demand through the
+	// stored ID, which read_file can page through.
+	if agentMode && stored != nil && !attachment.IsTruncated && attachment.Content != "" {
+		attachment.ContentMode = types.AttachmentContentModeFull
 	}
-	if result != nil {
-		applyIMAttachmentTruncation(result.MarkdownContent, &attachment)
+
+	// Quick Answer has no tools, so it needs parsed content in the prompt.
+	// Resolve the stored document without blocking the turn for long; the
+	// synchronous preview above stays as the fallback.
+	if stored != nil && !agentMode {
+		s.applyIMResolvedAttachment(ctx, session, agent, stored, msg.Content, &attachment)
 	}
+
 	var imageURLs []string
 	if isImage && len(content) <= maxIMVisionAttachmentBytes {
 		mediaType := http.DetectContentType(content)
@@ -691,6 +749,133 @@ func (s *Service) prepareIMAttachments(ctx context.Context, msg *IncomingMessage
 		logger.Warnf(ctx, "[IM] image is too large for direct vision input: size=%d limit=%d", len(content), maxIMVisionAttachmentBytes)
 	}
 	return types.MessageAttachments{attachment}, imageURLs, &imDownloadedAttachment{fileName: fileName, content: content}, nil
+}
+
+// createIMTemporaryDocument stores the downloaded bytes as a session-scoped
+// temporary document. It returns nil without an error when chat attachments are
+// unavailable, so callers fall back to the inline preview.
+func (s *Service) createIMTemporaryDocument(
+	ctx context.Context,
+	session *types.Session,
+	agent *types.CustomAgent,
+	fileName string,
+	content []byte,
+) (*types.TemporaryDocument, error) {
+	if s.temporaryDocuments == nil || session == nil || session.ID == "" || session.TenantID == 0 {
+		return nil, nil
+	}
+	options := types.TemporaryDocumentCreateOptions{}
+	if agent != nil {
+		ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(fileName)), ".")
+		options.ParserEngine = agent.Config.ResolveChatParserEngine(ext)
+	}
+	document, err := s.temporaryDocuments.Create(
+		ctx, session.TenantID, session.ID, fileName,
+		http.DetectContentType(content), int64(len(content)), bytes.NewReader(content), options,
+	)
+	if err != nil {
+		return nil, err
+	}
+	logger.Infof(ctx, "[IM] stored temporary attachment %s (name=%s size=%d)", document.ID, fileName, len(content))
+	return document, nil
+}
+
+// applyIMAgentAttachment replaces the inline preview with the on-demand
+// manifest read_file walks. It returns false when the manifest is unavailable
+// or the document failed to parse, so the caller falls back to the synchronous
+// reader.
+func (s *Service) applyIMAgentAttachment(
+	ctx context.Context,
+	session *types.Session,
+	stored *types.TemporaryDocument,
+	attachment *types.MessageAttachment,
+) bool {
+	result, err := s.temporaryDocuments.DescribeForAgent(
+		ctx, session.TenantID, session.ID, []string{stored.ID},
+	)
+	if err != nil {
+		logger.Warnf(ctx, "[IM] attachment manifest failed, using inline preview: %v", err)
+		return false
+	}
+	if result == nil || len(result.Attachments) != 1 {
+		logger.Warnf(ctx, "[IM] attachment manifest returned no entry for %s", stored.ID)
+		return false
+	}
+	described := result.Attachments[0]
+	if described.Status == types.TemporaryDocumentStatusFailed {
+		logger.Warnf(ctx, "[IM] temporary attachment %s failed to parse", stored.ID)
+		return false
+	}
+	*attachment = described
+	return true
+}
+
+// applyIMResolvedAttachment waits for the async parser and replaces the inline
+// preview with the content selected for this question. Quick Answer has no
+// read_file, so the prompt needs the resolved text.
+func (s *Service) applyIMResolvedAttachment(
+	ctx context.Context,
+	session *types.Session,
+	agent *types.CustomAgent,
+	stored *types.TemporaryDocument,
+	query string,
+	attachment *types.MessageAttachment,
+) {
+	timeout := imTemporaryDocumentWait
+	if agent != nil && agent.Config.AttachmentParseWaitTimeoutSec > 0 {
+		timeout = time.Duration(agent.Config.AttachmentParseWaitTimeoutSec) * time.Second
+	}
+	if !s.waitForIMTemporaryDocument(ctx, session.TenantID, session.ID, stored.ID, timeout) {
+		logger.Warnf(ctx, "[IM] attachment %s not parsed within %s, using inline preview", stored.ID, timeout)
+		return
+	}
+	result, err := s.temporaryDocuments.ResolveForPrompt(
+		ctx, session.TenantID, session.ID, []string{stored.ID}, query,
+	)
+	if err != nil {
+		logger.Warnf(ctx, "[IM] attachment resolution failed, using inline preview: %v", err)
+		return
+	}
+	if result == nil || len(result.Attachments) != 1 {
+		logger.Warnf(ctx, "[IM] attachment resolution returned no entry for %s", stored.ID)
+		return
+	}
+	*attachment = result.Attachments[0]
+}
+
+// waitForIMTemporaryDocument polls until the parser finishes or the timeout
+// elapses. Only uploaded/processing states can still transition.
+func (s *Service) waitForIMTemporaryDocument(
+	ctx context.Context,
+	tenantID uint64,
+	sessionID, documentID string,
+	timeout time.Duration,
+) bool {
+	if s.temporaryDocuments == nil || timeout <= 0 {
+		return false
+	}
+	deadline := time.Now().Add(timeout)
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		document, err := s.temporaryDocuments.Get(ctx, tenantID, sessionID, documentID)
+		if err == nil && document != nil {
+			switch document.Status {
+			case types.TemporaryDocumentStatusReady:
+				return true
+			case types.TemporaryDocumentStatusFailed:
+				return false
+			}
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ticker.C:
+		}
+	}
 }
 
 func applyIMAttachmentTruncation(content string, attachment *types.MessageAttachment) {
@@ -876,6 +1061,7 @@ func NewService(
 	storageResolver interfaces.StorageBackendResolver,
 	resourceCatalog interfaces.ResourceCatalog,
 	kbShareService interfaces.KBShareService,
+	temporaryDocuments interfaces.TemporaryDocumentService,
 ) *Service {
 	// Resolve IM configuration with defaults.
 	workers, maxQueue, maxPerUser, globalMaxWorkers, rlWindow, rlMax := resolveIMConfig(appCfg)
@@ -890,29 +1076,30 @@ func NewService(
 
 	instanceID := uuid.New().String()
 	s := &Service{
-		db:               db,
-		sessionService:   sessionService,
-		messageService:   messageService,
-		tenantService:    tenantService,
-		agentService:     agentService,
-		knowledgeService: knowledgeService,
-		kbService:        kbService,
-		streamManager:    streamManager,
-		defaultFileSvc:   defaultFileSvc,
-		documentReader:   documentReader,
-		storageResolver:  storageResolver,
-		resourceCatalog:  resourceCatalog,
-		kbShareService:   kbShareService,
-		oauthManager:     oauthManager,
-		cmdRegistry:      registry,
-		channels:         make(map[string]*channelState),
-		leaderRetries:    make(map[string]*leaderRetryState),
-		adapterFactories: make(map[string]AdapterFactory),
-		rateLimiter:      ratelimit.New(redisClient, RedisKeyRateLimit, rlWindow, instanceID),
-		rateLimitMax:     rlMax,
-		redis:            redisClient,
-		instanceID:       instanceID,
-		stopCh:           make(chan struct{}),
+		db:                 db,
+		sessionService:     sessionService,
+		messageService:     messageService,
+		tenantService:      tenantService,
+		agentService:       agentService,
+		knowledgeService:   knowledgeService,
+		kbService:          kbService,
+		streamManager:      streamManager,
+		defaultFileSvc:     defaultFileSvc,
+		documentReader:     documentReader,
+		storageResolver:    storageResolver,
+		resourceCatalog:    resourceCatalog,
+		kbShareService:     kbShareService,
+		temporaryDocuments: temporaryDocuments,
+		oauthManager:       oauthManager,
+		cmdRegistry:        registry,
+		channels:           make(map[string]*channelState),
+		leaderRetries:      make(map[string]*leaderRetryState),
+		adapterFactories:   make(map[string]AdapterFactory),
+		rateLimiter:        ratelimit.New(redisClient, RedisKeyRateLimit, rlWindow, instanceID),
+		rateLimitMax:       rlMax,
+		redis:              redisClient,
+		instanceID:         instanceID,
+		stopCh:             make(chan struct{}),
 	}
 
 	// Initialize the QA worker pool and bounded queue.
@@ -1974,7 +2161,7 @@ func (s *Service) executeQARequest(req *qaRequest) {
 
 	// kbIDs is left empty so the QA pipeline resolves them from the agent config.
 	var kbIDs []string
-	attachments, imageURLs, downloaded, err := s.prepareIMAttachments(ctx, req.msg, req.adapter)
+	attachments, imageURLs, downloaded, err := s.prepareIMAttachments(ctx, req.session, req.agent, req.msg, req.adapter)
 	if err != nil {
 		logger.Warnf(ctx, "[IM] attachment preparation failed: %v", err)
 		if sendErr := req.adapter.SendReply(ctx, req.msg, &ReplyMessage{Content: "❌ 无法读取此附件，请重试或改用文字描述。", IsFinal: true}); sendErr != nil {
