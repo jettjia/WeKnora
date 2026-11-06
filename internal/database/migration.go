@@ -160,6 +160,13 @@ func dirHasMigrations(migrationsPath string) bool {
 // shadowing low-numbered migrations upstream adds later, so both sequences
 // auto-apply on startup exactly like the official project.
 func RunMigrationsWithOptions(dsn string, opts MigrationOptions) error {
+	// Fork migration 000003 created automations/automation_runs with a layout
+	// incompatible with upstream 000128. Archive them before the upstream
+	// sequence so CREATE TABLE IF NOT EXISTS cannot keep the old tables and
+	// leave the migration dirty at 128.
+	if err := archiveLegacyForkAutomationTables(context.Background(), dsn, opts); err != nil {
+		return err
+	}
 	if err := runMigrationSource(dsn, opts, false); err != nil {
 		return err
 	}
