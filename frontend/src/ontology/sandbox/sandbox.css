@@ -32,3 +32,294 @@
 ::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, .9); }
 
 canvas { touch-action: none; }
+
+/* ── 本体工作室 / 推演沙盘主题 ─────────────────────────────────────
+   两个页面最初都按深色作战台编写。浅色作用域把 Tailwind 中性色阶整体
+   翻转，并加深强调色文字，因此无需逐条改写 class 即可对齐 WeKnora 主题。
+   场景 iframe 里的已发布产物不在此范围内（不可变版本）。 */
+.ait-root[data-ait-theme='dark'] {
+  color-scheme: dark;
+  --ait-bg: #060a14;
+  --ait-surface: #050813;
+  --ait-header: #080d1b;
+  --ait-aside: #070b18;
+  --ait-panel: #090f23;
+  --ait-panel-hover: #0c1430;
+  --ait-inset: #0f172a;
+}
+
+.sbx-root[data-sbx-theme='dark'] {
+  color-scheme: dark;
+  --sbx-bg: #070b13;
+  --sbx-header: #090e1c;
+  --sbx-subheader: #060a15;
+  --sbx-panel: #0a1020;
+  --sbx-aside: #080d19;
+  --sbx-canvas: #070b14;
+  --sbx-input: #0b101e;
+  --sbx-popover: #0d1322;
+  --sbx-edge: #334155;
+  --sbx-edge-strong: #475569;
+  --sbx-node: #0c1020;
+  --sbx-node-alt: #0b1324;
+  --sbx-text: #e2e8f0;
+  --sbx-text-2: #cbd5e1;
+  --sbx-muted: #94a3b8;
+  --sbx-faint: #7c8bb0;
+  --sbx-source-label: #d8b4fe;
+  --sbx-source-meta: #8b7bb8;
+  --sbx-stage-skipped: #fde68a;
+  --sbx-stage-l1: #f3e8ff;
+  --sbx-stage-normal: #bae6fd;
+  --sbx-inset: #0c1426;
+}
+
+.ait-root[data-ait-theme='light'],
+.sbx-root[data-sbx-theme='light'] {
+  color-scheme: light;
+  /* 直接复用 WeKnora/TDesign 的页面、容器、次级容器与描边令牌。 */
+  --ait-bg: var(--td-bg-color-page);
+  --ait-surface: var(--td-bg-color-page);
+  --ait-header: var(--td-bg-color-container);
+  --ait-aside: var(--td-bg-color-sidebar);
+  --ait-panel: var(--td-bg-color-container);
+  --ait-panel-hover: var(--td-bg-color-container-hover);
+  --ait-inset: var(--td-bg-color-secondarycontainer);
+
+  --sbx-bg: var(--td-bg-color-page);
+  --sbx-header: var(--td-bg-color-container);
+  --sbx-subheader: var(--td-bg-color-secondarycontainer);
+  --sbx-panel: var(--td-bg-color-container);
+  --sbx-aside: var(--td-bg-color-sidebar);
+  --sbx-canvas: var(--td-bg-color-page);
+  --sbx-input: var(--td-bg-color-container);
+  --sbx-popover: var(--td-bg-color-container);
+  --sbx-inset: var(--td-bg-color-secondarycontainer);
+  --sbx-edge: var(--td-component-border);
+  --sbx-edge-strong: var(--td-gray-color-6);
+  --sbx-node: var(--td-bg-color-container);
+  --sbx-node-alt: var(--td-bg-color-container);
+  --sbx-text: var(--td-text-color-primary);
+  --sbx-text-2: var(--td-text-color-secondary);
+  --sbx-muted: var(--td-text-color-placeholder);
+  --sbx-faint: var(--td-text-color-placeholder);
+  --sbx-source-label: var(--app-accent-purple);
+  --sbx-source-meta: var(--td-text-color-placeholder);
+  --sbx-stage-skipped: var(--td-warning-color);
+  --sbx-stage-l1: var(--app-accent-purple);
+  --sbx-stage-normal: var(--app-accent-blue);
+
+  /* Tailwind 中性色阶映射到 TDesign 灰阶，保持边框/文字/按钮层级。 */
+  --color-slate-50: var(--td-text-color-primary);
+  --color-slate-100: var(--td-text-color-primary);
+  --color-slate-200: var(--td-text-color-primary);
+  --color-slate-300: var(--td-text-color-secondary);
+  --color-slate-400: var(--td-text-color-secondary);
+  --color-slate-500: var(--td-text-color-secondary);
+  --color-slate-600: var(--td-text-color-placeholder);
+  --color-slate-700: var(--td-component-border);
+  --color-slate-800: var(--td-bg-color-component);
+  --color-slate-900: var(--td-bg-color-secondarycontainer);
+  --color-slate-950: var(--td-bg-color-page);
+
+  /* 语义色统一到 TDesign 的 success/warning/error。 */
+  --color-cyan-950: var(--td-brand-color-light);
+  --color-cyan-900: var(--td-brand-color-light);
+
+  --color-emerald-950: var(--td-success-color-light);
+  --color-emerald-900: var(--td-success-color-light);
+  --color-emerald-500: var(--td-success-color);
+  --color-emerald-400: var(--td-success-color);
+  --color-emerald-300: var(--td-success-color);
+
+  --color-rose-950: var(--td-error-color-light);
+  --color-rose-900: var(--td-error-color-light);
+  --color-rose-500: var(--td-error-color);
+  --color-rose-400: var(--td-error-color);
+  --color-rose-300: var(--td-error-color);
+  --color-rose-200: var(--td-error-color);
+  --color-rose-700: var(--td-error-color);
+  --color-rose-800: var(--td-error-color);
+
+  --color-amber-950: var(--td-warning-color-light);
+  --color-amber-900: var(--td-warning-color-light);
+  --color-amber-500: var(--td-warning-color);
+  --color-amber-400: var(--td-warning-color);
+  --color-amber-300: var(--td-warning-color);
+
+  --color-blue-950: var(--td-brand-color-light);
+  --color-purple-950: color-mix(in srgb, var(--app-accent-purple) 12%, transparent);
+  --color-red-950: var(--td-error-color-light);
+  --color-red-300: var(--td-error-color);
+}
+
+/* 品牌强调：原蓝/青系全部收口到 WeKnora 品牌绿（深色同样生效）。 */
+.ait-root,
+.sbx-root {
+  --color-cyan-300: var(--td-brand-color);
+  --color-cyan-400: var(--td-brand-color);
+  --color-cyan-500: var(--td-brand-color);
+  --color-cyan-600: var(--td-brand-color);
+  --color-cyan-700: var(--td-brand-color);
+  --color-blue-300: var(--td-brand-color);
+  --color-blue-400: var(--td-brand-color);
+  --color-blue-500: var(--td-brand-color);
+  --color-blue-600: var(--td-brand-color);
+  --color-blue-700: var(--td-brand-color);
+  --color-indigo-600: var(--td-brand-color);
+  --color-purple-300: var(--app-accent-purple);
+  --color-purple-400: var(--app-accent-purple);
+}
+
+:root[theme-mode='dark'] .ait-root,
+:root[theme-mode='dark'] .sbx-root {
+  --color-cyan-950: color-mix(in srgb, var(--td-brand-color) 16%, transparent);
+  --color-blue-950: color-mix(in srgb, var(--td-brand-color) 16%, transparent);
+  --color-purple-950: color-mix(in srgb, var(--app-accent-purple) 16%, transparent);
+}
+
+/* 按钮对齐 TDesign：6px 圆角、无渐变、无霓虹投影。 */
+.ait-root button,
+.sbx-root button {
+  border-radius: var(--td-radius-medium);
+  font-family: var(--td-font-family);
+}
+.ait-root button[class*="bg-gradient-to"],
+.sbx-root button[class*="bg-gradient-to"] {
+  background-image: none !important;
+  background-color: var(--td-brand-color) !important;
+  border-color: var(--td-brand-color) !important;
+  color: var(--td-text-color-anti) !important;
+  box-shadow: none !important;
+}
+.ait-root button[class*="bg-gradient-to"]:hover,
+.sbx-root button[class*="bg-gradient-to"]:hover {
+  background-color: var(--td-brand-color-hover) !important;
+  border-color: var(--td-brand-color-hover) !important;
+}
+.ait-root button[class*="bg-gradient-to"]:disabled,
+.sbx-root button[class*="bg-gradient-to"]:disabled {
+  background-color: var(--td-brand-color-disabled) !important;
+  border-color: var(--td-brand-color-disabled) !important;
+  opacity: 1 !important;
+}
+
+/* 浅色下中性按钮改成 TDesign 默认按钮：白底 + 描边。 */
+.ait-root[data-ait-theme='light'] button[class~="bg-slate-800"],
+.ait-root[data-ait-theme='light'] button[class~="bg-slate-700"],
+.ait-root[data-ait-theme='light'] button[class~="bg-slate-900"],
+.ait-root[data-ait-theme='light'] button[class~="bg-slate-950"],
+.sbx-root[data-sbx-theme='light'] button[class~="bg-slate-800"],
+.sbx-root[data-sbx-theme='light'] button[class~="bg-slate-700"],
+.sbx-root[data-sbx-theme='light'] button[class~="bg-slate-900"],
+.sbx-root[data-sbx-theme='light'] button[class~="bg-slate-950"] {
+  background-color: var(--td-bg-color-container) !important;
+  border-color: var(--td-component-border) !important;
+  color: var(--td-text-color-primary) !important;
+  box-shadow: none !important;
+}
+.ait-root[data-ait-theme='light'] button[class~="bg-slate-800"]:hover,
+.ait-root[data-ait-theme='light'] button[class~="bg-slate-700"]:hover,
+.ait-root[data-ait-theme='light'] button[class~="bg-slate-900"]:hover,
+.ait-root[data-ait-theme='light'] button[class~="bg-slate-950"]:hover,
+.sbx-root[data-sbx-theme='light'] button[class~="bg-slate-800"]:hover,
+.sbx-root[data-sbx-theme='light'] button[class~="bg-slate-700"]:hover,
+.sbx-root[data-sbx-theme='light'] button[class~="bg-slate-900"]:hover,
+.sbx-root[data-sbx-theme='light'] button[class~="bg-slate-950"]:hover {
+  background-color: var(--td-bg-color-container-hover) !important;
+  border-color: var(--td-brand-color) !important;
+  color: var(--td-brand-color) !important;
+}
+
+/* 沙盘阶段 pill：TDesign 标签风格，选中态用品牌浅底。 */
+.sbx-stage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border-radius: var(--td-radius-medium);
+  border: 1px solid var(--sbx-edge);
+  background: var(--sbx-panel);
+  color: var(--sbx-muted);
+  font-size: 11px;
+  font-weight: 500;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.sbx-stage-pill:hover {
+  border-color: var(--td-brand-color);
+  color: var(--td-brand-color);
+}
+.sbx-stage-pill.is-done {
+  border-color: color-mix(in srgb, var(--app-accent-blue) 35%, transparent);
+  color: var(--app-accent-blue);
+}
+.sbx-stage-pill.is-active {
+  border-color: var(--td-brand-color);
+  background: var(--td-brand-color-light);
+  color: var(--td-brand-color);
+}
+.sbx-stage-pill.is-active:hover { color: var(--td-brand-color); }
+
+/* 选中/主操作型中性按钮：品牌浅底 + 品牌描边，代替灰色填充。 */
+.ait-root[data-ait-theme='light'] button[class~="bg-slate-700"],
+.sbx-root[data-sbx-theme='light'] button[class~="bg-slate-700"] {
+  background-color: var(--td-brand-color-light) !important;
+  border-color: var(--td-brand-color) !important;
+  color: var(--td-brand-color) !important;
+}
+
+/* 浅色下把深色作战台的投影收敛为轻量卡片阴影；深色主题保持原样。 */
+.ait-root[data-ait-theme='light'] .shadow-xl,
+.sbx-root[data-sbx-theme='light'] .shadow-xl {
+  box-shadow: 0 1px 2px rgba(31, 35, 41, .04), 0 8px 24px rgba(31, 35, 41, .06);
+}
+.ait-root[data-ait-theme='light'] .shadow-2xl,
+.sbx-root[data-sbx-theme='light'] .shadow-2xl {
+  box-shadow: 0 2px 6px rgba(31, 35, 41, .06), 0 16px 40px rgba(31, 35, 41, .10);
+}
+.ait-root[data-ait-theme='light'] .shadow-lg,
+.sbx-root[data-sbx-theme='light'] .shadow-lg {
+  box-shadow: 0 1px 2px rgba(31, 35, 41, .04), 0 6px 16px rgba(31, 35, 41, .06);
+}
+.ait-root[data-ait-theme='light'] .shadow-md,
+.sbx-root[data-sbx-theme='light'] .shadow-md {
+  box-shadow: 0 1px 3px rgba(31, 35, 41, .08);
+}
+
+/* 复选框/单选框跟随品牌色，而不是浏览器默认蓝。 */
+.ait-root input[type='checkbox'],
+.ait-root input[type='radio'],
+.sbx-root input[type='checkbox'],
+.sbx-root input[type='radio'] {
+  accent-color: var(--td-brand-color);
+}
+
+/* 浅色下表单控件用白底，避免在白色卡片里像禁用态。 */
+.ait-root[data-ait-theme='light'] input,
+.ait-root[data-ait-theme='light'] select,
+.ait-root[data-ait-theme='light'] textarea,
+.sbx-root[data-sbx-theme='light'] input,
+.sbx-root[data-sbx-theme='light'] select,
+.sbx-root[data-sbx-theme='light'] textarea {
+  background-color: #ffffff;
+}
+
+/* 品牌标记对齐 WeKnora：纯色块，不加霓虹辉光。 */
+.twin-logo { box-shadow: none; }
+
+/* 传播画布：点阵底纹让大面积画布在浅色下不显空。 */
+.sbx-canvas-grid {
+  background-image: radial-gradient(circle, rgba(148, 163, 184, .14) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+.sbx-root[data-sbx-theme='light'] .sbx-canvas-grid {
+  background-image: radial-gradient(circle, rgba(31, 35, 41, .10) 1px, transparent 1px);
+}
+
+.ait-root[data-ait-theme='light'] ::-webkit-scrollbar-track,
+.sbx-root[data-sbx-theme='light'] ::-webkit-scrollbar-track { background: #eef0f3; }
+.ait-root[data-ait-theme='light'] ::-webkit-scrollbar-thumb,
+.sbx-root[data-sbx-theme='light'] ::-webkit-scrollbar-thumb { background: #c9ced6; }
+.ait-root[data-ait-theme='light'] ::-webkit-scrollbar-thumb:hover,
+.sbx-root[data-sbx-theme='light'] ::-webkit-scrollbar-thumb:hover { background: #aeb5bf; }

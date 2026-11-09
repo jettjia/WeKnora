@@ -1,9 +1,9 @@
 <template>
-  <div class="flex flex-col h-full bg-[#090e1c] min-w-0 overflow-hidden">
+  <div class="flex flex-col h-full bg-[var(--sbx-header)] min-w-0 overflow-hidden">
     <!-- 头部 -->
     <div class="p-2.5 border-b border-slate-800 flex items-center justify-between shrink-0">
       <span class="font-bold text-slate-100 text-xs tracking-wide">AI 推演指挥台</span>
-      <button class="text-slate-400 hover:text-white p-1" title="收起控制台" @click="emit('collapse')">
+      <button class="text-slate-400 hover:text-slate-100 p-1" title="收起控制台" @click="emit('collapse')">
         <ChevronRight class="w-3.5 h-3.5" />
       </button>
     </div>
@@ -72,7 +72,7 @@
       </div>
 
       <!-- 输入区 -->
-      <div class="p-2.5 border-t border-slate-800 bg-[#080d19] space-y-2 shrink-0">
+      <div class="p-2.5 border-t border-slate-800 bg-[var(--sbx-aside)] space-y-2 shrink-0">
         <textarea v-model="draft" rows="2" placeholder="向推演指挥提问…(Enter 发送, Shift+Enter 换行)"
           class="w-full bg-slate-950 border border-slate-800 rounded-md p-2 text-slate-200 placeholder-slate-500 text-xs focus:outline-none focus:border-cyan-500/60 resize-none"
           @keydown="onKey" />

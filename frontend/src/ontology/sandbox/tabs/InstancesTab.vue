@@ -1,5 +1,5 @@
 <template>
-  <div class="flex-1 bg-[#070b14] p-6 overflow-y-auto space-y-4">
+  <div class="flex-1 bg-[var(--sbx-canvas)] p-6 overflow-y-auto space-y-4">
     <div class="flex items-center justify-between border-b border-slate-800 pb-3">
       <div>
         <h3 class="text-sm font-bold text-slate-100 flex items-center gap-2">
@@ -12,9 +12,9 @@
         <div class="relative">
           <Search class="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2" />
           <input v-model="kw" type="text" placeholder="搜索实体 / 标识..."
-            class="bg-[#0b101e] border border-slate-800 rounded-md pl-8 pr-3 py-1 text-xs text-slate-200 placeholder-slate-500 w-48 focus:outline-none focus:border-cyan-500/60 transition" />
+            class="bg-[var(--sbx-input)] border border-slate-800 rounded-md pl-8 pr-3 py-1 text-xs text-slate-200 placeholder-slate-500 w-48 focus:outline-none focus:border-cyan-500/60 transition" />
         </div>
-        <select v-model="objFilter" class="bg-[#0b101e] border border-slate-800 rounded-md px-2 py-1 text-xs text-slate-300 focus:outline-none cursor-pointer">
+        <select v-model="objFilter" class="bg-[var(--sbx-input)] border border-slate-800 rounded-md px-2 py-1 text-xs text-slate-300 focus:outline-none cursor-pointer">
           <option value="">全部类型</option>
           <option v-for="o in objectNames" :key="o" :value="o">{{ o }}</option>
         </select>
@@ -44,10 +44,10 @@
                 <span v-if="(row.violations || []).length" class="px-1.5 py-0.5 rounded bg-rose-950/70 border border-rose-500/40 text-rose-300 font-mono text-[10px]">
                   {{ row.violations.length }}
                 </span>
-                <span v-else class="text-slate-600">—</span>
+                <span v-else class="text-slate-500">—</span>
               </td>
               <td class="p-2.5 text-right whitespace-nowrap">
-                <button class="px-2.5 py-1 rounded bg-purple-950/80 hover:bg-purple-900 border border-purple-500/50 text-purple-300 text-[11px] transition shadow-sm whitespace-nowrap"
+                <button class="px-2.5 py-1 rounded bg-[var(--td-brand-color-light)] hover:bg-[var(--td-brand-color-light)] border border-[var(--td-brand-color)] text-[var(--td-brand-color)] text-[11px] transition shadow-sm whitespace-nowrap"
                   @click.stop="locate(row.entityKey, row.objectName)">
                   因果链定位
                 </button>
@@ -72,14 +72,14 @@
                         ⚠ {{ v.rule }} · {{ v.attr }} {{ v.op }} {{ v.thresh }} (当前 {{ v.value }}, T{{ v.tick }})
                       </div>
                     </div>
-                    <div v-else class="text-[11px] text-slate-600">无规则违反 · 实体状态正常</div>
+                    <div v-else class="text-[11px] text-slate-500">无规则违反 · 实体状态正常</div>
                   </div>
                 </div>
               </td>
             </tr>
           </template>
           <tr v-if="!pageRows.length">
-            <td colspan="6" class="p-8 text-center text-slate-600 text-xs">无匹配实体 —— 换关键词或构建世界后再试</td>
+            <td colspan="6" class="p-8 text-center text-slate-500 text-xs">无匹配实体 —— 换关键词或构建世界后再试</td>
           </tr>
         </tbody>
       </table>

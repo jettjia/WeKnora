@@ -17,6 +17,10 @@ function loadTheme(): ThemeMode {
 
 // Shared reactive state across all consumers
 const currentTheme = ref<ThemeMode>(loadTheme())
+// effectiveTheme is the resolved light/dark value (system included). It stays
+// in sync with the DOM attribute so pages that need a scoped theme can derive
+// from it instead of reading `theme-mode` (which may be temporarily overridden).
+const effectiveTheme = ref<'light' | 'dark'>('light')
 
 let lastEffective: 'light' | 'dark' | null = null
 
@@ -62,6 +66,7 @@ function syncWailsNativeChrome(effective: 'light' | 'dark') {
 
 function applyTheme(mode: ThemeMode) {
   const effective = mode === 'system' ? getSystemTheme() : mode
+  effectiveTheme.value = effective
   if (lastEffective === effective) return
   lastEffective = effective
   document.documentElement.setAttribute('theme-mode', effective)
@@ -77,7 +82,7 @@ export function useTheme() {
     return true
   }
 
-  return { currentTheme, setTheme }
+  return { currentTheme, effectiveTheme, setTheme }
 }
 
 /** Call once in main.ts to initialise theme and listen for OS changes. */

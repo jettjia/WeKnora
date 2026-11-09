@@ -1,14 +1,15 @@
 <template>
-  <div class="ait-root h-full min-h-0 flex flex-col bg-[#060a14] text-slate-100 overflow-hidden select-none text-xs">
+  <div class="ait-root h-full min-h-0 flex flex-col bg-[var(--ait-bg)] text-slate-100 overflow-hidden select-none text-xs"
+    :data-ait-theme="effectiveTheme">
     <transition name="twin-toast">
       <div v-if="toast" class="fixed top-14 left-1/2 -translate-x-1/2 z-[90] bg-gradient-to-r from-cyan-600 via-blue-600 to-indigo-600 text-white px-4 py-2 rounded-lg shadow-2xl flex items-center gap-2 text-xs border border-cyan-300/40 font-medium">
         <Sparkles class="w-4 h-4 text-cyan-100 animate-pulse" />{{ toast }}
       </div>
     </transition>
 
-    <header class="h-12 shrink-0 border-b border-slate-800 bg-[#080d1b] px-4 flex items-center justify-between z-20">
+    <header class="h-12 shrink-0 border-b border-slate-800 bg-[var(--ait-header)] px-4 flex items-center justify-between z-20">
       <div class="flex items-center gap-3">
-        <div class="w-7 h-7 rounded-lg bg-gradient-to-tr from-cyan-500 via-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-[0_0_15px_rgba(6,182,212,0.6)]">
+        <div class="w-7 h-7 rounded-lg bg-gradient-to-tr from-cyan-500 via-blue-600 to-indigo-600 flex items-center justify-center text-white twin-logo">
           <Sparkles class="w-4 h-4 text-cyan-100" />
         </div>
         <div class="flex items-center gap-2">
@@ -18,12 +19,12 @@
         <div class="h-4 w-px bg-slate-700" />
         <div class="flex items-center bg-slate-900 border border-slate-700/80 rounded-lg p-0.5 text-xs">
           <button class="px-3 py-1 rounded-md transition font-medium flex items-center gap-1.5"
-            :class="page === 'library' ? 'bg-slate-800 text-white shadow' : 'text-slate-400 hover:text-slate-200'"
+            :class="page === 'library' ? 'bg-slate-700 text-slate-100 shadow' : 'text-slate-400 hover:text-slate-200'"
             @click="goLibrary">
             <List class="w-3.5 h-3.5" />场景库
           </button>
           <button class="px-3 py-1 rounded-md transition font-medium flex items-center gap-1.5"
-            :class="page === 'creator' ? 'bg-slate-800 text-white shadow' : 'text-slate-400 hover:text-slate-200'"
+            :class="page === 'creator' ? 'bg-slate-700 text-slate-100 shadow' : 'text-slate-400 hover:text-slate-200'"
             @click="openCreator">
             <Plus class="w-3.5 h-3.5" />新建场景
           </button>
@@ -49,8 +50,8 @@
     </header>
 
     <!-- 分享链接只读视图(租户内登录用户,仍需域数据权限) -->
-    <div v-if="page === 'share'" class="flex-1 flex flex-col overflow-hidden bg-[#050813]">
-      <div class="h-11 shrink-0 border-b border-slate-800 bg-[#070b18] px-4 flex items-center justify-between gap-3">
+    <div v-if="page === 'share'" class="flex-1 flex flex-col overflow-hidden bg-[var(--ait-surface)]">
+      <div class="h-11 shrink-0 border-b border-slate-800 bg-[var(--ait-aside)] px-4 flex items-center justify-between gap-3">
         <div class="flex items-center gap-2 min-w-0">
           <Eye class="w-4 h-4 text-cyan-400 shrink-0" />
           <span class="text-xs font-semibold text-slate-100 truncate">{{ shareView?.scene.title || '分享场景' }}</span>
@@ -86,12 +87,12 @@
       </div>
       <div v-else-if="shareHtml" class="flex-1 p-3">
         <iframe :srcdoc="shareHtml" sandbox="allow-scripts"
-          class="w-full h-full rounded-xl border border-slate-800 bg-[#050813]"></iframe>
+          class="w-full h-full rounded-xl border border-slate-800 bg-[var(--ait-surface)]"></iframe>
       </div>
     </div>
 
     <!-- 场景库 -->
-    <div v-else-if="page === 'library'" class="flex-1 flex flex-col p-6 overflow-y-auto bg-[#050813]">
+    <div v-else-if="page === 'library'" class="flex-1 flex flex-col p-6 overflow-y-auto bg-[var(--ait-surface)]">
       <div class="flex items-center justify-between pb-4 border-b border-slate-800 mb-6">
         <div>
           <h2 class="text-base font-bold text-slate-100 tracking-wide flex items-center gap-2">
@@ -120,7 +121,7 @@
 
       <div v-else-if="filteredScenes.length" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
         <div v-for="sc in filteredScenes" :key="sc.id"
-          class="group bg-[#090f23] hover:bg-[#0c1430] border border-slate-800 hover:border-cyan-500/70 rounded-2xl p-4 flex flex-col justify-between cursor-pointer transition-all duration-200 shadow-xl hover:shadow-[0_0_25px_rgba(6,182,212,0.2)]"
+          class="group bg-[var(--ait-panel)] hover:bg-[var(--ait-panel-hover)] border border-slate-800 hover:border-cyan-500/70 rounded-2xl p-4 flex flex-col justify-between cursor-pointer transition-all duration-200 shadow-xl"
           @click="openScene(sc.id)">
           <div>
             <div class="flex items-center justify-between mb-2.5">
@@ -135,19 +136,19 @@
             <p class="text-[11px] text-slate-400 line-clamp-2 mb-3 leading-relaxed">{{ sc.description || '未填写描述' }}</p>
 
             <div class="grid grid-cols-4 gap-2 mb-3">
-              <div class="bg-slate-900/70 rounded-lg p-2 border border-slate-800/80">
+              <div class="bg-[var(--ait-inset)] rounded-lg p-2 border border-slate-800/80">
                 <span class="text-[9px] text-slate-500 block">实体</span>
                 <b class="text-cyan-300 font-mono text-xs">{{ sc.currentVersion?.stats?.entities ?? 0 }}</b>
               </div>
-              <div class="bg-slate-900/70 rounded-lg p-2 border border-slate-800/80">
+              <div class="bg-[var(--ait-inset)] rounded-lg p-2 border border-slate-800/80">
                 <span class="text-[9px] text-slate-500 block">告警</span>
                 <b class="font-mono text-xs" :class="sc.currentVersion?.stats?.alarms ? 'text-rose-400' : 'text-emerald-400'">{{ sc.currentVersion?.stats?.alarms ?? 0 }}</b>
               </div>
-              <div class="bg-slate-900/70 rounded-lg p-2 border border-slate-800/80">
+              <div class="bg-[var(--ait-inset)] rounded-lg p-2 border border-slate-800/80">
                 <span class="text-[9px] text-slate-500 block">健康</span>
                 <b class="text-emerald-300 font-mono text-xs">{{ sc.currentVersion?.stats?.health ?? '—' }}</b>
               </div>
-              <div class="bg-slate-900/70 rounded-lg p-2 border border-slate-800/80">
+              <div class="bg-[var(--ait-inset)] rounded-lg p-2 border border-slate-800/80">
                 <span class="text-[9px] text-slate-500 block">版本</span>
                 <b class="text-purple-300 font-mono text-xs">v{{ sc.currentVersion?.versionNo ?? 0 }}</b>
               </div>
@@ -192,8 +193,8 @@
 
     <!-- 创建器 -->
     <div v-else-if="page === 'creator'" class="flex-1 flex overflow-hidden">
-      <aside class="w-[440px] border-r border-slate-800 bg-[#070b18] flex flex-col overflow-y-auto p-4 space-y-4 shrink-0 select-text">
-        <div class="bg-[#090f23] border border-cyan-500/30 rounded-2xl p-4 shadow-xl">
+      <aside class="w-[440px] border-r border-slate-800 bg-[var(--ait-aside)] flex flex-col overflow-y-auto p-4 space-y-4 shrink-0 select-text">
+        <div class="bg-[var(--ait-panel)] border border-cyan-500/30 rounded-2xl p-4 shadow-xl">
           <div class="flex items-center justify-between pb-2.5 mb-3 border-b border-slate-800">
             <div class="flex items-center gap-2">
               <span class="w-5 h-5 rounded-full bg-cyan-600 text-white font-bold text-xs flex items-center justify-center">1</span>
@@ -209,7 +210,7 @@
             class="mt-2 w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 focus:outline-none focus:border-cyan-400 text-xs placeholder-slate-500" />
         </div>
 
-        <div class="bg-[#090f23] border border-slate-800 rounded-2xl p-4">
+        <div class="bg-[var(--ait-panel)] border border-slate-800 rounded-2xl p-4">
           <div class="flex items-center justify-between pb-2.5 mb-3 border-b border-slate-800">
             <div class="flex items-center gap-2">
               <span class="w-5 h-5 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center">2</span>
@@ -224,7 +225,7 @@
           <div v-if="agentIssue" class="mt-2 text-[10px] text-amber-300 bg-amber-950/40 border border-amber-500/30 rounded-lg px-2 py-1.5 flex items-start gap-1">
             <AlertTriangle class="w-3 h-3 shrink-0 mt-0.5" />
             <span class="flex-1">{{ agentIssue }}</span>
-            <button class="shrink-0 underline hover:text-white" @click="goAgentSettings">去配置</button>
+            <button class="shrink-0 underline hover:text-slate-100" @click="goAgentSettings">去配置</button>
           </div>
           <div v-else-if="selectedAgent" class="mt-2 text-[10px] text-slate-500 space-y-0.5">
             <p>模型：{{ selectedAgent.config?.model_id || '未配置' }}</p>
@@ -233,7 +234,7 @@
           </div>
         </div>
 
-        <div class="bg-[#090f23] border border-slate-800 rounded-2xl p-4">
+        <div class="bg-[var(--ait-panel)] border border-slate-800 rounded-2xl p-4">
           <div class="flex items-center justify-between pb-2.5 mb-3 border-b border-slate-800">
             <div class="flex items-center gap-2">
               <span class="w-5 h-5 rounded-full bg-purple-600 text-white font-bold text-xs flex items-center justify-center">3</span>
@@ -247,7 +248,7 @@
           </div>
           <div v-else class="space-y-2 max-h-56 overflow-y-auto pr-1">
             <label v-for="s in skills" :key="s.name" class="flex items-start gap-2 p-2 rounded-lg border cursor-pointer transition"
-              :class="selectedSkills.includes(s.name) ? 'bg-purple-950/30 border-purple-500/50' : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'">
+              :class="selectedSkills.includes(s.name) ? 'bg-purple-950/30 border-purple-500/50' : 'bg-[var(--ait-inset)] border-slate-800 hover:border-slate-700'">
               <input type="checkbox" :value="s.name" v-model="selectedSkills" class="mt-0.5 accent-purple-500" />
               <span class="min-w-0">
                 <span class="block text-[11px] font-medium text-slate-200">{{ s.name }}</span>
@@ -257,7 +258,7 @@
           </div>
         </div>
 
-        <div class="bg-[#090f23] border border-slate-800 rounded-2xl p-4">
+        <div class="bg-[var(--ait-panel)] border border-slate-800 rounded-2xl p-4">
           <div class="flex items-center justify-between pb-2.5 mb-3 border-b border-slate-800">
             <div class="flex items-center gap-2">
               <span class="w-5 h-5 rounded-full bg-emerald-600 text-white font-bold text-xs flex items-center justify-center">4</span>
@@ -293,7 +294,7 @@
         </div>
       </aside>
 
-      <section class="flex-1 flex flex-col overflow-hidden bg-[#050813]">
+      <section class="flex-1 flex flex-col overflow-hidden bg-[var(--ait-surface)]">
         <div class="h-10 shrink-0 border-b border-slate-800 px-4 flex items-center justify-between">
           <div class="flex items-center gap-2 text-[11px] text-slate-300 font-medium">
             <Terminal class="w-3.5 h-3.5 text-cyan-400" />生成过程
@@ -308,7 +309,7 @@
           </div>
         </div>
         <div class="flex-1 overflow-y-auto p-4 space-y-3 font-mono text-[11px] leading-relaxed">
-          <div v-if="!genLogs.length" class="text-slate-600 flex flex-col items-center justify-center h-full gap-2">
+          <div v-if="!genLogs.length" class="text-slate-500 flex flex-col items-center justify-center h-full gap-2">
             <Code2 class="w-10 h-10 stroke-[1.2]" />
             <span>选择域 / Agent / Skills，输入意图后开始生成</span>
           </div>
@@ -325,8 +326,8 @@
 
     <!-- 场景详情 -->
     <div v-else class="flex-1 flex overflow-hidden">
-      <aside class="w-[380px] border-r border-slate-800 bg-[#070b18] flex flex-col overflow-y-auto p-4 space-y-4 shrink-0">
-        <div class="bg-[#090f23] border border-slate-800 rounded-2xl p-4">
+      <aside class="w-[380px] border-r border-slate-800 bg-[var(--ait-aside)] flex flex-col overflow-y-auto p-4 space-y-4 shrink-0">
+        <div class="bg-[var(--ait-panel)] border border-slate-800 rounded-2xl p-4">
           <div class="flex items-start justify-between gap-2">
             <div>
               <h2 class="text-sm font-bold text-slate-100">{{ currentScene?.title }}</h2>
@@ -338,15 +339,15 @@
           </div>
           <p class="text-[11px] text-slate-500 mt-2 leading-relaxed">{{ currentScene?.description || '无描述' }}</p>
           <div class="grid grid-cols-3 gap-2 mt-3">
-            <div class="bg-slate-900/70 rounded-lg p-2 border border-slate-800">
+            <div class="bg-[var(--ait-inset)] rounded-lg p-2 border border-slate-800">
               <span class="text-[9px] text-slate-500 block">实体</span>
               <b class="text-cyan-300 font-mono text-xs">{{ currentScene?.currentVersion?.stats?.entities ?? 0 }}</b>
             </div>
-            <div class="bg-slate-900/70 rounded-lg p-2 border border-slate-800">
+            <div class="bg-[var(--ait-inset)] rounded-lg p-2 border border-slate-800">
               <span class="text-[9px] text-slate-500 block">告警</span>
               <b class="text-rose-400 font-mono text-xs">{{ currentScene?.currentVersion?.stats?.alarms ?? 0 }}</b>
             </div>
-            <div class="bg-slate-900/70 rounded-lg p-2 border border-slate-800">
+            <div class="bg-[var(--ait-inset)] rounded-lg p-2 border border-slate-800">
               <span class="text-[9px] text-slate-500 block">健康</span>
               <b class="text-emerald-300 font-mono text-xs">{{ currentScene?.currentVersion?.stats?.health ?? '—' }}</b>
             </div>
@@ -358,7 +359,7 @@
           </div>
         </div>
 
-        <div v-if="currentScene?.versions?.length" class="bg-[#090f23] border border-slate-800 rounded-2xl p-4">
+        <div v-if="currentScene?.versions?.length" class="bg-[var(--ait-panel)] border border-slate-800 rounded-2xl p-4">
           <div class="flex items-center justify-between pb-2 mb-2 border-b border-slate-800">
             <h3 class="font-bold text-slate-100 text-xs flex items-center gap-1.5"><Layers class="w-3.5 h-3.5 text-purple-400" />版本</h3>
             <span class="text-[10px] text-slate-500">{{ currentScene.versions.length }}</span>
@@ -366,7 +367,7 @@
           <div class="space-y-2">
             <button v-for="v in currentScene.versions" :key="v.id"
               class="w-full text-left p-2 rounded-lg border transition"
-              :class="previewVersion?.id === v.id ? 'bg-cyan-950/30 border-cyan-500/50' : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'"
+              :class="previewVersion?.id === v.id ? 'bg-cyan-950/30 border-cyan-500/50' : 'bg-[var(--ait-inset)] border-slate-800 hover:border-slate-700'"
               @click="loadVersionPreview(v)">
               <div class="flex items-center justify-between">
                 <span class="text-[11px] font-medium text-slate-200">v{{ v.versionNo }}</span>
@@ -383,14 +384,14 @@
           </div>
         </div>
 
-        <div v-if="runsLoading || runs.length" class="bg-[#090f23] border border-slate-800 rounded-2xl p-4 space-y-2">
+        <div v-if="runsLoading || runs.length" class="bg-[var(--ait-panel)] border border-slate-800 rounded-2xl p-4 space-y-2">
           <div class="flex items-center justify-between">
             <h3 class="font-bold text-slate-100 text-xs flex items-center gap-1.5"><Workflow class="w-3.5 h-3.5 text-cyan-400" />生成任务</h3>
             <span class="text-[9px] text-slate-500">{{ runs.length }}</span>
           </div>
           <div v-if="runsLoading" class="text-[10px] text-slate-500">加载生成任务…</div>
           <div v-else class="space-y-1 max-h-52 overflow-y-auto pr-1">
-            <div v-for="r in runs" :key="r.id" class="text-[10px] bg-slate-900/60 rounded-lg px-2 py-1.5 border border-slate-800">
+            <div v-for="r in runs" :key="r.id" class="text-[10px] bg-[var(--ait-inset)] rounded-lg px-2 py-1.5 border border-slate-800">
               <div class="flex items-center justify-between gap-2">
                 <span class="flex items-center gap-1.5 min-w-0">
                   <span class="px-1.5 py-0.5 rounded border shrink-0" :class="runStatusClass(r.status)">{{ runStatusLabel(r.status) }}</span>
@@ -409,7 +410,7 @@
           </p>
         </div>
 
-        <div v-if="previewVersion" class="bg-[#090f23] border border-slate-800 rounded-2xl p-4 space-y-2">
+        <div v-if="previewVersion" class="bg-[var(--ait-panel)] border border-slate-800 rounded-2xl p-4 space-y-2">
           <h3 class="font-bold text-slate-100 text-xs flex items-center gap-1.5"><ShieldCheck class="w-3.5 h-3.5 text-emerald-400" />评审与发布</h3>
           <textarea v-model="reviewComment" rows="2" placeholder="评审意见（通过/驳回）"
             class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-slate-200 focus:outline-none focus:border-cyan-400 text-[11px] placeholder-slate-500 resize-none"></textarea>
@@ -423,7 +424,7 @@
             <button v-if="previewVersion.status === 'approved' && currentScene?.canPublish" class="px-2 py-1.5 rounded-lg bg-gradient-to-r from-emerald-700 to-cyan-700 hover:from-emerald-600 hover:to-cyan-600 text-white text-[11px] font-medium transition"
               @click="publishVersion(previewVersion)">发布</button>
             <button v-if="(previewVersion.status === 'published' || previewVersion.status === 'superseded') && currentScene?.canPublish && previewVersion.id !== currentScene?.currentVersionId"
-              class="px-2 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-medium transition"
+              class="px-2 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 text-[11px] font-medium transition"
               @click="rollbackVersion(previewVersion)">回滚到此版本</button>
           </div>
           <p class="text-[9px] text-slate-500 leading-relaxed">
@@ -434,7 +435,7 @@
           </p>
         </div>
 
-        <div v-if="previewVersion && (scope || scopeLoading)" class="bg-[#090f23] border border-slate-800 rounded-2xl p-4 space-y-2">
+        <div v-if="previewVersion && (scope || scopeLoading)" class="bg-[var(--ait-panel)] border border-slate-800 rounded-2xl p-4 space-y-2">
           <div class="flex items-center justify-between">
             <h3 class="font-bold text-slate-100 text-xs flex items-center gap-1.5"><ShieldCheck class="w-3.5 h-3.5 text-cyan-400" />数据范围</h3>
             <span v-if="scope" class="text-[9px] px-1.5 py-0.5 rounded border border-slate-700 text-slate-400">{{ viewModeLabel(scope.viewMode) }}</span>
@@ -442,11 +443,11 @@
           <div v-if="scopeLoading" class="text-[10px] text-slate-500">加载数据范围…</div>
           <template v-else-if="scope">
             <div class="grid grid-cols-2 gap-2 text-[10px]">
-              <div class="bg-slate-900/60 rounded-lg p-2 border border-slate-800">
+              <div class="bg-[var(--ait-inset)] rounded-lg p-2 border border-slate-800">
                 <span class="text-slate-500 block">我的域角色</span>
                 <b class="text-slate-200">{{ roleLabel(scope.viewerRole) }}</b>
               </div>
-              <div class="bg-slate-900/60 rounded-lg p-2 border border-slate-800">
+              <div class="bg-[var(--ait-inset)] rounded-lg p-2 border border-slate-800">
                 <span class="text-slate-500 block">Scene Spec</span>
                 <b :class="scope.specPresent ? 'text-emerald-300' : 'text-amber-300'">{{ scope.specPresent ? '已校验' : '缺失/自定义' }}</b>
               </div>
@@ -466,7 +467,7 @@
           </template>
         </div>
 
-        <div v-if="currentScene?.canReview" class="bg-[#090f23] border border-slate-800 rounded-2xl p-4 space-y-2">
+        <div v-if="currentScene?.canReview" class="bg-[var(--ait-panel)] border border-slate-800 rounded-2xl p-4 space-y-2">
           <div class="flex items-center justify-between">
             <h3 class="font-bold text-slate-100 text-xs flex items-center gap-1.5"><ShieldCheck class="w-3.5 h-3.5 text-emerald-400" />访问控制</h3>
             <span class="text-[9px] text-slate-500">{{ visibilityLabel(currentScene.visibility) }}</span>
@@ -487,7 +488,7 @@
           <template v-else>
             <div v-if="aclLoading" class="text-[10px] text-slate-500">加载成员…</div>
             <div v-else class="space-y-1 max-h-40 overflow-y-auto pr-1">
-              <div v-for="p in permissions" :key="p.id" class="flex items-center justify-between gap-2 text-[10px] bg-slate-900/60 rounded-lg px-2 py-1.5 border border-slate-800">
+              <div v-for="p in permissions" :key="p.id" class="flex items-center justify-between gap-2 text-[10px] bg-[var(--ait-inset)] rounded-lg px-2 py-1.5 border border-slate-800">
                 <span class="min-w-0 truncate text-slate-200" :title="permissionLabel(p)">{{ permissionLabel(p) }}</span>
                 <span class="shrink-0 text-slate-500">{{ aclRoleLabel(p.role) }}</span>
                 <button class="shrink-0 text-rose-300 hover:text-rose-200" @click="removePermission(p)">移除</button>
@@ -514,14 +515,14 @@
           </template>
         </div>
 
-        <div v-if="currentScene?.canEdit" class="bg-[#090f23] border border-slate-800 rounded-2xl p-4 space-y-2">
+        <div v-if="currentScene?.canEdit" class="bg-[var(--ait-panel)] border border-slate-800 rounded-2xl p-4 space-y-2">
           <div class="flex items-center justify-between">
             <h3 class="font-bold text-slate-100 text-xs flex items-center gap-1.5"><Link2 class="w-3.5 h-3.5 text-cyan-400" />分享链接</h3>
             <span class="text-[9px] text-slate-500">{{ shares.filter((s) => s.status === 'active').length }} 个有效</span>
           </div>
           <div v-if="sharesLoading" class="text-[10px] text-slate-500">加载分享链接…</div>
           <div v-else class="space-y-1 max-h-40 overflow-y-auto pr-1">
-            <div v-for="s in shares" :key="s.id" class="text-[10px] bg-slate-900/60 rounded-lg px-2 py-1.5 border border-slate-800">
+            <div v-for="s in shares" :key="s.id" class="text-[10px] bg-[var(--ait-inset)] rounded-lg px-2 py-1.5 border border-slate-800">
               <div class="flex items-center justify-between gap-2">
                 <span class="font-mono text-slate-300">{{ s.tokenPrefix }}…</span>
                 <span class="px-1.5 py-0.5 rounded border" :class="shareStatusClass(s.status)">{{ shareStatusLabel(s.status) }}</span>
@@ -557,14 +558,14 @@
           </p>
         </div>
 
-        <div v-if="currentScene?.canEdit" class="bg-[#090f23] border border-slate-800 rounded-2xl p-4 space-y-2">
+        <div v-if="currentScene?.canEdit" class="bg-[var(--ait-panel)] border border-slate-800 rounded-2xl p-4 space-y-2">
           <div class="flex items-center justify-between">
             <h3 class="font-bold text-slate-100 text-xs flex items-center gap-1.5"><CalendarClock class="w-3.5 h-3.5 text-purple-400" />数据刷新计划</h3>
             <span class="text-[9px] text-slate-500">{{ schedules.length }} 条</span>
           </div>
           <div v-if="schedulesLoading" class="text-[10px] text-slate-500">加载刷新计划…</div>
           <div v-else class="space-y-1 max-h-44 overflow-y-auto pr-1">
-            <div v-for="s in schedules" :key="s.id" class="text-[10px] bg-slate-900/60 rounded-lg px-2 py-1.5 border border-slate-800">
+            <div v-for="s in schedules" :key="s.id" class="text-[10px] bg-[var(--ait-inset)] rounded-lg px-2 py-1.5 border border-slate-800">
               <div class="flex items-center justify-between gap-2">
                 <span class="font-mono text-slate-300">{{ s.cron }}</span>
                 <span class="px-1.5 py-0.5 rounded border" :class="scheduleStatusClass(s.lastStatus)">{{ scheduleStatusLabel(s.lastStatus) }}</span>
@@ -577,7 +578,7 @@
               </div>
               <div class="flex items-center gap-2 mt-1">
                 <button class="text-cyan-300 hover:text-cyan-200" :disabled="scheduleBusy" @click="runSchedule(s)">立即检查</button>
-                <button class="text-slate-300 hover:text-white" :disabled="scheduleBusy" @click="toggleSchedule(s)">{{ s.enabled ? '暂停' : '启用' }}</button>
+                <button class="text-slate-300 hover:text-slate-100" :disabled="scheduleBusy" @click="toggleSchedule(s)">{{ s.enabled ? '暂停' : '启用' }}</button>
                 <button class="text-rose-300 hover:text-rose-200" :disabled="scheduleBusy" @click="removeSchedule(s)">删除</button>
               </div>
             </div>
@@ -594,7 +595,7 @@
               <option value="0 9 * * *">每天 09:00</option>
               <option value="0 9 * * 1">每周一 09:00</option>
             </select>
-            <button class="px-2 py-1 rounded-lg bg-purple-700 hover:bg-purple-600 text-white text-[10px] disabled:opacity-40"
+            <button class="px-2 py-1 rounded-lg bg-[var(--td-brand-color)] hover:bg-[var(--td-brand-color-hover)] text-white text-[10px] disabled:opacity-40"
               :disabled="scheduleBusy || !newCron.trim()" @click="addSchedule">添加</button>
           </div>
           <p class="text-[9px] text-slate-500 leading-snug">
@@ -603,7 +604,7 @@
         </div>
       </aside>
 
-      <section class="flex-1 flex flex-col overflow-hidden bg-[#050813]">
+      <section class="flex-1 flex flex-col overflow-hidden bg-[var(--ait-surface)]">
         <div class="h-10 shrink-0 border-b border-slate-800 px-4 flex items-center justify-between">
           <div class="flex items-center gap-2 text-[11px] text-slate-300 font-medium">
             <Eye class="w-3.5 h-3.5 text-cyan-400" />
@@ -626,11 +627,11 @@
             @click="toggleFullscreen">
             <Minimize2 class="w-3.5 h-3.5" />退出全屏
           </button>
-          <div v-if="previewLoading" class="absolute inset-0 flex items-center justify-center text-slate-500 gap-2 bg-[#050813]">
+          <div v-if="previewLoading" class="absolute inset-0 flex items-center justify-center text-slate-500 gap-2 bg-[var(--ait-surface)]">
             <RefreshCw class="w-4 h-4 animate-spin" />渲染场景…
           </div>
           <iframe v-else-if="previewHtml" :srcdoc="previewHtml" sandbox="allow-scripts"
-            class="w-full h-full bg-[#050813]"
+            class="w-full h-full bg-[var(--ait-surface)]"
             :class="previewFull ? 'rounded-none border-0' : 'rounded-xl border border-slate-800'"></iframe>
           <div v-else class="absolute inset-0 flex flex-col items-center justify-center text-slate-500 gap-2">
             <Eye class="w-10 h-10 stroke-[1.2]" />
@@ -647,8 +648,8 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   AlertTriangle, Bot, CalendarClock, CheckCircle2, ChevronRight, Clock, Code2, Download, Eye,
-  FolderOpen, Layers, Link2, List, Maximize2, Minimize2, Play, Plus, RefreshCw, Search, ShieldCheck,
-  Sparkles, StopCircle, Terminal, Trash2, Workflow,
+  FolderOpen, Layers, Link2, List, Maximize2, Minimize2, Play, Plus, RefreshCw,
+  Search, ShieldCheck, Sparkles, StopCircle, Terminal, Trash2, Workflow,
 } from 'lucide-vue-next'
 import {
   createTwinScene, deleteTwinScene, getTwinScene, getTwinVersionHTML, getTwinVersionScope,
@@ -668,6 +669,7 @@ import { listSkills } from '@/api/skill'
 import { createSessions, downloadArtifact } from '@/api/chat'
 import { fetchAllTenantMembers, type TenantMember } from '@/api/tenant/members'
 import { useAuthStore } from '@/stores/auth'
+import { useTheme } from '@/composables/useTheme'
 import { useTwinStream } from '../twin/twin-stream'
 import { buildTwinScenePrompt } from '../twin/prompt'
 import '../sandbox/sandbox.css'
@@ -699,7 +701,10 @@ const previewFull = ref(false)
 const pseudoFull = ref(false)
 const previewWrap = ref<HTMLElement | null>(null)
 const reviewComment = ref('')
-let prevThemeMode: string | null = null
+
+// 工作室主题跟随 WeKnora 的当前主题；不修改 documentElement 的 theme-mode，
+// 也不提供独立的孪生主题开关。
+const { effectiveTheme } = useTheme()
 
 const shareToken = ref('')
 const shareView = ref<TwinShareOpen | null>(null)
@@ -1569,10 +1574,6 @@ function formatTime(iso?: string) {
 }
 
 onMounted(async () => {
-  // AI 数字孪生是深色全幅页面：与推演沙盘一致，进入时切到 dark 主题，
-  // 离开时恢复原主题，避免内容区四周残留浅色背景。
-  prevThemeMode = document.documentElement.getAttribute('theme-mode')
-  document.documentElement.setAttribute('theme-mode', 'dark')
   document.addEventListener('fullscreenchange', syncFullscreen)
 
   const token = new URLSearchParams(window.location.search).get('twinShare')
@@ -1589,8 +1590,6 @@ onBeforeUnmount(() => {
   if (document.fullscreenElement === previewWrap.value) {
     void document.exitFullscreen().catch(() => {})
   }
-  if (prevThemeMode === null) document.documentElement.removeAttribute('theme-mode')
-  else document.documentElement.setAttribute('theme-mode', prevThemeMode)
 })
 </script>
 
@@ -1608,7 +1607,7 @@ onBeforeUnmount(() => {
   width: 100vw;
   height: 100vh;
   padding: 0;
-  background: #050813;
+  background: var(--ait-surface);
 }
-.twin-preview.is-full::backdrop { background: #050813; }
+.twin-preview.is-full::backdrop { background: var(--ait-surface); }
 </style>

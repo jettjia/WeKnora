@@ -7,29 +7,31 @@ The goal is a calm, dense, industrial operations surface — not a marketing pag
 
 ```css
 :root {
-  --bg: #070b16;
-  --bg-elevated: #0b1120;
-  --panel: #0f172a;
-  --panel-2: #111c33;
-  --line: #1e293b;
-  --line-strong: #334155;
-  --text: #e2e8f0;
-  --muted: #94a3b8;
-  --faint: #64748b;
-  --accent: #22d3ee;
-  --accent-2: #38bdf8;
-  --ok: #34d399;
-  --warn: #fbbf24;
-  --alarm: #fb7185;
-  --purple: #a78bfa;
+  --bg: #f7f8fa;
+  --bg-elevated: #ffffff;
+  --panel: #ffffff;
+  --panel-2: #ffffff;
+  --line: #e5e6eb;
+  --line-strong: #d0d3d6;
+  --text: #1f2329;
+  --muted: #646a73;
+  --faint: #8f959e;
+  --accent: #07c05f;
+  --accent-2: #049b38;
+  --ok: #00a870;
+  --warn: #ed7b2f;
+  --alarm: #e34d59;
+  --purple: #7c4dff;
   --radius: 14px;
   --gap: 16px;
   --pad: 24px;
 }
 ```
 
-Use light theme only if the platform explicitly asks. Do not mix random hues per
-card; semantic tones are reserved for status.
+Default to the light theme (`theme.designSystem = "industrial-light"`), which
+matches WeKnora's default appearance. Use a dark design only when the user
+explicitly asks for it. Do not mix random hues per card; semantic tones are
+reserved for status.
 
 ## Typography
 

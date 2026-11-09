@@ -408,7 +408,9 @@ func Normalize(s *Spec) {
 		s.Renderer.Version = "1.0.0"
 	}
 	if s.Theme.DesignSystem == "" {
-		s.Theme.DesignSystem = "industrial-dark"
+		// Default to the light design system so new scenes match WeKnora's
+		// default appearance. Authors may still opt into industrial-dark.
+		s.Theme.DesignSystem = "industrial-light"
 	}
 	for i := range s.Sections {
 		if s.Sections[i].Span == 0 {

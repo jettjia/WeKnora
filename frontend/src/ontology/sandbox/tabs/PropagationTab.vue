@@ -1,7 +1,7 @@
 <template>
-  <div class="flex-1 flex flex-col min-h-0 bg-[#070b14] overflow-hidden">
+  <div class="flex-1 flex flex-col min-h-0 bg-[var(--sbx-canvas)] overflow-hidden">
     <!-- 因果链工具栏 -->
-    <div class="h-9 shrink-0 bg-[#080d1a] border-b border-slate-800/80 px-4 flex items-center justify-between gap-3 text-xs z-10 overflow-x-auto whitespace-nowrap">
+    <div class="h-9 shrink-0 bg-[var(--sbx-header)] border-b border-slate-800/80 px-4 flex items-center justify-between gap-3 text-xs z-10 overflow-x-auto whitespace-nowrap">
       <div class="flex items-center gap-4 text-slate-300 shrink-0">
         <div class="font-semibold text-slate-100 flex items-center gap-1.5 shrink-0">
           <span>推演传播 (L2)</span>
@@ -17,13 +17,13 @@
         <div class="relative">
           <Search class="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2" />
           <input v-model="query" type="text" placeholder="搜索节点..."
-            class="bg-[#0b101e] border border-slate-800 rounded-md pl-8 pr-3 py-1 text-xs text-slate-200 placeholder-slate-500 w-28 focus:outline-none focus:border-purple-500 transition" />
+            class="bg-[var(--sbx-input)] border border-slate-800 rounded-md pl-8 pr-3 py-1 text-xs text-slate-200 placeholder-slate-500 w-28 focus:outline-none focus:border-purple-500 transition" />
         </div>
         <div class="flex items-center gap-1 text-slate-400">
-          <button class="p-1 hover:text-white bg-[#0b101e] border border-slate-800 rounded-md" title="缩小" @click="zoom = Math.max(0.7, zoom - 0.1)">-</button>
-          <button class="px-2 py-1 hover:text-white bg-[#0b101e] border border-slate-800 rounded-md text-[11px]" @click="zoom = 1">适应</button>
-          <button class="p-1 hover:text-white bg-[#0b101e] border border-slate-800 rounded-md" title="放大" @click="zoom = Math.min(1.6, zoom + 0.1)">+</button>
-          <button class="px-2 py-1 hover:text-white bg-[#0b101e] border border-slate-800 rounded-md flex items-center gap-1 text-[11px]"
+          <button class="p-1 hover:text-slate-100 bg-[var(--sbx-input)] border border-slate-800 rounded-md" title="缩小" @click="zoom = Math.max(0.7, zoom - 0.1)">-</button>
+          <button class="px-2 py-1 hover:text-slate-100 bg-[var(--sbx-input)] border border-slate-800 rounded-md text-[11px]" @click="zoom = 1">适应</button>
+          <button class="p-1 hover:text-slate-100 bg-[var(--sbx-input)] border border-slate-800 rounded-md" title="放大" @click="zoom = Math.min(1.6, zoom + 0.1)">+</button>
+          <button class="px-2 py-1 hover:text-slate-100 bg-[var(--sbx-input)] border border-slate-800 rounded-md flex items-center gap-1 text-[11px]"
             title="刷新世界状态" @click="onRefresh">
             <RefreshCw class="w-3 h-3 text-cyan-400" />
           </button>
@@ -32,18 +32,14 @@
     </div>
 
     <!-- 播放 HUD:舞台 pills + 控制 -->
-    <div class="px-4 py-2 shrink-0 bg-[#060a15] border-b border-slate-900 flex items-center justify-between text-xs flex-wrap gap-2 z-10">
+    <div class="px-4 py-2 shrink-0 bg-[var(--sbx-subheader)] border-b border-slate-900 flex items-center justify-between text-xs flex-wrap gap-2 z-10">
       <div class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap min-w-0">
         <span class="text-[11px] text-slate-400 font-mono mr-1 shrink-0">推演时序:</span>
         <template v-if="stages.length">
           <button v-for="s in stages" :key="s.i" @click="curStage = s.i"
-            class="px-2.5 py-1 rounded-md text-[11px] font-medium transition flex items-center gap-1.5 shrink-0"
-            :class="curStage === s.i
-              ? 'bg-purple-900/90 text-purple-200 border border-purple-400 shadow-[0_0_12px_rgba(168,85,247,0.5)]'
-              : curStage > s.i
-                ? 'bg-slate-900 text-cyan-300 border border-cyan-500/30'
-                : 'bg-slate-950 text-slate-500 border border-slate-800 hover:text-slate-300'">
-            <span class="w-1.5 h-1.5 rounded-full" :class="curStage === s.i ? 'bg-purple-300 animate-ping' : curStage > s.i ? 'bg-cyan-400' : 'bg-slate-600'" />
+            class="sbx-stage-pill"
+            :class="{ 'is-active': curStage === s.i, 'is-done': curStage > s.i }">
+            <span class="w-1.5 h-1.5 rounded-full bg-current" :class="{ 'animate-ping': curStage === s.i }" />
             <span>{{ s.i }}. {{ s.pill }}</span>
           </button>
         </template>
@@ -54,7 +50,7 @@
           :disabled="!stages.length" @click="stepPrev">
           <SkipBack class="w-3.5 h-3.5" />
         </button>
-        <button class="px-3 py-1 rounded bg-purple-600 hover:bg-purple-500 text-white font-medium text-xs flex items-center gap-1.5 shadow transition"
+        <button class="px-3 py-1 rounded bg-[var(--td-brand-color)] hover:bg-[var(--td-brand-color-hover)] text-white font-medium text-xs flex items-center gap-1.5 transition"
           :disabled="!stages.length" @click="playing = !playing">
           <Pause v-if="playing" class="w-3.5 h-3.5" /><Play v-else class="w-3.5 h-3.5" />
           {{ playing ? '暂停演进' : '动态演播' }}
@@ -76,7 +72,7 @@
     </div>
 
     <!-- 因果链画布 -->
-    <div class="flex-1 relative bg-[#070b14] overflow-hidden flex items-center justify-center p-6">
+    <div class="flex-1 relative bg-[var(--sbx-canvas)] sbx-canvas-grid overflow-hidden flex items-center justify-center p-6">
       <!-- 空态 -->
       <div v-if="!stages.length" class="text-center space-y-3">
         <div class="w-12 h-12 mx-auto rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center">
@@ -94,34 +90,34 @@
         <svg class="w-full h-full max-w-5xl" :viewBox="`0 0 760 ${viewH}`" style="max-height: 100%">
           <defs>
             <marker id="sbArrowPurple" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 9 5 L 0 9 z" fill="#a855f7" />
+              <path d="M 0 1 L 9 5 L 0 9 z" fill="var(--app-accent-purple)" />
             </marker>
             <marker id="sbArrowCyan" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 9 5 L 0 9 z" fill="#38bdf8" />
+              <path d="M 0 1 L 9 5 L 0 9 z" fill="var(--app-accent-blue)" />
             </marker>
             <marker id="sbArrowRose" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 9 5 L 0 9 z" fill="#f43f5e" />
+              <path d="M 0 1 L 9 5 L 0 9 z" fill="var(--td-error-color)" />
             </marker>
             <marker id="sbArrowAmber" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 9 5 L 0 9 z" fill="#f59e0b" />
+              <path d="M 0 1 L 9 5 L 0 9 z" fill="var(--td-warning-color)" />
             </marker>
             <filter id="sbGlowPurple" x="-40%" y="-40%" width="180%" height="180%">
-              <feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="#a855f7" flood-opacity="0.8" />
+              <feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="var(--app-accent-purple)" flood-opacity="0.35" />
             </filter>
             <filter id="sbGlowCyan" x="-40%" y="-40%" width="180%" height="180%">
-              <feDropShadow dx="0" dy="0" stdDeviation="7" flood-color="#38bdf8" flood-opacity="0.85" />
+              <feDropShadow dx="0" dy="0" stdDeviation="7" flood-color="var(--app-accent-blue)" flood-opacity="0.35" />
             </filter>
             <filter id="sbGlowRose" x="-40%" y="-40%" width="180%" height="180%">
-              <feDropShadow dx="0" dy="0" stdDeviation="7" flood-color="#f43f5e" flood-opacity="0.85" />
+              <feDropShadow dx="0" dy="0" stdDeviation="7" flood-color="var(--td-error-color)" flood-opacity="0.35" />
             </filter>
             <filter id="sbGlowAmber" x="-40%" y="-40%" width="180%" height="180%">
-              <feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="#f59e0b" flood-opacity="0.8" />
+              <feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="var(--td-warning-color)" flood-opacity="0.35" />
             </filter>
           </defs>
 
           <!-- 边 + 光子波 -->
           <g v-for="(e, i) in edges" :key="e.key">
-            <line :x1="e.x1" :y1="e.y1" :x2="e.x2" :y2="e.y2" :stroke="lit(i + 1) ? e.color : '#334155'"
+            <line :x1="e.x1" :y1="e.y1" :x2="e.x2" :y2="e.y2" :stroke="lit(i + 1) ? e.color : 'var(--sbx-edge)'"
               :stroke-width="lit(i + 1) ? 2.5 : 1.5" stroke-dasharray="5 4" :marker-end="`url(#${e.marker})`"
               :class="lit(i) ? 'animate-[dash_1s_linear_infinite]' : ''" />
             <circle v-if="lit(i + 1) && curStage === i + 1" :cx="e.x1" :cy="e.y1" r="4" :fill="e.photon" :filter="e.glow">
@@ -129,10 +125,10 @@
               <animate attributeName="cy" :from="e.y1" :to="e.y2" dur="1.2s" repeatCount="indefinite" />
             </circle>
             <g :transform="`translate(${e.bx}, ${e.by})`">
-              <rect x="0" y="0" :width="e.bw" height="20" rx="4" fill="#0c1020"
-                :stroke="lit(i + 1) ? e.color : '#475569'" stroke-width="1.2"
+              <rect x="0" y="0" :width="e.bw" height="20" rx="4" fill="var(--sbx-node)"
+                :stroke="lit(i + 1) ? e.color : 'var(--sbx-edge-strong)'" stroke-width="1.2"
                 :filter="lit(i + 1) ? e.glow : 'none'" />
-              <text :x="e.bw / 2" y="14" text-anchor="middle" :fill="lit(i + 1) ? e.textColor : '#94a3b8'"
+              <text :x="e.bw / 2" y="14" text-anchor="middle" :fill="lit(i + 1) ? e.textColor : 'var(--sbx-muted)'"
                 font-size="9" font-weight="bold" letter-spacing=".5">{{ e.label }}</text>
             </g>
           </g>
@@ -140,17 +136,17 @@
           <!-- 源节点(行动/规则) -->
           <g class="cursor-pointer" :opacity="nodeOpacity(srcNode.label)" @click="selected = srcNode">
             <template v-if="srcNode.kind === 'diamond'">
-              <circle v-if="curStage === 0" :cx="srcNode.x" :cy="srcNode.y" r="34" fill="none" stroke="#a855f7" stroke-width="2" opacity=".8" class="animate-ping" style="transform-box: fill-box; transform-origin: center" />
-              <polygon :points="diamond(srcNode.x, srcNode.y, 24)" fill="#a855f7" filter="url(#sbGlowPurple)" />
+              <circle v-if="curStage === 0" :cx="srcNode.x" :cy="srcNode.y" r="34" fill="none" stroke="var(--app-accent-purple)" stroke-width="2" opacity=".8" class="animate-ping" style="transform-box: fill-box; transform-origin: center" />
+              <polygon :points="diamond(srcNode.x, srcNode.y, 24)" fill="var(--app-accent-purple)" filter="url(#sbGlowPurple)" />
             </template>
             <template v-else>
-              <rect :x="srcNode.x - 52" :y="srcNode.y - 15" width="104" height="30" rx="6" fill="#7e22ce" filter="url(#sbGlowPurple)" />
-              <text :x="srcNode.x" :y="srcNode.y + 4" text-anchor="middle" fill="#f3e8ff" font-size="10" font-weight="bold">规则节点</text>
+              <rect :x="srcNode.x - 52" :y="srcNode.y - 15" width="104" height="30" rx="6" fill="var(--app-accent-purple)" filter="url(#sbGlowPurple)" />
+              <text :x="srcNode.x" :y="srcNode.y + 4" text-anchor="middle" fill="#fff" font-size="10" font-weight="bold">规则节点</text>
             </template>
-            <text :x="srcNode.x" :y="srcNode.y + 46" text-anchor="middle" fill="#d8b4fe" font-size="11.5" font-weight="600">
+            <text :x="srcNode.x" :y="srcNode.y + 46" text-anchor="middle" fill="var(--sbx-source-label)" font-size="11.5" font-weight="600">
               {{ short(srcNode.label, 16) }}
             </text>
-            <text :x="srcNode.x" :y="srcNode.y + 62" text-anchor="middle" fill="#8b7bb8" font-size="9" font-family="monospace">
+            <text :x="srcNode.x" :y="srcNode.y + 62" text-anchor="middle" fill="var(--sbx-source-meta)" font-size="9" font-family="monospace">
               {{ srcNode.sub }}
             </text>
           </g>
@@ -162,17 +158,17 @@
               :class="'transition-transform duration-200 group-hover:scale-110'" />
             <circle :cx="n.x" :cy="n.y" :r="n.r" fill="none" :stroke="n.color" stroke-width="1" opacity=".5" :transform="`translate(0,0)`" />
             <text :x="n.x" :y="n.y + 4" text-anchor="middle" fill="#fff" font-size="11" font-weight="bold">{{ n.r > 20 ? short(n.label, 8) : '' }}</text>
-            <text :x="n.x" :y="n.y + n.r + 18" text-anchor="middle" fill="#e2e8f0" font-size="11.5" font-weight="600">
+            <text :x="n.x" :y="n.y + n.r + 18" text-anchor="middle" fill="var(--sbx-text)" font-size="11.5" font-weight="600">
               {{ short(n.label, 16) }}
             </text>
-            <text :x="n.x" :y="n.y + n.r + 33" text-anchor="middle" fill="#7c8bb0" font-size="9" font-family="monospace">
+            <text :x="n.x" :y="n.y + n.r + 33" text-anchor="middle" fill="var(--sbx-faint)" font-size="9" font-family="monospace">
               {{ n.sub }}
             </text>
             <!-- 冲击气泡 -->
             <g v-if="badges && curStage >= n.stage.i" :transform="`translate(${n.x + n.r + 6}, ${n.y - 22})`">
-              <rect x="0" y="0" :width="badgeW(n.stage)" height="30" rx="4" fill="#0b1324" :stroke="n.color" stroke-width="1.2" />
+              <rect x="0" y="0" :width="badgeW(n.stage)" height="30" rx="4" fill="var(--sbx-node-alt)" :stroke="n.color" stroke-width="1.2" />
               <text x="7" y="13" :fill="n.color" font-size="9.5" font-weight="bold">{{ short(n.stage.desc, 13) }}</text>
-              <text x="7" y="25" fill="#cbd5e1" font-size="9" font-family="monospace">
+              <text x="7" y="25" fill="var(--sbx-text-2)" font-size="9" font-family="monospace">
                 {{ n.stage.delta ? `Δ ${n.stage.delta}` : `T${n.stage.tick} · ${n.stage.rel}` }}
               </text>
             </g>
@@ -181,17 +177,17 @@
       </div>
 
       <!-- 图例 -->
-      <div v-if="stages.length" class="absolute left-6 bottom-6 bg-[#0a1020]/92 border border-slate-800 rounded-lg p-3 text-xs space-y-2 backdrop-blur-md shadow-2xl">
+      <div v-if="stages.length" class="absolute left-6 bottom-6 bg-[var(--sbx-panel)] border border-slate-800 rounded-lg p-3 text-xs space-y-2 backdrop-blur-md shadow-2xl">
         <div class="flex items-center gap-2">
-          <span class="w-3.5 h-3.5 rounded-sm bg-purple-500" style="box-shadow:0 0 8px #a855f7" />
+          <span class="w-3.5 h-3.5 rounded-sm bg-[var(--app-accent-purple)]" />
           <span class="text-slate-400">行动 / 规则层 (Actions & Rules)</span>
         </div>
         <div class="flex items-center gap-2">
-          <span class="w-3.5 h-3.5 rounded-full bg-cyan-400" style="box-shadow:0 0 8px #38bdf8" />
+          <span class="w-3.5 h-3.5 rounded-full bg-[var(--app-accent-blue)]" />
           <span class="text-slate-100 font-semibold">受波及世界实体</span>
         </div>
         <div class="flex items-center gap-2">
-          <span class="w-3.5 h-3.5 rounded-full bg-amber-500" style="box-shadow:0 0 8px #f59e0b" />
+          <span class="w-3.5 h-3.5 rounded-full bg-[var(--td-warning-color)]" />
           <span class="text-slate-400">不可运算 · 已跳过</span>
         </div>
         <div class="flex items-center gap-2 text-[10px] text-slate-400 font-mono pt-1 border-t border-slate-800">
@@ -206,7 +202,7 @@
             <span class="w-2 h-2 rounded-full bg-purple-400 shrink-0" />
             <span class="font-bold text-slate-100 text-sm truncate">{{ selected.label }}</span>
           </div>
-          <button class="text-slate-400 hover:text-white text-base leading-none p-1" @click="selected = null">×</button>
+          <button class="text-slate-400 hover:text-slate-100 text-base leading-none p-1" @click="selected = null">×</button>
         </div>
         <div class="py-2.5 space-y-1.5">
           <div v-for="row in inspectorRows" :key="row.k" class="flex justify-between gap-3">
@@ -215,7 +211,7 @@
           </div>
         </div>
         <div class="pt-2 border-t border-slate-800 grid grid-cols-2 gap-2">
-          <button class="py-1.5 rounded bg-purple-600 hover:bg-purple-500 text-white font-medium transition" @click="advanceNode">
+          <button class="py-1.5 rounded bg-[var(--td-brand-color)] hover:bg-[var(--td-brand-color-hover)] text-white font-medium transition" @click="advanceNode">
             推进当前节点
           </button>
           <button class="py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 font-medium transition" @click="injectAsk">
@@ -279,14 +275,14 @@ const srcNode = computed<GeoNode>(() => {
   return {
     key: 'src', x: 430, y: 66, r: 24,
     label: s?.srcLabel || '-', sub: s ? `T${s.tick} · ${s.level}` : '',
-    color: '#a855f7', glow: 'sbGlowPurple',
+    color: 'var(--app-accent-purple)', glow: 'sbGlowPurple',
     kind: s?.level === 'L1' ? 'diamond' : 'rule', stage: s as PropStage,
   }
 })
 function colorOf(s: PropStage): { color: string; glow: string; marker: string; photon: string } {
-  if (s.skipped) return { color: '#f59e0b', glow: 'sbGlowAmber', marker: 'sbArrowAmber', photon: '#f59e0b' }
-  if (s.level === 'L1') return { color: '#a855f7', glow: 'sbGlowPurple', marker: 'sbArrowPurple', photon: '#f3e8ff' }
-  return { color: '#38bdf8', glow: 'sbGlowCyan', marker: 'sbArrowCyan', photon: '#38bdf8' }
+  if (s.skipped) return { color: 'var(--td-warning-color)', glow: 'sbGlowAmber', marker: 'sbArrowAmber', photon: 'var(--td-warning-color)' }
+  if (s.level === 'L1') return { color: 'var(--app-accent-purple)', glow: 'sbGlowPurple', marker: 'sbArrowPurple', photon: '#fff' }
+  return { color: 'var(--app-accent-blue)', glow: 'sbGlowCyan', marker: 'sbArrowCyan', photon: 'var(--app-accent-blue)' }
 }
 const entityNodes = computed<GeoNode[]>(() => stages.value.map((s, i) => {
   const c = colorOf(s)
@@ -315,7 +311,7 @@ const edges = computed(() => stages.value.map((s, i) => {
     key: `e${s.i}`, x1, y1, x2, y2,
     color: c.color, marker: c.marker, photon: c.photon, glow: `url(#${c.glow})`,
     label: s.rel, bw, bx: (x1 + x2) / 2 - bw / 2, by: (y1 + y2) / 2 - 10,
-    textColor: s.skipped ? '#fde68a' : s.level === 'L1' ? '#f3e8ff' : '#bae6fd',
+    textColor: s.skipped ? 'var(--sbx-stage-skipped)' : s.level === 'L1' ? 'var(--sbx-stage-l1)' : 'var(--sbx-stage-normal)',
   }
 }))
 function diamond(cx: number, cy: number, r: number) {

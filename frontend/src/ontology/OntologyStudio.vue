@@ -92,10 +92,10 @@ onMounted(() => {
 onUnmounted(() => { if (approvalsTimer) window.clearInterval(approvalsTimer) })
 type StudioView = 'overview' | 'domains' | 'connections' | 'governance' | 'sandbox' | 'twin'
 
-// 发布冻结开关:沙盘推演与 AI 数字孪生尚未完成验收,暂不暴露 UI 入口。
-// 后端路由、页面代码与测试全部保留;验收通过后把这里改为 true 即可恢复,
-// 包括 nav 页签与 twinShare 分享链接直达。
-const SANDBOX_TWIN_UI_ENABLED = false
+// 沙盘推演与 AI 数字孪生入口开关。2026-11-06 恢复验收:两者重新暴露,
+// 包括 nav 页签与 twinShare 分享链接直达。若需再次冻结发布,改为 false 即可,
+// 后端路由、页面代码与测试始终保留。
+const SANDBOX_TWIN_UI_ENABLED = true
 
 const activeView = ref<StudioView>('domains')
 // 分享链接直接进入 AI 数字孪生页签(令牌由 TwinPage 读取并校验)。
@@ -103,7 +103,8 @@ const activeView = ref<StudioView>('domains')
 if (SANDBOX_TWIN_UI_ENABLED && new URLSearchParams(window.location.search).has('twinShare')) {
     activeView.value = 'twin'
 }
-// 冻结期间即使 activeView 被外部改写(书签、旧代码、调试),也回落到域工作台。
+// 冻结期间即使 activeView 被外部改写(书签、旧代码、调试),也回落到域工作台;
+// 开启时原样透传。
 const view = computed<StudioView>(() => {
     if (!SANDBOX_TWIN_UI_ENABLED && (activeView.value === 'sandbox' || activeView.value === 'twin')) {
         return 'domains'

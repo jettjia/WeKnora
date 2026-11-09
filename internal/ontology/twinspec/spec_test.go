@@ -119,6 +119,7 @@ func TestDecodeAppliesDefaults(t *testing.T) {
 	require.Equal(t, 60, spec.DataPolicies.Refresh.IntervalSeconds)
 	require.Equal(t, "domain_grant", spec.Permissions.View.Mode)
 	require.Equal(t, "twin-renderer", spec.Renderer.Name)
+	require.Equal(t, "industrial-light", spec.Theme.DesignSystem)
 	require.NoError(t, Validate(spec))
 }
 

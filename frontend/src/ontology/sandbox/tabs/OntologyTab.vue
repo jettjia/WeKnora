@@ -1,5 +1,5 @@
 <template>
-  <div class="flex-1 bg-[#070b14] p-6 overflow-y-auto space-y-4">
+  <div class="flex-1 bg-[var(--sbx-canvas)] p-6 overflow-y-auto space-y-4">
     <div class="flex items-center justify-between border-b border-slate-800 pb-3">
       <div>
         <h3 class="text-sm font-bold text-slate-100 flex items-center gap-2">
@@ -30,7 +30,7 @@
               属性: {{ (o.attributes || []).map((a) => a.name).slice(0, 6).join(', ') || '—' }}
             </p>
           </div>
-          <div v-if="!objectDetails.length" class="text-[11px] text-slate-600 p-2">该域暂无已发布对象</div>
+          <div v-if="!objectDetails.length" class="text-[11px] text-slate-500 p-2">该域暂无已发布对象</div>
         </div>
       </div>
 

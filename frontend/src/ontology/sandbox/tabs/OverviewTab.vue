@@ -1,5 +1,5 @@
 <template>
-  <div class="flex-1 bg-[#070b14] p-6 overflow-y-auto space-y-4">
+  <div class="flex-1 bg-[var(--sbx-canvas)] p-6 overflow-y-auto space-y-4">
     <div class="flex items-center justify-between border-b border-slate-800 pb-3">
       <div>
         <h3 class="text-sm font-bold text-slate-100 flex items-center gap-2">
@@ -71,7 +71,7 @@
               <span class="group-hover:text-cyan-300 truncate">{{ item.label }}</span>
               <ArrowRight class="w-3 h-3 text-slate-600 group-hover:text-purple-400 transition shrink-0" />
             </div>
-            <div v-if="!g.items.length" class="p-2 text-[11px] text-slate-600">暂无数据</div>
+            <div v-if="!g.items.length" class="p-2 text-[11px] text-slate-500">暂无数据</div>
           </div>
         </div>
       </div>

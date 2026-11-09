@@ -6,7 +6,8 @@ with an embedded Scene Spec.
 ## What it provides
 
 - `SKILL.md` — workflow and artifact contract the agent follows.
-- `assets/base.html` — a polished, responsive dark industrial starter template.
+- `assets/base.html` — a polished, responsive light industrial starter template
+  matching WeKnora's default theme (dark is opt-in when the user asks for it).
 - `references/design-system.md` — tokens, layout, components, accessibility.
 - `references/data-contract.md` — `window.__TWIN_DATA__` shape and rules.
 - `scripts/validate.py` — dependency-free artifact validator.

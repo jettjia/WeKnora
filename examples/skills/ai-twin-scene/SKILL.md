@@ -128,7 +128,7 @@ Minimal spec skeleton (replace every `<...>`):
   },
   "permissions": { "view": { "mode": "domain_grant" } },
   "renderer": { "name": "twin-renderer", "version": "1.0.0" },
-  "theme": { "designSystem": "industrial-dark" }
+  "theme": { "designSystem": "industrial-light" }
 }
 ```
 

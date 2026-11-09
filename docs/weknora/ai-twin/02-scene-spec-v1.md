@@ -55,7 +55,7 @@ AI 生成一张 HTML 大屏，企业无法做版本 diff、数据权限、评审
 | `permissions` | 是 | 查看模式与允许交互 |
 | `renderer` | 是 | 渲染器名称/版本 |
 | `skills` | 否 | 生成时使用的 WeKnora Skill 及版本 |
-| `theme` | 否 | 设计系统/品牌 |
+| `theme` | 否 | 设计系统/品牌；缺省为 `industrial-light`（与 WeKnora 默认浅色主题一致），可显式选 `industrial-dark` |
 | `metadata` | 否 | 生成来源、作者、模板版本 |
 
 ## 4. 区块类型
@@ -284,6 +284,6 @@ AI 生成一张 HTML 大屏，企业无法做版本 diff、数据权限、评审
   },
   "permissions": { "view": { "mode": "domain_grant" } },
   "renderer": { "name": "twin-renderer", "version": "1.0.0" },
-  "theme": { "designSystem": "industrial-dark" }
+  "theme": { "designSystem": "industrial-light" }
 }
 ```

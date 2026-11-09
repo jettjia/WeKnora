@@ -1,13 +1,13 @@
 <template>
-  <div ref="rootEl" class="sbx-root h-full min-h-0 flex-1 flex flex-col bg-[#070b13] text-slate-100 overflow-hidden select-none text-xs"
-    :class="{ 'fixed inset-0 z-[999]': pseudoFull }">
+  <div ref="rootEl" class="sbx-root h-full min-h-0 flex-1 flex flex-col bg-[var(--sbx-bg)] text-slate-100 overflow-hidden select-none text-xs"
+    :class="{ 'fixed inset-0 z-[999]': pseudoFull }" :data-sbx-theme="effectiveTheme">
     <!-- 1. 子头部:面包屑 + 世界切换 + 操作簇 -->
-    <div class="h-10 shrink-0 bg-[#090e1c] border-b border-slate-800 px-4 flex items-center justify-between relative z-30">
+    <div class="h-10 shrink-0 bg-[var(--sbx-header)] border-b border-slate-800 px-4 flex items-center justify-between relative z-30">
       <div class="flex items-center gap-3 min-w-0 overflow-x-auto whitespace-nowrap">
         <div class="flex items-center gap-1.5 font-medium shrink-0 whitespace-nowrap">
           <span class="text-slate-100">推演沙盘</span>
           <span class="text-slate-500">/</span>
-          <button class="flex items-center gap-1.5 text-slate-300 hover:text-white transition px-1.5 py-0.5 rounded hover:bg-slate-800/70 whitespace-nowrap"
+          <button class="flex items-center gap-1.5 text-slate-300 hover:text-slate-100 transition px-1.5 py-0.5 rounded hover:bg-slate-800/70 whitespace-nowrap"
             @click="wpop = !wpop">
             <span class="truncate max-w-[180px]">{{ curWorld?.name || '未选择世界' }}</span>
             <ChevronDown class="w-3 h-3 text-slate-500 shrink-0" />
@@ -77,19 +77,19 @@
 
     <!-- 世界切换弹层 -->
     <div v-if="wpop" class="fixed inset-0 z-40" @click="wpop = false" />
-    <div v-if="wpop" class="absolute left-24 top-9 z-50 w-80 rounded-lg border border-slate-700 bg-[#0d1322] shadow-2xl p-2">
+    <div v-if="wpop" class="absolute left-24 top-9 z-50 w-80 rounded-lg border border-slate-700 bg-[var(--sbx-popover)] shadow-2xl p-2">
       <div class="flex items-center justify-between px-2 py-1.5 text-[10px] text-slate-500 tracking-widest border-b border-slate-800 mb-1">
         <span>推演世界 · {{ filterDomainName || '—' }}</span>
         <span class="font-mono">{{ activeWorlds.length + archivedWorlds.length }}</span>
       </div>
       <button v-for="wd in activeWorlds" :key="wd.id"
         class="w-full flex items-center gap-2 px-2 py-1.5 rounded text-left transition"
-        :class="wd.id === worldId ? 'bg-purple-600/20 text-white' : 'text-slate-300 hover:bg-slate-800/70'"
+        :class="wd.id === worldId ? 'bg-[var(--td-brand-color-light)] text-[var(--td-brand-color)]' : 'text-slate-300 hover:bg-slate-800/70'"
         @click="pickWorld(wd.id)">
         <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0" style="box-shadow:0 0 6px rgba(52,211,153,.8)" />
         <span class="min-w-0 flex-1">
           <span class="block truncate">{{ wd.name }}</span>
-          <span class="block text-[9px] text-slate-500 truncate">{{ domainNameOf(wd) || '—' }} · T{{ wd.tick }}</span>
+          <span class="block text-[10px] text-[var(--td-text-color-secondary)] truncate">{{ domainNameOf(wd) || '—' }} · T{{ wd.tick }}</span>
         </span>
         <span class="text-[9px] px-1.5 py-0.5 rounded border border-emerald-500/40 text-emerald-400 bg-emerald-950 shrink-0">运行中</span>
       </button>
@@ -112,14 +112,14 @@
         </template>
       </template>
 
-      <button class="w-full mt-1.5 py-1.5 rounded border border-dashed border-purple-500/40 text-purple-300 text-[11px] hover:bg-purple-500/10 transition flex items-center justify-center gap-1"
+      <button class="w-full mt-1.5 py-1.5 rounded border border-dashed border-[var(--td-brand-color)] text-[var(--td-brand-color)] text-[11px] hover:bg-[var(--td-brand-color-light)] transition flex items-center justify-center gap-1"
         @click="wpop = false; openNewWorld()">
         <Plus class="w-3 h-3" /> 新建世界
       </button>
     </div>
 
     <!-- 2. 顶部状态条:12 栅格 7 卡 -->
-    <div class="h-24 shrink-0 bg-[#0a1020] border-b border-slate-800 px-4 py-2 grid grid-cols-12 gap-2.5 items-stretch">
+    <div class="h-24 shrink-0 bg-[var(--sbx-panel)] border-b border-slate-800 px-4 py-2 grid grid-cols-12 gap-2.5 items-stretch">
       <!-- 卡1 推进控制 -->
       <div class="col-span-2 bg-slate-900/80 border border-slate-800 rounded-lg p-2 flex flex-col justify-between">
         <div class="flex items-center gap-2">
@@ -206,7 +206,7 @@
               {{ Number(r.score || 0).toFixed(2) }}
             </span>
           </div>
-          <div v-if="!topRisks.length" class="text-slate-600">暂无风险实体</div>
+          <div v-if="!topRisks.length" class="text-slate-500">暂无风险实体</div>
         </div>
       </div>
 
@@ -224,7 +224,7 @@
     <div ref="bodyEl" class="flex-1 flex overflow-hidden min-h-0">
       <!-- 左:推演世界(场景探索) -->
       <template v-if="leftOpen">
-        <div :style="{ width: leftWidth + 'px' }" class="shrink-0 bg-[#080d19] border-r border-slate-800 flex flex-col justify-between p-2 overflow-hidden">
+        <div :style="{ width: leftWidth + 'px' }" class="shrink-0 bg-[var(--sbx-aside)] border-r border-slate-800 flex flex-col justify-between p-2 overflow-hidden">
           <div class="min-h-0 flex flex-col">
             <div class="flex items-center justify-between pb-2 border-b border-slate-800 text-slate-300 font-medium shrink-0">
               <span class="truncate">推演世界</span>
@@ -246,17 +246,19 @@
             <div class="mt-1.5 space-y-1 overflow-y-auto pr-0.5">
               <div v-for="wd in activeWorlds" :key="wd.id" @click="pickWorld(wd.id)"
                 class="p-1.5 rounded border text-xs cursor-pointer transition"
-                :class="wd.id === worldId ? 'bg-purple-600/20 border-purple-500/50 text-purple-300' : 'bg-slate-900/40 hover:bg-slate-800/60 border-slate-800 text-slate-400'">
+                :class="wd.id === worldId
+                  ? 'bg-[var(--td-brand-color-light)] border-[var(--td-brand-color)] text-[var(--td-brand-color)]'
+                  : 'bg-[var(--td-bg-color-container)] hover:bg-[var(--td-bg-color-container-hover)] border-[var(--td-component-stroke)] text-[var(--td-text-color-secondary)]'">
                 <div class="flex items-center justify-between gap-1 min-w-0">
                   <div class="flex items-center gap-1.5 min-w-0">
-                    <span class="w-2 h-2 rounded-full shrink-0" :class="wd.id === worldId ? 'bg-purple-400' : 'bg-emerald-500/70'" />
+                    <span class="w-2 h-2 rounded-full shrink-0" :class="wd.id === worldId ? 'bg-[var(--td-brand-color)]' : 'bg-[var(--td-success-color)]'" />
                     <span class="truncate">{{ wd.name }}</span>
                   </div>
-                  <span v-if="wd.id === worldId" class="text-[9px] px-1 py-0.2 rounded bg-purple-950 text-purple-300 border border-purple-500/50 shrink-0">激活</span>
+                  <span v-if="wd.id === worldId" class="text-[9px] px-1 py-0.2 rounded bg-[var(--td-brand-color-light)] text-[var(--td-brand-color)] border border-[var(--td-brand-color)] shrink-0">激活</span>
                 </div>
-                <div class="text-[9px] text-slate-500 mt-0.5 pl-3.5 truncate">{{ domainNameOf(wd) || '—' }} · T{{ wd.tick }}</div>
+                <div class="text-[10px] text-[var(--td-text-color-secondary)] mt-0.5 pl-3.5 truncate">{{ domainNameOf(wd) || '—' }} · T{{ wd.tick }}</div>
               </div>
-              <div v-if="!activeWorlds.length" class="text-[11px] text-slate-600 p-2">
+              <div v-if="!activeWorlds.length" class="text-[11px] text-slate-500 p-2">
                 <div v-if="autoBuilding" class="flex items-center gap-1.5 text-cyan-300">
                   <span class="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping shrink-0" />
                   正在为「{{ filterDomainName || '该业务域' }}」构建推演世界(抽样克隆)…
@@ -301,23 +303,23 @@
         <div class="w-1.5 shrink-0 cursor-col-resize bg-slate-900/80 hover:bg-cyan-500/70 border-r border-slate-800/80 transition-colors"
           title="拖拽调整宽度" @mousedown="startDrag('left', $event)" @dblclick="leftWidth = 184" />
       </template>
-      <div v-else class="w-8 shrink-0 bg-[#080d19] border-r border-slate-800 flex flex-col items-center py-3 cursor-pointer hover:bg-slate-800/50 transition group"
+      <div v-else class="w-8 shrink-0 bg-[var(--sbx-aside)] border-r border-slate-800 flex flex-col items-center py-3 cursor-pointer hover:bg-slate-800/50 transition group"
         title="展开世界栏" @click="leftOpen = true">
         <ChevronRight class="w-3.5 h-3.5 text-slate-400 group-hover:text-cyan-400 mb-2" />
         <span class="text-[11px] text-slate-400 group-hover:text-cyan-300 tracking-widest font-medium" style="writing-mode: vertical-lr">推演世界</span>
       </div>
 
       <!-- 中央:4 页签画布 -->
-      <div class="flex-1 flex flex-col min-w-0 bg-[#070b14] overflow-hidden relative">
-        <div class="h-11 shrink-0 bg-[#090e1c] border-b border-slate-800/90 px-4 flex items-center gap-3 z-20 overflow-x-auto">
+      <div class="flex-1 flex flex-col min-w-0 bg-[var(--sbx-canvas)] overflow-hidden relative">
+        <div class="h-11 shrink-0 bg-[var(--sbx-header)] border-b border-slate-800/90 px-4 flex items-center gap-3 z-20 overflow-x-auto">
           <button v-for="tb in subTabs" :key="tb.key" @click="selectedSubTab = tb.key"
             class="flex items-center gap-1.5 px-3.5 py-1.5 transition text-xs whitespace-nowrap shrink-0"
             :class="tb.key === 'propagation'
               ? (selectedSubTab === tb.key
-                ? 'rounded-lg font-bold bg-[#2b1055] border-2 border-[#a855f7] text-[#f3e8ff] shadow-[0_0_18px_rgba(168,85,247,0.4)]'
+                ? 'rounded-lg font-bold bg-[var(--td-brand-color-light)] border-2 border-[var(--td-brand-color)] text-[var(--td-brand-color)]'
                 : 'rounded-lg font-bold text-slate-400 hover:text-slate-200 hover:bg-slate-900')
               : (selectedSubTab === tb.key
-                ? 'rounded-md font-medium bg-slate-800 text-white border border-slate-700 shadow-sm'
+                ? 'rounded-md font-medium bg-slate-800 text-slate-100 border border-slate-700 shadow-sm'
                 : 'rounded-md font-medium text-slate-400 hover:text-slate-200')">
             <span :class="tb.iconClass">{{ tb.icon }}</span>
             <span>{{ tb.label }}</span>
@@ -334,12 +336,12 @@
       <template v-if="rightOpen">
         <div class="w-1.5 shrink-0 cursor-col-resize bg-slate-900/80 hover:bg-cyan-500/70 border-l border-slate-800/80 transition-colors"
           title="拖拽调整宽度" @mousedown="startDrag('trace', $event)" @dblclick="traceWidth = 290" />
-        <div :style="{ width: traceWidth + 'px' }" class="shrink-0 bg-[#090e1c] flex flex-col justify-between overflow-y-auto overflow-x-hidden">
+        <div :style="{ width: traceWidth + 'px' }" class="shrink-0 bg-[var(--sbx-header)] flex flex-col justify-between overflow-y-auto overflow-x-hidden">
           <div>
             <div class="flex items-center border-b border-slate-800 text-[11px] overflow-x-auto shrink-0">
               <button v-for="tb in traceTabs" :key="tb.key" @click="traceTab = tb.key"
                 class="px-2.5 py-1.5 font-medium border-b-2 transition whitespace-nowrap"
-                :class="traceTab === tb.key ? 'border-blue-500 text-cyan-300 bg-slate-900/60' : 'border-transparent text-slate-400 hover:text-slate-200'">
+                :class="traceTab === tb.key ? 'border-blue-500 text-cyan-300 bg-[var(--sbx-inset)]' : 'border-transparent text-slate-400 hover:text-slate-200'">
                 {{ tb.label }}
               </button>
             </div>
@@ -397,7 +399,7 @@
                   本 Tick 无新增传播 —— 推进世界或施加行动后刷新。
                 </div>
 
-                <div v-for="(ob, i) in observations" :key="'ob' + i" class="p-2 rounded-lg bg-slate-900/60 border border-slate-800 text-[10px] text-amber-300/90 flex items-start gap-1.5">
+                <div v-for="(ob, i) in observations" :key="'ob' + i" class="p-2 rounded-lg bg-[var(--sbx-inset)] border border-slate-800 text-[10px] text-amber-300/90 flex items-start gap-1.5">
                   <AlertTriangle class="w-3 h-3 mt-0.5 shrink-0" /><span>{{ ob }}</span>
                 </div>
               </div>
@@ -523,7 +525,7 @@
           <AiCockpit ref="aiRef" :domain-id="curWorld?.domainId || ''" @collapse="rightOpen = false" />
         </div>
       </template>
-      <div v-else class="w-8 shrink-0 bg-[#080d19] border-l border-slate-800 flex flex-col items-center py-3 cursor-pointer hover:bg-slate-800/50 transition group"
+      <div v-else class="w-8 shrink-0 bg-[var(--sbx-aside)] border-l border-slate-800 flex flex-col items-center py-3 cursor-pointer hover:bg-slate-800/50 transition group"
         title="展开传播与 AI 控制台" @click="rightOpen = true">
         <ChevronLeft class="w-3.5 h-3.5 text-slate-400 group-hover:text-cyan-400 mb-2" />
         <span class="text-[11px] text-slate-400 group-hover:text-cyan-300 tracking-widest font-medium" style="writing-mode: vertical-lr">传播与 AI 控制台</span>
@@ -662,7 +664,7 @@
             <t-button size="small" variant="outline" @click="doSchedule">排期</t-button>
           </div>
         </div>
-        <div v-if="actForm.preview" class="rounded border border-slate-800 bg-slate-900/60 p-2.5 space-y-1 text-[11px] max-h-56 overflow-y-auto">
+        <div v-if="actForm.preview" class="rounded border border-slate-800 bg-[var(--sbx-inset)] p-2.5 space-y-1 text-[11px] max-h-56 overflow-y-auto">
           <div class="text-slate-400">预估效果 {{ actForm.preview.effects?.length || 0 }} 条 · 下游传播 {{ actForm.preview.propagated || 0 }} 条</div>
           <div v-for="(e, i) in actForm.preview.effects || []" :key="i" class="text-slate-300 font-mono">
             {{ e.refs?.entityKey || e.refs?.object }}: {{ JSON.stringify(e.before) }} ➔ {{ JSON.stringify(e.after) }}
@@ -763,6 +765,7 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { useTheme } from '@/composables/useTheme'
 import {
   AlertTriangle, Bookmark, ChevronDown, ChevronLeft, ChevronRight, Clock, Columns, Maximize2, Minimize2,
   Pause, Play, Plus, RefreshCw,
@@ -801,6 +804,9 @@ const traceTabs = [
 ]
 const traceTab = ref<'trace' | 'future' | 'rules' | 'goals'>('trace')
 const rootEl = ref<HTMLElement | null>(null)
+
+// 推演沙盘跟随 WeKnora 当前主题；不再强制 documentElement 的 theme-mode。
+const { effectiveTheme } = useTheme()
 
 // ---- 世界切换弹层 ----
 const wpop = ref(false)
@@ -878,20 +884,15 @@ async function toggleFull() {
 }
 function onFullChange() { syncFull() }
 
-// ---- 生命周期:强制暗色(卸载恢复) ----
-let prevThemeMode: string | null = null
+// ---- 生命周期 ----
 onMounted(async () => {
   document.addEventListener('fullscreenchange', onFullChange)
-  prevThemeMode = document.documentElement.getAttribute('theme-mode')
-  document.documentElement.setAttribute('theme-mode', 'dark')
   domains.value = (await listDomains().catch(() => [])) || []
   await loadWorlds()
 })
 onBeforeUnmount(() => {
   document.removeEventListener('fullscreenchange', onFullChange)
   stopAuto()
-  if (prevThemeMode === null) document.documentElement.removeAttribute('theme-mode')
-  else document.documentElement.setAttribute('theme-mode', prevThemeMode)
 })
 </script>
 
