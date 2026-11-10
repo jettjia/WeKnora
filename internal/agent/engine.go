@@ -1286,7 +1286,7 @@ func (e *AgentEngine) runReActIteration(
 					ImageURLs:               e.progress.imageURLs,
 					UserMessages:            e.progress.userMessages,
 					CompletedSteps:          append([]types.AgentStep(nil), state.RoundSteps...),
-					KnowledgeRefs:           state.KnowledgeRefs,
+					KnowledgeRefs:           collectTurnKnowledgeRefs(state.KnowledgeRefs, state.RoundSteps),
 					CurrentRound:            state.CurrentRound + 1,
 					TurnUsage:               state.TurnUsage,
 				}

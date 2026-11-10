@@ -32,7 +32,9 @@
                      with. -->
                 <RagPipelineProgress v-if="!session.isAgentMode && session.used_memories?.length"
                     :session="session" :embedded-mode="embeddedMode" memory-only />
-                <docInfo v-if="session.knowledge_references?.length" :session="session"></docInfo>
+                <!-- Agent turns show sources in their timeline; the aggregate
+                     list on the message feeds the drawer and export instead. -->
+                <docInfo v-if="!session.isAgentMode && session.knowledge_references?.length" :session="session"></docInfo>
                 <AgentStreamDisplay :session="session" :session-id="sessionId" :user-query="userQuery"
                     v-if="session.isAgentMode" :follow-up-loading="followUpLoading"
                     :embedded-mode="embeddedMode" defer-tool-approvals

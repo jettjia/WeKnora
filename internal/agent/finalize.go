@@ -318,7 +318,9 @@ func (e *AgentEngine) emitCompletionEvent(
 			BackgroundSeenIDs:    seen,
 		})
 	}
-	// Convert knowledge refs to interface{} slice for event data
+	// Aggregate the retrieval sources the tools returned this turn; message
+	// persistence, export, MCP and IM read this list, not the tool steps.
+	state.KnowledgeRefs = collectTurnKnowledgeRefs(state.KnowledgeRefs, steps)
 	knowledgeRefsInterface := make([]interface{}, 0, len(state.KnowledgeRefs))
 	for _, ref := range state.KnowledgeRefs {
 		knowledgeRefsInterface = append(knowledgeRefsInterface, ref)

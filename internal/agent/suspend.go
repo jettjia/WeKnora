@@ -283,7 +283,7 @@ func (e *AgentEngine) snapshot(blocked int) (*RunSnapshot, error) {
 		ImageURLs:               p.imageURLs,
 		UserMessages:            maps.Clone(p.userMessages),
 		CompletedSteps:          append([]types.AgentStep(nil), p.state.RoundSteps...),
-		KnowledgeRefs:           append([]*types.SearchResult(nil), p.state.KnowledgeRefs...),
+		KnowledgeRefs:           collectTurnKnowledgeRefs(p.state.KnowledgeRefs, p.state.RoundSteps),
 		CurrentRound:            p.state.CurrentRound,
 		TurnUsage:               p.state.TurnUsage,
 		PendingRound:            PendingRound{Step: step, Calls: calls, BlockedIndex: blocked},
