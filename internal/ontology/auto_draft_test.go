@@ -162,10 +162,13 @@ func TestAutoDraftPlanCompositeForeignKeyKeepsParseableViaNote(t *testing.T) {
 	plan, err := buildAutoDraftPlan(&Domain{ID: "dom"}, autoDraftTestConn(), snapshot, nil, autoDraftExisting{attrs: map[string][]Attribute{}})
 	require.NoError(t, err)
 	require.Len(t, plan.Relations, 1)
-	// parseViaNote understands one column pair; the full mapping lives in the
-	// description instead of making the note unparseable.
-	require.Equal(t, "orders.customer_id → customers.id", plan.Relations[0].ViaNote)
-	require.Contains(t, plan.Relations[0].Description, "id → id")
+	// Every declared pair reaches the note, so the instance graph can require
+	// the whole key to match instead of joining on the first column alone.
+	require.Equal(t, "orders.customer_id → customers.id, orders.status → customers.name", plan.Relations[0].ViaNote)
+	pairs, ok := viaPairs(plan.Relations[0].ViaNote)
+	require.True(t, ok)
+	require.Len(t, pairs, 2)
+	require.Contains(t, plan.Relations[0].Description, "customer_id → id")
 	require.Contains(t, plan.Relations[0].Description, "status → name")
 }
 

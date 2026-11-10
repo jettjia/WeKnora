@@ -134,10 +134,29 @@ type viaEnd struct {
 	Column string
 }
 
-// parseViaNote 解析关系经由笔记 "A.x → B.y"(→ / -> 均可;不可解析返回 false)。纯函数可测。
-func parseViaNote(note string) (viaEnd, viaEnd, bool) {
+// viaPairs 解析关系经由笔记。单对外键是 "A.x → B.y";复合外键把若干对用
+// 逗号连接("A.x → B.y, A.z → B.w")。任一对不可解析时整体失败:宁可跳过连线,
+// 也不要用部分列匹配出错误的实体关系。
+func viaPairs(note string) ([][2]viaEnd, bool) {
 	s := strings.NewReplacer("->", "→").Replace(strings.TrimSpace(note))
-	parts := strings.SplitN(s, "→", 2)
+	if s == "" {
+		return nil, false
+	}
+	segments := strings.Split(s, ",")
+	pairs := make([][2]viaEnd, 0, len(segments))
+	for _, segment := range segments {
+		a, b, ok := parseViaPair(segment)
+		if !ok {
+			return nil, false
+		}
+		pairs = append(pairs, [2]viaEnd{a, b})
+	}
+	return pairs, len(pairs) > 0
+}
+
+// parseViaPair 解析 "A.x → B.y"。
+func parseViaPair(segment string) (viaEnd, viaEnd, bool) {
+	parts := strings.SplitN(strings.TrimSpace(segment), "→", 2)
 	if len(parts) != 2 {
 		return viaEnd{}, viaEnd{}, false
 	}
@@ -148,6 +167,37 @@ func parseViaNote(note string) (viaEnd, viaEnd, bool) {
 		return viaEnd{}, viaEnd{}, false
 	}
 	return viaEnd{Table: pa[0], Column: pa[1]}, viaEnd{Table: pb[0], Column: pb[1]}, true
+}
+
+// boundAttrList 收集物理列名,供整键拼接使用。
+type boundAttrList []boundAttr
+
+func (l boundAttrList) column() []string {
+	out := make([]string, 0, len(l))
+	for _, c := range l {
+		out = append(out, c.Column)
+	}
+	return out
+}
+
+// viaEndList 收集经由端物理列名。
+type viaEndList []viaEnd
+
+func (l viaEndList) column() []string {
+	out := make([]string, 0, len(l))
+	for _, e := range l {
+		out = append(out, e.Column)
+	}
+	return out
+}
+
+// parseViaNote 解析单对关系经由笔记。多对(复合外键)请用 viaPairs。
+func parseViaNote(note string) (viaEnd, viaEnd, bool) {
+	pairs, ok := viaPairs(note)
+	if !ok || len(pairs) != 1 {
+		return viaEnd{}, viaEnd{}, false
+	}
+	return pairs[0][0], pairs[0][1], true
 }
 
 // instNodeID 实例节点稳定键(对象ID + 键列 + 脱敏键值;同一实例渲染恒定,连线可复现)。
@@ -404,30 +454,37 @@ func instanceColumnsOf(cols []boundAttr) []InstanceColumn {
 }
 
 // viaKeyExtras 计算关系经由需要的隐藏键列(中心侧未绑定为业务属性时);
-// 列名仍来自关系经由笔记白名单,只附加 SELECT,不进展示列。
+// 列名仍来自关系经由笔记白名单,只附加 SELECT,不进展示列。复合外键的每一列
+// 都要参与匹配,因此全部收集。
 func viaKeyExtras(objectID, table string, cols []boundAttr, rels []Relation) []boundAttr {
 	var extras []boundAttr
 	seen := map[string]bool{}
+	add := func(column string) {
+		if column == "" || seen[column] {
+			return
+		}
+		if _, bound := findBoundCol(cols, column); bound {
+			return
+		}
+		seen[column] = true
+		extras = append(extras, boundAttr{Name: column, Column: column})
+	}
 	for _, r := range rels {
 		if (r.FromObjectID != objectID && r.ToObjectID != objectID) || r.ViaType != ViaForeignKey {
 			continue
 		}
-		a, b, ok := parseViaNote(r.ViaNote)
+		pairs, ok := viaPairs(r.ViaNote)
 		if !ok {
 			continue
 		}
-		var centerCol string
-		if a.Table == table && b.Table != table {
-			centerCol = a.Column
-		} else if b.Table == table && a.Table != table {
-			centerCol = b.Column
-		}
-		if centerCol == "" {
-			continue
-		}
-		if _, bound := findBoundCol(cols, centerCol); !bound && !seen[centerCol] {
-			seen[centerCol] = true
-			extras = append(extras, boundAttr{Name: centerCol, Column: centerCol})
+		for _, pair := range pairs {
+			a, b := pair[0], pair[1]
+			switch {
+			case a.Table == table && b.Table != table:
+				add(a.Column)
+			case b.Table == table && a.Table != table:
+				add(b.Column)
+			}
 		}
 	}
 	return extras
@@ -615,22 +672,46 @@ func (e *Engine) ObjectInstanceGraph(ctx context.Context, tenantID uint64, objec
 			g.Skipped = append(g.Skipped, fmt.Sprintf("关系「%s」经由类型「%s」暂不支持实例连线(仅 fk)", r.Name, r.ViaType))
 			continue
 		}
-		a, b, ok := parseViaNote(r.ViaNote)
+		pairs, ok := viaPairs(r.ViaNote)
 		if !ok {
-			g.Skipped = append(g.Skipped, fmt.Sprintf("关系「%s」经由笔记不可解析(需要 A.x → B.y 格式)", r.Name))
+			g.Skipped = append(g.Skipped, fmt.Sprintf("关系「%s」经由笔记不可解析(需要 A.x → B.y,可用逗号连接多列)", r.Name))
 			continue
 		}
-		var centerEnd, otherEnd viaEnd
+		// 全部列对必须一侧指向本对象绑定表、另一侧指向同一个对端表;否则连线
+		// 无法用完整键匹配,跳过而不是用部分列拼出错误的实体关系。
+		centerCols, otherCols := make([]viaEnd, 0, len(pairs)), make([]viaEnd, 0, len(pairs))
 		centerIsLeft := false
-		switch {
-		case a.Table == table && b.Table != table:
-			centerEnd, otherEnd, centerIsLeft = a, b, true
-		case b.Table == table && a.Table != table:
-			centerEnd, otherEnd, centerIsLeft = b, a, false
-		default:
-			g.Skipped = append(g.Skipped, fmt.Sprintf("关系「%s」经由笔记(%s → %s)没有唯一指向本对象绑定表「%s」", r.Name, a.Table, b.Table, table))
+		otherTable, consistent := "", true
+		for i, pair := range pairs {
+			a, b := pair[0], pair[1]
+			switch {
+			case a.Table == table && b.Table != table:
+				centerCols, otherCols = append(centerCols, a), append(otherCols, b)
+				if i == 0 {
+					centerIsLeft = true
+					otherTable = b.Table
+				} else if !centerIsLeft || b.Table != otherTable {
+					consistent = false
+				}
+			case b.Table == table && a.Table != table:
+				centerCols, otherCols = append(centerCols, b), append(otherCols, a)
+				if i == 0 {
+					otherTable = a.Table
+				} else if centerIsLeft || a.Table != otherTable {
+					consistent = false
+				}
+			default:
+				consistent = false
+			}
+			if !consistent {
+				break
+			}
+		}
+		if !consistent || len(centerCols) == 0 {
+			g.Skipped = append(g.Skipped, fmt.Sprintf("关系「%s」经由笔记(%s)没有唯一指向本对象绑定表「%s」", r.Name, r.ViaNote, table))
 			continue
 		}
+		centerEnd := centerCols[0]
 		cCol, ok := findBoundCol(colsAll, centerEnd.Column)
 		if !ok {
 			g.Skipped = append(g.Skipped, fmt.Sprintf("关系「%s」中心侧列「%s」不在本组绑定列内", r.Name, centerEnd.Column))
@@ -640,7 +721,7 @@ func (e *Engine) ObjectInstanceGraph(ctx context.Context, tenantID uint64, objec
 		if r.FromObjectID != o.ID {
 			otherID = r.FromObjectID
 		}
-		cacheKey := otherID + "|" + otherEnd.Table
+		cacheKey := otherID + "|" + otherTable
 		oth, cached := others[cacheKey]
 		if !cached {
 			ob, err := e.repo.GetObject(ctx, tenantID, otherID)
@@ -649,21 +730,26 @@ func (e *Engine) ObjectInstanceGraph(ctx context.Context, tenantID uint64, objec
 				continue
 			}
 			oattrs, _ := e.repo.ListAttributes(ctx, tenantID, ob.ID)
-			oconn, ocols, ok := bindingGroupForTable(oattrs, otherEnd.Table)
+			oconn, ocols, ok := bindingGroupForTable(oattrs, otherTable)
 			if !ok {
-				g.Skipped = append(g.Skipped, fmt.Sprintf("对端对象「%s」没有绑定到表「%s」的属性", ob.Name, otherEnd.Table))
+				g.Skipped = append(g.Skipped, fmt.Sprintf("对端对象「%s」没有绑定到表「%s」的属性", ob.Name, otherTable))
 				continue
 			}
 			oth = &otherSide{obj: ob, grp: ocols, conn: oconn}
 			others[cacheKey] = oth
 		}
 		nbExtra := []boundAttr{}
-		oCol, ok := findBoundCol(oth.grp, otherEnd.Column)
-		if !ok {
-			oCol = boundAttr{Name: otherEnd.Column, Column: otherEnd.Column}
-			nbExtra = append(nbExtra, oCol)
+		oCols := make([]boundAttr, 0, len(otherCols))
+		for _, end := range otherCols {
+			col, ok := findBoundCol(oth.grp, end.Column)
+			if !ok {
+				col = boundAttr{Name: end.Column, Column: end.Column}
+				nbExtra = append(nbExtra, col)
+			}
+			oCols = append(oCols, col)
 		}
-		// 中心原始值(IN 匹配,值参数化)
+		// 中心原始值(IN 匹配,值参数化)。单列外键用它收窄对端查询;
+		// 复合外键用整键过滤,这里仍取第一列作为 IN 提示,完整匹配在内存中做。
 		vals, valSeen := []any{}, map[string]bool{}
 		for _, raw := range center.raw {
 			v, ok := raw[centerEnd.Column]
@@ -684,37 +770,47 @@ func (e *Engine) ObjectInstanceGraph(ctx context.Context, tenantID uint64, objec
 		if len(vals) > instInCap {
 			vals = vals[:instInCap]
 		}
-		nb, err := e.objectInstancesOnGroup(ctx, tenantID, oth.conn, otherEnd.Table, oth.grp, InstancesQuery{Limit: instMaxNodes}, otherEnd.Column, vals, nbExtra...)
+		nb, err := e.objectInstancesOnGroup(ctx, tenantID, oth.conn, otherTable, oth.grp, InstancesQuery{Limit: instMaxNodes}, otherCols[0].Column, vals, nbExtra...)
 		if err != nil {
 			g.Skipped = append(g.Skipped, fmt.Sprintf("关系「%s」对端下推失败: %v", r.Name, err))
 			continue
 		}
-		via := fmt.Sprintf("%s.%s → %s.%s", a.Table, a.Column, b.Table, b.Column)
-		// 对端节点(按原始值索引行号,连线时键值 → 节点 id)
+		via := r.ViaNote
+		// 对端节点(按整键索引行号;复合外键必须所有列都相等)
+		keyOf := func(row map[string]any, columns []string) (string, bool) {
+			parts := make([]string, 0, len(columns))
+			for _, col := range columns {
+				v, ok := row[col]
+				if !ok || v == nil {
+					return "", false
+				}
+				parts = append(parts, fmt.Sprintf("%v", v))
+			}
+			return strings.Join(parts, "\x00"), true
+		}
 		rowByKey := map[string]int{}
 		for j, nraw := range nb.raw {
-			nv, ok := nraw[otherEnd.Column]
-			if !ok || nv == nil {
+			nKey, ok := keyOf(nraw, boundAttrList(oCols).column())
+			if !ok {
 				continue
 			}
-			nKey := fmt.Sprintf("%v", nv)
 			if _, seen := rowByKey[nKey]; seen {
 				continue
 			}
 			rowByKey[nKey] = j
-			nDisp := maskValue(oCol.Mask, nKey)
-			nID := instNodeID(oth.obj.ID, otherEnd.Column, nDisp)
+			nDisp := maskValue(oCols[0].Mask, nKey)
+			nID := instNodeID(oth.obj.ID, oCols[0].Column, nDisp)
 			nRow := nb.page.Rows[j]
 			addNode(InstanceNode{ID: nID, ObjectID: oth.obj.ID, ObjectName: oth.obj.Name,
 				Label: instLabel(oth.grp, nRow, nDisp), Title: instTitle(oth.grp, nRow)})
 		}
-		// 连线:中心行原始值 == 对端行原始值(两侧各自脱敏后仍相等才可见)
+		// 连线:中心行与对端行的整键都相等(两侧各自脱敏后仍相等才可见)
 		for i, craw := range center.raw {
-			cv, ok := craw[centerEnd.Column]
-			if !ok || cv == nil {
+			cKey, ok := keyOf(craw, viaEndList(centerCols).column())
+			if !ok {
 				continue
 			}
-			j, ok := rowByKey[fmt.Sprintf("%v", cv)]
+			j, ok := rowByKey[cKey]
 			if !ok {
 				continue
 			}
@@ -722,9 +818,9 @@ func (e *Engine) ObjectInstanceGraph(ctx context.Context, tenantID uint64, objec
 			if !ok {
 				continue
 			}
-			nv := nb.raw[j][otherEnd.Column]
-			nDisp := maskValue(oCol.Mask, fmt.Sprintf("%v", nv))
-			nID := instNodeID(oth.obj.ID, otherEnd.Column, nDisp)
+			nKey, _ := keyOf(nb.raw[j], boundAttrList(oCols).column())
+			nDisp := maskValue(oCols[0].Mask, nKey)
+			nID := instNodeID(oth.obj.ID, oCols[0].Column, nDisp)
 			if !nodeSeen[nID] {
 				continue
 			}

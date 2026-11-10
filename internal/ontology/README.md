@@ -13,10 +13,11 @@
 
 数据库读执行新增显式 Cube 路径：Ontology 管业务定义、不可变发布、当前授权与证据；Cube 管数据库驱动与查询；Semantica 保留正式图/SHACL；文档仍走现有 RAG 工具。
 
-- 管理员/编辑者在对象工作台保存 Cube 映射（单主键、属性、受限指标、同源关系）；这是显式 opt-in，不自动改写现有绑定或旧版本。
+- 管理员/编辑者在对象工作台保存 Cube 映射（主键可为复合、属性、受限指标、同源关系）；这是显式 opt-in，不自动改写现有绑定或旧版本。
 - fork/fork-sqlite **000025** 新增 `ontology_cube_object_mappings` 和 `ontology_cube_read_policies`。新读取端兼容旧 format=2；新能力发布后旧二进制不能消费，必须先升级读取端。回滚恢复映射，但不恢复历史读取授权。
 - 发布快照中的 `cubeCapability` 固定模型 SourceSpec 和内容摘要。`internal/cubemodel` 生成器版本 **2**，目标 Cube **1.8.18**；主键/成员/关系/指标只允许类型化白名单，不执行 `Metric.Expr`、模型 JS 或自由 SQL。
-- 显式的每对象/每用户读取策略独立于域 viewer/editor：没有策略即拒绝。策略明确允许成员，以及 allowAll 或服务端保存的行范围；域管理员不会自动解密或放开成员。现有 mask/hash 暂不能等价下推，相关输出、条件、排序、分组、关联和指标会 blocked，而非明文降级。
+- 显式的每对象/每用户读取策略独立于域 viewer/editor：没有策略即拒绝。策略明确允许成员，以及 allowAll 或服务端保存的行范围；域管理员不会自动解密或放开成员。mask/hash 成员可授予，但只能作为明细输出列，由后端 `maskValue` 渲染；筛选、排序、分组、主键、关联键和指标输入仍 blocked，不做明文降级。
+- 策略可显式开启**行范围继承**（`inheritRelationIds`，仅 many-to-one/one-to-one 已映射 join）：查询本对象时同时套用关联目标的行范围，目标记录不可见则本行不返回。默认关闭，旧策略指纹不变；发布后 join 类型变化会让该策略整体失效而不是放宽。
 - `ONTOLOGY_CUBE_ENABLE=true`、`ONTOLOGY_CUBE_API_URL`、`ONTOLOGY_CUBE_API_SECRET`、独立 `CUBE_ONTOLOGY_ADMISSION_KEY` 配置后才启用。URL/secret 未单独设置时兼容使用 `CUBE_API_URL`/`CUBEJS_API_SECRET`；独立 semantic 与 governed 运行时不能混用令牌，推荐迁移期间分开端点。Cube 侧同时设置 `CUBE_ONTOLOGY_ADMISSION_URL` 和该独立密钥；见 `deploy/cube/README.md`。可选 `ONTOLOGY_CUBE_ARTIFACT_DIR` 用于编译核验时保存 canonical 产物，不保存凭据或实时策略。未配置目录时从不可变发布快照精确重建。
 - Cube 请求携带服务端签发的两分钟 JWT（固定 issuer/audience），经独立服务准入端点核验精确版本、artifact、当前策略和连接版本。仅返回授权模型文件和确切数据源；缓存/编译/连接按这些边界分区，无同名/第一个数据源/latest 回退。
 - POST `/objects/:id/cube-mapping` 不存在；建模使用 **PUT** `/objects/:id/cube-mapping`，读取使用 GET。PUT/DELETE `/objects/:id/cube-policies/:userId` 由实时 owner 校验，删除立即撤销，无法继续使用旧令牌。
@@ -25,7 +26,7 @@
 - POST `/versions/:id/cube-verify` **只检查编译元数据**；GET `/versions/:id/cube-status` 只读当前策略和审计，零源端探测。`compiled` 不是业务取数通过，也不是不可逆发布门禁。CQ 证据仍需单独显式验证。
 - 结果含 artifact/model/coverage/returnedRows/truncated/observedAt；coverage 为 unknown/partial，不等于源表总数或实时数据时间。返回和审计不包含生成 SQL、上游错误或凭据。`search_knowledge`/`read_document` 继续依据原知识库授权输出真实证据，不自动扩大文档范围。
 
-当前限制：单主键；MySQL/PostgreSQL 生成器及 MySQL 兼容协议别名；严格 ASCII 物理标识符；关系必须同源、明确键与基数且无歧义路径；无任意跨源 JOIN、事务写入、大导出。默认关闭预聚合/后台刷新；开启缓存/预聚合需要另外明确派生数据留存和隔离。现有独立 semantic 工作区模式未整体迁移到不可变产物。
+当前限制：Cube 关联端点须为单列主键（复合主键可作为查询根，最多 8 列）；MySQL/PostgreSQL 生成器及 MySQL 兼容协议别名；物理标识符允许 Unicode 字母/数字与 `_$`，但拒绝所有 SQL 引号与 Cube f-string 元字符；关系必须同源、明确键与基数且无歧义路径；无任意跨源 JOIN、事务写入、大导出。默认关闭预聚合/后台刷新；开启缓存/预聚合需要另外明确派生数据留存和隔离。现有独立 semantic 工作区模式未整体迁移到不可变产物。
 
 验收入口：`go test ./internal/cubemodel ./internal/semantic/cubeclient ./internal/testutil/disposablecube`；`node --test deploy/cube/runtime.test.js deploy/cube/runtime-ontology.test.js`；真实验收 `go test -tags=disposable_db ./internal/testutil/disposablecube ./internal/ontology -run '^TestDisposableCube' -count=1 -v`。
 
@@ -33,13 +34,13 @@
 
 ### 业务场景验收（2026-11-05）
 
-正常建模/映射/策略 → `Publish` → 固定视图 → 真实Cube/MySQL的2026年10月客户销售Top5已通过，包含金额/订单数、同名客户、并列排序、时间边界、状态/软删除/组织排除及分页；新v2改变指标映射不影响已固定v1，缺关联对象策略/无授权/撤权均拒绝。另以脚本模型跑通实际Agent工具循环、SQLite FTS与真实chunk引用（此门禁Cube响应为合成，不是完整真实LLM端到端）。最终联合race通过。发现结构化`KnowledgeRefs`未汇总的P2缺口，影响导出/MCP等来源元数据，尚未修复；不能称证据持久化全闭环完成。完整命令、答案与范围见 `docs/superpowers/specs/2026-11-05-ontology-business-acceptance.md`。
+正常建模/映射/策略 → `Publish` → 固定视图 → 真实Cube/MySQL的2026年10月客户销售Top5已通过，包含金额/订单数、同名客户、并列排序、时间边界、状态/软删除/组织排除及分页；新v2改变指标映射不影响已固定v1，缺关联对象策略/无授权/撤权均拒绝。另以脚本模型跑通实际Agent工具循环、SQLite FTS与真实chunk引用（此门禁Cube响应为合成，不是完整真实LLM端到端）。最终联合race通过。发现的结构化`KnowledgeRefs`未汇总缺口（BA-01）已于2026-11-10修复：Agent 完成/挂起时从成功的检索工具结果汇总去重来源并持久化。完整命令、答案与范围见 `docs/superpowers/specs/2026-11-05-ontology-business-acceptance.md`。
 
 ## 自动草稿（2026-11-06）
 
 从连接结构快照确定性生成对象/属性/关系草稿，先预览后应用；不调用 LLM、不发布、不读业务数据行。
 
-- 结构元数据升级：MySQL/PostgreSQL 读取列完整类型（`COLUMN_TYPE`/`format_type`）、列注释、表注释与声明外键；ClickHouse 读取表/列注释；SQL Server 暂不读取注释与外键。注释折叠空白并截断到 512 rune。`SnapshotTable` 新增 `comment`/`foreign_keys`，旧快照缺少这些字段仍可用。
+- 结构元数据升级：MySQL/PostgreSQL 读取列完整类型（`COLUMN_TYPE`/`format_type`）、列注释、表注释与声明外键；ClickHouse 读取表/列注释；SQL Server 读取列注释（`MS_Description`）、完整类型与声明外键。注释折叠空白并截断到 512 rune。`SnapshotTable` 新增 `comment`/`foreign_keys`，旧快照缺少这些字段仍可用。
 - `POST /domains/:id/auto-draft/preview`（viewer）返回计划：对象（表名→`pascal`）、属性（保留全部列，含外键列；类型映射到 `string/integer/decimal/date/boolean`）、关系（仅声明外键，`N:1`、`fk`、`ViaNote` 为 `table.column → table.column`）、blockers/warnings、`planHash`。预览零写入。
 - `POST /domains/:id/auto-draft/apply`（editor）必须携带最新 `planHash`；结构或草稿变化后旧哈希返回 409，要求重新预览。应用在单个事务内写草稿与变更日志（`origin=extract`），不发布。
 - 外键列同时保留为属性：Cube join 需要 `FromAttributeID`/`ToAttributeID`，实例图也依赖绑定；关系只是增量语义，不能替代属性。

@@ -158,3 +158,47 @@ func TestInstNodeID(t *testing.T) {
 		t.Fatalf("节点键格式错: %q", a)
 	}
 }
+
+// A composite foreign key joins on the whole key. Parsing must either return
+// every pair or fail: joining on the first column alone would produce wrong
+// entity edges, which is worse than skipping the relation.
+func TestViaPairsCompositeForeignKey(t *testing.T) {
+	pairs, ok := viaPairs("orders.customer_id → customers.id, orders.status → customers.status")
+	if !ok || len(pairs) != 2 {
+		t.Fatalf("复合外键应解析出两对,得到 %v %v", pairs, ok)
+	}
+	if pairs[1][0].Column != "status" || pairs[1][1].Column != "status" {
+		t.Fatalf("第二对解析错: %+v", pairs[1])
+	}
+	for _, note := range []string{
+		"orders.a → customers.b, bad",
+		"orders.a → customers.b,",
+		",orders.a → customers.b",
+		"orders.a → customers.b, orders.c",
+	} {
+		if _, ok := viaPairs(note); ok {
+			t.Fatalf("部分可解析的笔记 %q 必须整体失败", note)
+		}
+	}
+	// A single pair still round-trips through the legacy helper.
+	if _, _, ok := parseViaNote("orders.a → customers.b"); !ok {
+		t.Fatal("单对笔记必须可解析")
+	}
+	if _, _, ok := parseViaNote("orders.a → customers.b, orders.c → customers.d"); ok {
+		t.Fatal("parseViaNote 只接受单对")
+	}
+}
+
+// Every column of a composite relation must be pulled in as a hidden key, or
+// the graph could only match on the first pair.
+func TestViaKeyExtrasCollectsEveryCompositeColumn(t *testing.T) {
+	cols := []boundAttr{{Name: "订单号", Column: "order_id"}}
+	rels := []Relation{{
+		ID: "r1", FromObjectID: "o-1", ToObjectID: "o-2", ViaType: ViaForeignKey,
+		ViaNote: "orders.order_id → customers.id, orders.region → customers.region",
+	}}
+	extras := viaKeyExtras("o-1", "orders", cols, rels)
+	if len(extras) != 1 || extras[0].Column != "region" {
+		t.Fatalf("应只补未绑定的 region 列,得到 %+v", extras)
+	}
+}

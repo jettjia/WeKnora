@@ -35,7 +35,7 @@ auto-ontology 的 catalog/semantic 编译提供了可借鉴的确定性做法：
 ## 结构元数据
 
 - `ColumnSchema` 新增 `ColumnType`（完整类型）与 `Comment`；保留 `DataType` 窄类型。
-- `ForeignKeySchema` + 可选接口 `ForeignKeyAdapter`；MySQL/PostgreSQL 实现，SQL Server/ClickHouse 空。
+- `ForeignKeySchema` + 可选接口 `ForeignKeyAdapter`；MySQL/PostgreSQL/SQL Server 实现（2026-11-10 补 SQL Server），ClickHouse 空。
 - `SnapshotTable` 新增 `Comment`/`ForeignKeys`。
 - 注释折叠空白并截断 512 rune；只读元数据，不采样、不读数据行。
 - `diffStructure` 仍只比较原有字段，注释/外键变化不触发 `NeedsFix`。
@@ -97,13 +97,13 @@ auto-ontology 的 catalog/semantic 编译提供了可借鉴的确定性做法：
 - dbinspector：MySQL/PostgreSQL 的注释、完整类型、复合外键 sqlmock 测试通过。
 - 助手工具：`go test ./internal/agent/tools -run 'TestOntologyModeling'` 通过（预览零写入、apply 写入、旧 hash 拒绝）。
 - 前端：`npm test` 2451 通过 / 1 跳过；`npx tsx --test src/ontology/components/C2TableSelection.test.ts` 26/26；`npm run type-check` 通过；`npm run test:ontology-browser` 5/5（真实对话框预览→应用、stale 不产生请求、409 重新预览）。
-- 已知未验证：ClickHouse 注释读取未做 disposable 端到端（当前 fixture 的 admin 连接在 ClickHouse 建表阶段报 `Unknown setting 'database'`，发生在读取之前）；SQL Server 注释/外键读取未实现。
+- 已知未验证：ClickHouse 注释读取未做 disposable 端到端（当前 fixture 的 admin 连接在 ClickHouse 建表阶段报 `Unknown setting 'database'`，发生在读取之前）。SQL Server 注释/外键读取已实现，由 sqlmock 覆盖查询与聚合，未做真实 SQL Server 实例验收（需接受其 EULA，当前不做）。
 
 ## 已知边界
 
 - 不做 LLM 业务命名/描述/CQ/指标。
 - 不自动设置 Mask，不自动发布，不修改已有草稿。
-- 不猜未声明外键；复合外键的 ViaNote 只保留第一对（完整映射在 Description）。
+- 不猜未声明外键；复合外键的 ViaNote 用逗号串起全部列对，实例连线要求整键匹配（任一列对不可解析时整条关系跳过，不会退化成单列匹配）。
 - 注释/外键进入结构快照，会随现有连接 API 对查看者可见；已截断且不含数据行。
-- SQL Server 暂不读取注释/外键；ClickHouse 无外键。
+- SQL Server 读取列注释（`MS_Description`）、完整类型与声明外键（2026-11-10）；ClickHouse 无外键。
 - apply 依赖 planHash + 事务内重复检查；并发写入仍有极小窗口，未做行级锁。

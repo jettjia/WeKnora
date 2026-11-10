@@ -662,13 +662,23 @@ func autoDraftHasColumns(table *SnapshotTable, names []string) bool {
 	return true
 }
 
-// autoDraftViaNote keeps the parseable first column pair; parseViaNote only
-// understands "table.column → table.column" and splits on the first dot.
+// autoDraftViaNote renders every declared column pair. A single pair keeps the
+// classic "table.column → table.column" form; a composite foreign key joins its
+// pairs with ", " so the instance graph can require all of them to match.
 func autoDraftViaNote(source string, fk dbinspector.ForeignKeySchema) string {
-	column := firstString(fk.Columns)
-	refColumn := firstString(fk.RefColumns)
-	return fmt.Sprintf("%s.%s → %s.%s", source, column, fk.RefTable, refColumn)
+	pairs := make([]string, 0, min(len(fk.Columns), len(fk.RefColumns)))
+	for i := 0; i < len(fk.Columns) && i < len(fk.RefColumns); i++ {
+		pairs = append(pairs, fmt.Sprintf("%s.%s → %s.%s", source, fk.Columns[i], fk.RefTable, fk.RefColumns[i]))
+	}
+	if len(pairs) == 0 {
+		return ""
+	}
+	return truncRunes(strings.Join(pairs, ", "), autoDraftViaNoteMaxRunes)
 }
+
+// autoDraftViaNoteMaxRunes keeps the note inside the relation column and the
+// instance-graph parser's budget. A truncated note fails closed there.
+const autoDraftViaNoteMaxRunes = 240
 
 func autoDraftRelationDescription(fk dbinspector.ForeignKeySchema) string {
 	pairs := make([]string, 0, min(len(fk.Columns), len(fk.RefColumns)))
