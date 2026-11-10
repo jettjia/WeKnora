@@ -33,7 +33,7 @@ func (e *Engine) cubeCapabilityObject(ctx context.Context, tenantID uint64, user
 		return "", item, true, err
 	}
 	item.Code, item.Readiness = code, readiness
-	item.Detail = "Cube 元数据静态准备检查未通过；需要当前显式策略、无掩码成员、有效发布绑定和运行配置。未访问 Cube 或源库，不会回退直连数据库。"
+	item.Detail = "Cube 元数据静态准备检查未通过；需要当前显式策略、有效发布绑定和运行配置（掩码成员只能作为后端脱敏的明细输出列，不能作主键、筛选、排序、分组或指标）。未访问 Cube 或源库，不会回退直连数据库。"
 	dep := []any{obj.ID, view.state.Cube.ArtifactID, obj.Status, code}
 	if material != nil {
 		dep = append(dep, material.PolicyRevision, material.BindingRevision, material.EffectiveHash)

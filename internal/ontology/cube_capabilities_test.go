@@ -69,10 +69,11 @@ func TestCubeCapabilityMetadataOnlyReadinessAndDependency(t *testing.T) {
 	require.NotEqual(t, dep, changed)
 	require.NotContains(t, next.Detail, "tenant-row-scope-secret")
 	require.NoError(t, r.db.Model(&Attribute{}).Where("id = ?", attrs[1].ID).Update("mask", MaskHash).Error)
-	masked, blocked, err := e.capabilityObjectDependencies(ctx, 7, "owner", view, o)
+	// A masked non-key member stays readable as a backend-masked detail
+	// column, but the live mask still changes the dependency fingerprint.
+	masked, next, err := e.capabilityObjectDependencies(ctx, 7, "owner", view, o)
 	require.NoError(t, err)
-	require.Equal(t, "blocked", blocked.Readiness)
-	require.Equal(t, "cube_member_policy_blocked", blocked.Code)
+	require.Equal(t, "ready", next.Readiness)
 	require.NotEqual(t, changed, masked)
 	require.Zero(t, fake.calls)
 }

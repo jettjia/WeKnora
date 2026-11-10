@@ -7,7 +7,7 @@
             <p class="dw-hint">{{ t('kg.cube.mappingTip') }}</p>
             <t-form label-width="140px" :disabled="savingMapping">
                 <t-form-item :label="t('kg.cube.primary')">
-                    <t-select v-model="primary" clearable><t-option v-for="a in boundAttrs" :key="a.id" :value="a.id" :label="label(a)" /></t-select>
+                    <t-select v-model="primary" multiple clearable :placeholder="t('kg.cube.primaryHint')"><t-option v-for="a in boundAttrs" :key="a.id" :value="a.id" :label="label(a)" /></t-select>
                 </t-form-item>
                 <div v-for="(m, i) in mapping.metrics" :key="i" class="cube-row">
                     <label>{{ t('kg.cube.metric') }}<t-select v-model="m.metricId"><t-option v-for="v in object.metrics" :key="v.id" :value="v.id" :label="label(v)" /></t-select></label>
@@ -35,7 +35,7 @@
             <p class="dw-hint">{{ t('kg.cube.policyTip') }}</p>
             <t-form label-width="140px" :disabled="savingPolicy">
                 <t-form-item :label="t('kg.cube.subject')"><t-input v-model="subjectUserId" :maxlength="64" /></t-form-item>
-                <t-form-item :label="t('kg.cube.attributes')"><t-select v-model="policy.attributeIds" multiple><t-option v-for="a in readableAttrs" :key="a.id" :value="a.id" :label="label(a)" /></t-select></t-form-item>
+                <t-form-item :label="t('kg.cube.attributes')"><t-select v-model="policy.attributeIds" multiple><t-option v-for="a in grantableAttrs" :key="a.id" :value="a.id" :label="a.mask ? `${label(a)} · ${t('kg.cube.maskedOutputOnly')}` : label(a)" /></t-select></t-form-item>
                 <t-form-item :label="t('kg.cube.metrics')"><t-select v-model="policy.metricIds" multiple><t-option v-for="m in object.metrics" :key="m.id" :value="m.id" :label="label(m)" /></t-select></t-form-item>
                 <t-form-item :label="t('kg.cube.allowAll')"><t-switch v-model="policy.allowAll" @change="policy.filters = []" /></t-form-item>
                 <template v-if="!policy.allowAll">
@@ -48,6 +48,8 @@
                     </div>
                     <t-button size="small" variant="outline" :disabled="policy.filters.length >= 32" @click="policy.filters.push({ attributeId: '', operator: 'equals', values: [] })">{{ t('kg.cube.addFilter') }}</t-button>
                 </template>
+                <t-form-item :label="t('kg.cube.inheritScope')"><t-select :value="policy.inheritRelationIds || []" multiple clearable @change="inheritChanged"><t-option v-for="j in inheritableJoins" :key="j.relationId" :value="j.relationId" :label="j.label" /></t-select></t-form-item>
+                <p class="dw-hint">{{ t('kg.cube.inheritScopeTip') }}</p>
                 <div class="cube-actions">
                     <t-button size="small" theme="primary" :loading="savingPolicy" :disabled="revokingPolicy" @click="savePolicy">{{ t('kg.common.save') }}</t-button>
                     <t-button size="small" theme="danger" variant="outline" :disabled="!subjectUserId.trim() || savingPolicy" :loading="revokingPolicy" @click="requestRevoke">{{ t('kg.cube.revokePolicy') }}</t-button>
@@ -116,11 +118,25 @@ const operators = ['equals', 'notEquals', 'gt', 'gte', 'lt', 'lte', 'inDateRange
 const boundAttrs = computed(() => props.object.attributes.filter(cubeBindable))
 const numericAttrs = computed(() => boundAttrs.value.filter(cubeNumeric))
 const readableAttrs = computed(() => props.object.attributes.filter(a => !a.mask))
+// Masked attributes may be granted, but only as backend-masked detail output.
+const grantableAttrs = computed(() => props.object.attributes.filter(cubeBindable))
+const inheritableJoins = computed(() => mapping.value.joins
+    .filter(j => j.relationship === 'many_to_one' || j.relationship === 'one_to_one')
+    .map(j => ({ relationId: j.relationId, label: `${label({ name: props.object.relations.find(r => r.id === j.relationId)?.name || j.relationId, id: j.relationId })}` })))
 const outgoing = computed(() => props.object.relations.filter(r => r.fromObjectId === props.object.id))
 const targets = ref<Record<string, api.ObjectDetail>>({})
 const mapping = ref<api.CubeMappingDefinition>({ primaryKeyAttributeIds: [], metrics: [], joins: [] })
-const primary = computed({ get: () => mapping.value.primaryKeyAttributeIds[0] || '', set: (id: string) => { mapping.value.primaryKeyAttributeIds = id ? [id] : [] } })
+// A compound key lists every key column; Cube ANDs them for grain, row counting
+// and ungrouped-query checks.
+const primary = computed({
+    get: () => mapping.value.primaryKeyAttributeIds,
+    set: (ids: string[]) => { mapping.value.primaryKeyAttributeIds = Array.isArray(ids) ? ids : [] },
+})
 const targetAttrs = (id: string) => (targets.value[id]?.attributes || []).filter(cubeBindable)
+function inheritChanged(value: unknown) {
+    const ids = Array.isArray(value) ? value.map(String) : []
+    policy.value.inheritRelationIds = ids.length ? ids : undefined
+}
 function setJoinTarget(j: api.CubeJoinMapping) {
     j.toObjectId = outgoing.value.find(r => r.id === j.relationId)?.toObjectId || ''
     j.toAttributeId = ''
@@ -271,11 +287,13 @@ async function confirmRevoke() {
 }
 async function savePolicy() {
     if (!isOwner.value || !props.canEdit || savingPolicy.value || revokingPolicy.value) return
-    if (invalid(cubePolicyError(subjectUserId.value, policy.value, props.object.attributes, props.object.metrics))) return
+    const definition = { ...policy.value }
+    if (!definition.inheritRelationIds?.length) delete definition.inheritRelationIds
+    if (invalid(cubePolicyError(subjectUserId.value, definition, props.object.attributes, props.object.metrics, mapping.value.joins))) return
     const ticket = generation
     savingPolicy.value = true
     try {
-        await api.saveCubeReadPolicy(props.object.id, subjectUserId.value, policy.value)
+        await api.saveCubeReadPolicy(props.object.id, subjectUserId.value, definition)
         if (ticket === generation) MessagePlugin.success(t('kg.cube.saved'))
     } catch { if (ticket === generation) error.value = t('kg.cube.failed') }
     finally { if (ticket === generation) savingPolicy.value = false }

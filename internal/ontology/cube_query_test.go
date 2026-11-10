@@ -143,12 +143,14 @@ func TestCubeQueryRejectsBeforeLoad(t *testing.T) {
 	}{
 		{name: "unknown-attribute", b: CubeBusinessQuery{Kind: "detail", ObjectID: "order", AttributeIDs: []string{"title", "arbitrary.sql"}}},
 		{name: "name-not-ID", b: CubeBusinessQuery{Kind: "detail", ObjectID: "订单", AttributeIDs: []string{"title"}}},
-		{name: "missing-PK", b: CubeBusinessQuery{Kind: "detail", ObjectID: "order", AttributeIDs: []string{"amount"}}},
 		{name: "raw-operator", b: CubeBusinessQuery{Kind: "detail", ObjectID: "order", AttributeIDs: []string{"title"}, Filters: []CubeQueryFilter{{AttributeID: "title", Operator: "sql", Values: []string{"1=1"}}}}},
 		{name: "unselected-order", b: CubeBusinessQuery{Kind: "detail", ObjectID: "order", AttributeIDs: []string{"title"}, Order: []CubeQueryOrder{{MemberID: "amount", Direction: "asc"}}}},
-		{name: "masked-select", b: CubeBusinessQuery{Kind: "detail", ObjectID: "order", AttributeIDs: []string{"title", "amount"}}, mutate: cubeQueryMaskAmount},
 		{name: "masked-filter", b: CubeBusinessQuery{Kind: "detail", ObjectID: "order", AttributeIDs: []string{"title"}, Filters: []CubeQueryFilter{{AttributeID: "amount", Operator: "equals", Values: []string{"1"}}}}, mutate: cubeQueryMaskAmount},
 		{name: "masked-group", b: CubeBusinessQuery{Kind: "aggregate", ObjectID: "order", MetricIDs: []string{"total"}, GroupByIDs: []string{"amount"}}, mutate: cubeQueryMaskAmount},
+		{name: "masked-order", b: CubeBusinessQuery{Kind: "detail", ObjectID: "order", AttributeIDs: []string{"title", "amount"}, Order: []CubeQueryOrder{{MemberID: "amount", Direction: "asc"}}}, mutate: cubeQueryMaskAmount},
+		{name: "masked-key", b: CubeBusinessQuery{Kind: "detail", ObjectID: "order", AttributeIDs: []string{"title", "amount"}}, mutate: func(t *testing.T, _ *Engine, r *Repository, _ *PublishedReadView) {
+			require.NoError(t, r.DB().Create(&Attribute{ID: "title", TenantID: publishedTestTenant, ObjectID: "order", Mask: MaskMask}).Error)
+		}},
 		{name: "missing-policy", b: CubeBusinessQuery{Kind: "detail", ObjectID: "order", AttributeIDs: []string{"title"}}, mutate: func(t *testing.T, _ *Engine, r *Repository, _ *PublishedReadView) {
 			require.NoError(t, r.DB().Where("user_id = ?", "reader").Delete(&CubeReadPolicy{}).Error)
 		}},
@@ -259,3 +261,57 @@ func TestCubeQueryCapabilitySelectionAndAliasAmbiguity(t *testing.T) {
 // Keep this compile-time assertion close to the fake: the adapter must use only
 // the governed load API, never the client's SQL or unrestricted load methods.
 var _ cubeLoader = (*cubeQueryFakeLoader)(nil)
+
+// A model that picks IDs from kg_search routinely omits the primary key. The
+// plan adds the root grain instead of rejecting the query, so paging stays
+// correct; an explicitly selected key keeps the caller's column order.
+func TestCubeQueryDetailAddsMissingPrimaryKey(t *testing.T) {
+	e, _, view, fake := cubeQueryFixture(t)
+	var sawDimensions []string
+	original := fake.load
+	fake.load = func(ctx context.Context, q cubeclient.GovernedQuery) (*cubeclient.GovernedLoadResponse, error) {
+		sawDimensions = append([]string{}, q.Dimensions...)
+		return original(ctx, q)
+	}
+	result, err := e.QueryCubePublishedView(context.Background(), publishedTestTenant, "reader", view,
+		CubeBusinessQuery{Kind: "detail", ObjectID: "order", AttributeIDs: []string{"amount"}}, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"amount", "title"}, result.Columns,
+		"the grain is appended after the caller's own selection")
+	require.Len(t, sawDimensions, 2, "Cube must receive both the value column and the key")
+
+	// Already selected: order is preserved and the key is not duplicated.
+	result, err = e.QueryCubePublishedView(context.Background(), publishedTestTenant, "reader", view,
+		CubeBusinessQuery{Kind: "detail", ObjectID: "order", AttributeIDs: []string{"title", "amount"}}, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"title", "amount"}, result.Columns)
+}
+
+// The convenience must not widen authority: a primary key the reader may not
+// see still fails the whole plan rather than being quietly added.
+func TestCubeQueryDetailPrimaryKeyStillHonoursPolicy(t *testing.T) {
+	e, r, view, fake := cubeQueryFixture(t)
+	// Grant amount only; the key is outside the policy.
+	raw, err := json.Marshal(CubePolicyDefinition{Format: 1, AttributeIDs: []string{"amount"}, MetricIDs: []string{"total"}, AllowAll: true, Filters: []CubeRowFilter{}})
+	require.NoError(t, err)
+	require.NoError(t, r.DB().Model(&CubeReadPolicy{}).Where("object_id = ? AND user_id = ?", "order", "reader").Update("definition", raw).Error)
+	_, err = e.QueryCubePublishedView(context.Background(), publishedTestTenant, "reader", view,
+		CubeBusinessQuery{Kind: "detail", ObjectID: "order", AttributeIDs: []string{"amount"}}, nil)
+	require.Error(t, err)
+	require.Zero(t, fake.calls, "an unauthorized key must be rejected before any load")
+}
+
+// Aggregates are unaffected: grouping never gains an implicit key column.
+func TestCubeQueryAggregateDoesNotAddPrimaryKey(t *testing.T) {
+	e, _, view, fake := cubeQueryFixture(t)
+	var dimensions []string
+	original := fake.load
+	fake.load = func(ctx context.Context, q cubeclient.GovernedQuery) (*cubeclient.GovernedLoadResponse, error) {
+		dimensions = append([]string{}, q.Dimensions...)
+		return original(ctx, q)
+	}
+	_, err := e.QueryCubePublishedView(context.Background(), publishedTestTenant, "reader", view,
+		CubeBusinessQuery{Kind: "aggregate", ObjectID: "order", MetricIDs: []string{"total"}, GroupByIDs: []string{"amount"}}, nil)
+	require.NoError(t, err)
+	require.Len(t, dimensions, 1, "only the requested group-by column")
+}

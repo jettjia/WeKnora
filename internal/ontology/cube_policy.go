@@ -40,7 +40,14 @@ type CubePolicyDefinition struct {
 	MetricIDs    []string        `json:"metricIds"`
 	AllowAll     bool            `json:"allowAll"`
 	Filters      []CubeRowFilter `json:"filters"`
+	// InheritRelationIDs names this object's many_to_one/one_to_one Cube joins
+	// whose target row scope must also hold: every query on this object joins
+	// the target, so rows whose related record is invisible are excluded.
+	// Omitted when empty so existing policies keep their revision digest.
+	InheritRelationIDs []string `json:"inheritRelationIds,omitempty"`
 }
+
+const cubePolicyMaxInheritedRelations = 8
 
 func decodeCubePolicy(raw []byte) (*CubePolicyDefinition, error) {
 	if len(raw) == 0 || len(raw) > 32768 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
@@ -54,7 +61,7 @@ func decodeCubePolicy(raw []byte) (*CubePolicyDefinition, error) {
 		return nil, invalidInput("Cube read policy is invalid")
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || cqJSONFields(fields, []string{"format", "attributeIds", "metricIds", "allowAll", "filters"}, nil) != nil {
+	if json.Unmarshal(raw, &fields) != nil || cqJSONFields(fields, []string{"format", "attributeIds", "metricIds", "allowAll", "filters"}, []string{"inheritRelationIds"}) != nil {
 		return nil, invalidInput("Cube read policy fields are invalid")
 	}
 	var filters []json.RawMessage
@@ -98,8 +105,22 @@ func decodeCubePolicy(raw []byte) (*CubePolicyDefinition, error) {
 			}
 		}
 	}
+	if len(p.InheritRelationIDs) > cubePolicyMaxInheritedRelations {
+		return nil, invalidInput("Cube read policy inherits too many relations")
+	}
+	inherited := map[string]bool{}
+	for _, id := range p.InheritRelationIDs {
+		if id == "" || len(id) > 128 || inherited[id] {
+			return nil, invalidInput("Cube read policy inherited relations are invalid")
+		}
+		inherited[id] = true
+	}
 	sort.Strings(p.AttributeIDs)
 	sort.Strings(p.MetricIDs)
+	sort.Strings(p.InheritRelationIDs)
+	if len(p.InheritRelationIDs) == 0 {
+		p.InheritRelationIDs = nil
+	}
 	return &p, nil
 }
 
@@ -163,6 +184,23 @@ func (e *Engine) SaveCubeReadPolicy(ctx context.Context, tenantID uint64, userID
 			return nil, invalidInput("Cube row scope requires an unmasked object attribute")
 		}
 	}
+	if len(valid.InheritRelationIDs) > 0 {
+		// Inheritance needs the saved (draft) mapping now; publication and
+		// cubeMaterialFor re-check it against the pinned artifact.
+		mapping, err := e.repo.GetCubeObjectMapping(ctx, tenantID, objectID)
+		if err != nil {
+			return nil, invalidInput("Inherited Cube row scope requires a saved Cube mapping")
+		}
+		var definition CubeObjectMappingDefinition
+		if json.Unmarshal(mapping.Definition, &definition) != nil {
+			return nil, invalidInput("Inherited Cube row scope requires a valid Cube mapping")
+		}
+		for _, id := range valid.InheritRelationIDs {
+			if !cubeInheritableJoin(definition.Joins, id) {
+				return nil, invalidInput("Inherited Cube row scope must name a many-to-one or one-to-one Cube join of this object")
+			}
+		}
+	}
 	raw, _ = json.Marshal(valid)
 	row := &CubeReadPolicy{TenantID: tenantID, ObjectID: objectID, UserID: subjectID, Definition: raw, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	if err = e.repo.DB().WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "tenant_id"}, {Name: "object_id"}, {Name: "user_id"}}, DoUpdates: clause.AssignmentColumns([]string{"definition", "updated_at"})}).Create(row).Error; err != nil {
@@ -170,4 +208,16 @@ func (e *Engine) SaveCubeReadPolicy(ctx context.Context, tenantID uint64, userID
 	}
 	e.audit(ctx, tenantID, userID, "cube.policy.save", "object:"+objectID, map[string]any{"subjectId": subjectID})
 	return row, nil
+}
+
+// cubeInheritableJoin reports a join on which every source row has at most one
+// target row. An inner join on such an edge can only remove source rows, never
+// duplicate them, so measures keep their meaning.
+func cubeInheritableJoin(joins []CubeJoinMapping, relationID string) bool {
+	for _, j := range joins {
+		if j.RelationID == relationID {
+			return j.Relationship == "many_to_one" || j.Relationship == "one_to_one"
+		}
+	}
+	return false
 }

@@ -45,17 +45,34 @@ test('typed mapping validator rejects expressions, missing PK, nonnumeric aggreg
   assert.equal(controls.cubeMappingError({ ...mapping(), joins: [{ relationId: 'raw', toObjectId: 'other', fromAttributeId: 'pk', toAttributeId: 'pk', relationship: 'one_to_one' }] }, object, {}), 'joinInvalid')
 })
 
-test('policy validator requires explicit subject, grants and exactly one row scope; denies masked fields', () => {
+test('policy validator requires explicit subject, grants and exactly one row scope', () => {
   const validate = (p: CubePolicyDefinition, subject = 'user') => controls.cubePolicyError(subject, p, attrs, object.metrics)
   assert.equal(validate(policy()), '')
   assert.equal(validate(policy(), ''), 'subjectRequired')
-  assert.equal(validate({ ...policy(), attributeIds: ['secret'] }), 'grantsRequired')
   assert.equal(validate({ ...policy(), attributeIds: [] }), 'grantsRequired')
   assert.equal(validate({ ...policy(), allowAll: false }), 'scopeRequired')
   const filter = { attributeId: 'pk', operator: 'equals' as const, values: ['1'] }
   assert.equal(validate({ ...policy(), filters: [filter] }), 'scopeRequired')
   assert.equal(validate({ ...policy(), allowAll: false, filters: [filter] }), '')
+  // A masked field may be granted for backend-masked detail output...
+  assert.equal(validate({ ...policy(), attributeIds: ['pk', 'amount', 'secret'] }), '')
+  // ...but never as a row-scope or sort member.
   assert.equal(validate({ ...policy(), allowAll: false, filters: [{ ...filter, attributeId: 'secret' }] }), 'filterInvalid')
+  assert.equal(controls.cubeQueryError({ kind: 'detail', objectId: 'object', attributeIds: ['secret'], limit: 5 }, attrs, object.metrics), 'queryInvalid')
+})
+
+test('policy validator only allows inheritance over mapped many-to-one / one-to-one joins', () => {
+  const joins = [
+    { relationId: 'placed', relationship: 'many_to_one' },
+    { relationId: 'children', relationship: 'one_to_many' },
+  ]
+  const validate = (ids: string[]) => controls.cubePolicyError('user', { ...policy(), inheritRelationIds: ids }, attrs, object.metrics, joins)
+  assert.equal(validate([]), '')
+  assert.equal(validate(['placed']), '')
+  assert.equal(validate(['children']), 'inheritInvalid', 'a fan-out join would duplicate source rows')
+  assert.equal(validate(['unknown']), 'inheritInvalid')
+  assert.equal(validate(['placed', 'placed']), 'inheritInvalid')
+  assert.equal(validate(['1', '2', '3', '4', '5', '6', '7', '8', '9']), 'inheritInvalid')
 })
 
 test('query validator rejects masked members, wrong kinds, sort injection and out-of-budget limits', () => {

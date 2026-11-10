@@ -147,7 +147,8 @@ func TestCubeProbeMasksAndPoliciesDriveExpectedMembers(t *testing.T) {
 	result, err = f.e.VerifyCubePublication(context.Background(), publishedTestTenant, "reader", f.view.versionID)
 	require.NoError(t, err)
 	require.Equal(t, "compiled", result.Status)
-	require.Equal(t, 2, result.MemberCount)
+	// The masked key stays as an output-only dimension; its measures go.
+	require.Equal(t, 3, result.MemberCount)
 }
 
 func TestCubeProbeRequiresEditorAndExactVersion(t *testing.T) {

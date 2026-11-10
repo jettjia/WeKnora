@@ -304,13 +304,15 @@ func TestCubeMaterialExcludesMaskedAttributeAndDerivedMetricAndAliases(t *testin
 			includes := policy["member_level"].(map[string]any)["includes"].([]any)
 			amount := cubeSecurityMember(t, m, "order", "amount")
 			sum := cubeSecurityMember(t, m, "order", "sum-amount")
-			require.NotContains(t, includes, amount)
+			// The masked column is exposed only as a dimension the backend masks
+			// on output; aggregating its raw values must stay impossible.
+			require.Contains(t, includes, amount)
 			require.NotContains(t, includes, sum)
 			require.Contains(t, includes, cubeSecurityMember(t, m, "order", "title"))
 			for _, key := range []string{"dimensions", "measures"} {
 				for _, raw := range order[key].([]any) {
 					member := raw.(map[string]any)
-					if member["name"] == amount || member["name"] == sum {
+					if member["name"] == sum {
 						require.Equal(t, false, member["public"], "excluded members must stay private")
 					}
 				}

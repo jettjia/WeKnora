@@ -50,6 +50,28 @@ func newCubeRuntime(config CubeConfig) *cubeRuntime {
 	}
 	return &cubeRuntime{config: config, loader: cubeclient.New(config.URL, config.Secret, 15*time.Second)}
 }
+
+// GovernedCubeLoader is the governed load surface the engine calls. Callers
+// outside this package (an in-test Cube fixture, or a deployment that resolves
+// its endpoint dynamically) can substitute it; the engine still signs the same
+// security context and rechecks policy/material before and after the call.
+type GovernedCubeLoader interface {
+	GovernedLoad(context.Context, cubeclient.GovernedQuery) (*cubeclient.GovernedLoadResponse, error)
+}
+
+// SetGovernedCubeLoader replaces the governed loader only when Cube execution is
+// already configured. It cannot enable Cube on an engine built with Cube
+// disabled, so a misconfiguration cannot become reachable through this setter.
+func (e *Engine) SetGovernedCubeLoader(loader GovernedCubeLoader) error {
+	if e == nil || e.cube == nil || !e.cube.config.Enabled {
+		return invalidInput("Cube governed execution is not configured")
+	}
+	if loader == nil {
+		return invalidInput("Cube governed loader is required")
+	}
+	e.cube.loader = loader
+	return nil
+}
 func cubePolicyAllowsAttribute(model *cubeEffectiveModel, id string) bool {
 	if model == nil || model.Attributes[id].ID == "" || model.Attributes[id].Mask != "" {
 		return false
@@ -176,6 +198,19 @@ func (e *Engine) cubeMaterialFor(ctx context.Context, tenantID uint64, userID st
 				return nil, invalidInput("Cube policy metric no longer exists in this publication")
 			}
 		}
+		// Inheritance is checked against the pinned artifact, not the draft
+		// mapping it was saved with: a republished join kind must not widen it.
+		for _, id := range p.InheritRelationIDs {
+			inheritable := false
+			for _, j := range o.Joins {
+				if j.ID == id {
+					inheritable = j.Relationship == "many_to_one" || j.Relationship == "one_to_one"
+				}
+			}
+			if !inheritable {
+				return nil, invalidInput("Cube policy inherited relation is no longer applicable")
+			}
+		}
 		// Resolve the exact frozen target (including credential rotation) instead
 		// of admitting an unrelated connection with a recycled display name.
 		conn, err := e.publishedQueryConnection(ctx, tenantID, view, attrs)
@@ -248,14 +283,21 @@ func (e *Engine) cubeMaterialFor(ctx context.Context, tenantID uint64, userID st
 		}
 		if effective != nil {
 			allowed := map[string]bool{}
+			// Masked members are exposed to the backend only as plain dimensions:
+			// the query planner allows them solely as detail output columns and
+			// masks every returned value. They never become filters, sort keys,
+			// groups, grain, join keys or metric inputs.
+			outputOnly := map[string]bool{}
 			for _, id := range effective.Policy.AttributeIDs {
 				if effective.Attributes[id].Mask == "" {
 					allowed[id] = true
+				} else {
+					outputOnly[id] = true
 				}
 			}
 			included := []string{}
 			for _, member := range effective.Mapping.Dimensions {
-				if allowed[member.ID] {
+				if allowed[member.ID] || outputOnly[member.ID] {
 					included = append(included, member.Name)
 				}
 			}
@@ -289,8 +331,7 @@ func (e *Engine) cubeMaterialFor(ctx context.Context, tenantID uint64, userID st
 				row = map[string]any{"filters": filters}
 			}
 			// Mask/hash transformation is not silently approximated by Cube NULL
-			// masking: these members remain non-queryable until an equivalent trusted
-			// dialect expression is supported and verified end-to-end.
+			// masking: the backend applies maskValue to every returned cell.
 			cube["public"] = true
 			publicMembers := map[string]bool{}
 			for _, name := range included {

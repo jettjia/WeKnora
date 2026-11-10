@@ -271,6 +271,9 @@ export interface CubePolicyDefinition {
   metricIds: string[]
   allowAll: boolean
   filters: CubeRowFilter[]
+  // Many-to-one / one-to-one Cube joins whose target row scope this policy
+  // also enforces. Omitted (not empty) unless the policy enables inheritance.
+  inheritRelationIds?: string[]
 }
 export interface CubeBusinessQuery {
   kind: 'detail' | 'aggregate'

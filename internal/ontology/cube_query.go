@@ -3,6 +3,7 @@ package ontology
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -58,6 +59,9 @@ type cubeQueryPlan struct {
 	columns  []string
 	outputs  map[string]string
 	involved map[string]bool
+	// masked maps an output column (attribute ID) to its live mask; every
+	// returned cell in that column is rendered with maskValue.
+	masked map[string]string
 }
 type cubeQueryMember struct {
 	objectID string
@@ -168,6 +172,13 @@ func (e *Engine) executeCubeBusinessQuery(ctx context.Context, tenantID uint64, 
 			default:
 				return nil, invalidInput("Cube returned an invalid cell")
 			}
+			if mask := plan.masked[id]; mask != "" && value != nil {
+				if s, ok := value.(string); ok {
+					value = maskValue(mask, s)
+				} else {
+					value = maskValue(mask, fmt.Sprint(value))
+				}
+			}
 			if legacyOutputs != nil {
 				id = legacyOutputs[id]
 			}
@@ -209,7 +220,7 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 	if limit == 0 || limit > 100 {
 		limit = 100
 	}
-	plan := &cubeQueryPlan{query: cubeclient.GovernedQuery{Ungrouped: b.Kind == "detail", Limit: limit, Offset: b.Offset}, outputs: map[string]string{}, involved: map[string]bool{b.ObjectID: true}}
+	plan := &cubeQueryPlan{query: cubeclient.GovernedQuery{Ungrouped: b.Kind == "detail", Limit: limit, Offset: b.Offset}, outputs: map[string]string{}, involved: map[string]bool{b.ObjectID: true}, masked: map[string]string{}}
 	root, ok := view.objects[b.ObjectID]
 	if !ok || root.Status != ObjectPublished || !allowed[root.DomainID] || material.Models[b.ObjectID] == nil {
 		return fail()
@@ -262,6 +273,25 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 		plan.involved[m.objectID] = true
 		return m, true
 	}
+	// maskedOutput admits a granted masked attribute as a detail output column
+	// only; the caller records the mask and every returned cell is masked.
+	maskedOutput := func(id string) (cubeQueryMember, string, bool) {
+		m, ok := members[id]
+		if !ok || m.attr == nil {
+			return m, "", false
+		}
+		model := material.Models[m.objectID]
+		a, exists := model.Attributes[id]
+		if !exists || a.Mask == "" || !cubeHasID(model.Policy.AttributeIDs, id) {
+			return m, "", false
+		}
+		o, exists := view.objects[m.objectID]
+		if !exists || o.Status != ObjectPublished || !allowed[o.DomainID] {
+			return m, "", false
+		}
+		plan.involved[m.objectID] = true
+		return m, a.Mask, true
+	}
 	metric := func(id string) (cubeQueryMember, bool) {
 		m, ok := members[id]
 		if !ok || m.metric == nil {
@@ -313,7 +343,31 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 		}
 		for _, id := range b.AttributeIDs {
 			m, ok := attribute(id)
+			mask := ""
+			if !ok {
+				m, mask, ok = maskedOutput(id)
+			}
 			if !ok || !add(id, m) {
+				return fail()
+			}
+			if mask != "" {
+				plan.masked[id] = mask
+			}
+			plan.query.Dimensions = append(plan.query.Dimensions, m.member)
+		}
+		// A detail page is deduplicated and paginated by grain, so Cube needs
+		// every primary-key dimension present. Callers (especially a model
+		// choosing IDs from kg_search) routinely omit them; adding the root
+		// grain here is the same authority decision the caller already made by
+		// querying this object, and it makes stable paging possible instead of
+		// failing with an opaque rejection. An explicitly selected key is left
+		// where the caller put it, so column order stays predictable.
+		for _, pk := range material.Models[b.ObjectID].Mapping.Grain.AttributeIDs {
+			if selected[pk] {
+				continue
+			}
+			m, ok := attribute(pk)
+			if !ok || !add(pk, m) {
 				return fail()
 			}
 			plan.query.Dimensions = append(plan.query.Dimensions, m.member)
@@ -383,8 +437,42 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 	if !rootSelected {
 		return fail()
 	}
-	if !cubeQueryJoins(view, material, b, allowed, plan, attribute) {
+	inherited, ok := cubeInheritedRelations(material, b)
+	if !ok {
 		return fail()
+	}
+	joinQuery := b
+	joinQuery.RelationIDs = append([]string{}, b.RelationIDs...)
+	for _, id := range inherited {
+		// cubeQueryJoins rejects a repeated relation ID.
+		if !cubeHasID(b.RelationIDs, id) {
+			joinQuery.RelationIDs = append(joinQuery.RelationIDs, id)
+		}
+	}
+	if len(joinQuery.RelationIDs) > 32 || !cubeQueryJoins(view, material, joinQuery, allowed, plan, attribute) {
+		return fail()
+	}
+	// An inherited relation joins its target only to apply the target's row
+	// scope: a `set` filter on the target key makes Cube enforce that cube's
+	// row-level policy in WHERE and drops rows whose related record is
+	// missing. The edge is many-to-one, so detail rows stay unique by the root
+	// grain and measures are not fanned out.
+	inheritedOnly := map[string]bool{}
+	for _, id := range inherited {
+		join, ok := cubeJoinByID(material, id)
+		if !ok {
+			return fail()
+		}
+		key, ok := attribute(join.ToAttributeID)
+		if !ok {
+			return fail()
+		}
+		plan.query.Filters = append(plan.query.Filters, cubeclient.GovernedFilter{Member: key.member, Operator: "set"})
+		// A target the caller also joined explicitly keeps the normal detail
+		// grain rule; one joined only for its scope contributes no columns.
+		if !cubeHasID(b.RelationIDs, id) {
+			inheritedOnly[join.ToObjectID] = true
+		}
 	}
 	for id := range plan.involved {
 		model := material.Models[id]
@@ -392,7 +480,7 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 			return fail()
 		}
 		for _, pk := range model.Mapping.Grain.AttributeIDs {
-			if _, ok := attribute(pk); !ok || (b.Kind == "detail" && !selected[pk]) {
+			if _, ok := attribute(pk); !ok || (b.Kind == "detail" && !inheritedOnly[id] && !selected[pk]) {
 				return fail()
 			}
 		}
@@ -400,7 +488,8 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 	ordered := map[string]bool{}
 	for _, o := range b.Order {
 		m, exists := members[o.MemberID]
-		if !exists || !selected[o.MemberID] || ordered[o.MemberID] || (o.Direction != "asc" && o.Direction != "desc") {
+		// Sorting by a masked column would reveal the order of hidden values.
+		if !exists || !selected[o.MemberID] || plan.masked[o.MemberID] != "" || ordered[o.MemberID] || (o.Direction != "asc" && o.Direction != "desc") {
 			return fail()
 		}
 		ordered[o.MemberID] = true
@@ -411,7 +500,9 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 	tieIDs := append([]string{}, b.GroupByIDs...)
 	if b.Kind == "detail" {
 		for id := range plan.involved {
-			tieIDs = append(tieIDs, material.Models[id].Mapping.Grain.AttributeIDs...)
+			if !inheritedOnly[id] {
+				tieIDs = append(tieIDs, material.Models[id].Mapping.Grain.AttributeIDs...)
+			}
 		}
 	}
 	if b.TimeDimension != nil && b.TimeDimension.Granularity != "" {
@@ -434,6 +525,51 @@ func cubeHasID(ids []string, id string) bool {
 		}
 	}
 	return false
+}
+
+func cubeJoinByID(material *cubeMaterial, id string) (cubemodel.JoinSpec, bool) {
+	for _, o := range material.Artifact.Manifest.Source.Objects {
+		for _, j := range o.Joins {
+			if j.ID == id {
+				return j, true
+			}
+		}
+	}
+	return cubemodel.JoinSpec{}, false
+}
+
+// cubeInheritedRelations returns the relations whose target row scope the
+// query must also satisfy, following inheritance transitively from the root
+// (order → customer → region). A required relation that cannot be resolved
+// fails the whole query closed.
+func cubeInheritedRelations(material *cubeMaterial, b CubeBusinessQuery) ([]string, bool) {
+	var out []string
+	seen := map[string]bool{}
+	queue := []string{b.ObjectID}
+	for visited := map[string]bool{}; len(queue) > 0; {
+		objectID := queue[0]
+		queue = queue[1:]
+		if visited[objectID] {
+			continue
+		}
+		visited[objectID] = true
+		model := material.Models[objectID]
+		if model == nil || model.Policy == nil {
+			continue
+		}
+		for _, id := range model.Policy.InheritRelationIDs {
+			join, ok := cubeJoinByID(material, id)
+			if !ok || material.Models[join.ToObjectID] == nil {
+				return nil, false
+			}
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+			queue = append(queue, join.ToObjectID)
+		}
+	}
+	return out, true
 }
 func cubeDateRange(values []string) bool {
 	if len(values) != 2 {
