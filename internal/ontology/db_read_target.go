@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 	"strings"
+
+	"github.com/Tencent/WeKnora/internal/cubemodel"
 )
 
 const dbReadTargetFormat = 1
@@ -112,16 +114,11 @@ func validDBReadErrorCode(code string) bool {
 	return false
 }
 
+// dbReadIdentifier must accept exactly what the Cube generator accepts, so one
+// business model can bind either executor. The shared rule rejects every
+// SQL-quoting and Cube f-string metacharacter while allowing Unicode names.
 func dbReadIdentifier(value string) bool {
-	if value == "" {
-		return false
-	}
-	for _, r := range value {
-		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '$') {
-			return false
-		}
-	}
-	return true
+	return cubemodel.ValidPhysicalIdentifierChars(value)
 }
 
 func dbReadTargetHash(connectionID, endpointHash string, target *DBReadTarget) string {

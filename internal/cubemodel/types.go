@@ -6,9 +6,12 @@
 // runtime/policy overlay must authorize queries and bind verified datasource
 // targets. Artifact hashes provide integrity, not publisher authentication.
 //
-// Version 1 requires exactly one declared primary-key attribute per object.
-// Multiple primary_key dimensions do not express compound-key semantics safely
-// in Cube, so composite keys are explicitly rejected rather than approximated.
+// Objects declare one or more primary-key attributes. Several primary_key
+// dimensions are Cube's own composite-key representation: Cube ANDs them in
+// grain joins, deduplication and ungrouped-query checks, so a compound key is
+// expressed directly instead of being approximated by the first column.
+// All key columns must also be granted by the read policy (the effective
+// overlay enforces that), because Cube needs them to count rows.
 package cubemodel
 
 const (
@@ -25,6 +28,9 @@ const (
 	MaxIDBytes         = 128
 	MaxIdentifierBytes = 64 // MySQL; PostgreSQL is limited to 63 bytes below.
 	MaxNameBytes       = 256
+	// MaxPrimaryKeyAttributes bounds a compound key. Cube ANDs every primary_key
+	// dimension, and the generated join SQL stays single-column.
+	MaxPrimaryKeyAttributes = 8
 	MaxSourceBytes     = 8 << 20
 	MaxManifestBytes   = 16 << 20
 	MaxModelBytes      = 2 << 20

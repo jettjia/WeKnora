@@ -52,12 +52,16 @@ func TestDBReadSQLExactDialects(t *testing.T) {
 			}
 		})
 	}
-	for _, identifier := range []string{"", "a-b", "x.y", "a\"b", "a]b", "a`b", "a b", "表", "x;drop"} {
+	for _, identifier := range []string{"", "a-b", "x.y", "a\"b", "a]b", "a`b", "a b", "x;drop", "a{b}", "x--y", "a\u200bb"} {
 		_, _, err := dbReadSQL("postgres", &DBReadTarget{Schema: identifier, Table: "Order"}, attrs, nil, 1)
 		require.Error(t, err, identifier)
 		_, _, err = dbReadSQL("postgres", &DBReadTarget{Schema: "public", Table: "Order"}, []Attribute{{Bind: "source.Order." + identifier}}, nil, 1)
 		require.Error(t, err, identifier)
 	}
+	// Non-ASCII names are quoted exactly, never rewritten.
+	text, _, err := dbReadSQL("postgres", &DBReadTarget{Schema: "销售", Table: "订单"}, []Attribute{{Bind: "source.订单.订单号"}}, nil, 1)
+	require.NoError(t, err)
+	require.Equal(t, `SELECT "订单号" FROM "销售"."订单" LIMIT 1`, text)
 }
 
 func dbReadQueryFixture(t *testing.T, dbType, schema string) (*Engine, *Repository, *Connection, []Attribute, *DBReadTarget) {

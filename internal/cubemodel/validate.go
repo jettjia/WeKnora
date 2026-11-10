@@ -12,9 +12,8 @@ import (
 )
 
 var (
-	stableID   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]*$`)
-	identifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	digest     = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	stableID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]*$`)
+	digest   = regexp.MustCompile(`^[a-f0-9]{64}$`)
 )
 
 // DecodeSource rejects unknown fields, duplicate JSON keys, trailing values and
@@ -137,12 +136,36 @@ func exactKeys(given, exact any) error {
 }
 
 func validID(id string) bool { return len(id) <= MaxIDBytes && stableID.MatchString(id) }
+
+// ValidPhysicalIdentifierChars is the shared character rule for a physical
+// schema/table/column name that can be quoted exactly. Generated model SQL is a
+// Cube f-string template and the direct read path interpolates the same names,
+// so the allowlist excludes every character special to either: quotes,
+// backticks, brackets, braces, semicolons, comment markers, whitespace, control
+// characters and bidi/format overrides. Unicode letters and digits are accepted
+// (real ERP schemas use Chinese column names); a leading digit is fine because
+// the name is always quoted. Length limits stay dialect-specific.
+func ValidPhysicalIdentifierChars(id string) bool {
+	if id == "" || !utf8.ValidString(id) {
+		return false
+	}
+	for _, r := range id {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '$' {
+			return false
+		}
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return false
+		}
+	}
+	return true
+}
+
 func validIdentifier(dialect, id string) bool {
 	limit := MaxIdentifierBytes
 	if dialect == "postgres" {
 		limit = 63 // Avoid PostgreSQL silently truncating a longer identifier.
 	}
-	return len(id) <= limit && identifier.MatchString(id)
+	return len(id) <= limit && ValidPhysicalIdentifierChars(id)
 }
 
 // Validate checks the full reference graph and all bounds before generation.
@@ -197,8 +220,8 @@ func Validate(spec SourceSpec) error {
 		if len(o.Attributes) == 0 || len(o.Attributes) > MaxAttributes {
 			return fmt.Errorf("object %q attributes count must be 1..%d", o.ID, MaxAttributes)
 		}
-		if len(o.PrimaryKeyIDs) != 1 {
-			return fmt.Errorf("object %q must have exactly one primary key; compound primary keys unsupported", o.ID)
+		if len(o.PrimaryKeyIDs) == 0 || len(o.PrimaryKeyIDs) > MaxPrimaryKeyAttributes {
+			return fmt.Errorf("object %q must have 1..%d primary key attributes", o.ID, MaxPrimaryKeyAttributes)
 		}
 		attrs := map[string]AttributeSpec{}
 		columns := map[string]bool{}
@@ -224,8 +247,12 @@ func Validate(spec SourceSpec) error {
 			}
 			attrs[a.ID] = a
 		}
-		if _, ok := attrs[o.PrimaryKeyIDs[0]]; !ok {
-			return fmt.Errorf("object %q has unknown primary-key attribute", o.ID)
+		pkSeen := map[string]bool{}
+		for _, id := range o.PrimaryKeyIDs {
+			if _, ok := attrs[id]; !ok || pkSeen[id] {
+				return fmt.Errorf("object %q has unknown or duplicate primary-key attribute", o.ID)
+			}
+			pkSeen[id] = true
 		}
 		if len(o.Metrics) > MaxMetrics || len(o.Joins) > MaxJoins {
 			return fmt.Errorf("object %q exceeds metric/join bounds", o.ID)
@@ -281,18 +308,22 @@ func Validate(spec SourceSpec) error {
 			if !fromOK || !toOK || fromAttr.Type != toAttr.Type {
 				return fmt.Errorf("join %q has missing or incompatible attributes", j.ID)
 			}
+			// Cube join SQL is a single column comparison, so a key-based
+			// relationship is only expressible when that endpoint's key is one
+			// column. A compound-key object can still be a query root.
 			switch j.Relationship {
 			case "many_to_one":
-				if to.PrimaryKeyIDs[0] != j.ToAttributeID {
-					return fmt.Errorf("many_to_one target must be primary key")
+				if len(to.PrimaryKeyIDs) != 1 || to.PrimaryKeyIDs[0] != j.ToAttributeID {
+					return fmt.Errorf("many_to_one target must be a single-column primary key")
 				}
 			case "one_to_many":
-				if o.PrimaryKeyIDs[0] != j.FromAttributeID {
-					return fmt.Errorf("one_to_many source must be primary key")
+				if len(o.PrimaryKeyIDs) != 1 || o.PrimaryKeyIDs[0] != j.FromAttributeID {
+					return fmt.Errorf("one_to_many source must be a single-column primary key")
 				}
 			case "one_to_one":
-				if o.PrimaryKeyIDs[0] != j.FromAttributeID || to.PrimaryKeyIDs[0] != j.ToAttributeID {
-					return fmt.Errorf("one_to_one endpoints must be primary keys")
+				if len(o.PrimaryKeyIDs) != 1 || o.PrimaryKeyIDs[0] != j.FromAttributeID ||
+					len(to.PrimaryKeyIDs) != 1 || to.PrimaryKeyIDs[0] != j.ToAttributeID {
+					return fmt.Errorf("one_to_one endpoints must be single-column primary keys")
 				}
 			default:
 				return fmt.Errorf("invalid join relationship %q", j.Relationship)

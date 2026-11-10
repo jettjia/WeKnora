@@ -275,7 +275,15 @@ func TestValidateRejectsInvalidGraphAndBounds(t *testing.T) {
 		{"unknown dialect", func(s *SourceSpec) { s.Objects[0].Dialect = "sqlite" }},
 		{"inconsistent dialect", func(s *SourceSpec) { s.Objects[0].Dialect = "postgres" }},
 		{"missing PK", func(s *SourceSpec) { s.Objects[0].PrimaryKeyIDs = nil }},
-		{"compound PK", func(s *SourceSpec) { s.Objects[0].PrimaryKeyIDs = []string{"id", "amount"} }},
+		{"too many PK", func(s *SourceSpec) {
+			ids := []string{}
+			for i := 0; i <= MaxPrimaryKeyAttributes; i++ {
+				id := "k" + string(rune('a'+i))
+				ids = append(ids, id)
+				s.Objects[0].Attributes = append(s.Objects[0].Attributes, AttributeSpec{ID: id, Column: "c" + string(rune('a'+i)), Type: "string"})
+			}
+			s.Objects[0].PrimaryKeyIDs = ids
+		}},
 		{"duplicate PK", func(s *SourceSpec) { s.Objects[0].PrimaryKeyIDs = []string{"id", "id"} }},
 		{"unknown PK", func(s *SourceSpec) { s.Objects[0].PrimaryKeyIDs = []string{"unknown"} }},
 		{"no attributes", func(s *SourceSpec) { s.Objects[0].Attributes = nil }},
@@ -331,7 +339,7 @@ func TestValidateRejectsInvalidGraphAndBounds(t *testing.T) {
 }
 
 func TestHostileIdentifiersRejectedNotSanitized(t *testing.T) {
-	hostile := []string{"", "two words", "a.b", "a/b", "../x", "a\\b", "x`", `x"`, "x'", "x;DROP_TABLE", "a--b", "a/*b*/", "${process.exit()}", "{CUBE}", "a\n", "a\x00b", "é", "\u202ex", strings.Repeat("a", MaxIdentifierBytes+1)}
+	hostile := []string{"", "two words", "a.b", "a/b", "../x", "a\\b", "x`", `x"`, "x'", "x;DROP_TABLE", "a--b", "a/*b*/", "${process.exit()}", "{CUBE}", "{{x}}", "a\n", "a\tb", "a\x00b", "\u202ex", "a\u200bb", strings.Repeat("a", MaxIdentifierBytes+1)}
 	for _, value := range hostile {
 		for _, field := range []string{"table", "schema", "column"} {
 			if value == "" && field == "schema" {
@@ -492,5 +500,106 @@ func TestValidateArtifactRejectsMutations(t *testing.T) {
 	}
 	if err := ValidateArtifact(nil); err == nil {
 		t.Fatal("accepted nil")
+	}
+}
+
+// A compound key is expressed as several primary_key dimensions. Cube ANDs them
+// for row counting and deduplication, so the generator must mark every key
+// column and record the whole grain in the manifest.
+func TestCompoundPrimaryKeyGeneratesEveryKeyDimension(t *testing.T) {
+	s := sample()
+	s.Objects[0].Attributes = append(s.Objects[0].Attributes, AttributeSpec{ID: "tenant", Column: "Tenant", Type: "string"})
+	s.Objects[0].PrimaryKeyIDs = []string{"id", "tenant"}
+
+	artifact, err := Build(s)
+	if err != nil {
+		t.Fatalf("compound key must build: %v", err)
+	}
+	var grain []string
+	for _, m := range artifact.Manifest.Models {
+		if m.ObjectID == "orders" {
+			grain = m.Grain.AttributeIDs
+		}
+	}
+	if !reflect.DeepEqual(grain, []string{"id", "tenant"}) {
+		t.Fatalf("grain mismatch: %v", grain)
+	}
+	for _, m := range artifact.Manifest.Models {
+		if m.ObjectID != "orders" {
+			continue
+		}
+		var doc cubeDocument
+		if err := yaml.NewDecoder(bytes.NewReader(artifact.Files[m.File])).Decode(&doc); err != nil {
+			t.Fatal(err)
+		}
+		marked := map[string]bool{}
+		for _, d := range doc.Cubes[0].Dimensions {
+			if d.PrimaryKey {
+				marked[memberID(t, m, d.Name)] = true
+			}
+		}
+		if len(marked) != 2 || !marked["id"] || !marked["tenant"] {
+			t.Fatalf("every key column must carry primaryKey: %v", marked)
+		}
+	}
+}
+
+func memberID(t *testing.T, m ModelMapping, member string) string {
+	t.Helper()
+	for _, entry := range m.Dimensions {
+		if entry.Name == member {
+			return entry.ID
+		}
+	}
+	t.Fatalf("unmapped generated member %q", member)
+	return ""
+}
+
+// Cube join SQL is one column comparison, so a key-based join cannot name a
+// compound endpoint. The rejection must name the single-column rule, not claim
+// that compound keys are unsupported in general.
+func TestCompoundKeyRejectedAsJoinEndpoint(t *testing.T) {
+	s := sample()
+	for i := range s.Objects {
+		if s.Objects[i].ID == "customers" {
+			s.Objects[i].Attributes = append(s.Objects[i].Attributes, AttributeSpec{ID: "region", Column: "Region", Type: "string"})
+			s.Objects[i].PrimaryKeyIDs = []string{"id", "region"}
+		}
+	}
+	if err := Validate(s); err == nil || !strings.Contains(err.Error(), "single-column primary key") {
+		t.Fatalf("expected a single-column join rule, got %v", err)
+	}
+	// The same compound key is fine when nothing joins to it.
+	s.Objects[0].Joins = nil
+	if err := Validate(s); err != nil {
+		t.Fatalf("compound key must be valid as a query root: %v", err)
+	}
+}
+
+// Real ERP schemas use non-ASCII column and table names. Those are safe because
+// the generator quotes them; only quoting/template metacharacters stay rejected.
+func TestUnicodeIdentifiersAcceptedAndQuoted(t *testing.T) {
+	s := sample()
+	s.Objects[0].Schema = "销售"
+	s.Objects[0].Table = "订单"
+	s.Objects[0].Attributes[0].Column = "订单号"
+	s.Objects[1].Table = "客户"
+	s.Objects[1].Attributes[0].Column = "客户编号"
+	s.Objects[0].Joins[0].FromAttributeID = "id"
+	s.Objects[0].Joins[0].ToAttributeID = "id"
+	artifact := built(t, s)
+	joined := ""
+	for _, content := range artifact.Files {
+		joined += string(content)
+	}
+	for _, want := range []string{"`订单号`", "`销售`.`订单`", "`客户编号`", "`客户`"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("generated models must quote the exact identifier %s:\n%s", want, joined)
+		}
+	}
+	// Length limits are byte-based and dialect-specific.
+	s.Objects[0].Table = strings.Repeat("订", 22) // 66 bytes
+	if _, err := Build(s); err == nil {
+		t.Fatal("MySQL identifier longer than the byte limit must be rejected")
 	}
 }

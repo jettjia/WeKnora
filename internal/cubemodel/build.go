@@ -144,13 +144,17 @@ func Build(spec SourceSpec) (*Artifact, error) {
 		mapping := ModelMapping{ObjectID: o.ID, ModelName: name, SQLAlias: alias, DatasourceID: o.DatasourceID, File: filename,
 			Grain: Grain{Kind: "primary_key", AttributeIDs: append([]string{}, o.PrimaryKeyIDs...)}, Dimensions: []MemberMapping{}, Measures: []MemberMapping{}, Joins: []JoinMapping{}}
 		attrs := map[string]AttributeSpec{}
+		primary := map[string]bool{}
+		for _, id := range o.PrimaryKeyIDs {
+			primary[id] = true
+		}
 		for _, a := range o.Attributes {
 			attrs[a.ID] = a
 			member := dimensionName(o.ID, a.ID)
 			if err := registerName(members, member, "attribute:"+a.ID); err != nil {
 				return nil, err
 			}
-			cube.Dimensions = append(cube.Dimensions, cubeDimension{Name: member, SQL: columnSQL(o, a), Type: a.Type, PrimaryKey: o.PrimaryKeyIDs[0] == a.ID})
+			cube.Dimensions = append(cube.Dimensions, cubeDimension{Name: member, SQL: columnSQL(o, a), Type: a.Type, PrimaryKey: primary[a.ID]})
 			mapping.Dimensions = append(mapping.Dimensions, MemberMapping{ID: a.ID, Name: member, Member: name + "." + member})
 		}
 		for _, m := range o.Metrics {

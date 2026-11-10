@@ -203,8 +203,10 @@ func cubeAttributeType(typ string) string {
 }
 
 func validateCubeMapping(tenantID uint64, object Object, d CubeObjectMappingDefinition, objects []Object, attrs []Attribute, metrics []Metric, rels []Relation) error {
-	if tenantID == 0 || object.TenantID != tenantID || object.DomainID == "" || !cqReferenceID(object.ID) || len(d.PrimaryKeyAttributeIDs) != 1 || len(d.Metrics) > cubemodel.MaxMetrics || len(d.Joins) > cubemodel.MaxJoins {
-		return invalidInput("Cube mapping requires one primary key and bounded definitions")
+	if tenantID == 0 || object.TenantID != tenantID || object.DomainID == "" || !cqReferenceID(object.ID) ||
+		len(d.PrimaryKeyAttributeIDs) == 0 || len(d.PrimaryKeyAttributeIDs) > cubemodel.MaxPrimaryKeyAttributes ||
+		len(d.Metrics) > cubemodel.MaxMetrics || len(d.Joins) > cubemodel.MaxJoins {
+		return invalidInput("Cube mapping requires a bounded primary key and definitions")
 	}
 	attributes := map[string]Attribute{}
 	for _, a := range attrs {
@@ -222,8 +224,15 @@ func validateCubeMapping(tenantID uint64, object Object, d CubeObjectMappingDefi
 		}
 		return a, nil
 	}
-	if _, err := checkAttr(d.PrimaryKeyAttributeIDs[0], object.ID); err != nil {
-		return err
+	pkSeen := map[string]bool{}
+	for _, id := range d.PrimaryKeyAttributeIDs {
+		if pkSeen[id] {
+			return invalidInput("Cube primary key attributes are duplicated")
+		}
+		pkSeen[id] = true
+		if _, err := checkAttr(id, object.ID); err != nil {
+			return err
+		}
 	}
 	metricIDs := map[string]bool{}
 	for _, m := range metrics {
@@ -289,8 +298,9 @@ func validateCubeMapping(tenantID uint64, object Object, d CubeObjectMappingDefi
 		default:
 			return invalidInput("Cube join relationship is unsupported")
 		}
-		if (j.Relationship == "one_to_many" || j.Relationship == "one_to_one") && d.PrimaryKeyAttributeIDs[0] != j.FromAttributeID {
-			return invalidInput("Cube join source must be primary key")
+		if (j.Relationship == "one_to_many" || j.Relationship == "one_to_one") &&
+			(len(d.PrimaryKeyAttributeIDs) != 1 || d.PrimaryKeyAttributeIDs[0] != j.FromAttributeID) {
+			return invalidInput("Cube join source must be a single-column primary key")
 		}
 	}
 	return nil

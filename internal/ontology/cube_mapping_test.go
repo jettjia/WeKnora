@@ -140,7 +140,7 @@ func TestCubeMappingMembershipAndShape(t *testing.T) {
 	require.NoError(t, err)
 	for _, mutate := range []func(*CubeObjectMappingDefinition){
 		func(d *CubeObjectMappingDefinition) { d.PrimaryKeyAttributeIDs = nil },
-		func(d *CubeObjectMappingDefinition) { d.PrimaryKeyAttributeIDs = []string{attrs[0].ID, attrs[1].ID} },
+		func(d *CubeObjectMappingDefinition) { d.PrimaryKeyAttributeIDs = []string{attrs[0].ID, attrs[0].ID} },
 		func(d *CubeObjectMappingDefinition) { d.PrimaryKeyAttributeIDs = []string{"unknown"} },
 		func(d *CubeObjectMappingDefinition) { d.Metrics[0].MetricID = "foreign" },
 		func(d *CubeObjectMappingDefinition) { d.Metrics[0].Aggregation = "SELECT secret-canary" },

@@ -193,10 +193,10 @@ func TestDBReadTargetContractTamperAndStrictIdentifiers(t *testing.T) {
 		mutate(&copyBinding)
 		require.Error(t, validateDBReadTargetContract(copyBinding, attrs[0]))
 	}
-	for _, name := range []string{"id", "A_09", "valid$"} {
+	for _, name := range []string{"id", "A_09", "valid$", "订单号", "客户_编号", "é"} {
 		require.True(t, dbReadIdentifier(name))
 	}
-	for _, name := range []string{"", "id ", "a-b", "a.b", "a b", "é", "[id]", "id;"} {
+	for _, name := range []string{"", "id ", "a-b", "a.b", "a b", "[id]", "id;", "a{b}", "a`b", `a"b`, "a\u200bb"} {
 		require.False(t, dbReadIdentifier(name), name)
 	}
 }
