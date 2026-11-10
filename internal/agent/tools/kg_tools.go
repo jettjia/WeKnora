@@ -130,7 +130,7 @@ var kgQueryTool = BaseTool{
 	name: ToolKgQuery,
 	description: `Query structured business data through this run's fixed published ontology and current domain/read-policy scope.
 - First use kg_search to discover publication-stable object, attribute, metric and relation IDs. Only published Cube mappings and explicitly permitted members are queryable; discovery is not a grant.
-- kind="detail" selects attributeIds (include the published primary-key attributes); kind="aggregate" selects metricIds with optional groupByIds/timeDimension. Use relationIds only for explicit published join paths.
+- kind="detail" selects attributeIds; the server adds the object's published primary key to the output automatically, so omit it unless you want it in a specific column order. kind="aggregate" selects metricIds with optional groupByIds/timeDimension. Use relationIds only for explicit published join paths.
 - Inputs are business IDs and typed filters/order, never SQL, physical names, Cube members or arbitrary Cube JSON. No workspace/latest fallback.
 - Results are structured data, NOT document evidence. Respect returned publication provenance and metadata coverage/truncated/observedAt; a page is not a full-source count.
 - For policy, definitions or context, separately use search_knowledge and read_document within their current knowledge-base scope when available. Cite only real document/chunk handles returned by those tools. No automatic evidence links are created; never invent citations or claim a structured row is document evidence.`,
@@ -139,7 +139,7 @@ var kgQueryTool = BaseTool{
   "properties":{
     "kind":{"type":"string","enum":["detail","aggregate"],"description":"detail requires attributeIds; aggregate requires metricIds and forbids attributeIds"},
     "objectId":{"type":"string","minLength":1,"description":"Stable published object_id from kg_search"},
-    "attributeIds":{"type":"array","maxItems":32,"uniqueItems":true,"items":{"type":"string","minLength":1},"description":"Detail selection, including each involved object's primary-key attributes"},
+    "attributeIds":{"type":"array","maxItems":32,"uniqueItems":true,"items":{"type":"string","minLength":1},"description":"Detail selection. The object's primary key is appended automatically; select it yourself only to control column order"},
     "metricIds":{"type":"array","maxItems":32,"uniqueItems":true,"items":{"type":"string","minLength":1},"description":"Aggregate selection of published metric_id values"},
     "groupByIds":{"type":"array","maxItems":32,"uniqueItems":true,"items":{"type":"string","minLength":1}},
     "relationIds":{"type":"array","maxItems":32,"uniqueItems":true,"items":{"type":"string","minLength":1},"description":"Published relation element_id values for an explicit join path"},
@@ -172,6 +172,7 @@ var kgQuerySQLTool = BaseTool{
 - Whitelist: only the object's bound columns can be selected or filtered; LIMIT is capped at 50.
 - Data is pushed down to the source database in real time (read-only); no data is copied into the platform.
 - Filters keys accept the bound column name or the attribute name.
+- NO ordering: rows come back in the source's natural/primary-key order, and there is no sort parameter. If the request needs "top N by X", "highest/lowest", or any ordering, use kg_query with order instead of this tool.
 - Legacy compatibility output uses physical column labels. A published Cube mapping runs through governed Cube execution with no raw SQL output; use kg_query for stable-ID detail/aggregate queries.`,
 	schema: utils.GenerateSchema[KgQuerySQLInput](),
 }
