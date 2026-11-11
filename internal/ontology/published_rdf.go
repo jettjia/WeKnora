@@ -206,12 +206,19 @@ func renderPublishedProjection(v *Version) ([]ProjectionDomain, string, error) {
 }
 
 func publishedDatatype(kind string) (string, error) {
-	switch kind {
-	case AttrString, AttrEnum, AttrDecimal, AttrInteger, AttrDate, AttrBoolean:
-		return xsdFor(kind), nil
-	default:
-		return "", invalidInput("不支持的发布属性类型 %q", kind)
+	// An empty type means "unset" in the attribute editor; render it as string
+	// rather than failing, since a published snapshot is immutable and a single
+	// bad row used to degrade the whole projection and empty kg_catalog.
+	if strings.TrimSpace(kind) == "" {
+		return xsdFor(AttrString), nil
 	}
+	// Canonical types render directly; legacy spellings ("number", "datetime")
+	// are accepted too. A published snapshot is immutable, so versions written
+	// before CanonicalAttrType existed must still render.
+	if canonical, ok := CanonicalAttrType(kind); ok {
+		return xsdFor(canonical), nil
+	}
+	return "", invalidInput("不支持的发布属性类型 %q", kind)
 }
 
 // Minimal saved SHACL contract (not arbitrary raw SHACL): array entries contain

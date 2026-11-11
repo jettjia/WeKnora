@@ -8,6 +8,7 @@
 package ontology
 
 import (
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -36,6 +37,36 @@ const (
 	AttrBoolean = "boolean"
 	AttrEnum    = "enum"
 )
+
+// CanonicalAttrType maps the physical/inferred spellings produced by CSV import,
+// connection sampling and cube mapping onto the canonical Attr* set.
+//
+// The published projection renders only canonical types: it must emit a legal
+// xsd datatype, and "number"/"datetime" (the spellings DuckDB and Cube use) were
+// previously rejected at publish time, which degraded the whole projection and
+// left kg_catalog with no domains. Import paths keep their own spellings because
+// they describe physical columns; everything crossing into ontology state or the
+// projection goes through here first.
+//
+// ok is false for an empty or unknown type so callers decide between rejecting
+// input and defaulting to string; this function never guesses.
+func CanonicalAttrType(kind string) (canonical string, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case AttrString, "text", "varchar", "char", "clob", "uuid", "json":
+		return AttrString, true
+	case AttrEnum:
+		return AttrEnum, true
+	case AttrDecimal, "number", "double", "float", "real", "numeric", "money", "double precision":
+		return AttrDecimal, true
+	case AttrInteger, "int", "smallint", "bigint", "tinyint", "serial", "year":
+		return AttrInteger, true
+	case AttrDate, "datetime", "timestamp", "timestamptz", "time", "timetz", "timestamptz ":
+		return AttrDate, true
+	case AttrBoolean, "bool":
+		return AttrBoolean, true
+	}
+	return "", false
+}
 
 // Masking tri-state (治理脱敏: 明文 → 掩码 → 哈希).
 const (

@@ -366,7 +366,32 @@ func (e *Engine) ObjectDetailByID(ctx context.Context, tenantID uint64, id strin
 	return &ObjectDetail{Object: *o, Attributes: attrs, Metrics: metrics, Relations: rels}, nil
 }
 
+// canonicalizeAttributeType rewrites a submitted type onto the canonical Attr*
+// set, or rejects it. Without this, physical spellings like "number"/"datetime"
+// were stored verbatim and only surfaced at publish time as a projection
+// failure ("不支持的发布属性类型"), which degraded the whole release and left
+// kg_catalog with no domains. An empty type defaults to string because the
+// attribute editor leaves it unset for free-form attributes.
+func canonicalizeAttributeType(a *Attribute) error {
+	if a == nil {
+		return invalidInput("属性不能为空")
+	}
+	if strings.TrimSpace(a.Type) == "" {
+		a.Type = AttrString
+		return nil
+	}
+	canonical, ok := CanonicalAttrType(a.Type)
+	if !ok {
+		return invalidInput("不支持的属性类型 %q", a.Type)
+	}
+	a.Type = canonical
+	return nil
+}
+
 func (e *Engine) CreateAttribute(ctx context.Context, tenantID uint64, userID string, a *Attribute) (*Attribute, error) {
+	if err := canonicalizeAttributeType(a); err != nil {
+		return nil, err
+	}
 	a.ID = newID()
 	a.TenantID = tenantID
 	if err := e.repo.CreateAttribute(ctx, a); err != nil {
@@ -393,6 +418,9 @@ func (e *Engine) CreateAttribute(ctx context.Context, tenantID uint64, userID st
 }
 
 func (e *Engine) UpdateAttribute(ctx context.Context, tenantID uint64, userID string, a *Attribute) (*Attribute, error) {
+	if err := canonicalizeAttributeType(a); err != nil {
+		return nil, err
+	}
 	old := &Attribute{}
 	if err := e.repo.DB().WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, a.ID).First(old).Error; err != nil {
 		return nil, ErrNotFound

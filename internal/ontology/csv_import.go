@@ -175,14 +175,21 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 		return
 	}
 
-	// Create attributes
+	// Create attributes. The inferred spelling is physical ("number"/"datetime");
+	// ontology state and the published projection only accept canonical types.
 	for i, colName := range headers {
+		typeName := colTypes[i]
+		if canonical, ok := CanonicalAttrType(typeName); ok {
+			typeName = canonical
+		} else {
+			typeName = AttrString
+		}
 		attr := &Attribute{
 			ID:       uuid.New().String(),
 			TenantID: tenantID,
 			ObjectID: obj.ID,
 			Name:     colName,
-			Type:     colTypes[i],
+			Type:     typeName,
 			Required: false,
 			Bind:     fmt.Sprintf("%s.%s.%s", connName, tableName, sanitizeColumnName(colName)),
 		}

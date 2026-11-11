@@ -28,7 +28,7 @@ func TestDisposablePostgresFullMigrationGate(t *testing.T) {
 	upstreamTip := disposableMigrationTip(t, filepath.Join(root, "migrations", "versioned"))
 	forkTip := disposableMigrationTip(t, filepath.Join(root, "migrations", "fork"))
 	require.EqualValues(t, 134, upstreamTip, "review precise prior-state boundary if upstream tip changes")
-	require.EqualValues(t, 26, forkTip, "review precise fork 23/24/25/26 rollback if fork tip changes")
+	require.EqualValues(t, 27, forkTip, "review precise fork 23/24/25/26/27 rollback if fork tip changes")
 	t.Logf("filesystem migration tips: upstream=%d fork=%d", upstreamTip, forkTip)
 	chdirAndRestore(t, root) // RunMigrationsWithOptions intentionally uses production relative paths.
 
@@ -80,7 +80,7 @@ func TestDisposablePostgresFullMigrationGate(t *testing.T) {
 			return err
 		}
 		defer m.Close()
-		return m.Migrate(22) // Precisely down 26, then 25, then 24, then 23; preserve fork 22 and earlier.
+		return m.Migrate(22) // Precisely down 27..23; preserve fork 22 and earlier.
 	})
 	disposableMigrationCallback(t, ctx, f, func(dsn string) error {
 		m, err := migrate.New("file://migrations/versioned", dsn)
@@ -96,7 +96,7 @@ func TestDisposablePostgresFullMigrationGate(t *testing.T) {
 	require.True(t, absent, "precise down must remove only the newly introduced features")
 	disposableAssertLegacyCQ(t, ctx, pool, false)
 
-	t.Run("prior_state_upgrade_and_fork23_24_25_26_preservation", func(t *testing.T) { runFull(t) })
+	t.Run("prior_state_upgrade_and_fork23_to_27_preservation", func(t *testing.T) { runFull(t) })
 	if t.Failed() {
 		return
 	}
@@ -134,7 +134,7 @@ func TestDisposablePostgresFullMigrationGate(t *testing.T) {
 	require.Equal(t, "id", primaryKey)
 	require.NoError(t, pool.QueryRowContext(ctx, `SELECT (verification_spec->>'version')::int FROM ontology_competency_questions WHERE id='legacy-cq'`).Scan(&version))
 	require.Equal(t, 1, version)
-	t.Log("PASS full chain, clean dual tips, precise 134 and fork23/24/25/26 down/up, legacy preservation, JSONB and idempotent startup")
+	t.Log("PASS full chain, clean dual tips, precise 134 and fork23-27 down/up, legacy preservation, JSONB and idempotent startup")
 }
 
 func disposableMigrationTip(t *testing.T, dir string) uint {
