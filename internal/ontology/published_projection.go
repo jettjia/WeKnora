@@ -204,6 +204,18 @@ func (e *Engine) RetryProjection(ctx context.Context, tenantID uint64) (*Project
 	if err != nil {
 		return nil, err
 	}
+	// A degraded state with no payload hash can never recover through
+	// syncProjection: it short-circuits on the empty hash. That is exactly the
+	// state a renderer fix leaves behind (the release failed before a hash was
+	// ever computed), so a retry must recompute the intent instead of replaying
+	// it. Recomputing bumps the generation, which keeps the engine fence intact.
+	if state.PayloadHash == "" && state.Status != "synced" {
+		version, verr := e.repo.GetVersion(ctx, tenantID, state.VersionID)
+		if verr != nil {
+			return nil, verr
+		}
+		return e.repo.setProjectionIntent(ctx, version)
+	}
 	return e.syncProjection(ctx, state)
 }
 
