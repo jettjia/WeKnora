@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -222,9 +223,39 @@ func (c *Client) SQL(ctx context.Context, q Query) (*SQLResponse, error) {
 }
 
 // Ping verifies endpoint reachability (config self-check).
+//
+// It uses Cube's unauthenticated /readyz probe instead of an authenticated
+// /meta call. Health is a transport question: /meta requires a securityContext
+// with a subject, which a module-level self-check legitimately does not have —
+// signing an empty identity there produced a token no runtime could accept, so
+// the studio always reported "Cube unavailable" whenever auth was enforced.
 func (c *Client) Ping(ctx context.Context) error {
-	_, err := c.Meta(ctx)
-	return err
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	endpoint, err := url.Parse(c.endpoint)
+	if err != nil || endpoint.Host == "" || (endpoint.Scheme != "http" && endpoint.Scheme != "https") ||
+		endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || c.http == nil {
+		return errors.New("cube client not configured")
+	}
+	// endpoint is .../cubejs-api/v1; the health probe lives at the server root.
+	healthURL := endpoint.Scheme + "://" + endpoint.Host + strings.TrimSuffix(endpoint.Path, "/cubejs-api/v1") + "/readyz"
+	client := *c.http
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
+	if err != nil {
+		return errors.New("cube request failed")
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("cube request failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("cube not ready: status %d", resp.StatusCode)
+	}
+	return nil
 }
 
 // WaitUntilCompiledVerify polls /v1/meta until the model appears AND the
