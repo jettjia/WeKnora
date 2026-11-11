@@ -117,8 +117,10 @@ function createRuntime({
   readFile = (file) => fs.readFileSync(file, 'utf8'),
   parseYaml = (text) => require('js-yaml').load(text),
   verifyJwt = (token, secret, options) => require('jsonwebtoken').verify(token, secret, options),
+  decodeJwt = (token) => require('jsonwebtoken').decode(token),
   admit,
   runtimeVersion,
+  legacyRepository,
 } = {}) {
   if (!nonempty(env.CUBEJS_API_SECRET)) throw new Error('CUBEJS_API_SECRET is required');
   const secret = env.CUBEJS_API_SECRET;
@@ -160,6 +162,15 @@ function createRuntime({
       datasourceIndex(parseYaml(readFile(file))), context, defaultId,
     ),
   };
+  // Opt-in single-process mode: serve legacy workspace tokens AND governed
+  // admission tokens from one Cube. Requires both admission settings, exactly
+  // like governed-only mode; without the flag the previous strict separation
+  // remains (no cross-mode fallback).
+  if (env.CUBE_ONTOLOGY_HYBRID === 'true') {
+    return require('./runtime-hybrid').configureHybrid(runtime, {
+      env, verifyJwt, decodeJwt, admit, runtimeVersion, readFile, parseYaml, legacyRepository,
+    });
+  }
   if (env.CUBE_ONTOLOGY_ADMISSION_URL || env.CUBE_ONTOLOGY_ADMISSION_KEY) {
     return require('./runtime-ontology').configureGoverned(runtime, {
       env, verifyJwt, admit, runtimeVersion,

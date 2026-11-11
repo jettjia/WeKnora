@@ -1,6 +1,15 @@
 # Cube legacy runtime hardening (batch A)
 
-This overlay pins `cubejs/cube:v1.8.18`. It supports two explicitly separate modes: hardened legacy workspace access, or governed admission using backend-generated artifacts. Configure both admission settings below to enable the governed mode; there is no cross-mode fallback. Production acceptance still requires a verified image digest and real-image/backend integration tests.
+This overlay pins `cubejs/cube:v1.8.18`. It supports two runtime modes, defaulting to strict separation: hardened legacy workspace access **or** governed admission using backend-generated artifacts. Configure both admission settings below to enable governed mode; there is no cross-mode fallback.
+
+Setting `CUBE_ONTOLOGY_HYBRID=true` opts into a **single container serving both modes**. Cube already isolates work per request (`checkAuth`, `repositoryFactory`, `driverFactory`, `contextToAppId`, `schemaVersion` are all context-scoped functions), so `runtime-hybrid.js` routes each token by shape:
+
+- a token carrying any of `iss`/`aud`/`artifact_id`/`model_version_id`/`policy_revision`/`binding_revision`/`effective_hash` takes the governed path: issuer/audience verified, admission fetched, admitted files and credentials used, partition prefixed `ontology_`;
+- any other token takes the legacy path with the original rules: no issuer/audience, workspace repository, `datasources.yaml` drivers, partition prefixed `semantic_`.
+
+Neither branch can reach the other's material: a governed-shaped token whose admission fails is denied (never downgraded to the workspace), and a legacy context never resolves admitted files. Each branch keeps its original validation rules; the hybrid layer adds dispatch, not permissiveness. Strict separation remains the default for deployments that do not set the flag.
+
+Production acceptance still requires a verified image digest and real-image/backend integration tests.
 
 ## Runtime contract
 
@@ -40,7 +49,12 @@ The Node tests use synthetic fixtures only. They cover wrong/unknown/single-sour
 
 ## Governed admission mode
 
-Governed and legacy tokens are intentionally separate. Enabling admission on an existing Cube endpoint makes legacy semantic-workspace JWTs fail closed; it is not a transparent in-place upgrade for independent semantic-model agents. During migration, use a separately addressed governed Cube runtime (and point `ONTOLOGY` execution at that exact endpoint through its Cube configuration) or explicitly migrate those consumers first. Do not change a live shared endpoint without deployment approval and acceptance. Set `ONTOLOGY_CUBE_API_URL` and `ONTOLOGY_CUBE_API_SECRET` for a separate governed endpoint; when absent they default to `CUBE_API_URL` and `CUBEJS_API_SECRET`. Shared-endpoint defaults are only suitable when all consumers use the same runtime mode. The governed runtime's `CUBEJS_API_SECRET` must match the selected Ontology secret.
+Governed and legacy tokens are intentionally separate. Enabling admission on an existing Cube endpoint **without** `CUBE_ONTOLOGY_HYBRID` makes legacy semantic-workspace JWTs fail closed; it is not a transparent in-place upgrade for independent semantic-model agents. Two supported deployments:
+
+- **One container (recommended)**: set `CUBE_ONTOLOGY_HYBRID=true` plus both admission settings. Both token shapes are served by the same process; the backend needs no separate `ONTOLOGY_CUBE_API_URL` (it may share `CUBE_API_URL`) and both consumers must share the same `CUBEJS_API_SECRET`. See "Hybrid mode" above for the isolation guarantees.
+- **Two containers (strict)**: a governed endpoint and a legacy endpoint. Set `ONTOLOGY_CUBE_API_URL` and `ONTOLOGY_CUBE_API_SECRET` for the governed one; when absent they default to `CUBE_API_URL` and `CUBEJS_API_SECRET`. Shared-endpoint defaults are only suitable when all consumers use the same runtime mode.
+
+The governed runtime's `CUBEJS_API_SECRET` must match the selected Ontology secret.
 
 `cube.js` delegates to `createRuntime()` in `runtime.js`. Setting either admission variable enables governed configuration validation: **both must be present** or startup fails. Set `CUBE_ONTOLOGY_ADMISSION_URL` to the backend's internal `/internal/ontology/cube/admit` endpoint, e.g. `http://app:8080/internal/ontology/cube/admit`, and `CUBE_ONTOLOGY_ADMISSION_KEY` to a separate shared service secret. The Compose overlay passes these settings to Cube; configure the backend's corresponding service settings separately. Use trusted private networking or HTTPS; HTTP itself does not encrypt the service key, JWT or datasource response.
 

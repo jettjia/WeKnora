@@ -298,16 +298,23 @@ test('production default requires and callback wiring load with mocked image dep
   assert(loaded.includes('js-yaml'));
 });
 
-test('compose pin, read-only runtime/model mounts and absent host port are enforced', () => {
+test('compose pin, read-only mounts and loopback-only host port are enforced', () => {
   // Static assertion only: do not invoke Docker or interpolate/read .env.
   const compose = fs.readFileSync(path.join(__dirname, '../../docker-compose.cube.yml'), 'utf8');
   const cubeService = compose.split('\n  cube:\n')[1].split('\n  app:\n')[0];
   assert.match(cubeService, /image: cubejs\/cube:v1\.8\.18\n/);
-  assert.doesNotMatch(cubeService, /^\s+ports:/m);
+  // A host port exists only so a host-run backend (make dev-app) can reach Cube.
+  // It must stay bound to loopback and never be published on a wildcard address.
+  const portLines = cubeService.split('\n').filter((l) => /4000/.test(l) && /^\s+-/.test(l));
+  assert(portLines.length > 0, 'expected the dev host port mapping');
+  for (const line of portLines) {
+    assert.match(line, /127\.0\.0\.1:\d+:4000/, `host port must bind loopback: ${line.trim()}`);
+  }
   assert.match(cubeService, /CUBEJS_DEV_MODE: "false"/);
   assert.match(cubeService, /CUBEJS_REFRESH_WORKER: "false"/);
   assert.match(cubeService, /CUBEJS_PRE_AGGREGATIONS_BUILDER: "false"/);
-  for (const mount of ['/cube/conf/cube.js', '/cube/conf/runtime.js', '/cube/conf/runtime-ontology.js', '/cube/conf/model', '/cube-workspace']) {
-    assert(cubeService.includes(`${mount}:ro`));
+  for (const mount of ['/cube/conf/cube.js', '/cube/conf/runtime.js', '/cube/conf/runtime-ontology.js',
+    '/cube/conf/runtime-hybrid.js', '/cube/conf/model', '/cube-workspace']) {
+    assert(cubeService.includes(`${mount}:ro`), mount);
   }
 });
