@@ -1659,13 +1659,6 @@ func (s *agentService) registerTools(
 			} else {
 				logger.Infof(ctx, "[semantic] independent Cube query tools disabled for ontology-bound run; use kg_query or a separate agent")
 			}
-			// Existing semantic action mode is independent and unchanged.
-			if t := tools.NewActionMetaTool(bound); t != nil {
-				registry.RegisterTool(t)
-			}
-			if t := tools.NewActionRunTool(bound); t != nil {
-				registry.RegisterTool(t)
-			}
 			logger.Infof(ctx, "[semantic] independent semantic tools configured (mode=%s, models=%d, cube_queries=%t)",
 				config.SemanticModelMode, len(config.SemanticModels), len(config.KgDomains) == 0)
 		}

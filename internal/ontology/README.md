@@ -18,7 +18,7 @@
 - 发布快照中的 `cubeCapability` 固定模型 SourceSpec 和内容摘要。`internal/cubemodel` 生成器版本 **2**，目标 Cube **1.8.18**；主键/成员/关系/指标只允许类型化白名单，不执行 `Metric.Expr`、模型 JS 或自由 SQL。
 - 显式的每对象/每用户读取策略独立于域 viewer/editor：没有策略即拒绝。策略明确允许成员，以及 allowAll 或服务端保存的行范围；域管理员不会自动解密或放开成员。mask/hash 成员可授予，但只能作为明细输出列，由后端 `maskValue` 渲染；筛选、排序、分组、主键、关联键和指标输入仍 blocked，不做明文降级。
 - 策略可显式开启**行范围继承**（`inheritRelationIds`，仅 many-to-one/one-to-one 已映射 join）：查询本对象时同时套用关联目标的行范围，目标记录不可见则本行不返回。默认关闭，旧策略指纹不变；发布后 join 类型变化会让该策略整体失效而不是放宽。
-- `ONTOLOGY_CUBE_ENABLE=true`、`ONTOLOGY_CUBE_API_URL`、`ONTOLOGY_CUBE_API_SECRET`、独立 `CUBE_ONTOLOGY_ADMISSION_KEY` 配置后才启用。URL/secret 未单独设置时兼容使用 `CUBE_API_URL`/`CUBEJS_API_SECRET`；独立 semantic 与 governed 运行时不能混用令牌，推荐迁移期间分开端点。Cube 侧同时设置 `CUBE_ONTOLOGY_ADMISSION_URL` 和该独立密钥；见 `deploy/cube/README.md`。可选 `ONTOLOGY_CUBE_ARTIFACT_DIR` 用于编译核验时保存 canonical 产物，不保存凭据或实时策略。未配置目录时从不可变发布快照精确重建。
+- `ONTOLOGY_CUBE_ENABLE=true`、`ONTOLOGY_CUBE_API_URL`、`ONTOLOGY_CUBE_API_SECRET`、独立 `CUBE_ONTOLOGY_ADMISSION_KEY` 配置后才启用。URL/secret 未单独设置时兼容使用 `CUBE_API_URL`/`CUBEJS_API_SECRET`。两种部署都受支持：**单容器**（Cube 侧 `CUBE_ONTOLOGY_HYBRID=true`）时 semantic 与 governed 令牌由同一进程按令牌形状分流、互不降级，此时可只配 `CUBE_API_URL`/`CUBEJS_API_SECRET`（两边共享同一密钥）；**双容器**（严格隔离）时各自端点独立。Cube 侧同时设置 `CUBE_ONTOLOGY_ADMISSION_URL` 和该独立密钥；见 `deploy/cube/README.md`。可选 `ONTOLOGY_CUBE_ARTIFACT_DIR` 用于编译核验时保存 canonical 产物，不保存凭据或实时策略。未配置目录时从不可变发布快照精确重建。
 - Cube 请求携带服务端签发的两分钟 JWT（固定 issuer/audience），经独立服务准入端点核验精确版本、artifact、当前策略和连接版本。仅返回授权模型文件和确切数据源；缓存/编译/连接按这些边界分区，无同名/第一个数据源/latest 回退。
 - POST `/objects/:id/cube-mapping` 不存在；建模使用 **PUT** `/objects/:id/cube-mapping`，读取使用 GET。PUT/DELETE `/objects/:id/cube-policies/:userId` 由实时 owner 校验，删除立即撤销，无法继续使用旧令牌。
 - POST `/domains/:id/cube-query` 接受业务稳定 ID、detail/aggregate、受限条件、时间和排序。Agent 新工具 `kg_query` 使用本轮固定发布视图；`kg_query_sql` 保留旧接口，仅显式映射对象选择 Cube；Cube 对象不回退直接 SQL。治理模式关闭独立通用 Cube SQL 工具旁路。
@@ -339,7 +339,8 @@ deploy/ontology/engine/Dockerfile 显式安装。
 `migrations/fork/` + `migrations/fork-sqlite/`，000005 = 本体核心 14 表、
 000006 = 数据连接（批次 2）。000001-000004 留给 feat/jett-0.8.2 线
 （semantic_modeling / semantic_actions / automation / semantic_model_share），
-两线合并时无缝拼接。
+两线合并时无缝拼接。语义模型的 `semantic_actions` 已由 000026 删除——
+行动执行归本模块，语义模型只保留读侧。
 
 ## RBAC
 

@@ -88,8 +88,6 @@
       />
       <ConnectionsTab v-show="activeType === 'connections'" ref="connectionsTabRef" v-model="connections"
         :can-manage="isAdmin" :search="keyword" @changed="reloadGroups" @clear-search="keyword = ''" />
-      <ActionsTab v-show="activeType === 'actions'" ref="actionsTabRef" v-model="actions" :can-manage="isAdmin"
-        :available-models="modelNames" :groups="groups" :search="keyword" @clear-search="keyword = ''" />
       <GroupsTab v-show="activeType === 'groups'" ref="groupsTabRef" v-model="groups" :can-manage="isAdmin"
         :search="keyword" @clear-search="keyword = ''" />
       </div>
@@ -111,15 +109,14 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import {
-  getModuleInfo, listConnections, listGroups, listAudits, listActions,
-  type AuditLogEntry, type ConnectionInfo, type DataGroup, type ModuleInfo, type SemanticAction
+  getModuleInfo, listConnections, listGroups, listAudits,
+  type AuditLogEntry, type ConnectionInfo, type DataGroup, type ModuleInfo
 } from './api'
 import ResourceIcon from '@/components/icons/ResourceIcon.vue'
 import ResourceListToolbar from '@/components/ResourceListToolbar.vue'
 import ModelsTab from './ModelsTab.vue'
 import ConnectionsTab from './ConnectionsTab.vue'
 import GroupsTab from './GroupsTab.vue'
-import ActionsTab from './ActionsTab.vue'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -128,7 +125,6 @@ const info = ref<ModuleInfo | null>(null)
 const connections = ref<ConnectionInfo[]>([])
 const connectionsLoaded = ref(false)
 const groups = ref<DataGroup[]>([])
-const actions = ref<SemanticAction[]>([])
 
 const spaceSelection = ref('all')
 const keyword = ref('')
@@ -136,7 +132,6 @@ const keyword = ref('')
 const modelsTabRef = ref<InstanceType<typeof ModelsTab> | null>(null)
 const connectionsTabRef = ref<InstanceType<typeof ConnectionsTab> | null>(null)
 const groupsTabRef = ref<InstanceType<typeof GroupsTab> | null>(null)
-const actionsTabRef = ref<InstanceType<typeof ActionsTab> | null>(null)
 
 const isAdmin = computed(() => authStore.hasRole('admin'))
 const canEdit = computed(() => authStore.hasRole('contributor'))
@@ -162,10 +157,8 @@ const favoriteCount = computed(() => modelsTabRef.value?.favoritesCount ?? 0)
 const mineCount = computed(() => modelsTabRef.value?.mineCount ?? 0)
 const recentCount = computed(() => Math.min(modelCount.value, 10))
 
-const modelNames = computed(() => modelsTabRef.value?.models?.map((m: { name: string }) => m.name) || [])
-
 // ---- 右上角类型切换: 单模块聚焦, 首页一次只呈现一个资源类型 ----
-type SemanticTypeKey = 'models' | 'connections' | 'actions' | 'groups'
+type SemanticTypeKey = 'models' | 'connections' | 'groups'
 const activeType = ref<SemanticTypeKey>('models')
 
 const typeOptions = computed<{ key: SemanticTypeKey; icon: string; label: string; desc: string; count: number; addLabel: string }[]>(() => [
@@ -173,8 +166,6 @@ const typeOptions = computed<{ key: SemanticTypeKey; icon: string; label: string
     count: modelCount.value, addLabel: t('semantic.model.add') },
   { key: 'connections', icon: 'server', label: t('semantic.tabs.connections'), desc: t('semantic.typeDesc.connections'),
     count: connections.value.length, addLabel: t('semantic.conn.add') },
-  { key: 'actions', icon: 'play-circle', label: t('semantic.tabs.actions'), desc: t('semantic.typeDesc.actions'),
-    count: actions.value.length, addLabel: t('semantic.action.add') },
   { key: 'groups', icon: 'usergroup', label: t('semantic.tabs.groups'), desc: t('semantic.typeDesc.groups'),
     count: groups.value.length, addLabel: t('semantic.group.add') },
 ])
@@ -201,7 +192,6 @@ const scopeCounts = computed<{ all: number; mine?: number; favorites?: number; r
   const totals: Record<SemanticTypeKey, number> = {
     models: modelCount.value,
     connections: connections.value.length,
-    actions: actions.value.length,
     groups: groups.value.length
   }
   return { all: totals[activeType.value], disabled: ['favorites', 'recents', 'mine'] }
@@ -217,7 +207,6 @@ function addActive() {
   const target = {
     models: modelsTabRef,
     connections: connectionsTabRef,
-    actions: actionsTabRef,
     groups: groupsTabRef
   }[activeType.value]
   target?.value?.openCreate()
@@ -241,15 +230,6 @@ async function reloadGroups() {
   }
 }
 
-async function loadActions() {
-  try {
-    const resp = await listActions()
-    actions.value = resp.actions || []
-  } catch {
-    actions.value = []
-  }
-}
-
 onMounted(async () => {
   try {
     info.value = await getModuleInfo()
@@ -258,7 +238,6 @@ onMounted(async () => {
   }
   loadConnections()
   reloadGroups()
-  loadActions()
 })
 </script>
 

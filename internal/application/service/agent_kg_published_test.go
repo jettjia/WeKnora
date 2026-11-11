@@ -115,9 +115,6 @@ func TestAgentOntologyBoundRunExcludesIndependentCubeTools(t *testing.T) {
 				for _, name := range []string{tools.ToolCubeMeta, tools.ToolCubeQuery, tools.ToolCubeSQL} {
 					require.Equal(t, !bound, toolRegistered(registry, name), "mode=%s bound=%t unavailable=%t tool=%s", mode, bound, unavailable, name)
 				}
-				// Preserve the pre-existing independent semantic action mode.
-				require.True(t, toolRegistered(registry, tools.ToolActionMeta))
-				require.True(t, toolRegistered(registry, tools.ToolActionRun))
 				for _, name := range tools.KgDomainToolNames() {
 					require.Equal(t, bound && !unavailable, toolRegistered(registry, name), name)
 				}

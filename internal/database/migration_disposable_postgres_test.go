@@ -28,7 +28,7 @@ func TestDisposablePostgresFullMigrationGate(t *testing.T) {
 	upstreamTip := disposableMigrationTip(t, filepath.Join(root, "migrations", "versioned"))
 	forkTip := disposableMigrationTip(t, filepath.Join(root, "migrations", "fork"))
 	require.EqualValues(t, 134, upstreamTip, "review precise prior-state boundary if upstream tip changes")
-	require.EqualValues(t, 25, forkTip, "review precise fork 23/24/25 rollback if fork tip changes")
+	require.EqualValues(t, 26, forkTip, "review precise fork 23/24/25/26 rollback if fork tip changes")
 	t.Logf("filesystem migration tips: upstream=%d fork=%d", upstreamTip, forkTip)
 	chdirAndRestore(t, root) // RunMigrationsWithOptions intentionally uses production relative paths.
 
@@ -80,7 +80,7 @@ func TestDisposablePostgresFullMigrationGate(t *testing.T) {
 			return err
 		}
 		defer m.Close()
-		return m.Migrate(22) // Precisely down 25, then 24, then 23; preserve fork 22 and earlier.
+		return m.Migrate(22) // Precisely down 26, then 25, then 24, then 23; preserve fork 22 and earlier.
 	})
 	disposableMigrationCallback(t, ctx, f, func(dsn string) error {
 		m, err := migrate.New("file://migrations/versioned", dsn)
@@ -96,7 +96,7 @@ func TestDisposablePostgresFullMigrationGate(t *testing.T) {
 	require.True(t, absent, "precise down must remove only the newly introduced features")
 	disposableAssertLegacyCQ(t, ctx, pool, false)
 
-	t.Run("prior_state_upgrade_and_fork23_24_25_preservation", func(t *testing.T) { runFull(t) })
+	t.Run("prior_state_upgrade_and_fork23_24_25_26_preservation", func(t *testing.T) { runFull(t) })
 	if t.Failed() {
 		return
 	}
@@ -134,7 +134,7 @@ func TestDisposablePostgresFullMigrationGate(t *testing.T) {
 	require.Equal(t, "id", primaryKey)
 	require.NoError(t, pool.QueryRowContext(ctx, `SELECT (verification_spec->>'version')::int FROM ontology_competency_questions WHERE id='legacy-cq'`).Scan(&version))
 	require.Equal(t, 1, version)
-	t.Log("PASS full chain, clean dual tips, precise 134 and fork23/24/25 down/up, legacy preservation, JSONB and idempotent startup")
+	t.Log("PASS full chain, clean dual tips, precise 134 and fork23/24/25/26 down/up, legacy preservation, JSONB and idempotent startup")
 }
 
 func disposableMigrationTip(t *testing.T, dir string) uint {
@@ -237,6 +237,11 @@ func disposableAssertPGSchema(t *testing.T, ctx context.Context, db *sql.DB) {
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT data_type FROM information_schema.columns WHERE table_schema='public' AND table_name=$1 AND column_name=$2`, tc[0], tc[1]).Scan(&kind))
 		require.Equal(t, "jsonb", kind, fmt.Sprint(tc))
 	}
+	// fork 000026 dropped the semantic module's own action table: execution now
+	// belongs to the ontology module, and the semantic studio no longer authors it.
+	var semanticActions *string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT to_regclass('public.semantic_actions')::text`).Scan(&semanticActions))
+	require.Nil(t, semanticActions, "fork 000026 must drop semantic_actions")
 	for _, index := range []string{"idx_ontology_cq_runs_history", "ontology_projection_states_pkey", "ontology_projection_states_key_key", "embeddings_search_idx", "embeddings_embedding_idx_3584", "ontology_cube_object_mappings_pkey", "ontology_cube_read_policies_pkey", "idx_ontology_cube_mappings_tenant_domain"} {
 		var valid bool
 		require.NoError(t, db.QueryRowContext(ctx, `SELECT i.indisvalid AND i.indisready FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=$1`, index).Scan(&valid))
