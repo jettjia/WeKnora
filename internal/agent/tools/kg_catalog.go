@@ -15,7 +15,12 @@ var kgCatalogTool = BaseTool{
 - domainId: published objects in that domain, each with attribute/metric/relation counts.
 - objectId: one object's attributes (id/name/type), metrics (id/name) and relations (id/name/endpoints).
 Use this first when you need to know what exists, then kg_search for a specific term and kg_query for data.
-Returns only the current publication and the caller's authorized domains; never SQL, physical bindings, Cube members or workspace models.`,
+Returns only the current publication and the caller's authorized domains; never SQL, physical bindings, Cube members or workspace models.
+
+## Scoped results
+When this run's ontology binding covers fewer domains than the publication contains, the response carries "scopedTo" with "publishedDomains", "visibleDomains" and the binding.
+Report the visible set as what this assistant can access, never as everything the system contains: say the binding limits this run instead of claiming other domains do not exist,
+and suggest rebinding to the full set when the user expects more.`,
 	schema: utils.GenerateSchema[KgCatalogInput](),
 }
 

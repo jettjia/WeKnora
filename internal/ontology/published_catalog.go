@@ -58,6 +58,21 @@ type PublishedCatalog struct {
 	Object  *CatalogObjectDetail `json:"object,omitempty"`
 	Total   int                  `json:"total"`
 	Counts  map[string]int       `json:"counts,omitempty"`
+	// ScopedTo records the agent's ontology binding when it narrows this answer,
+	// so a caller can tell "the publication has one domain" apart from "this run
+	// may only see one of them". Without it the model reported the visible subset
+	// as the whole system.
+	ScopedTo *CatalogScope `json:"scopedTo,omitempty"`
+}
+
+// CatalogScope describes a narrowed catalog. PublishedDomains is the number of
+// domains in the pinned publication; VisibleDomains is what this binding and the
+// caller's grants allow. A binding that covers everything omits the field.
+type CatalogScope struct {
+	Binding          []string `json:"binding,omitempty"`
+	PublishedDomains int      `json:"publishedDomains"`
+	VisibleDomains   int      `json:"visibleDomains"`
+	Complete         bool     `json:"complete"`
 }
 
 func catalogLimit(limit int) int {
@@ -197,5 +212,22 @@ func (e *Engine) CatalogPublishedView(ctx context.Context, tenantID uint64, view
 	if err != nil {
 		return nil, err
 	}
-	return view.catalog(allowed, domainID, objectID, limit, offset)
+	catalog, err := view.catalog(allowed, domainID, objectID, limit, offset)
+	if err != nil || catalog == nil {
+		return catalog, err
+	}
+	// Only a domain listing can be misleadingly narrow; object/domain detail
+	// already names its subject.
+	if objectID == "" && domainID == "" {
+		published := len(view.state.Domains)
+		if published > len(allowed) {
+			catalog.ScopedTo = &CatalogScope{
+				Binding:          append([]string(nil), scope...),
+				PublishedDomains: published,
+				VisibleDomains:   len(allowed),
+				Complete:         false,
+			}
+		}
+	}
+	return catalog, nil
 }
