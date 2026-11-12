@@ -133,6 +133,8 @@ var kgQueryTool = BaseTool{
 - kind="detail" selects attributeIds; the server adds the object's published primary key to the output automatically, so omit it unless you want it in a specific column order. kind="aggregate" selects metricIds with optional groupByIds/timeDimension. Use relationIds only for explicit published join paths.
 - Inputs are business IDs and typed filters/order, never SQL, physical names, Cube members or arbitrary Cube JSON. No workspace/latest fallback.
 - Results are structured data, NOT document evidence. Respect returned publication provenance and metadata coverage/truncated/observedAt; a page is not a full-source count.
+- Prefer metrics and kind="aggregate" over paging rows and computing outside: an aggregate stays inside domain grants, row policy and masking, and it is one call instead of many.
+- Do not write query results into the sandbox as a dataset and re-analyze them with a script. That moves governed rows outside the channel that enforces masking and audit, and the copied values do not follow later mask tightening. If the model you need (for example a priority ranking) cannot be expressed here, say which metric or mapping is missing instead of exporting the rows.
 - For policy, definitions or context, separately use search_knowledge and read_document within their current knowledge-base scope when available. Cite only real document/chunk handles returned by those tools. No automatic evidence links are created; never invent citations or claim a structured row is document evidence.`,
 	schema: json.RawMessage(`{
   "type":"object","additionalProperties":false,"required":["kind","objectId"],
@@ -174,6 +176,8 @@ var kgQuerySQLTool = BaseTool{
 - Filters keys accept the bound column name or the attribute name.
 - Set count=true to get the exact row count ("row_count") for the object and its filters instead of a 50-row page. This is the only way to answer "how many are there": never infer a total from a capped page. A Cube-mapped object counts through its published count metric; an object without one reports why it cannot count instead of guessing.
 - NO ordering: rows come back in the source's natural/primary-key order, and there is no sort parameter. If the request needs "top N by X", "highest/lowest", or any ordering, use kg_query with order instead of this tool.
+- Do not save these rows to a sandbox file and post-process them with a script. A copied page leaves the channel that enforces masking and audit, and it is still only 50 rows, so any conclusion drawn from it is unsound anyway. When the ranking or aggregation you need cannot be expressed here, report the missing metric/mapping or the connection limitation.
+- An object bound to a file, API, KB or DuckDB connection has no governed row read; the tool says so. Report that limitation; do not look for another way to obtain the same rows.
 - Legacy compatibility output uses physical column labels. A published Cube mapping runs through governed Cube execution with no raw SQL output; use kg_query for stable-ID detail/aggregate queries.`,
 	schema: utils.GenerateSchema[KgQuerySQLInput](),
 }

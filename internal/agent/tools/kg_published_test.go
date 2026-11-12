@@ -309,7 +309,12 @@ func TestKgPublishedQueryRejectsArbitraryCubeArgs(t *testing.T) {
 	result, err := run.Tool(ToolKgQuery).Execute(f.ctx, json.RawMessage(`{"kind":"detail","objectId":"`+f.object.ID+`","attributeIds":["`+f.attr.ID+`"]}`))
 	require.NoError(t, err)
 	require.False(t, result.Success, "a legacy physical object must not silently bypass Cube governance")
-	require.Contains(t, result.Error, "Cube mapping")
+	// The message must be actionable: name the object, the missing mapping and
+	// the supported alternative, so the model reports it instead of retrying.
+	require.Contains(t, result.Error, "订单")
+	require.Contains(t, result.Error, "Cube 映射")
+	require.Contains(t, result.Error, "kg_query_sql")
+	require.Contains(t, result.Error, "重新发布")
 	require.Zero(t, f.calls.Load(), "business queries never fall back to the API/physical executor")
 }
 

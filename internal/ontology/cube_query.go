@@ -98,7 +98,11 @@ func (e *Engine) executeCubeBusinessQuery(ctx context.Context, tenantID uint64, 
 		return nil, err
 	}
 	if !cubeMappedObject(view, business.ObjectID) {
-		return nil, invalidInput("Object has no published Cube mapping")
+		// Name the object and the fix. This used to be "Object has no published
+		// Cube mapping", an English fragment an agent could only retry: the
+		// device-maintenance run answered it by paging 50 rows instead of
+		// telling the user which object needs a mapping.
+		return nil, invalidInput("对象「%s」在当前发布版本中没有可用的 Cube 映射，无法按业务 ID 查询：请先在业务建模中为该对象配置 Cube 映射并重新发布，或改用 kg_query_sql 直接读取已绑定的物理列", view.objectName(business.ObjectID))
 	}
 	before, err := e.cubeMaterialFor(ctx, tenantID, userID, view)
 	if err != nil {

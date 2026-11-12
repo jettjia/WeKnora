@@ -42,6 +42,29 @@ func (v *PublishedReadView) VersionName() string {
 	return v.versionName
 }
 
+// objectName returns the display name of a published object, falling back to the
+// caller's own identifier so an error message is never empty or misleading.
+func (v *PublishedReadView) objectName(objectID string) string {
+	if v == nil {
+		return objectID
+	}
+	if object, ok := v.objects[objectID]; ok && object.Name != "" {
+		return object.Name
+	}
+	return objectID
+}
+
+// attrsObjectID recovers the owning object from a published attribute slice, so
+// a message raised deep in binding resolution can still name the object.
+func attrsObjectID(attrs []Attribute) string {
+	for _, a := range attrs {
+		if a.ObjectID != "" {
+			return a.ObjectID
+		}
+	}
+	return ""
+}
+
 // PublishedDomainIDs lists the domains of the current pinned publication, in a
 // stable order. It exists so an "all domains" binding can follow later
 // publications instead of freezing to the domains present when it was saved; it
@@ -283,8 +306,15 @@ func (e *Engine) queryPublishedView(ctx context.Context, tenantID uint64, userID
 	if err != nil {
 		return nil, err
 	}
+	// Attribute copies from the snapshot do not carry ObjectID. Stamp it so a
+	// binding error raised inside the resolver can still name the object.
+	for i := range attrs {
+		if attrs[i].ObjectID == "" {
+			attrs[i].ObjectID = target.ID
+		}
+	}
 	resolver := func(ctx context.Context, tenantID uint64, _ string, attrs []Attribute) (*resolvedObjectQueryConnection, error) {
-		return e.publishedQueryConnection(ctx, tenantID, view, attrs)
+		return e.publishedQueryConnectionFor(ctx, tenantID, view, target.Name, attrs)
 	}
 	var result *QueryResult
 	var queryErr error
@@ -314,7 +344,7 @@ func (e *Engine) queryPublishedView(ctx context.Context, tenantID uint64, userID
 	}
 	// Resolve by the same immutable ID/target contract again, never by name.
 	// Credentials are deliberately not compared: rotation alone remains valid.
-	if _, err := e.publishedQueryConnection(ctx, tenantID, view, attrs); err != nil {
+	if _, err := e.publishedQueryConnectionFor(ctx, tenantID, view, target.Name, attrs); err != nil {
 		return nil, err
 	}
 	currentAttrs, err := e.publishedQueryAttributes(ctx, tenantID, view, target.ID)
@@ -400,7 +430,15 @@ func (e *Engine) publishedQueryAttributes(ctx context.Context, tenantID uint64, 
 // DB-only publication contract. Legacy DB snapshots require republication; live
 // structure must never be used to manufacture a target for them.
 func (e *Engine) publishedQueryConnection(ctx context.Context, tenantID uint64, view *PublishedReadView, attrs []Attribute) (*resolvedObjectQueryConnection, error) {
-	conn, err := e.publishedConnection(ctx, tenantID, view, attrs)
+	return e.publishedQueryConnectionFor(ctx, tenantID, view, "", attrs)
+}
+
+// publishedQueryConnectionFor is publishedQueryConnection with the owning object
+// name, so a resolution failure names the object instead of reporting "对象「」".
+// Attribute copies in a snapshot do not carry ObjectID, so the ID cannot be
+// recovered reliably from attrs alone.
+func (e *Engine) publishedQueryConnectionFor(ctx context.Context, tenantID uint64, view *PublishedReadView, objectName string, attrs []Attribute) (*resolvedObjectQueryConnection, error) {
+	conn, err := e.publishedConnectionFor(ctx, tenantID, view, objectName, attrs)
 	if err != nil {
 		return nil, err
 	}
@@ -414,7 +452,14 @@ func (e *Engine) publishedQueryConnection(ctx context.Context, tenantID uint64, 
 		}
 		binding := view.bindings[a.ID]
 		if binding.DBReadError != "" || binding.DBReadTarget == nil {
-			return nil, invalidInput("发布版本缺少有效固定取数目标，请修复绑定后重新发布")
+			// Say which attribute and why. The bare message told an agent only
+			// "republish", so it retried the same call across rounds instead of
+			// reporting the one broken binding to the user.
+			reason := binding.DBReadError
+			if reason == "" {
+				reason = "缺少固定取数目标"
+			}
+			return nil, invalidInput("属性「%s」在发布版本中的取数绑定无效（%s）：请在业务建模中重新校验该属性的数据连接绑定，修复后重新发布", a.Name, reason)
 		}
 		if resolved.DBReadTarget == nil {
 			copy := *binding.DBReadTarget
@@ -430,6 +475,10 @@ func (e *Engine) publishedQueryConnection(ctx context.Context, tenantID uint64, 
 }
 
 func (e *Engine) publishedConnection(ctx context.Context, tenantID uint64, view *PublishedReadView, attrs []Attribute) (*Connection, error) {
+	return e.publishedConnectionFor(ctx, tenantID, view, "", attrs)
+}
+
+func (e *Engine) publishedConnectionFor(ctx context.Context, tenantID uint64, view *PublishedReadView, objectName string, attrs []Attribute) (*Connection, error) {
 	var conn *Connection
 	for _, a := range attrs {
 		if a.Bind == "" {
@@ -461,7 +510,13 @@ func (e *Engine) publishedConnection(ctx context.Context, tenantID uint64, view 
 		}
 	}
 	if conn == nil {
-		return nil, invalidInput("对象没有可执行的发布绑定")
+		// Reached when no attribute of this object carries a physical bind, so
+		// there is nothing to resolve. Name the object: an agent that reads only
+		// "no executable binding" cannot tell the user what to fix and retries.
+		if objectName == "" {
+			objectName = attrsObjectID(attrs)
+		}
+		return nil, invalidInput("对象「%s」在发布版本中没有可执行的物理字段绑定：该对象无法下推查询，请在业务建模中为其属性绑定数据源表字段并重新发布", objectName)
 	}
 	return conn, nil
 }

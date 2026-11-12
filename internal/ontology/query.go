@@ -542,12 +542,35 @@ func (e *Engine) runResolvedObjectQuery(ctx context.Context, tenantID uint64, ob
 
 	// Only DB reads use the frozen exact namespace and the read-specific opener.
 	if conn.Kind != ConnKindDB {
-		return nil, fmt.Errorf("对象「%s」绑定的是 %s 连接(%s),不支持 SQL 下推;请通过受治理行动或关系路径获取该数据", objectName, conn.Kind, conn.Name)
+		// Name the kind and what the caller can do instead. "不支持 SQL 下推"
+		// alone sent an agent looking for another way to get the same rows
+		// (50-row page, then a sandbox script); the answer has to be that this
+		// object has no governed row read at all.
+		return nil, fmt.Errorf("对象「%s」绑定的是%s连接(%s)，这类连接没有受治理的行读取通道：无法用 kg_query_sql/kg_query 查询该对象的实例数据。请告知用户该对象暂不可查（需为其绑定数据库连接并重新发布），不要改用翻页、导出或沙箱脚本绕过", objectName, connKindLabel(conn.Kind), conn.Name)
 	}
 	if count {
 		return e.executeDBReadCount(ctx, tenantID, resolved, boundAttrs, physicalFilters)
 	}
 	return e.executeDBReadQuery(ctx, tenantID, resolved, boundAttrs, physicalFilters, limit)
+}
+
+// connKindLabel names a connection kind the way the UI does, so an error reads
+// as "文件连接" instead of the raw code "file".
+func connKindLabel(kind string) string {
+	switch kind {
+	case ConnKindDB:
+		return "数据库"
+	case ConnKindAPI:
+		return "API"
+	case ConnKindFile:
+		return "文件"
+	case ConnKindKB:
+		return "知识库挂载"
+	case ConnKindDuckDB:
+		return "DuckDB"
+	default:
+		return kind
+	}
 }
 
 // APIQuery executes a query against an API connection and returns the results
