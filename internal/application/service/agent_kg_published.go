@@ -46,6 +46,10 @@ func restoreAgentPublishedSelection(req *types.QARequest) {
 func bindAgentPublishedTools(ctx context.Context, config *types.AgentConfig) *tools.KgPublishedTools {
 	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
 	domains := expandKgAllDomains(ctx, tenantID, config)
+	// Record the effective scope on the run, not just the stored list: the log
+	// and the suspension snapshot then show what this turn actually bound
+	// instead of an empty list for kg_mode=all.
+	config.KgDomains = append([]string(nil), domains...)
 	kg := tools.NewKgPublishedTools(ctx, tenantID, domains, config.KgPublished)
 	selection := kg.Selection()
 	config.KgPublished = &selection
@@ -72,6 +76,21 @@ func expandKgAllDomains(ctx context.Context, tenantID uint64, config *types.Agen
 		return config.KgDomains
 	}
 	return published
+}
+
+// applyPerRequestKgScope applies §8 "conversation as selection": a message that
+// @mentions business domains overrides the agent's stored binding for that
+// turn. The mention also wins over kg_mode=all; otherwise the run would expand
+// it back to every published domain and silently widen the scope the user just
+// narrowed.
+func applyPerRequestKgScope(config *types.AgentConfig, resume bool, domains []string) {
+	if config == nil || (!resume && len(domains) == 0) {
+		return
+	}
+	config.KgDomains = append([]string(nil), domains...)
+	if len(domains) > 0 {
+		config.KgMode = types.KgModeSelected
+	}
 }
 
 // Keep capability notes separate from SystemPrompt: setting an otherwise-empty

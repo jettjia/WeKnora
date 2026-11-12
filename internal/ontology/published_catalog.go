@@ -12,6 +12,11 @@ type CatalogDomain struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	ObjectCount int    `json:"objectCount"`
+	// Objects lists the published object names in this domain. kg_catalog
+	// leaves it empty (the model pages objects by domainId); the quick-answer
+	// path fills it so a tool-less turn can answer "does object X exist"
+	// truthfully instead of inferring the model from knowledge-base documents.
+	Objects []string `json:"objects,omitempty"`
 }
 
 type CatalogObject struct {
@@ -56,8 +61,13 @@ type PublishedCatalog struct {
 	Domains []CatalogDomain      `json:"domains,omitempty"`
 	Objects []CatalogObject      `json:"objects,omitempty"`
 	Object  *CatalogObjectDetail `json:"object,omitempty"`
-	Total   int                  `json:"total"`
-	Counts  map[string]int       `json:"counts,omitempty"`
+	// Relations is the domain-wide relation list, returned only when the caller
+	// asks for it. Listing every relation used to require one kg_catalog call
+	// per object (15 calls / 83s for one 12-object domain); a domain-wide read
+	// answers the same question in one call.
+	Relations []CatalogRelation `json:"relations,omitempty"`
+	Total     int               `json:"total"`
+	Counts    map[string]int    `json:"counts,omitempty"`
 	// ScopedTo records the agent's ontology binding when it narrows this answer,
 	// so a caller can tell "the publication has one domain" apart from "this run
 	// may only see one of them". Without it the model reported the visible subset
@@ -140,7 +150,36 @@ func (v *PublishedReadView) catalogObjectDetail(object Object, allowed map[strin
 	return detail
 }
 
-func (v *PublishedReadView) catalog(allowed map[string]bool, domainID, objectID string, limit, offset int) (*PublishedCatalog, error) {
+// publishedDomainRelations returns every relation whose both endpoints are
+// published objects in the given domain and visible to this caller. Relations
+// that cross domains are excluded: they belong to the domain listing of neither
+// side, and including them silently would widen an explicitly narrowed read.
+func (v *PublishedReadView) publishedDomainRelations(domainID string, allowed map[string]bool) []CatalogRelation {
+	out := []CatalogRelation{}
+	for _, r := range v.state.Relations {
+		if r.Status != ObjectPublished || r.DomainID != domainID {
+			continue
+		}
+		from, fromOK := v.objects[r.FromObjectID]
+		to, toOK := v.objects[r.ToObjectID]
+		if !fromOK || !toOK || from.Status != ObjectPublished || to.Status != ObjectPublished {
+			continue
+		}
+		if from.DomainID != domainID || to.DomainID != domainID || !allowed[from.DomainID] || !allowed[to.DomainID] {
+			continue
+		}
+		out = append(out, CatalogRelation{ID: r.ID, Name: r.Name, FromObjectID: from.ID, FromObject: from.Name, ToObjectID: to.ID, ToObject: to.Name})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+func (v *PublishedReadView) catalog(allowed map[string]bool, domainID, objectID string, limit, offset int, includeRelations bool) (*PublishedCatalog, error) {
 	limit = catalogLimit(limit)
 	if offset < 0 {
 		offset = 0
@@ -175,7 +214,12 @@ func (v *PublishedReadView) catalog(allowed map[string]bool, domainID, objectID 
 			offset = total
 		}
 		end := min(offset+limit, total)
-		return &PublishedCatalog{Objects: objects[offset:end], Total: total, Counts: map[string]int{"objects": total}}, nil
+		out := &PublishedCatalog{Objects: objects[offset:end], Total: total, Counts: map[string]int{"objects": total}}
+		if includeRelations {
+			out.Relations = v.publishedDomainRelations(domainID, allowed)
+			out.Counts["relations"] = len(out.Relations)
+		}
+		return out, nil
 	}
 	domains := make([]CatalogDomain, 0, len(allowed))
 	for id := range allowed {
@@ -208,11 +252,18 @@ func (v *PublishedReadView) catalog(allowed map[string]bool, domainID, objectID 
 // CatalogPublishedView returns a bounded, permission-filtered catalog of the
 // pinned publication. It never falls back to the workspace or another version.
 func (e *Engine) CatalogPublishedView(ctx context.Context, tenantID uint64, view *PublishedReadView, scope []string, domainID, objectID string, limit, offset int) (*PublishedCatalog, error) {
+	return e.CatalogPublishedViewDetailed(ctx, tenantID, view, scope, domainID, objectID, limit, offset, false)
+}
+
+// CatalogPublishedViewDetailed is CatalogPublishedView plus the optional
+// domain-wide relation list, so one call can answer "list this domain's
+// relations" instead of paging every object.
+func (e *Engine) CatalogPublishedViewDetailed(ctx context.Context, tenantID uint64, view *PublishedReadView, scope []string, domainID, objectID string, limit, offset int, includeRelations bool) (*PublishedCatalog, error) {
 	allowed, err := e.publishedAllowedDomains(ctx, tenantID, view, scope)
 	if err != nil {
 		return nil, err
 	}
-	catalog, err := view.catalog(allowed, domainID, objectID, limit, offset)
+	catalog, err := view.catalog(allowed, domainID, objectID, limit, offset, includeRelations)
 	if err != nil || catalog == nil {
 		return catalog, err
 	}
@@ -230,4 +281,51 @@ func (e *Engine) CatalogPublishedView(ctx context.Context, tenantID uint64, view
 		}
 	}
 	return catalog, nil
+}
+
+// PublishedCatalogForCaller returns the published catalog the signed-in caller
+// may view, without requiring an agent domain binding. It is metadata only
+// (domains and object counts, never object rows, SQL or physical bindings) and
+// rechecks the same per-domain grants as kg_catalog. The knowledge-base chat
+// path uses it to answer questions about published domains truthfully; an
+// empty domains list means "every domain in the publication", still intersected
+// with the caller's grants.
+func (e *Engine) PublishedCatalogForCaller(ctx context.Context, tenantID uint64, domains []string, limit int) (*PublishedCatalog, error) {
+	view, err := e.LoadPublishedReadView(ctx, tenantID, "")
+	if err != nil {
+		return nil, err
+	}
+	scope := append([]string(nil), domains...)
+	if len(scope) == 0 {
+		scope = make([]string, 0, len(view.state.Domains))
+		for _, d := range view.state.Domains {
+			scope = append(scope, d.ID)
+		}
+	}
+	catalog, err := e.CatalogPublishedView(ctx, tenantID, view, scope, "", "", limit, 0)
+	if err != nil || catalog == nil {
+		return catalog, err
+	}
+	// The tool-less path cannot page a domain's objects, so name them here.
+	// This is the same metadata kg_catalog returns per domain, no data rows.
+	for i := range catalog.Domains {
+		catalog.Domains[i].Objects = view.publishedObjectNames(catalog.Domains[i].ID)
+	}
+	return catalog, nil
+}
+
+// publishedObjectNames returns the sorted published object names of one domain.
+func (v *PublishedReadView) publishedObjectNames(domainID string) []string {
+	names := make([]string, 0, len(v.objects))
+	for _, object := range v.state.Objects {
+		if object.DomainID != domainID || object.Status != ObjectPublished {
+			continue
+		}
+		if published, ok := v.objects[object.ID]; !ok || published.Status != ObjectPublished {
+			continue
+		}
+		names = append(names, object.Name)
+	}
+	sort.Strings(names)
+	return names
 }

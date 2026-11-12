@@ -190,7 +190,7 @@ func (t *kgPublishedTool) Execute(ctx context.Context, args json.RawMessage) (*t
 		if err := json.Unmarshal(args, &input); err != nil {
 			return t.fail(fmt.Errorf("parse args: %w", err))
 		}
-		catalog, err := eng.CatalogPublishedView(ctx, tenantID, view, t.run.domains, input.DomainID, input.ObjectID, input.Limit, input.Offset)
+		catalog, err := eng.CatalogPublishedViewDetailed(ctx, tenantID, view, t.run.domains, input.DomainID, input.ObjectID, input.Limit, input.Offset, input.IncludeRelations)
 		if err != nil {
 			return t.fail(err)
 		}
@@ -221,11 +221,18 @@ func (t *kgPublishedTool) Execute(ctx context.Context, args json.RawMessage) (*t
 			return t.fail(fmt.Errorf("parse args: %w", err))
 		}
 		var result *ontology.QueryResult
-		result, err = eng.QueryPublishedView(ctx, tenantID, userID, view, input.Object, input.Filters, input.Limit, scope)
+		if input.Count {
+			result, err = eng.CountPublishedView(ctx, tenantID, userID, view, input.Object, input.Filters, scope)
+		} else {
+			result, err = eng.QueryPublishedView(ctx, tenantID, userID, view, input.Object, input.Filters, input.Limit, scope)
+		}
 		payload = result
 		if result != nil {
 			audit["summary"], audit["object"], audit["rows"] = "对象="+input.Object, input.Object, len(result.Rows)
 			audit["sql"], audit["source"] = result.SQL, result.Source
+			if input.Count {
+				audit["summary"], audit["count"] = "计数 对象="+input.Object, true
+			}
 		}
 	case ToolKgTracePath:
 		var input KgTracePathInput

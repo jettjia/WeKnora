@@ -554,19 +554,27 @@ func tableMetaOf(c *Connection, binds []string) []TableMeta {
 }
 
 // mappedStats counts distinct bound tables for one connection vs snapshot size.
+// Only tables present in the current snapshot are counted: a binding whose table
+// was dropped from the source (or whose snapshot was refreshed without it) must
+// not push the label past 100%, which read as a counting bug and hid the real
+// state ("this binding no longer resolves").
 func mappedStats(c *Connection, binds []string) (mapped, total int) {
 	var snap []SnapshotTable
 	if len(c.StructureSnapshot) > 0 {
 		_ = json.Unmarshal(c.StructureSnapshot, &snap)
 	}
 	total = len(snap)
+	inSnapshot := make(map[string]bool, len(snap))
+	for _, t := range snap {
+		inSnapshot[t.Name] = true
+	}
 	prefix := c.Name + "."
 	seen := map[string]bool{}
 	for _, b := range binds {
 		if strings.HasPrefix(b, prefix) {
 			rest := strings.TrimPrefix(b, prefix)
 			parts := strings.SplitN(rest, ".", 2)
-			if len(parts) == 2 {
+			if len(parts) == 2 && inSnapshot[parts[0]] {
 				seen[parts[0]] = true
 			}
 		}

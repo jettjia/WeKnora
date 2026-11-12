@@ -1741,7 +1741,10 @@ const sendMsg = async (value, modelId = '', mentionedItems = [], imageFiles = []
         summary_model_id: modelId,
         reasoning_effort: reasoningEffort,
         mcp_service_ids: requestMcpServiceIds,
-        kg_domains: agentEnabled ? kgDomains : [],
+        // Quick-answer has no tools, but an @mentioned business domain still
+        // scopes the published catalog the turn is allowed to read. Dropping it
+        // here made the chip a silent no-op.
+        kg_domains: kgDomains,
         skill_names: requestSkillNames,
         tag_ids: tagIds,
         mentioned_items: mentionedItems,

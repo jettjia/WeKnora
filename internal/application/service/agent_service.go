@@ -1416,14 +1416,19 @@ func (s *agentService) registerTools(
 	// 不是工具勾选项——与 web_search/search_memory 同款"能力跟随选择"语义:
 	// 先无条件剥离(遗留 allowlist 里勾过也无效),绑定了业务域才整组注入。
 	kgToolSet := tools.KgDomainToolNames()
+	// Strip the whole group first: an allowlist must never reintroduce a write
+	// tool for a read-only agent.
 	for _, n := range kgToolSet {
 		allowedTools = withoutString(allowedTools, n)
+	}
+	if config.KgReadOnly {
+		kgToolSet = tools.KgDomainReadToolNames()
 	}
 	kgPublished := bindAgentPublishedTools(ctx, config)
 	if kgPublished.Available() {
 		allowedTools = append(allowedTools, kgToolSet...)
-		logger.Infof(ctx, "KG capabilities pinned to published version %s via bound domains %v (%d tools)",
-			config.KgPublished.VersionID, config.KgDomains, len(kgToolSet))
+		logger.Infof(ctx, "KG capabilities pinned to published version %s via bound domains %v (%d tools, read_only=%t)",
+			config.KgPublished.VersionID, config.KgDomains, len(kgToolSet), config.KgReadOnly)
 	}
 
 	// Tool capability sets — used by the hard safety nets below to drop tools

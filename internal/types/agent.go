@@ -122,6 +122,12 @@ type AgentConfig struct {
 	// as "selected". Empty keeps the historical behaviour (the list is
 	// authoritative) for agents written before this field existed.
 	KgMode string `json:"kg_mode,omitempty"`
+	// KgReadOnly narrows the injected ontology tool group to catalog/search/
+	// trace/graph reads. The workspace assistant gets it so a general-purpose
+	// agent can answer "which domains are published" without also gaining
+	// business data-row queries or action execution. It is serialized with the
+	// run snapshot so a delegated child keeps the same read-only boundary.
+	KgReadOnly bool `json:"kg_read_only,omitempty"`
 	// KgPublished is selected by the server once per run, never by stored
 	// agent settings, user JSON or tool arguments. Nil means a new run.
 	KgPublished  *AgentPublishedModel `json:"-"`

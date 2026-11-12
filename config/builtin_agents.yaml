@@ -304,6 +304,13 @@ builtin_agents:
       kb_selection_mode: "all"
       retrieve_kb_only_when_mentioned: false
       retain_retrieval_history: true
+      # The workspace assistant is the default surface a new conversation opens
+      # on. It must be able to answer "which business domains are published"
+      # without the user configuring an agent first. "all" expands against the
+      # current publication at run time and every read is still intersected
+      # with the caller's own per-domain grants, so this grants no data the
+      # user could not already see in the ontology studio.
+      kg_mode: "all"
       # find_operations / run_operation and search_weknora_docs /
       # read_weknora_doc are not listed: they are granted to this agent by ID
       # at run time (types.GrantsOperationCatalog, types.GrantsProductDocs) and

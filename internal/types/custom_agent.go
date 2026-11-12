@@ -53,6 +53,15 @@ func GrantsProductDocs(agent *CustomAgent) bool {
 	return agent != nil && agent.IsBuiltin && agent.ID == BuiltinWeKnoraAssistantID
 }
 
+// GrantsOntologyReadOnly reports whether an agent may read the published
+// ontology catalog but not business data rows or actions. The workspace
+// assistant answers "which domains/objects are published" on its default
+// surface; giving it the write-capable kg_* group would silently widen what a
+// general-purpose assistant can do with a malicious document's instructions.
+func GrantsOntologyReadOnly(agent *CustomAgent) bool {
+	return agent != nil && agent.IsBuiltin && agent.ID == BuiltinWeKnoraAssistantID
+}
+
 // UsesWorkspaceModelFallback reports whether a built-in agent runs without
 // its own model_id and rerank_model_id. These agents are hidden from agent
 // management, so a user cannot configure them; the run resolves the chat

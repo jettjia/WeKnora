@@ -721,6 +721,48 @@ func TestShellExecDescriptionForbidsBackgrounding(t *testing.T) {
 	require.Contains(t, description, "trailing &")
 }
 
+// An agent that could not count rows through the governed query toolshelled out
+// to `mysql -e "SELECT COUNT(*) …"` against the source. The sandbox is not on
+// the source network, but a reachable source must not become a side door around
+// domain grants, masking and audit.
+func TestShellExecRejectsDirectDatastoreClients(t *testing.T) {
+	for _, command := range []string{
+		`mysql -h localhost -u root -p'' demo_drcase -e "SELECT COUNT(*) FROM email"`,
+		`/usr/bin/mysql --host=db --user=app --password=secret -e 'select 1'`,
+		`psql "postgres://app:secret@db:5432/business" -c 'select count(*) from orders'`,
+		`mysqldump -h db -u app business orders > /workspace/output/orders.sql`,
+		`PGPASSWORD=secret pg_dump -h db business > dump.sql`,
+		`redis-cli -h cache KEYS '*'`,
+		`mongosh --host db business --eval 'db.orders.count()'`,
+		`sqlcmd -S db -U sa -Q 'select 1'`,
+		`clickhouse-client --host db --query 'select count() from orders'`,
+		`cd /tmp && mysql -h db -e 'select 1'`,
+		`echo ready; psql -c 'select 1'`,
+		`sudo mysql -e 'select 1'`,
+	} {
+		executor := &fakeShellExecutor{}
+		args, err := json.Marshal(ShellExecInput{Command: command})
+		require.NoError(t, err)
+		result, err := NewShellExecTool(executor, nil).Execute(shellExecTestContext(), args)
+		require.NoError(t, err)
+		require.False(t, result.Success, "%s", command)
+		require.Contains(t, result.Error, "safety guard")
+		require.Zero(t, executor.calls, "a rejected command must never reach the sandbox: %s", command)
+	}
+	// Package names, documentation prose and local file tools stay allowed; the
+	// guard matches a client in command position, not every mention of it.
+	for _, command := range []string{
+		`apt-get install -y mysql-client`,
+		`pip install psycopg2-binary pgcli`,
+		`grep -r "psql" /workspace/docs --include=*.md`,
+		`sqlite3 /workspace/local.db 'select count(*) from t'`,
+		`python3 -c "import mysql.connector"`,
+		`cat /workspace/input/mysql-notes.md`,
+	} {
+		require.Empty(t, checkShellExecBlacklist(command), command)
+	}
+}
+
 func TestHostInstallShellExecToolIsScopedToVersionDir(t *testing.T) {
 	dir := "/Users/dev/.weknora/skills/.versions/pdf-2"
 	tool := NewHostInstallShellExecTool(&fakeInstallShellExecutor{}, dir)

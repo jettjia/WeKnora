@@ -762,3 +762,67 @@ func (e *Engine) queryCubeObject(ctx context.Context, tenantID uint64, userID st
 	}
 	return e.executeCubeBusinessQuery(ctx, tenantID, userID, view, b, scope, outputs)
 }
+
+// countCubeObject answers a row count for a Cube-mapped object through the
+// publication's own count metric. It never synthesizes source SQL for a mapped
+// object: the Cube policy decides which metrics exist and who may read them.
+// An object without a published count metric fails closed and names the fix,
+// instead of returning a number derived from a different authority.
+func (e *Engine) countCubeObject(ctx context.Context, tenantID uint64, userID string, view *PublishedReadView, target Object, filters map[string]string, scope []string) (*QueryResult, error) {
+	var object *cubemodel.ObjectSpec
+	for _, o := range view.state.Cube.Spec.Objects {
+		if o.ID == target.ID {
+			copy := o
+			object = &copy
+		}
+	}
+	if object == nil {
+		return nil, invalidInput("Published Cube object is invalid")
+	}
+	b := CubeBusinessQuery{Kind: "aggregate", ObjectID: target.ID, Limit: 1}
+	for _, m := range object.Metrics {
+		if m.Type == "count" && m.AttributeID == "" {
+			b.MetricIDs = append(b.MetricIDs, m.ID)
+		}
+	}
+	if len(b.MetricIDs) == 0 {
+		return nil, invalidInput("对象「%s」的发布版本没有计数指标：请在业务建模中为该对象添加 count 指标并重新发布", target.Name)
+	}
+	aliases := map[string][]string{}
+	for _, a := range view.attributes[target.ID] {
+		for _, alias := range []string{a.ID, a.Name, bindColumnOf(a.Bind)} {
+			if alias == "" {
+				continue
+			}
+			key := strings.ToLower(alias)
+			if !cubeHasID(aliases[key], a.ID) {
+				aliases[key] = append(aliases[key], a.ID)
+			}
+		}
+	}
+	keys := make([]string, 0, len(filters))
+	for key := range filters {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		ids := aliases[strings.ToLower(key)]
+		if len(ids) != 1 {
+			return nil, invalidInput("Cube filter member is unknown or ambiguous")
+		}
+		b.Filters = append(b.Filters, CubeQueryFilter{AttributeID: ids[0], Operator: "equals", Values: []string{filters[key]}})
+	}
+	result, err := e.executeCubeBusinessQuery(ctx, tenantID, userID, view, b, scope, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Cube's own aggregate label is a member name; expose one stable field so a
+	// caller can report the number without knowing the publication's members.
+	if result != nil && len(result.Columns) == 1 && len(result.Rows) == 1 {
+		if value, ok := result.Rows[0][result.Columns[0]]; ok {
+			result.Rows[0] = map[string]any{dbReadCountColumn: value}
+			result.Columns = []string{dbReadCountColumn}
+		}
+	}
+	return result, nil
+}

@@ -244,6 +244,20 @@ func (v *PublishedReadView) hitAttributes(objectID string) []HitAttr {
 // QueryPublishedView retains the publication's object/attribute/binding model,
 // while applying current authorization, masks and stable connection resolution.
 func (e *Engine) QueryPublishedView(ctx context.Context, tenantID uint64, userID string, view *PublishedReadView, object string, filters map[string]string, limit int, scope []string) (*QueryResult, error) {
+	return e.queryPublishedView(ctx, tenantID, userID, view, object, filters, limit, scope, false)
+}
+
+// CountPublishedView answers "how many rows does this object have" against the
+// pinned publication. It reuses every authorization, mask and connection check
+// of QueryPublishedView: a count over rows the same caller cannot read would
+// still disclose their number. Objects without a Cube mapping fall back to a
+// synthesized COUNT(*); Cube-mapped objects use their published count metric, so
+// no path bypasses the publication's own query contract.
+func (e *Engine) CountPublishedView(ctx context.Context, tenantID uint64, userID string, view *PublishedReadView, object string, filters map[string]string, scope []string) (*QueryResult, error) {
+	return e.queryPublishedView(ctx, tenantID, userID, view, object, filters, 0, scope, true)
+}
+
+func (e *Engine) queryPublishedView(ctx context.Context, tenantID uint64, userID string, view *PublishedReadView, object string, filters map[string]string, limit int, scope []string, count bool) (*QueryResult, error) {
 	ids, err := e.PublishedDomainScope(ctx, tenantID, userID, view, scope)
 	if err != nil {
 		return nil, err
@@ -260,6 +274,9 @@ func (e *Engine) QueryPublishedView(ctx context.Context, tenantID uint64, userID
 		return nil, fmt.Errorf("发布版本中没有可访问的对象「%s」: %w", object, ErrNotFound)
 	}
 	if cubeMappedObject(view, target.ID) {
+		if count {
+			return e.countCubeObject(ctx, tenantID, userID, view, target, filters, scope)
+		}
 		return e.queryCubeObject(ctx, tenantID, userID, view, target, filters, limit, scope)
 	}
 	attrs, err := e.publishedQueryAttributes(ctx, tenantID, view, target.ID)
@@ -269,7 +286,13 @@ func (e *Engine) QueryPublishedView(ctx context.Context, tenantID uint64, userID
 	resolver := func(ctx context.Context, tenantID uint64, _ string, attrs []Attribute) (*resolvedObjectQueryConnection, error) {
 		return e.publishedQueryConnection(ctx, tenantID, view, attrs)
 	}
-	result, queryErr := e.executeResolvedObjectQuery(ctx, tenantID, object, attrs, filters, limit, resolver)
+	var result *QueryResult
+	var queryErr error
+	if count {
+		result, queryErr = e.executeResolvedObjectCount(ctx, tenantID, object, attrs, filters, resolver)
+	} else {
+		result, queryErr = e.executeResolvedObjectQuery(ctx, tenantID, object, attrs, filters, limit, resolver)
+	}
 
 	// A source call can be slow. Revalidate live controls before returning any
 	// data (or a source error which may contain data). The actual target domain

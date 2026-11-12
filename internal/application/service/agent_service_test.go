@@ -523,6 +523,10 @@ func TestWeKnoraAssistantIsAHiddenBuiltinWithOperations(t *testing.T) {
 	require.True(t, types.UsesWorkspaceModelFallback(agent))
 	require.Equal(t, "weknora_assistant", agent.Config.SystemPromptID)
 	require.Equal(t, "all", agent.Config.KBSelectionMode)
+	// The default assistant must answer "which business domains are published"
+	// without the user configuring an agent first. "all" expands at run time and
+	// each read is still intersected with the caller's domain grants.
+	require.Equal(t, types.KgModeAll, agent.Config.KgMode)
 	require.Equal(t, 24576, agent.Config.MaxCompletionTokens)
 	require.Equal(t, types.UnlimitedMaxIterations, agent.Config.MaxIterations)
 	require.NotContains(t, agent.Config.AllowedTools, tools.ToolRunOperation,
@@ -533,6 +537,7 @@ func TestWeKnoraAssistantIsAHiddenBuiltinWithOperations(t *testing.T) {
 	}
 
 	require.True(t, types.GrantsProductDocs(agent))
+	require.True(t, types.GrantsOntologyReadOnly(agent))
 	require.NotContains(t, agent.Config.AllowedTools, tools.ToolSearchWeKnoraDocs)
 	for _, def := range tools.AvailableToolDefinitions() {
 		require.NotEqual(t, tools.ToolSearchWeKnoraDocs, def.Name)
@@ -543,6 +548,7 @@ func TestWeKnoraAssistantIsAHiddenBuiltinWithOperations(t *testing.T) {
 	stored.IsBuiltin = false
 	require.False(t, types.GrantsOperationCatalog(&stored))
 	require.False(t, types.GrantsProductDocs(&stored))
+	require.False(t, types.GrantsOntologyReadOnly(&stored))
 }
 
 // The documentation is public, so the grant alone decides: no signed-in user

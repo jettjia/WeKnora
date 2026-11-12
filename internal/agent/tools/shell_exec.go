@@ -122,6 +122,129 @@ var shellExecBlacklist = []struct {
 	// detach a process.
 	{name: "background_amp", re: regexp.MustCompile(`(?:^|[^&])&\s*(?:#.*)?$`)},
 	{name: "nohup", re: regexp.MustCompile(`(?i)(^|[;|&\s])nohup\b`)},
+	// Direct datastore clients bypass the governed query path. An agent that
+	// could not count rows through kg_query_sql tried `mysql -h … -e "SELECT
+	// COUNT(*) …"` against the source. The sandbox is not on the source
+	// network, but a reachable source must not become a side door around
+	// ontology grants, masking and audit. This is defense in depth, not the
+	// perimeter; shellDatastoreClient inspects program position only, so
+	// package names such as mysql-client still install.
+}
+
+// shellDatastoreClients are the network datastore clients the guard refuses.
+// File-only tools such as sqlite3 are deliberately absent: they cannot reach a
+// source database and are ordinary local analysis steps.
+var shellDatastoreClients = map[string]bool{
+	"mysql": true, "mariadb": true, "mysqldump": true, "mysqladmin": true,
+	"psql": true, "pg_dump": true, "pg_restore": true, "sqlcmd": true, "isql": true,
+	"redis-cli": true, "mongosh": true, "mongo": true, "cqlsh": true, "clickhouse-client": true,
+}
+
+// shellDatastoreClient reports the datastore client a command would invoke, or
+// "". It inspects every unquoted command segment, skips leading VAR=value
+// assignments and wrapper words, and follows `sh -c` so the client cannot hide
+// behind an inline script. A package name (`mysql-client`) or an argument that
+// merely mentions a client stays allowed, because only the program position of
+// each segment is inspected.
+func shellDatastoreClient(command string) string {
+	for _, segment := range shellSegments(command) {
+		fields := strings.Fields(segment)
+		for len(fields) > 0 {
+			word := fields[0]
+			if name, ok := shellAssignmentName(word); ok {
+				_ = name
+				fields = fields[1:]
+				continue
+			}
+			if shellWrappers[strings.ToLower(word)] {
+				fields = fields[1:]
+				continue
+			}
+			break
+		}
+		if len(fields) == 0 {
+			continue
+		}
+		program := strings.ToLower(strings.TrimPrefix(fields[0], "./"))
+		if i := strings.LastIndexByte(program, '/'); i >= 0 {
+			program = program[i+1:]
+		}
+		if shellShells[program] {
+			if script, ok := shellInlineScript(fields[1:]); ok {
+				if name := shellDatastoreClient(script); name != "" {
+					return name
+				}
+			}
+			continue
+		}
+		if shellDatastoreClients[program] {
+			return program
+		}
+	}
+	return ""
+}
+
+var shellWrappers = map[string]bool{
+	"sudo": true, "env": true, "exec": true, "command": true, "time": true,
+	"nice": true, "stdbuf": true, "setsid": true, "nohup": true,
+}
+
+var shellShells = map[string]bool{"sh": true, "bash": true, "dash": true, "zsh": true, "ksh": true}
+
+// shellAssignmentName reports whether word is a leading VAR=value assignment.
+func shellAssignmentName(word string) (string, bool) {
+	i := strings.IndexByte(word, '=')
+	if i <= 0 {
+		return "", false
+	}
+	for _, r := range word[:i] {
+		if !(r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			return "", false
+		}
+	}
+	if word[0] >= '0' && word[0] <= '9' {
+		return "", false
+	}
+	return word[:i], true
+}
+
+// shellSegments splits a command on unquoted shell separators while keeping
+// quoted text intact, so `grep "a; mysql" file` is one segment.
+func shellSegments(command string) []string {
+	var segments []string
+	var current strings.Builder
+	var quote rune
+	escaped := false
+	flush := func() {
+		if text := strings.TrimSpace(current.String()); text != "" {
+			segments = append(segments, text)
+		}
+		current.Reset()
+	}
+	for _, r := range command {
+		switch {
+		case escaped:
+			current.WriteRune(r)
+			escaped = false
+		case r == '\\' && quote != '\'':
+			current.WriteRune(r)
+			escaped = true
+		case quote != 0:
+			current.WriteRune(r)
+			if r == quote {
+				quote = 0
+			}
+		case r == '\'' || r == '"':
+			quote = r
+			current.WriteRune(r)
+		case r == ';' || r == '|' || r == '&' || r == '(' || r == ')' || r == '\n':
+			flush()
+		default:
+			current.WriteRune(r)
+		}
+	}
+	flush()
+	return segments
 }
 
 // Tool schema
@@ -161,6 +284,7 @@ The sandbox belongs to this session alone; nothing here runs on the host.`
   Without uv, run the venv Python with -m ensurepip --upgrade before -m pip install.
 %s
 - Non-zero exit_code is a command result: inspect stderr before deciding whether a corrected call is useful. Transport failures/timeouts are tool failures. Changing tools does not change permissions; do not repeat a denied operation through another tool.
+- Network database clients (mysql, psql, mysqldump, redis-cli, mongosh, sqlcmd, …) are refused: business data is read only through the governed ontology tools. Report their reason; never retry another way.
 - stdout/stderr have independent byte limits, preserving head and tail when truncated. Full output is not automatically saved; redirect verbose commands to a workspace log when it must be retained. Binary bytes are suppressed.
 - Use ![description](sandbox:<file name>) with exact links from Output files, never stdout or temporary paths.
 - For anything that may run longer than a couple of minutes use ` +
@@ -1101,6 +1225,12 @@ func checkShellExecBlacklist(command string) string {
 		if entry.re.MatchString(command) {
 			return entry.name
 		}
+	}
+	// Datastore clients bypass the governed query path (grants, masking,
+	// audit). This is defense in depth, not the perimeter: the message names
+	// the governed path so the model corrects itself instead of retrying.
+	if client := shellDatastoreClient(command); client != "" {
+		return "direct_datastore_client (" + client + "): business data is read only through the governed ontology tools"
 	}
 	return ""
 }

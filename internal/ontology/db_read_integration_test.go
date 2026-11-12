@@ -116,6 +116,27 @@ func TestDisposableDBReadAcceptance(t *testing.T) {
 				require.Equal(t, value, row["select"])
 			}
 			require.NotContains(t, result.SQL, "Reilly")
+			// A governed count answers "how many rows" without a capped page, and
+			// honours the same equality filter as the detail query.
+			count, err := e.CountPublishedView(ctx, publishedTestTenant, "tester", view, "订单", nil, nil)
+			require.NoError(t, err)
+			require.Equal(t, []string{"row_count"}, count.Columns)
+			require.Len(t, count.Rows, 1)
+			rowCount := count.Rows[0]["row_count"]
+			// The synthetic fixture inserted exactly 60 rows before this point.
+			require.Contains(t, []any{int64(60), float64(60), "60", []byte("60")}, rowCount)
+			// Every inserted row shares one value, so that filter keeps all rows.
+			same, err := e.CountPublishedView(ctx, publishedTestTenant, "tester", view, "订单", map[string]string{"标题": value}, nil)
+			require.NoError(t, err)
+			require.Equal(t, []any{rowCount}, []any{same.Rows[0]["row_count"]}, "a matching filter keeps every row")
+			// A non-matching filter counts zero: the predicate really reached the source.
+			none, err := e.CountPublishedView(ctx, publishedTestTenant, "tester", view, "订单", map[string]string{"标题": "no such value"}, nil)
+			require.NoError(t, err)
+			require.Contains(t, []any{int64(0), float64(0), "0", []byte("0")}, none.Rows[0]["row_count"])
+			// A filter outside the bound allowlist is refused exactly as a detail
+			// query refuses it: a count must not become a schema oracle.
+			_, err = e.CountPublishedView(ctx, publishedTestTenant, "tester", view, "订单", map[string]string{"not_bound": "x"}, nil)
+			require.Error(t, err)
 			run, err := e.VerifyCQ(ctx, publishedTestTenant, "tester", st.Questions[0].ID)
 			require.NoError(t, err)
 			require.Equal(t, "passed", run.Status)

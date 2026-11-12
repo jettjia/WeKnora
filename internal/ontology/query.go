@@ -255,11 +255,24 @@ func (e *Engine) ExecuteObjectQuery(ctx context.Context, tenantID uint64, userID
 	return e.ExecuteObjectQueryScoped(ctx, tenantID, userID, objectName, filters, limit, nil)
 }
 
+// CountObjectQueryScoped reports the exact row count of one published object in
+// the caller's authorized scope. "How many rows does object X have?" could not
+// be answered before: kg_query_sql capped at 50 rows and refused COUNT, so the
+// model either guessed or gave up. Every authorization, mask and connection
+// recheck of ExecuteObjectQueryScoped applies here too.
+func (e *Engine) CountObjectQueryScoped(ctx context.Context, tenantID uint64, userID, objectName string, filters map[string]string, domainIDs []string) (*QueryResult, error) {
+	return e.resolveObjectQuery(ctx, tenantID, userID, objectName, filters, 0, domainIDs, true)
+}
+
 // ExecuteObjectQueryScoped limits object resolution to the given domains
 // (nil/空 = 全域;智能体绑定节语义), and enforces the requesting user's domain
 // grant on the resolved target. userID is the asker, not the agent owner:
 // agent domain binding is a capability boundary, not a person's permission.
 func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, userID, objectName string, filters map[string]string, limit int, domainIDs []string) (*QueryResult, error) {
+	return e.resolveObjectQuery(ctx, tenantID, userID, objectName, filters, limit, domainIDs, false)
+}
+
+func (e *Engine) resolveObjectQuery(ctx context.Context, tenantID uint64, userID, objectName string, filters map[string]string, limit int, domainIDs []string, count bool) (*QueryResult, error) {
 	domains, _ := e.repo.ListDomains(ctx, tenantID)
 	if len(domainIDs) > 0 {
 		// 先按提问者授权裁剪,再做对象解析:无权域里的对象直接不可见,
@@ -321,7 +334,7 @@ func (e *Engine) ExecuteObjectQueryScoped(ctx context.Context, tenantID uint64, 
 	if err != nil {
 		return nil, err
 	}
-	result, queryErr := e.executeResolvedObjectQuery(ctx, tenantID, objectName, attrs, filters, limit, nil)
+	result, queryErr := e.runResolvedObjectQuery(ctx, tenantID, objectName, attrs, filters, limit, nil, count)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -371,6 +384,17 @@ type objectQueryConnectionResolver func(context.Context, uint64, string, []Attri
 // executeResolvedObjectQuery shares whitelist, masking, row cap and read-only
 // executors after model resolution; it does not resolve objects or attributes.
 func (e *Engine) executeResolvedObjectQuery(ctx context.Context, tenantID uint64, objectName string, attrs []Attribute, filters map[string]string, limit int, resolve objectQueryConnectionResolver) (*QueryResult, error) {
+	return e.runResolvedObjectQuery(ctx, tenantID, objectName, attrs, filters, limit, resolve, false)
+}
+
+// executeResolvedObjectCount reports how many rows the object's bound table
+// holds under the same whitelist, mask and connection checks as a detail query.
+// Non-DB connections cannot express COUNT and fail closed.
+func (e *Engine) executeResolvedObjectCount(ctx context.Context, tenantID uint64, objectName string, attrs []Attribute, filters map[string]string, resolve objectQueryConnectionResolver) (*QueryResult, error) {
+	return e.runResolvedObjectQuery(ctx, tenantID, objectName, attrs, filters, 0, resolve, true)
+}
+
+func (e *Engine) runResolvedObjectQuery(ctx context.Context, tenantID uint64, objectName string, attrs []Attribute, filters map[string]string, limit int, resolve objectQueryConnectionResolver, count bool) (*QueryResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -472,6 +496,9 @@ func (e *Engine) executeResolvedObjectQuery(ctx context.Context, tenantID uint64
 	}
 	// 知识库挂载连接:复用现有执行器,但只输出模型白名单绑定的列。
 	if conn.Kind == ConnKindKB {
+		if count {
+			return nil, invalidInput("对象「%s」绑定的是知识库挂载连接，不支持受治理计数", objectName)
+		}
 		result, err := e.KBDocumentQuery(ctx, tenantID, conn, boundAttrs, physicalFilters, limit)
 		if err != nil {
 			return nil, err
@@ -499,17 +526,26 @@ func (e *Engine) executeResolvedObjectQuery(ctx context.Context, tenantID uint64
 
 	// API 连接:调用 API 并解析 JSON 响应
 	if conn.Kind == ConnKindAPI {
+		if count {
+			return nil, invalidInput("对象「%s」绑定的是 API 连接，API 采样不支持受治理计数", objectName)
+		}
 		return e.APIQuery(ctx, tenantID, conn, boundAttrs, physicalFilters, limit)
 	}
 
 	// DuckDB 连接:直接查询 DuckDB 文件
 	if conn.Kind == ConnKindDuckDB {
+		if count {
+			return nil, invalidInput("对象「%s」绑定的是 DuckDB 连接，暂不支持受治理计数", objectName)
+		}
 		return e.DuckDBQuery(ctx, tenantID, conn, boundAttrs, physicalFilters, limit)
 	}
 
 	// Only DB reads use the frozen exact namespace and the read-specific opener.
 	if conn.Kind != ConnKindDB {
 		return nil, fmt.Errorf("对象「%s」绑定的是 %s 连接(%s),不支持 SQL 下推;请通过受治理行动或关系路径获取该数据", objectName, conn.Kind, conn.Name)
+	}
+	if count {
+		return e.executeDBReadCount(ctx, tenantID, resolved, boundAttrs, physicalFilters)
 	}
 	return e.executeDBReadQuery(ctx, tenantID, resolved, boundAttrs, physicalFilters, limit)
 }

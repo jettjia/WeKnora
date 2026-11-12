@@ -107,3 +107,63 @@ func TestKgModeUnsetKeepsStoredList(t *testing.T) {
 	require.Equal(t, []string{object.DomainID}, got)
 	_ = context.Background()
 }
+
+// The built-in WeKnora assistant stores kg_mode=all with an empty ID list. The
+// run must expand it and register kg_catalog; otherwise the default assistant
+// either reports "no domain bound" or invents a published-domain count.
+func TestKgModeAllWithEmptyListBindsPublishedDomains(t *testing.T) {
+	eng, ctx, object := servicePublishedFixture(t)
+	servicePublish(t, eng, ctx)
+
+	config := &types.AgentConfig{AllowedTools: []string{}, KgMode: types.KgModeAll}
+	registry := serviceKGRegistry(t, ctx, config)
+	tool, err := registry.GetTool(tools.ToolKgCatalog)
+	require.NoError(t, err, "kg_mode=all must register the catalog tool")
+
+	result, err := tool.Execute(ctx, json.RawMessage(`{}`))
+	require.NoError(t, err)
+	require.True(t, result.Success, result.Error)
+	var out map[string]any
+	require.NoError(t, json.Unmarshal([]byte(result.Output), &out))
+	require.EqualValues(t, 1, out["total"])
+	domains := out["domains"].([]any)
+	require.Equal(t, object.DomainID, domains[0].(map[string]any)["id"])
+}
+
+// A per-message @domain overrides the stored binding. It must also win over
+// kg_mode=all, or the run would expand the mention back to every published
+// domain and silently widen what the user narrowed.
+func TestPerRequestDomainMentionNarrowsAllMode(t *testing.T) {
+	config := &types.AgentConfig{KgMode: types.KgModeAll, KgDomains: []string{"a", "b"}}
+	applyPerRequestKgScope(config, false, []string{"a"})
+	require.Equal(t, types.KgModeSelected, config.KgMode)
+	require.Equal(t, []string{"a"}, config.KgDomains)
+
+	unchanged := &types.AgentConfig{KgMode: types.KgModeAll}
+	applyPerRequestKgScope(unchanged, false, nil)
+	require.Equal(t, types.KgModeAll, unchanged.KgMode, "no mention leaves the stored binding alone")
+
+	resumed := &types.AgentConfig{KgMode: types.KgModeAll, KgDomains: []string{"a"}}
+	applyPerRequestKgScope(resumed, true, nil)
+	require.Empty(t, resumed.KgDomains)
+	require.Equal(t, types.KgModeAll, resumed.KgMode)
+}
+
+// The workspace assistant gets the catalog and structure readers, never the
+// data-row or action tools. Stripping happens before the subset is chosen, so
+// a stored allowlist cannot reintroduce them either.
+func TestReadOnlyOntologyBindingSkipsDataAndActions(t *testing.T) {
+	eng, ctx, _ := servicePublishedFixture(t)
+	servicePublish(t, eng, ctx)
+
+	config := &types.AgentConfig{AllowedTools: []string{}, KgMode: types.KgModeAll, KgReadOnly: true}
+	registry := serviceKGRegistry(t, ctx, config)
+	for _, name := range []string{tools.ToolKgCatalog, tools.ToolKgSearch, tools.ToolKgTracePath, tools.ToolKgGetSubgraph} {
+		_, err := registry.GetTool(name)
+		require.NoError(t, err, "%s must be registered for the read-only assistant", name)
+	}
+	for _, name := range []string{tools.ToolKgQuerySQL, tools.ToolKgQuery, tools.ToolKgListActions, tools.ToolKgRunAction} {
+		_, err := registry.GetTool(name)
+		require.Error(t, err, "%s must not be registered for the read-only assistant", name)
+	}
+}

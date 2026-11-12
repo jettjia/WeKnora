@@ -180,6 +180,15 @@ func (s *sessionService) KnowledgeQA(
 		req.ReasoningEffort, &chatManage.SummaryConfig.Thinking, &chatManage.SummaryConfig.ReasoningEffort,
 	)
 
+	// Quick-answer has no tool loop. When the question is about the published
+	// ontology, add a permission-scoped catalog snapshot and say plainly that
+	// tools cannot be called here; otherwise the model printed a kg_catalog
+	// call as text or inferred "0 domains" from an unrelated system setting.
+	// An @mentioned business domain narrows the snapshot like a kg binding.
+	if note := publishedCatalogPrompt(ctx, req.Session.TenantID, req.Query, req.KgDomains); note != "" {
+		chatManage.SummaryConfig.Prompt = strings.TrimSpace(chatManage.SummaryConfig.Prompt + "\n\n" + note)
+	}
+
 	// An agent may opt out of long-term memory. The preference is per-request
 	// rather than per-user, so it travels in the context that the recall
 	// plugin reads.

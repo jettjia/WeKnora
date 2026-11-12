@@ -172,6 +172,7 @@ var kgQuerySQLTool = BaseTool{
 - Whitelist: only the object's bound columns can be selected or filtered; LIMIT is capped at 50.
 - Data is pushed down to the source database in real time (read-only); no data is copied into the platform.
 - Filters keys accept the bound column name or the attribute name.
+- Set count=true to get the exact row count ("row_count") for the object and its filters instead of a 50-row page. This is the only way to answer "how many are there": never infer a total from a capped page. A Cube-mapped object counts through its published count metric; an object without one reports why it cannot count instead of guessing.
 - NO ordering: rows come back in the source's natural/primary-key order, and there is no sort parameter. If the request needs "top N by X", "highest/lowest", or any ordering, use kg_query with order instead of this tool.
 - Legacy compatibility output uses physical column labels. A published Cube mapping runs through governed Cube execution with no raw SQL output; use kg_query for stable-ID detail/aggregate queries.`,
 	schema: utils.GenerateSchema[KgQuerySQLInput](),
@@ -181,6 +182,7 @@ type KgQuerySQLInput struct {
 	Object  string            `json:"object" jsonschema:"Published object (concept) name, e.g. 订单"`
 	Filters map[string]string `json:"filters,omitempty" jsonschema:"Optional equality filters over bound columns"`
 	Limit   int               `json:"limit,omitempty" jsonschema:"Row cap 1-50, default 50"`
+	Count   bool              `json:"count,omitempty" jsonschema:"Return the exact row count instead of a row page; use for every 'how many' question"`
 }
 
 type KgQuerySQLTool struct {
@@ -216,19 +218,29 @@ func (t *KgQuerySQLTool) Execute(ctx context.Context, args json.RawMessage) (*ty
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}
 	start := time.Now()
-	result, err := eng.ExecuteObjectQueryScoped(ctx, tenantID, userID, input.Object, input.Filters, input.Limit, scope)
+	var result *ontology.QueryResult
+	if input.Count {
+		result, err = eng.CountObjectQueryScoped(ctx, tenantID, userID, input.Object, input.Filters, scope)
+	} else {
+		result, err = eng.ExecuteObjectQueryScoped(ctx, tenantID, userID, input.Object, input.Filters, input.Limit, scope)
+	}
 	if err != nil {
 		return &types.ToolResult{Success: false, Error: err.Error()}, nil
 	}
 	// 问数审计(近 7 日问数 + 决策链回放取材,§5.1/§5.6)
-	eng.RecordKGQuery(ctx, tenantID, userID, "kg_query_sql", map[string]any{
+	detail := map[string]any{
 		"summary":     "对象=" + input.Object,
 		"rows":        len(result.Rows),
 		"sql":         result.SQL,
 		"object":      input.Object,
 		"source":      result.Source,
 		"duration_ms": time.Since(start).Milliseconds(),
-	})
+	}
+	if input.Count {
+		detail["summary"] = "计数 对象=" + input.Object
+		detail["count"] = true
+	}
+	eng.RecordKGQuery(ctx, tenantID, userID, "kg_query_sql", detail)
 	raw, _ := json.Marshal(result)
 	return &types.ToolResult{Success: true, Output: string(raw), Data: map[string]any{"json": string(raw)}}, nil
 }
@@ -438,6 +450,20 @@ func KgDomainToolNames() []string {
 		ToolKgListActions,
 		ToolKgRunAction,
 		ToolKgQuery,
+	}
+}
+
+// KgDomainReadToolNames is the metadata-only subset: catalog, search, path and
+// subgraph. It exists for agents whose job is to inspect the published model
+// but not to read business rows or submit actions; the runtime still strips the
+// full group first, so an allowlist can never reintroduce a write tool.
+func KgDomainReadToolNames() []string {
+	return []string{
+		ToolKgCatalog,
+		ToolKgSearch,
+		ToolKgTracePath,
+		ToolKgGetSubgraph,
+		ToolKgEnhanceRAG,
 	}
 }
 

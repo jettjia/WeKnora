@@ -25,13 +25,18 @@ import (
 // noKgDomainRunNote tells the model that ontology capabilities are off because
 // no business domain is bound. Without it the model falls back to the legacy
 // cube action tools and reports "no visible actions" / "resource not found",
-// which reads as a permission or data problem (regression report O-1).
-const noKgDomainRunNote = `Runtime capability note: this agent has no business domain bound, so the ontology tools (kg_search, kg_query_sql, kg_trace_path, kg_get_subgraph, kg_enhance_rag, kg_list_actions, kg_run_action) are not registered for this run. If the user asks for ontology search, ontology Q&A or business actions, say the ontology capability is off because no business domain is bound (Agent settings → Capabilities → Business modeling) and do not attribute it to permissions, missing data, or a database/network failure.`
+// which reads as a permission or data problem (regression report O-1). It also
+// names kg_catalog, and closes the two false inferences seen in the UI: reading
+// graph_database_engine / Neo4j settings as ontology state, and reporting a
+// published-domain count without a tool result.
+const noKgDomainRunNote = `Runtime capability note: this agent has no business domain bound, so the ontology tools (kg_catalog, kg_search, kg_query, kg_query_sql, kg_trace_path, kg_get_subgraph, kg_enhance_rag, kg_list_actions, kg_run_action) are not registered for this run. If the user asks for ontology search, the ontology catalog or business actions, say the ontology capability is off because no business domain is bound (Agent settings → Capabilities → Business modeling) and do not attribute it to permissions, missing data, a database/network failure, graph_database_engine, Neo4j or any system setting. Never report a published-domain or object count unless a tool returned one; "not visible to this agent" is not "zero published".`
 
 // kgDomainRunNote returns the runtime note for an unbound agent, or "" when the
-// agent has domains or the ontology module is disabled.
-func kgDomainRunNote(kgDomains []string) string {
-	if len(kgDomains) > 0 || !ontology.Enabled() {
+// agent has domains (or intends every published domain), or the ontology module
+// is disabled. "all" is not expanded yet here; if the publication is empty the
+// run's published-model note reports that instead.
+func kgDomainRunNote(kgDomains []string, kgMode string) string {
+	if len(kgDomains) > 0 || kgMode == types.KgModeAll || !ontology.Enabled() {
 		return ""
 	}
 	return noKgDomainRunNote
@@ -574,6 +579,7 @@ func (s *sessionService) buildAgentConfig(
 		MCPServices:                   customAgent.Config.MCPServices,
 		KgDomains:                     customAgent.Config.KgDomains,
 		KgMode:                        customAgent.Config.KgMode,
+		KgReadOnly:                    types.GrantsOntologyReadOnly(customAgent),
 		MCPAuthWaitTimeout:            customAgent.Config.MCPAuthWaitTimeout,
 		AttachmentParseWaitTimeoutSec: customAgent.Config.AttachmentParseWaitTimeoutSec,
 		Thinking:                      customAgent.Config.Thinking,
@@ -653,14 +659,16 @@ func (s *sessionService) buildAgentConfig(
 	// <must_use> hint, keeping all scope logic in one place per resource type.
 	isSharedAgent := req.SharedAgentReadOnly
 	applyPerRequestSkillScope(ctx, agentConfig, customAgent.Config.SkillsSelectionMode, req.SkillNames)
-	// 业务建模(§8 对话即选择):本条消息 @ 了业务域 → 会话级覆盖智能体的默认域绑定
+	// 业务建模(§8 对话即选择):本条消息 @ 了业务域 → 会话级覆盖智能体的默认域绑定。
+	// The mention also wins over kg_mode=all, so an explicit narrowing is not
+	// expanded back to every published domain.
+	applyPerRequestKgScope(agentConfig, req.Resume != nil, req.KgDomains)
 	if req.Resume != nil || len(req.KgDomains) > 0 {
-		agentConfig.KgDomains = append([]string(nil), req.KgDomains...)
 		logger.Infof(ctx, "KgDomains overridden per-request: %v", req.KgDomains)
 	}
 	// 未绑定业务域 = 本体能力整体关闭。显式写进系统提示,避免模型把「没有 kg 工具」
 	// 误判成权限不足/数据不存在,或回退到旧 cube 行动工具后给出错误归因(回归报告 O-1)。
-	if note := kgDomainRunNote(agentConfig.KgDomains); note != "" &&
+	if note := kgDomainRunNote(agentConfig.KgDomains, agentConfig.KgMode); note != "" &&
 		(req.KgPublished == nil || req.KgPublished.State == types.AgentPublishedUnbound) {
 		if existing := strings.TrimSpace(req.RunNote); existing != "" {
 			req.RunNote = existing + "\n\n" + note

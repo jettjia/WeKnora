@@ -58,9 +58,20 @@ func (e *Engine) openDBRead(ctx context.Context, conn *Connection) (*gorm.DB, fu
 	return db, func() { _ = sqlDB.Close() }, nil
 }
 
-// dbReadSQL preserves identifiers exactly; it never sanitizes them into a
-// different table/column. The C1 grammar remains intentionally restricted.
-func dbReadSQL(dbType string, target *DBReadTarget, attrs []Attribute, filters map[string]string, limit int) (string, []any, error) {
+// dbReadPlan is the validated, shared shape of a push-down query: the frozen
+// target, the bound-column allowlist and the ordered filter predicates. Detail
+// pages and governed counts must agree on all three, or a count could describe
+// rows the detail query would refuse to return.
+type dbReadPlan struct {
+	schema  string
+	table   string
+	columns []string
+	allowed map[string]bool
+	where   []string
+	args    []any
+}
+
+func planDBRead(dbType string, target *DBReadTarget, attrs []Attribute, filters map[string]string) (*dbReadPlan, error) {
 	left, right := "", ""
 	switch dbType {
 	case "mysql", "mariadb", "tidb", "oceanbase", "doris", "clickhouse":
@@ -70,7 +81,7 @@ func dbReadSQL(dbType string, target *DBReadTarget, attrs []Attribute, filters m
 	case "sqlserver":
 		left, right = "[", "]"
 	default:
-		return "", nil, invalidInput("连接类型不支持 SQL 下推")
+		return nil, invalidInput("连接类型不支持 SQL 下推")
 	}
 	quote := func(s string) (string, error) {
 		if !dbReadIdentifier(s) {
@@ -79,53 +90,62 @@ func dbReadSQL(dbType string, target *DBReadTarget, attrs []Attribute, filters m
 		return left + s + right, nil
 	}
 	if target == nil {
-		return "", nil, invalidInput("发布版本缺少固定取数目标，请重新发布")
+		return nil, invalidInput("发布版本缺少固定取数目标，请重新发布")
 	}
 	schema, err := quote(target.Schema)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
 	table, err := quote(target.Table)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
-	columns, allowed := []string{}, map[string]bool{}
+	plan := &dbReadPlan{schema: schema, table: table, allowed: map[string]bool{}}
 	for _, a := range attrs {
 		if a.Bind == "" {
 			continue
 		}
 		parts := strings.SplitN(a.Bind, ".", 3)
 		if len(parts) != 3 || parts[1] != target.Table {
-			return "", nil, invalidInput("属性物理绑定与固定取数目标不匹配")
+			return nil, invalidInput("属性物理绑定与固定取数目标不匹配")
 		}
 		column, err := quote(parts[2])
 		if err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		if !allowed[parts[2]] {
-			columns = append(columns, column)
-			allowed[parts[2]] = true
+		if !plan.allowed[parts[2]] {
+			plan.columns = append(plan.columns, column)
+			plan.allowed[parts[2]] = true
 		}
 	}
-	if len(columns) == 0 {
-		return "", nil, invalidInput("对象没有可执行的物理字段")
+	if len(plan.columns) == 0 {
+		return nil, invalidInput("对象没有可执行的物理字段")
 	}
 	keys := make([]string, 0, len(filters))
 	for key := range filters {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	where, args := []string{}, []any{}
 	for _, key := range keys {
-		if !allowed[key] {
-			return "", nil, invalidInput("筛选字段不在白名单")
+		if !plan.allowed[key] {
+			return nil, invalidInput("筛选字段不在白名单")
 		}
 		column, err := quote(key)
 		if err != nil {
-			return "", nil, err
+			return nil, err
 		}
-		where = append(where, column+" = ?")
-		args = append(args, filters[key])
+		plan.where = append(plan.where, column+" = ?")
+		plan.args = append(plan.args, filters[key])
+	}
+	return plan, nil
+}
+
+// dbReadSQL preserves identifiers exactly; it never sanitizes them into a
+// different table/column. The C1 grammar remains intentionally restricted.
+func dbReadSQL(dbType string, target *DBReadTarget, attrs []Attribute, filters map[string]string, limit int) (string, []any, error) {
+	plan, err := planDBRead(dbType, target, attrs, filters)
+	if err != nil {
+		return "", nil, err
 	}
 	if limit <= 0 || limit > 50 {
 		limit = 50
@@ -134,17 +154,59 @@ func dbReadSQL(dbType string, target *DBReadTarget, attrs []Attribute, filters m
 	if dbType == "sqlserver" {
 		prefix += fmt.Sprintf("TOP (%d) ", limit)
 	}
-	text := prefix + strings.Join(columns, ", ") + " FROM " + schema + "." + table
-	if len(where) != 0 {
-		text += " WHERE " + strings.Join(where, " AND ")
+	text := prefix + strings.Join(plan.columns, ", ") + " FROM " + plan.schema + "." + plan.table
+	if len(plan.where) != 0 {
+		text += " WHERE " + strings.Join(plan.where, " AND ")
 	}
 	if dbType != "sqlserver" {
 		text += fmt.Sprintf(" LIMIT %d", limit)
 	}
-	return text, args, nil
+	return text, plan.args, nil
 }
 
+// dbReadCountSQL synthesizes COUNT(*) over the same frozen target, allowlist and
+// filters as dbReadSQL. "How many rows does this object have?" used to need a
+// 50-row page plus a guess, because COUNT was not expressible; a count that
+// ignored the whitelist would answer about rows the detail path refuses.
+func dbReadCountSQL(dbType string, target *DBReadTarget, attrs []Attribute, filters map[string]string) (string, []any, error) {
+	plan, err := planDBRead(dbType, target, attrs, filters)
+	if err != nil {
+		return "", nil, err
+	}
+	left, right := "`", "`"
+	switch dbType {
+	case "postgres":
+		left, right = "\"", "\""
+	case "sqlserver":
+		left, right = "[", "]"
+	}
+	text := "SELECT COUNT(*) AS " + left + dbReadCountColumn + right + " FROM " + plan.schema + "." + plan.table
+	if len(plan.where) != 0 {
+		text += " WHERE " + strings.Join(plan.where, " AND ")
+	}
+	return text, plan.args, nil
+}
+
+// dbReadCountColumn is the output label of a governed count. It is deliberately
+// distinct from any bound column so a masked column name can never collide.
+const dbReadCountColumn = "row_count"
+
 func (e *Engine) executeDBReadQuery(ctx context.Context, tenantID uint64, resolved *resolvedObjectQueryConnection, attrs []Attribute, filters map[string]string, limit int) (*QueryResult, error) {
+	return e.runDBRead(ctx, tenantID, resolved, attrs, filters, func(conn *Connection, target *DBReadTarget) (string, []any, error) {
+		return dbReadSQL(conn.DBType, target, attrs, filters, limit)
+	}, false)
+}
+
+// executeDBReadCount runs the governed row count. It shares target validation,
+// connection rechecks and the mask gate with the detail query, so a count can
+// never describe rows the detail path would refuse to return.
+func (e *Engine) executeDBReadCount(ctx context.Context, tenantID uint64, resolved *resolvedObjectQueryConnection, attrs []Attribute, filters map[string]string) (*QueryResult, error) {
+	return e.runDBRead(ctx, tenantID, resolved, attrs, filters, func(conn *Connection, target *DBReadTarget) (string, []any, error) {
+		return dbReadCountSQL(conn.DBType, target, attrs, filters)
+	}, true)
+}
+
+func (e *Engine) runDBRead(ctx context.Context, tenantID uint64, resolved *resolvedObjectQueryConnection, attrs []Attribute, filters map[string]string, build func(*Connection, *DBReadTarget) (string, []any, error), count bool) (*QueryResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -161,7 +223,7 @@ func (e *Engine) executeDBReadQuery(ctx context.Context, tenantID uint64, resolv
 		return nil, err
 	}
 	target := *resolved.DBReadTarget
-	sqlText, args, err := dbReadSQL(conn.DBType, &target, attrs, filters, limit)
+	sqlText, args, err := build(&conn, &target)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +265,11 @@ func (e *Engine) executeDBReadQuery(ctx context.Context, tenantID uint64, resolv
 		// Cancellation is returned above via ctx.Err; no raw source error escapes.
 		return nil, invalidInput("下推查询失败（数据源不可用或源库执行失败）")
 	}
-	newMaskedAttrPlan(attrs).maskRows(result.Rows)
+	// The count result holds no business cell, only an aggregate over rows the
+	// caller may already read; masking never applies to it.
+	if !count {
+		newMaskedAttrPlan(attrs).maskRows(result.Rows)
+	}
 	result.Elapsed = time.Since(start).String()
 	return result, nil
 }
