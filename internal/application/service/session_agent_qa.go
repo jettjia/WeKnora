@@ -573,6 +573,7 @@ func (s *sessionService) buildAgentConfig(
 		MCPSelectionMode:              customAgent.Config.MCPSelectionMode,
 		MCPServices:                   customAgent.Config.MCPServices,
 		KgDomains:                     customAgent.Config.KgDomains,
+		KgMode:                        customAgent.Config.KgMode,
 		MCPAuthWaitTimeout:            customAgent.Config.MCPAuthWaitTimeout,
 		AttachmentParseWaitTimeoutSec: customAgent.Config.AttachmentParseWaitTimeoutSec,
 		Thinking:                      customAgent.Config.Thinking,

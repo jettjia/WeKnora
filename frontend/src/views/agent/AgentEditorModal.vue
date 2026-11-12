@@ -2883,9 +2883,9 @@ const effectiveTools = computed(() => {
       items.push({ value: tool.value, label: tool.label, active: false, reason: tool.disabledReason });
     }
   }
-  // 绑定了至少一个业务域时，运行时整组注入本体工具。把它们计入"最终启用"，
-  // 否则界面会显示"未勾选=未生效"，与实际能力相反。
-  if ((formData.value.config.kg_domains || []).length > 0) {
+  // 绑定了业务域(或选了"全部业务域")时，运行时整组注入本体工具。把它们计入
+  // "最终启用"，否则界面会显示"未勾选=未生效"，与实际能力相反。
+  if ((formData.value.config.kg_domains || []).length > 0 || formData.value.config.kg_mode === 'all') {
     for (const name of agentToolCatalog.value?.kg_domain_tools || []) {
       const tool = availableTools.value.find(item => item.value === name);
       if (tool) items.push({ value: tool.value, label: tool.label, active: true });
@@ -3072,8 +3072,10 @@ const defaultFormData = {
     agent_mode: 'smart-reasoning' as 'quick-answer' | 'smart-reasoning',
     system_prompt: '',
     context_template: '',
-    // 知识图谱绑定节(§8):kg_* 工具可见的已发布域;空 = 全部
+    // 知识图谱绑定节(§8):kg_* 工具可见的已发布域;空 = 未绑定
     kg_domains: [] as string[],
+    // "all" 让运行时按当前发布版本展开,新发布的域自动纳入
+    kg_mode: 'none' as 'all' | 'selected' | 'none',
     // 模型设置
     model_id: '',
     rerank_model_id: '',
@@ -3639,12 +3641,19 @@ const filteredMyKbOptions = computed(() => filteredKbOptionsForPreset.value.filt
 const kgDomainOptions = ref<{ value: string; label: string; count?: number; desc?: string }[]>([]);
 const kgDomainsLoaded = ref(false);
 // 业务建模:与知识库选择同款的三态(全部业务域/指定业务域/不绑定)。
-// kg_domains 始终存显式域 ID 列表:none=[];all=全部已发布域;selected=用户勾选。
+// kg_mode 记录作者意图:"all" 在运行时按当前发布版本展开,新增的已发布域会自动
+// 生效;若只存 ID 列表,保存后新发布的域会被静默漏掉,编辑器还会把它显示成"指定域"。
+// kg_domains 仍保存显式 ID 列表(用于回显与他人查看),none=[]。
 const kgMode = ref<'all' | 'selected' | 'none'>('none');
 
 function syncKgModeFromConfig() {
   const cur: string[] = formData.value.config.kg_domains || [];
+  const saved = formData.value.config.kg_mode;
   if (!cur.length) { kgMode.value = 'none'; return; }
+  // An explicit "all" stays "all" even when newer published domains are missing
+  // from the stored list; that is exactly what the mode field preserves.
+  if (saved === 'all') { kgMode.value = 'all'; return; }
+  if (saved === 'selected') { kgMode.value = 'selected'; return; }
   const allIds = kgDomainOptions.value.map((d) => d.value);
   const isAll = allIds.length > 0 && allIds.every((id) => cur.includes(id)) && cur.length === allIds.length;
   kgMode.value = isAll ? 'all' : 'selected';
@@ -3652,6 +3661,7 @@ function syncKgModeFromConfig() {
 
 function onKgModeChange(v: string | number | boolean) {
   const mode = String(v) as 'all' | 'selected' | 'none';
+  formData.value.config.kg_mode = mode;
   if (mode === 'none') formData.value.config.kg_domains = [];
   else if (mode === 'all') formData.value.config.kg_domains = kgDomainOptions.value.map((d) => d.value);
   // selected:保留当前勾选,交给下拉编辑

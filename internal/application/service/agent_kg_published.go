@@ -6,6 +6,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/agent"
 	"github.com/Tencent/WeKnora/internal/agent/tools"
+	"github.com/Tencent/WeKnora/internal/ontology"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -44,10 +45,33 @@ func restoreAgentPublishedSelection(req *types.QARequest) {
 // config holds only the serializable server selection for suspension.
 func bindAgentPublishedTools(ctx context.Context, config *types.AgentConfig) *tools.KgPublishedTools {
 	tenantID, _ := ctx.Value(types.TenantIDContextKey).(uint64)
-	kg := tools.NewKgPublishedTools(ctx, tenantID, config.KgDomains, config.KgPublished)
+	domains := expandKgAllDomains(ctx, tenantID, config)
+	kg := tools.NewKgPublishedTools(ctx, tenantID, domains, config.KgPublished)
 	selection := kg.Selection()
 	config.KgPublished = &selection
 	return kg
+}
+
+// expandKgAllDomains resolves the "all domains" intent against the current
+// publication. Storing the resolved IDs alone froze an agent to the domains that
+// existed when it was saved, so every later published domain was invisible to it
+// while the editor still showed a normal binding. The stored list stays as the
+// fallback when the publication cannot be read, so this never widens access
+// beyond what the author chose: "all" is still bounded by the publication and by
+// the caller's per-domain grants, which are rechecked at query time.
+func expandKgAllDomains(ctx context.Context, tenantID uint64, config *types.AgentConfig) []string {
+	if config == nil || config.KgMode != types.KgModeAll {
+		return config.KgDomains
+	}
+	eng := ontology.Default()
+	if eng == nil || tenantID == 0 {
+		return config.KgDomains
+	}
+	published, err := eng.PublishedDomainIDs(ctx, tenantID)
+	if err != nil || len(published) == 0 {
+		return config.KgDomains
+	}
+	return published
 }
 
 // Keep capability notes separate from SystemPrompt: setting an otherwise-empty

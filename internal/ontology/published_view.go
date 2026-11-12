@@ -42,6 +42,23 @@ func (v *PublishedReadView) VersionName() string {
 	return v.versionName
 }
 
+// PublishedDomainIDs lists the domains of the current pinned publication, in a
+// stable order. It exists so an "all domains" binding can follow later
+// publications instead of freezing to the domains present when it was saved; it
+// grants nothing by itself, and every query still rechecks the caller's grants.
+func (e *Engine) PublishedDomainIDs(ctx context.Context, tenantID uint64) ([]string, error) {
+	view, err := e.LoadPublishedReadView(ctx, tenantID, "")
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(view.state.Domains))
+	for _, d := range view.state.Domains {
+		ids = append(ids, d.ID)
+	}
+	sort.Strings(ids)
+	return ids, nil
+}
+
 // LoadPublishedReadView loads exactly the requested publication, or resolves
 // latest once. It never repairs legacy/incomplete snapshots from the workspace.
 func (e *Engine) LoadPublishedReadView(ctx context.Context, tenantID uint64, versionID string) (*PublishedReadView, error) {

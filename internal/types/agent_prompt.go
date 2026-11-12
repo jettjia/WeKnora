@@ -182,6 +182,15 @@ const (
 	AgentPublishedUnbound     = "unbound"
 )
 
+// KgMode values mirror the editor's three-state domain binding. "all" is
+// resolved against the current publication at run time so newly published
+// domains are visible without editing and resaving the agent.
+const (
+	KgModeAll      = "all"
+	KgModeSelected = "selected"
+	KgModeNone     = "none"
+)
+
 // ResumableAgentRequest is the part of a QARequest needed to rebuild the run
 // on another replica. It holds the original query and durable request settings.
 type ResumableAgentRequest struct {

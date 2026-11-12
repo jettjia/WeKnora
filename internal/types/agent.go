@@ -113,6 +113,15 @@ type AgentConfig struct {
 	// 这是智能体的能力范围,不是提问者的权限边界:运行时还会按提问者本人
 	// 在目标域的授权裁剪(ONTOLOGY_ENFORCE_DOMAIN_GRANTS,默认开启)。
 	KgDomains []string `json:"kg_domains,omitempty"`
+	// KgMode records the authoring intent behind KgDomains: "all" means every
+	// published domain, including ones created later; "selected" pins the list.
+	//
+	// Storing only an ID list lost that intent: an agent saved as "all domains"
+	// froze to the domains existing at save time, so a later publish added
+	// domains it silently could not see, and the editor redisplayed the binding
+	// as "selected". Empty keeps the historical behaviour (the list is
+	// authoritative) for agents written before this field existed.
+	KgMode string `json:"kg_mode,omitempty"`
 	// KgPublished is selected by the server once per run, never by stored
 	// agent settings, user JSON or tool arguments. Nil means a new run.
 	KgPublished  *AgentPublishedModel `json:"-"`
