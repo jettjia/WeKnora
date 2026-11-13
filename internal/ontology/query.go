@@ -529,7 +529,16 @@ func (e *Engine) runResolvedObjectQuery(ctx context.Context, tenantID uint64, ob
 		if count {
 			return nil, invalidInput("对象「%s」绑定的是 API 连接，API 采样不支持受治理计数", objectName)
 		}
-		return e.APIQuery(ctx, tenantID, conn, boundAttrs, physicalFilters, limit)
+		result, err := e.APIQuery(ctx, tenantID, conn, boundAttrs, physicalFilters, limit)
+		if err != nil {
+			// API connections DO have a governed read path: whitelisted bound
+			// fields, mask enforcement and filters. So a failure here is a
+			// source problem, not a missing capability, and the model must be
+			// able to say which. Attribute it to the object and forbid the
+			// workarounds a bare transport error invites.
+			return nil, invalidInput("对象「%s」的 API 连接(%s)查询失败：%v。这是数据源侧问题（地址/网络/认证或响应格式），不是权限或本体缺失；请检查该连接配置后重试，不要改用翻页、导出或沙箱脚本绕过", objectName, conn.Name, err)
+		}
+		return result, nil
 	}
 
 	// DuckDB 连接:直接查询 DuckDB 文件

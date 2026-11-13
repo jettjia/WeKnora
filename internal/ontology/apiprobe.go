@@ -5,15 +5,19 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/ontology/dbinspector"
@@ -103,6 +107,12 @@ var probeClient = &http.Client{
 
 // safeProbeError preserves cancellation identity without exposing URLs (which
 // may carry query credentials), response bodies or arbitrary transport errors.
+// safeProbeError turns a transport failure into a stable, non-leaking reason.
+// The raw error is deliberately dropped (it can carry the URL, which may embed
+// credentials), but discarding *all* detail is what produced "API 调用失败:
+// 请求失败": the model could only guess between DNS, refusal, TLS and timeout,
+// so it retried instead of reporting which one to fix. Classify the cause
+// instead — the class never contains a host, path or credential.
 func safeProbeError(ctx context.Context, message string, err error) error {
 	if ctx.Err() != nil {
 		return fmt.Errorf("%s: %w", message, ctx.Err())
@@ -112,7 +122,50 @@ func safeProbeError(ctx context.Context, message string, err error) error {
 			return fmt.Errorf("%s: %w", message, cause)
 		}
 	}
-	return errors.New(message)
+	// Replace the generic message with the classified stage: "请求失败: 连接被
+	// 拒绝" repeats itself, and the leading "请求失败" is what made the failure
+	// look unclassified in the first place.
+	return errors.New(transportFailureReason(err))
+}
+
+// transportFailureReason names the network stage that failed. Each branch is a
+// different operator action, so a generic "请求失败" is unusable: DNS means the
+// host name is wrong or unresolvable, refused means nothing listens on that
+// host/port, and a timeout means the endpoint or the path hangs.
+func transportFailureReason(err error) string {
+	if err == nil {
+		return "连接失败"
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return "域名无法解析（请检查 API 地址与 DNS）"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "连接超时（端点不可达或响应过慢）"
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return "连接被拒绝（目标主机未监听该端口或服务未启动）"
+	}
+	if errors.Is(err, syscall.ECONNRESET) {
+		return "连接被重置（对端中断了请求）"
+	}
+	if errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ENETUNREACH) {
+		return "网络不可达（请检查出站网络与安全组）"
+	}
+	var recordErr tls.RecordHeaderError
+	if errors.As(err, &recordErr) {
+		return "TLS 握手失败（目标可能不是 HTTPS，或证书/协议不匹配）"
+	}
+	var unknownAuthority x509.UnknownAuthorityError
+	var hostnameErr x509.HostnameError
+	if errors.As(err, &unknownAuthority) || errors.As(err, &hostnameErr) {
+		return "TLS 证书校验失败（证书不受信任或与主机名不匹配）"
+	}
+	if strings.Contains(err.Error(), "server gave HTTP response to HTTPS client") {
+		return "协议不匹配（用 HTTPS 访问了明文 HTTP 端点）"
+	}
+	return "连接失败"
 }
 
 func readProbeBody(ctx context.Context, body io.Reader) ([]byte, error) {

@@ -479,6 +479,10 @@ func (e *Engine) publishedConnection(ctx context.Context, tenantID uint64, view 
 }
 
 func (e *Engine) publishedConnectionFor(ctx context.Context, tenantID uint64, view *PublishedReadView, objectName string, attrs []Attribute) (*Connection, error) {
+	subject := objectName
+	if subject == "" {
+		subject = attrsObjectID(attrs)
+	}
 	var conn *Connection
 	for _, a := range attrs {
 		if a.Bind == "" {
@@ -486,37 +490,31 @@ func (e *Engine) publishedConnectionFor(ctx context.Context, tenantID uint64, vi
 		}
 		binding, ok := view.bindings[a.ID]
 		if !ok || binding.Error != "" || binding.ConnectionID == "" || binding.TargetHash == "" {
-			return nil, invalidInput("属性「%s」的发布绑定不可执行，请修复绑定后重新发布", a.Name)
+			return nil, invalidInput("对象「%s」的属性「%s」发布绑定不可执行：请在业务建模中修复该属性的连接绑定后重新发布", subject, a.Name)
 		}
 		parts := strings.SplitN(a.Bind, ".", 3)
 		if len(parts) != 3 || binding.ConnectionName != parts[0] {
-			return nil, invalidInput("属性「%s」的发布绑定不完整，请重新发布", a.Name)
+			return nil, invalidInput("对象「%s」的属性「%s」发布绑定不完整：连接名与物理绑定不一致，请重新发布", subject, a.Name)
 		}
 		if conn == nil {
 			var err error
 			conn, err = e.repo.GetConnection(ctx, tenantID, binding.ConnectionID)
 			if err != nil {
-				return nil, fmt.Errorf("发布绑定连接不可用: %w", err)
+				return nil, fmt.Errorf("对象「%s」的发布绑定连接不可用: %w", subject, err)
 			}
 		}
 		if conn.ID != binding.ConnectionID {
-			return nil, invalidInput("对象发布绑定跨越多个连接,暂不支持")
+			return nil, invalidInput("对象「%s」的发布绑定跨越多个连接（属性「%s」属于另一个连接），暂不支持跨连接查询", subject, a.Name)
 		}
 		if conn.Status == ConnOff {
-			return nil, forbidden("发布绑定连接已停用")
+			return nil, forbidden(fmt.Sprintf("对象「%s」的发布绑定连接「%s」已停用：请在数据连接中启用后重试", subject, conn.Name))
 		}
 		if connectionTargetHash(conn) != binding.TargetHash {
-			return nil, invalidInput("发布绑定连接目标已变化，请审核并重新发布")
+			return nil, invalidInput("对象「%s」的发布绑定连接「%s」目标已变化（主机/库/结构或凭据被修改）：请在数据连接中重新测试并重新发布", subject, conn.Name)
 		}
 	}
 	if conn == nil {
-		// Reached when no attribute of this object carries a physical bind, so
-		// there is nothing to resolve. Name the object: an agent that reads only
-		// "no executable binding" cannot tell the user what to fix and retries.
-		if objectName == "" {
-			objectName = attrsObjectID(attrs)
-		}
-		return nil, invalidInput("对象「%s」在发布版本中没有可执行的物理字段绑定：该对象无法下推查询，请在业务建模中为其属性绑定数据源表字段并重新发布", objectName)
+		return nil, invalidInput("对象「%s」在发布版本中没有可执行的物理字段绑定：该对象无法下推查询，请在业务建模中为其属性绑定数据源表字段并重新发布", subject)
 	}
 	return conn, nil
 }
