@@ -194,6 +194,57 @@ func TestPublishedViewSubgraphDoesNotCrossCenterDomain(t *testing.T) {
 	require.Equal(t, [][]string{{"订单", "跨域", "秘密"}}, paths)
 }
 
+// A relation is stored one way but connects two objects. Asking from the other
+// end returned count=0 and made a model conclude the objects were unrelated, so
+// it joined them by hand instead of using the published relation.
+func TestPublishedTracePathTraversesRelationsBothWays(t *testing.T) {
+	e, r, st := publishedTestEngine(t)
+	v := publishedTestVersion(t, r, st, "v1")
+	view, err := e.LoadPublishedReadView(context.Background(), publishedTestTenant, v.ID)
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	// The fixture stores 属于: 订单 → 客户.
+	forward, err := e.TracePublishedView(ctx, publishedTestTenant, view, "订单", "客户", nil)
+	require.NoError(t, err)
+	require.Equal(t, [][]string{{"订单", "属于", "客户"}}, forward)
+
+	backward, err := e.TracePublishedView(ctx, publishedTestTenant, view, "客户", "订单", nil)
+	require.NoError(t, err)
+	require.Equal(t, [][]string{{"客户", "属于", "订单"}}, backward,
+		"the same edge must be reachable from its target end")
+
+	// Same-object tracing is a degenerate path, not an error.
+	same, err := e.TracePublishedView(ctx, publishedTestTenant, view, "订单", "订单", nil)
+	require.NoError(t, err)
+	require.Equal(t, [][]string{{"订单"}}, same)
+}
+
+// The studio's path finder over workspace rows follows the same rule.
+func TestWorkspaceTracePathTraversesRelationsBothWays(t *testing.T) {
+	e, _ := newTestEngine(t)
+	ctx := context.Background()
+	const tenant = uint64(611)
+	domain, err := e.CreateDomain(ctx, tenant, "owner", &Domain{Name: "销售域", Status: StatusActive})
+	require.NoError(t, err)
+	order, err := e.CreateObject(ctx, tenant, "owner", &Object{DomainID: domain.ID, Name: "订单", Status: ObjectPublished})
+	require.NoError(t, err)
+	customer, err := e.CreateObject(ctx, tenant, "owner", &Object{DomainID: domain.ID, Name: "客户", Status: ObjectPublished})
+	require.NoError(t, err)
+	_, err = e.CreateRelation(ctx, tenant, "owner", &Relation{
+		DomainID: domain.ID, Name: "订单客户", FromObjectID: order.ID, ToObjectID: customer.ID, Status: ObjectPublished,
+	})
+	require.NoError(t, err)
+
+	forward, err := e.TracePathScoped(ctx, tenant, "订单", "客户", nil)
+	require.NoError(t, err)
+	require.Equal(t, [][]string{{"订单", "订单客户", "客户"}}, forward)
+
+	backward, err := e.TracePathScoped(ctx, tenant, "客户", "订单", nil)
+	require.NoError(t, err)
+	require.Equal(t, [][]string{{"客户", "订单客户", "订单"}}, backward)
+}
+
 func TestPublishedQueryStableBindingLiveCredentialsAndMasks(t *testing.T) {
 	e, r, st := publishedTestEngine(t)
 	e.cfg.SecretKey = "published-test-key"

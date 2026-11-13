@@ -175,15 +175,24 @@ func (e *Engine) TracePathScoped(ctx context.Context, tenantID uint64, fromName,
 	}
 	index := map[string]*node{}
 	addEdge := func(from, to, rel string) {
-		n, ok := index[from]
-		if !ok {
-			n = &node{name: from}
-			index[from] = n
+		attach := func(name, other string) {
+			n, ok := index[name]
+			if !ok {
+				n = &node{name: name}
+				index[name] = n
+			}
+			n.edges = append(n.edges, struct {
+				to  string
+				rel string
+			}{other, rel})
 		}
-		n.edges = append(n.edges, struct {
-			to  string
-			rel string
-		}{to, rel})
+		attach(from, to)
+		// A relation is stored in one direction but connects two objects. The
+		// studio asks "how are these two connected", not "what can I reach going
+		// forwards", so the edge is traversable from either end.
+		if from != to {
+			attach(to, from)
+		}
 	}
 	// 全局对象索引:跨域关系(如 销售域订单 → 物流域发货单)的端点对象不在
 	// 关系所属域里,按域建索引会让 published/fromName 查不到而静默丢边

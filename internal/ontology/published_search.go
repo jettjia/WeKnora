@@ -2,6 +2,7 @@ package ontology
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -17,7 +18,16 @@ const (
 	publishedSemanticMaxElements  = 2048
 	publishedSemanticMaxTextBytes = 2 << 20
 	publishedSemanticMaxDimension = 4096
-	publishedSemanticTimeout      = 5 * time.Second
+	// publishedSemanticTimeout bounds the *whole* index build, not one batch.
+	// It used to be 5s, which was never reachable: this publication has 449
+	// elements in batches of 16 — 29 sequential remote embed calls — and a real
+	// measured build took 18.3s. Every call therefore timed out and fell back to
+	// keyword matching, so vector search was dead code that never once ran. The
+	// budget now covers the measured cost with headroom for a slower vendor.
+	publishedSemanticTimeout = 60 * time.Second
+	// publishedSemanticQueryTimeout bounds a single query embed against an
+	// already-built index.
+	publishedSemanticQueryTimeout = 10 * time.Second
 	publishedSemanticBatchSize    = 16
 )
 
@@ -422,9 +432,26 @@ func (v *PublishedReadView) buildSemanticIndex(ctx context.Context) error {
 	return nil
 }
 
+// semanticQueryVector builds the index on first use, then embeds the query.
+//
+// The build and the query have separate budgets on purpose. A build runs once
+// per view and costs N remote batches; a query costs one call. Sharing a single
+// short deadline meant the first caller paid the build time inside its own
+// request budget, so any publication larger than a handful of elements could
+// never do a vector search.
+//
+// A build in flight does not block the caller past its budget: the caller waits
+// on its own deadline and falls back to keyword search if the build is still
+// running. The build itself continues (WithoutCancel) so one slow first caller
+// does not poison the view for everyone else — if it fails, the view keeps the
+// error and the next loaded view retries.
 func (v *PublishedReadView) semanticQueryVector(ctx context.Context, query string) ([]float32, error) {
-	budget, cancel := context.WithTimeout(ctx, publishedSemanticTimeout)
-	defer cancel()
+	waitBudget := ctx
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > publishedSemanticTimeout {
+		var cancel context.CancelFunc
+		waitBudget, cancel = context.WithTimeout(ctx, publishedSemanticTimeout)
+		defer cancel()
+	}
 	v.semantic.once.Do(func() {
 		v.semantic.done = make(chan struct{})
 		// One bounded build survives the initiating caller's cancellation; each
@@ -437,8 +464,8 @@ func (v *PublishedReadView) semanticQueryVector(ctx context.Context, query strin
 		}()
 	})
 	select {
-	case <-budget.Done():
-		return nil, budget.Err()
+	case <-waitBudget.Done():
+		return nil, waitBudget.Err()
 	case <-v.semantic.done:
 	}
 	if v.semantic.err != nil {
@@ -447,11 +474,10 @@ func (v *PublishedReadView) semanticQueryVector(ctx context.Context, query strin
 	if len(v.semantic.vectors) == 0 {
 		return nil, nil
 	}
-	queryVector, err := v.semantic.embedder.Embed(budget, query)
+	queryCtx, cancelQuery := context.WithTimeout(ctx, publishedSemanticQueryTimeout)
+	defer cancelQuery()
+	queryVector, err := v.semantic.embedder.Embed(queryCtx, query)
 	if err != nil {
-		return nil, err
-	}
-	if err := budget.Err(); err != nil {
 		return nil, err
 	}
 	if !validPublishedVector(queryVector, len(v.semantic.vectors[0])) {
@@ -542,17 +568,52 @@ func (e *Engine) SearchPublishedViewDetailed(ctx context.Context, tenantID uint6
 		topK = 8
 	}
 	queryVector, semErr := view.semanticQueryVector(ctx, query)
-	if err := ctx.Err(); err != nil {
+	// The fallback below is local work: it reads the pinned snapshot, not the
+	// network. So a caller whose own deadline expired while waiting for the
+	// embedder must still get keyword results — refusing there would turn
+	// "semantic search was slow" into "the tool returned nothing". Only an
+	// explicit cancellation is terminal.
+	fallbackCtx := ctx
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		fallbackCtx = context.WithoutCancel(ctx)
+	}
+	if err := fallbackCtx.Err(); err != nil {
 		return nil, nil, "", err
 	}
 	// Revalidate after potentially slow embedding, then filter BEFORE top-K.
-	allowed, err = e.publishedAllowedDomains(ctx, tenantID, view, scope)
+	allowed, err = e.publishedAllowedDomains(fallbackCtx, tenantID, view, scope)
 	if err != nil {
 		return nil, nil, "", err
 	}
 	keyword, counts := view.keywordSearch(query, topK, allowed)
 	if semErr != nil {
-		return keyword, counts, "发布版本语义检索不可用或超出预算，已回退同一发布快照的关键词匹配", nil
+		// Classify instead of one catch-all sentence. The caller needs to know
+		// whether to retry (timeout / build in flight) or stop trying (no
+		// embedder, broken index) — and keyword-only recall cannot support a
+		// "this concept does not exist" conclusion, which is the one thing an
+		// agent must not infer from count=0 here.
+		//
+		// The provider error text is not reproduced: it can carry endpoint URLs,
+		// model names or credentials. The classes below are fixed phrases.
+		reason := "语义索引构建失败"
+		switch {
+		case errors.Is(semErr, context.DeadlineExceeded):
+			reason = "语义索引构建超时，可重试"
+		case errors.Is(semErr, context.Canceled):
+			reason = "语义索引构建被取消"
+		default:
+			msg := semErr.Error()
+			switch {
+			case strings.Contains(msg, "嵌入模型未注入"), strings.Contains(msg, "没有可用的嵌入模型"):
+				reason = "当前租户没有可用的嵌入模型"
+			case strings.Contains(msg, "超过要素预算"), strings.Contains(msg, "超过文本预算"):
+				reason = "发布版本要素数量超过语义索引预算"
+			case strings.Contains(msg, "向量无效"), strings.Contains(msg, "数量不匹配"), strings.Contains(msg, "维度"):
+				reason = "嵌入返回的向量不符合索引要求"
+			}
+		}
+		return keyword, counts, "已回退关键词匹配：" + reason +
+			"。关键词是字面匹配，count=0 不能作为概念不存在的证据；确认某对象是否存在请用 kg_catalog 遍历该域。", nil
 	}
 	semantic := view.rankSemantic(queryVector, topK, allowed)
 	if mode == "vector" {

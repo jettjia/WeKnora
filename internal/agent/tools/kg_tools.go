@@ -135,6 +135,7 @@ var kgQueryTool = BaseTool{
 - Results are structured data, NOT document evidence. Respect returned publication provenance and metadata coverage/truncated/observedAt; a page is not a full-source count.
 - Prefer metrics and kind="aggregate" over paging rows and computing outside: an aggregate stays inside domain grants, row policy and masking, and it is one call instead of many.
 - Do not write query results into the sandbox as a dataset and re-analyze them with a script. That moves governed rows outside the channel that enforces masking and audit, and the copied values do not follow later mask tightening. If the model you need (for example a priority ranking) cannot be expressed here, say which metric or mapping is missing instead of exporting the rows.
+- Masked fields are NOT unreadable here. A field with mask:"mask" still returns masked values through this tool (for example 智****器). "Do not bypass the governed channel" never means "do not use kg_query or kg_query_sql": those two ARE the governed channel. Refusing to call them and reporting the field as unavailable is a wrong answer, not caution. Call them and return what they give you.
 - When you refuse a request that has a correct governed form, immediately give that form and run it if the user's intent is clear; do not stop at "shall I do it another way?". Naming the right call (for example kind="aggregate" with the published metric and groupBy) is more useful than a question, and the user can still redirect you.
 - For policy, definitions or context, separately use search_knowledge and read_document within their current knowledge-base scope when available. Cite only real document/chunk handles returned by those tools. No automatic evidence links are created; never invent citations or claim a structured row is document evidence.`,
 	schema: json.RawMessage(`{
@@ -178,6 +179,7 @@ var kgQuerySQLTool = BaseTool{
 - Set count=true to get the exact row count ("row_count") for the object and its filters instead of a 50-row page. This is the only way to answer "how many are there": never infer a total from a capped page. A Cube-mapped object counts through its published count metric; an object without one reports why it cannot count instead of guessing.
 - NO ordering: rows come back in the source's natural/primary-key order, and there is no sort parameter. If the request needs "top N by X", "highest/lowest", or any ordering, use kg_query with order instead of this tool.
 - Do not save these rows to a sandbox file and post-process them with a script. A copied page leaves the channel that enforces masking and audit, and it is still only 50 rows, so any conclusion drawn from it is unsound anyway. When the ranking or aggregation you need cannot be expressed here, report the missing metric/mapping or the connection limitation.
+- Masked columns are readable here and return masked values (for example 智****器). The ban on scripts, exports and sandbox copying does not apply to this tool — this tool IS the governed channel.
 - An object bound to a file, API, KB or DuckDB connection has no governed row read; the tool says so. Report that limitation; do not look for another way to obtain the same rows.
 - Legacy compatibility output uses physical column labels. A published Cube mapping runs through governed Cube execution with no raw SQL output; use kg_query for stable-ID detail/aggregate queries.`,
 	schema: utils.GenerateSchema[KgQuerySQLInput](),
@@ -256,7 +258,8 @@ var kgTracePathTool = BaseTool{
 	name: ToolKgTracePath,
 	description: `Find the shortest relation path between two published ontology objects (BFS over published relations).
 - Returns ordered steps: object → (relation) → object …
-- Paths never cross unpublished elements.`,
+- Relations are followed in both directions: from_object and to_object are interchangeable. A relation stored as 订单客户: 订单 → 客户 also answers the query asked the other way round.
+- Paths never cross unpublished elements. count=0 means no published relation connects them; say so instead of joining the objects by hand.`,
 	schema: utils.GenerateSchema[KgTracePathInput](),
 }
 

@@ -519,8 +519,17 @@ func (e *Engine) publishedConnectionFor(ctx context.Context, tenantID uint64, vi
 	return conn, nil
 }
 
-// TracePublishedView traverses directed snapshot relations. Both endpoints and
-// the relation's own domain must be currently visible; names are output only.
+// TracePublishedView finds the shortest path between two published objects over
+// the snapshot's relations, in both directions. Both endpoints and the
+// relation's own domain must be currently visible; names are output only.
+//
+// Traversal is undirected on purpose. A relation is stored one way — 订单客户:
+// 订单 → 客户 — but "how are customers and orders connected" is the same
+// question whichever end you start from. Traversing only forwards made
+// kg_trace_path("客户","订单") answer count=0 while kg_trace_path("订单","客户")
+// found the edge, so a model asking about customer revenue concluded the two
+// objects were unrelated and joined them by hand. A reverse step is labelled
+// with the relation name so the direction stays visible in the answer.
 func (e *Engine) TracePublishedView(ctx context.Context, tenantID uint64, view *PublishedReadView, from, to string, scope []string) ([][]string, error) {
 	allowed, err := e.publishedAllowedDomains(ctx, tenantID, view, scope)
 	if err != nil {
@@ -542,8 +551,12 @@ func (e *Engine) TracePublishedView(ctx context.Context, tenantID uint64, view *
 	}
 	adj := make(map[string][]Relation)
 	for _, rel := range view.state.Relations {
-		if view.visibleRelation(rel, allowed) {
-			adj[rel.FromObjectID] = append(adj[rel.FromObjectID], rel)
+		if !view.visibleRelation(rel, allowed) {
+			continue
+		}
+		adj[rel.FromObjectID] = append(adj[rel.FromObjectID], rel)
+		if rel.FromObjectID != rel.ToObjectID {
+			adj[rel.ToObjectID] = append(adj[rel.ToObjectID], rel)
 		}
 	}
 	type step struct {
@@ -565,12 +578,17 @@ func (e *Engine) TracePublishedView(ctx context.Context, tenantID uint64, view *
 			continue
 		}
 		for _, rel := range adj[cur.id] {
-			if visited[rel.ToObjectID] {
+			// The edge is traversable from whichever end we are standing on.
+			next := rel.ToObjectID
+			if next == cur.id {
+				next = rel.FromObjectID
+			}
+			if next == "" || visited[next] {
 				continue
 			}
-			visited[rel.ToObjectID] = true
-			path := append(append([]string(nil), cur.path...), rel.Name, view.objects[rel.ToObjectID].Name)
-			queue = append(queue, step{rel.ToObjectID, path})
+			visited[next] = true
+			path := append(append([]string(nil), cur.path...), rel.Name, view.objects[next].Name)
+			queue = append(queue, step{next, path})
 		}
 	}
 	return [][]string{}, nil
