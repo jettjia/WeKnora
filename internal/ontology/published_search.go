@@ -312,6 +312,13 @@ func (v *PublishedReadView) keywordSearch(query string, limit int, allowed map[s
 	})
 	out := make([]SearchHit, 0, min(limit, len(rows)))
 	aliasSeats := 0
+	// One seat per concept. Duplicate competency questions are a real state —
+	// the same question can be registered repeatedly, and this workspace holds
+	// eight copies of one CQ — so an undeduped page returns the same sentence
+	// several times and crowds out the objects and metrics the caller needs to
+	// answer it. Other kinds stay keyed by ID: attributes that share a generic
+	// name (e.g. "名称") are genuinely different elements.
+	seen := make(map[string]bool, len(rows))
 	for _, row := range rows {
 		if row.bucket == 1 {
 			if aliasSeats >= 2 {
@@ -319,12 +326,33 @@ func (v *PublishedReadView) keywordSearch(query string, limit int, allowed map[s
 			}
 			aliasSeats++
 		}
-		out = append(out, v.searchHit(v.search[row.index]))
+		hit := v.searchHit(v.search[row.index])
+		if key := searchSeatKey(hit); key != "" {
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+		}
+		out = append(out, hit)
 		if len(out) == limit {
 			break
 		}
 	}
 	return out, counts
+}
+
+// searchSeatKey identifies a hit that may appear only once in a result page.
+// Competency questions are keyed by their text: the element ID differs per
+// registration, so an ID key would not dedupe them. Empty means "do not dedupe".
+func searchSeatKey(hit SearchHit) string {
+	if hit.Kind != "能力问题" {
+		return ""
+	}
+	question := strings.ToLower(strings.Join(strings.Fields(hit.Name), " "))
+	if question == "" {
+		return ""
+	}
+	return hit.Kind + "\x00" + question
 }
 
 func validPublishedVector(vector []float32, dimension int) bool {
@@ -454,6 +482,23 @@ func (v *PublishedReadView) rankSemantic(queryVector []float32, limit int, allow
 		}
 	}
 	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].score > ranked[j].score })
+	// Dedupe before truncation, not after: otherwise duplicate competency
+	// questions occupy every top-K seat and the caller never sees the object or
+	// metric that would answer the question. Each surviving duplicate still
+	// counts once toward the page budget.
+	seen := make(map[string]bool, len(ranked))
+	kept := ranked[:0]
+	for _, row := range ranked {
+		hit := v.searchHit(v.search[row.index])
+		if key := searchSeatKey(hit); key != "" {
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+		}
+		kept = append(kept, row)
+	}
+	ranked = kept
 	if len(ranked) > limit {
 		ranked = ranked[:limit]
 	}

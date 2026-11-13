@@ -269,8 +269,11 @@ func (e *Engine) SemanticSearch(ctx context.Context, tenantID uint64, query stri
 // filterSemanticHits keeps the strongest hit per element and drops weak
 // matches. Controlled vocabulary terms are deduped by label: the same concept
 // can live in several domain vocabularies and the global picker showed it
-// three times with no way to tell them apart. Other element types stay keyed
-// by ID so attributes that share a generic name (e.g. "名称") are not lost.
+// three times with no way to tell them apart. Competency questions are deduped
+// by their text for the same reason — the same question can be registered
+// repeatedly (this workspace held eight copies of one), and an ID key left the
+// picker showing one sentence many times. Other element types stay keyed by ID
+// so attributes that share a generic name (e.g. "名称") are not lost.
 func filterSemanticHits(hits []SemanticHit, limit int) []SemanticHit {
 	out := make([]SemanticHit, 0, limit)
 	seen := make(map[string]bool, len(hits))
@@ -279,8 +282,11 @@ func filterSemanticHits(hits []SemanticHit, limit int) []SemanticHit {
 			continue
 		}
 		key := h.Type + "|" + h.ID
-		if h.Type == "vocab_term" {
+		switch h.Type {
+		case "vocab_term":
 			key = h.Type + "|" + h.Name
+		case "cq":
+			key = h.Type + "|" + strings.ToLower(strings.Join(strings.Fields(h.Name), " "))
 		}
 		if seen[key] {
 			continue
@@ -501,6 +507,7 @@ func (e *Engine) SearchPublishedVector(ctx context.Context, tenantID uint64, que
 			attrsByObj[o.ID] = hitAttrs
 		}
 	}
+	seenSeats := map[string]bool{}
 	for _, s := range sem {
 		if len(domainIDs) > 0 && !allow[s.DomainID] {
 			continue
@@ -517,6 +524,15 @@ func (e *Engine) SearchPublishedVector(ctx context.Context, tenantID uint64, que
 			hit.Attributes = attrsByObj[s.ID]
 		case "attribute":
 			hit.Object = strings.SplitN(s.Name, ".", 2)[0]
+		}
+		// Repeat registrations of one question must not take several seats. The
+		// page is already top-K truncated by SemanticSearch, so drop duplicates
+		// here without re-slicing; other kinds stay one-per-element by ID.
+		if key := searchSeatKey(hit); key != "" {
+			if seenSeats[key] {
+				continue
+			}
+			seenSeats[key] = true
 		}
 		out = append(out, hit)
 	}

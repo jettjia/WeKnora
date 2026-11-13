@@ -3,6 +3,7 @@ package ontology
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -145,7 +146,14 @@ func (e *Engine) executeCubeBusinessQuery(ctx context.Context, tenantID uint64, 
 		return nil, err
 	}
 	if loadErr != nil {
-		return nil, invalidInput("Cube governed query failed")
+		// Never echo the upstream error: a source driver failure can carry
+		// credentials or physical table names, and a substituted GovernedCubeLoader
+		// is not bound by the client's fixed wording. Classify instead, so the
+		// caller can still tell a datasource fault from its own request shape —
+		// the old flat "Cube governed query failed" read as a platform defect and
+		// pushed a model into paging detail rows to recompute.
+		reason, remedy := cubeLoadFailure(loadErr)
+		return nil, invalidInput("Cube 执行受治理查询失败（%s）：%s；不要改用翻页或明细行自行汇总", reason, remedy)
 	}
 	if loaded == nil || len(loaded.Data) > plan.query.Limit {
 		return nil, invalidInput("Cube returned an invalid result")
@@ -213,11 +221,167 @@ func (e *Engine) cubeQueryDomains(ctx context.Context, tenantID uint64, userID s
 	return allowed, nil
 }
 
+// cubeQueryShapeError names the field-level reason a request is malformed, and
+// says what the correct call looks like. Only request-intrinsic problems are
+// described here: what the caller lacks grants or mappings for is decided later
+// and must stay indistinguishable from "does not exist".
+//
+// This exists because the model in a real run sent kind="aggregate" with both
+// attributeIds and metricIds (it reused the detail shape), got back
+// "Invalid or unauthorized Cube business query", concluded the aggregate path
+// was broken, and fell back to paging detail rows and doing arithmetic in the
+// answer. That is exactly the ungoverned re-processing the tool text forbids,
+// and it happened because the error could not be acted on.
+func cubeQueryShapeError(b CubeBusinessQuery) error {
+	if b.Kind != "detail" && b.Kind != "aggregate" {
+		return invalidInput("kind 必须为 detail 或 aggregate，收到 %q", b.Kind)
+	}
+	if b.Limit < 0 || b.Offset < 0 || b.Offset > cubeclient.GovernedMaxOffset {
+		return invalidInput("limit 必须 >= 0，offset 必须介于 0 和 %d 之间", cubeclient.GovernedMaxOffset)
+	}
+	if len(b.RelationIDs) > 32 || len(b.Filters) > 32 || len(b.Order) > 32 || len(b.AttributeIDs)+len(b.GroupByIDs)+len(b.MetricIDs) > 32 {
+		return invalidInput("relationIds/filters/order 各最多 32 项，attributeIds+groupByIds+metricIds 合计最多 32 项")
+	}
+	if b.Kind == "detail" {
+		if len(b.MetricIDs) > 0 {
+			return invalidInput("detail 查询不接受 metricIds：detail 返回明细行，聚合口径请改用 kind=aggregate 并只传 metricIds")
+		}
+		if len(b.GroupByIDs) > 0 {
+			return invalidInput("detail 查询不接受 groupByIds：按维度分组请改用 kind=aggregate 并设置 groupByIds")
+		}
+		if len(b.AttributeIDs) == 0 {
+			return invalidInput("detail 查询缺少 attributeIds：请至少选择一个已发布属性ID")
+		}
+		if b.TimeDimension != nil && b.TimeDimension.Granularity != "" {
+			return invalidInput("detail 查询不接受 timeDimension.granularity：时间粒度请改用 kind=aggregate，detail 只接受 timeDimension.dateRange")
+		}
+		return nil
+	}
+	// aggregate
+	if len(b.AttributeIDs) > 0 {
+		return invalidInput("aggregate 查询不接受 attributeIds（收到 %d 个）：聚合口径只传 metricIds；需要按某属性分组请把它放进 groupByIds，需要看明细行请改用 kind=detail", len(b.AttributeIDs))
+	}
+	if len(b.MetricIDs) == 0 {
+		return invalidInput("aggregate 查询缺少 metricIds：请从 kg_catalog 的对象指标中选至少一个已发布 metric_id")
+	}
+	return nil
+}
+
+// cubeLoadFailure classifies a governed-load failure into a fixed cause and a
+// next step. It deliberately does not pass the upstream text through: a real
+// source driver error can contain credentials or physical table names, and an
+// injected loader may return anything at all.
+func cubeLoadFailure(err error) (reason, remedy string) {
+	if err == nil {
+		return "未知错误", "请重试"
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return "查询超时或被取消", "请缩小时间范围后重试"
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "not configured"):
+		return "Cube 受治理执行未配置", "请检查部署中的 Cube 地址与密钥配置"
+	case strings.Contains(msg, "http 401"), strings.Contains(msg, "http 403"):
+		return "Cube 拒绝认证或授权（HTTP 401/403）", "请检查 Cube 密钥与发布物的准入配置"
+	case strings.Contains(msg, "http 408"), strings.Contains(msg, "http 429"):
+		return "Cube 暂时过载或限流（HTTP 408/429）", "请稍后重试"
+	case strings.Contains(msg, "http 5"):
+		return "Cube 服务端错误（HTTP 5xx）", "请稍后重试，持续失败时检查 Cube 服务与源库连通性"
+	case strings.Contains(msg, "http "):
+		return "Cube 拒绝了该查询（上游返回非 2xx）", "请先确认该查询本身合法，再检查 Cube 服务状态"
+	case strings.Contains(msg, "exceeds row limit"):
+		return "结果行数超过受治理上限", "请收窄筛选或改用聚合口径"
+	case strings.Contains(msg, "size limit"):
+		return "结果体积超过受治理上限", "请收窄筛选或改用聚合口径"
+	case strings.Contains(msg, "pending"):
+		return "Cube 仍在执行，未在轮询窗口内完成", "请缩小查询范围后重试"
+	case strings.Contains(msg, "response"):
+		return "Cube 返回的响应无法解析", "请检查该对象映射的列类型与源库返回格式"
+	case strings.Contains(msg, "query failed"), strings.Contains(msg, "request failed"),
+		strings.Contains(msg, "unknown column"), strings.Contains(msg, "doesn't exist"),
+		strings.Contains(msg, "does not exist"), strings.Contains(msg, "no such"),
+		strings.Contains(msg, "permission denied"), strings.Contains(msg, "access denied"),
+		strings.Contains(msg, "syntax"):
+		return "Cube 执行 SQL 失败（多为源库侧的列/表不存在、语法或权限问题）", "请核对映射列在源库中仍然存在且账号有读权限，或重新校验并发布该映射"
+	default:
+		return "Cube 调用失败", "请检查该对象的 Cube 映射与源库可用性"
+	}
+}
+
+// cubeJoinPathError explains that the selected IDs live on several objects but
+// the request did not authorize a path between them. The join graph rejects for
+// many reasons (missing edge, ambiguous alternate route, ungranted endpoint), so
+// this only speaks up in the common, caller-correctable case: every selected
+// member is on a published object this caller may read, more than one object is
+// involved, and relationIds is empty. Everything else keeps the opaque refusal.
+func cubeJoinPathError(view *PublishedReadView, material *cubeMaterial, b CubeBusinessQuery, allowed map[string]bool) error {
+	if len(b.RelationIDs) > 0 || view == nil || material == nil {
+		return invalidInput("Invalid or unauthorized Cube business query")
+	}
+	objects := map[string]bool{b.ObjectID: true}
+	for _, id := range append(append([]string{}, b.AttributeIDs...), b.GroupByIDs...) {
+		objects[memberObject(material, id)] = true
+	}
+	for _, f := range b.Filters {
+		objects[memberObject(material, f.AttributeID)] = true
+	}
+	if b.TimeDimension != nil {
+		objects[memberObject(material, b.TimeDimension.AttributeID)] = true
+	}
+	delete(objects, "")
+	if len(objects) <= 1 {
+		return invalidInput("Invalid or unauthorized Cube business query")
+	}
+	names := make([]string, 0, len(objects))
+	for id := range objects {
+		owner, exists := view.objects[id]
+		// Naming an object the caller cannot read would turn this message into a
+		// cross-domain existence oracle; fall back to the opaque refusal.
+		if !exists || owner.Status != ObjectPublished || !allowed[owner.DomainID] {
+			return invalidInput("Invalid or unauthorized Cube business query")
+		}
+		names = append(names, owner.Name)
+	}
+	sort.Strings(names)
+	return invalidInput("本次查询同时引用了 %s 的属性，但未提供 relationIds：跨对象取数必须显式声明已发布的连接路径，请先用 kg_catalog(domainId, includeRelations=true) 查该域的关系 ID 后放入 relationIds，或把查询拆成按对象分别查询", strings.Join(names, "、"))
+}
+
+// memberObject reports which object an artifact member ID belongs to, or "".
+func memberObject(material *cubeMaterial, id string) string {
+	if material == nil || id == "" {
+		return ""
+	}
+	for objectID, model := range material.Models {
+		if model == nil {
+			continue
+		}
+		for _, entry := range model.Mapping.Dimensions {
+			if entry.ID == id {
+				return objectID
+			}
+		}
+		for _, entry := range model.Mapping.Measures {
+			if entry.ID == id {
+				return objectID
+			}
+		}
+	}
+	return ""
+}
+
 func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusinessQuery, allowed map[string]bool) (*cubeQueryPlan, error) {
 	fail := func() (*cubeQueryPlan, error) {
 		return nil, invalidInput("Invalid or unauthorized Cube business query")
 	}
-	if material == nil || material.Artifact == nil || (b.Kind != "detail" && b.Kind != "aggregate") || b.Limit < 0 || b.Offset < 0 || b.Offset > cubeclient.GovernedMaxOffset || len(b.RelationIDs) > 32 || len(b.Filters) > 32 || len(b.Order) > 32 || len(b.AttributeIDs)+len(b.GroupByIDs)+len(b.MetricIDs) > 32 {
+	// A request that is malformed on its own terms (shape, mutually exclusive
+	// fields, over-budget lists) gets a specific message naming what to change.
+	// Authorization failures below stay on the single opaque `fail` path so a
+	// caller cannot probe which IDs it lacks grants on.
+	if err := cubeQueryShapeError(b); err != nil {
+		return nil, err
+	}
+	if material == nil || material.Artifact == nil {
 		return fail()
 	}
 	limit := b.Limit
@@ -454,7 +618,7 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 		}
 	}
 	if len(joinQuery.RelationIDs) > 32 || !cubeQueryJoins(view, material, joinQuery, allowed, plan, attribute) {
-		return fail()
+		return nil, cubeJoinPathError(view, material, b, allowed)
 	}
 	// An inherited relation joins its target only to apply the target's row
 	// scope: a `set` filter on the target key makes Cube enforce that cube's
