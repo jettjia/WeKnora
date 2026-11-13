@@ -161,3 +161,75 @@ func TestFilterSemanticHitsDedupesQuestionsByText(t *testing.T) {
 	}
 	require.Len(t, filterSemanticHits(attrs, 8), 2)
 }
+// A vocabulary label can live in several vocabularies, so the same term is
+// registered more than once with different IDs. A real query returned
+// 传感器预警 four times and filled the page with one label.
+func TestPublishedVectorDedupesRepeatedVocabularyTerms(t *testing.T) {
+	e, r, st := publishedTestEngine(t)
+	// Two vocabularies in the same domain sharing one label.
+	st.Vocabularies = append(st.Vocabularies, Vocabulary{ID: "sensor", TenantID: publishedTestTenant, DomainID: "sales", Name: "设备术语"})
+	for i := 0; i < 4; i++ {
+		vocab := "status"
+		if i%2 == 1 {
+			vocab = "sensor"
+		}
+		st.Terms = append(st.Terms, VocabularyTerm{
+			ID: newID(), TenantID: publishedTestTenant, VocabularyID: vocab, Label: "传感器预警",
+		})
+	}
+	v := publishedTestVersion(t, r, st, "term-dupes")
+	view, err := e.LoadPublishedReadView(context.Background(), publishedTestTenant, v.ID)
+	require.NoError(t, err)
+	publishedUseEmbedder(t, &publishedFakeEmbedder{
+		query: func(context.Context, string) ([]float32, error) { return []float32{1, 0}, nil },
+		batch: func(_ context.Context, texts []string) ([][]float32, error) {
+			out := make([][]float32, len(texts))
+			for i, text := range texts {
+				if strings.Contains(text, "传感器预警") {
+					out[i] = []float32{1, 0}
+				} else {
+					out[i] = []float32{0, 1}
+				}
+			}
+			return out, nil
+		},
+	})
+
+	hits, _, err := e.SearchPublishedView(context.Background(), publishedTestTenant, view,
+		"传感器预警", "vector", 6, []string{"sales"})
+	require.NoError(t, err)
+	seen := 0
+	for _, hit := range hits {
+		if hit.Kind == "词表术语" && hit.Name == "传感器预警" {
+			seen++
+		}
+	}
+	require.Equal(t, 1, seen, "one seat per vocabulary label: %+v", hits)
+}
+
+// The keyword page follows the same rule.
+func TestPublishedKeywordDedupesRepeatedVocabularyTerms(t *testing.T) {
+	e, r, st := publishedTestEngine(t)
+	st.Vocabularies = append(st.Vocabularies, Vocabulary{ID: "sensor", TenantID: publishedTestTenant, DomainID: "sales", Name: "设备术语"})
+	for i := 0; i < 3; i++ {
+		vocab := "status"
+		if i%2 == 1 {
+			vocab = "sensor"
+		}
+		st.Terms = append(st.Terms, VocabularyTerm{
+			ID: newID(), TenantID: publishedTestTenant, VocabularyID: vocab, Label: "传感器预警",
+		})
+	}
+	v := publishedTestVersion(t, r, st, "term-dupes-kw")
+	view, err := e.LoadPublishedReadView(context.Background(), publishedTestTenant, v.ID)
+	require.NoError(t, err)
+
+	hits, _ := view.keywordSearch("传感器预警", 8, map[string]bool{"sales": true})
+	seen := 0
+	for _, hit := range hits {
+		if hit.Kind == "词表术语" && hit.Name == "传感器预警" {
+			seen++
+		}
+	}
+	require.Equal(t, 1, seen, "one seat per vocabulary label: %+v", hits)
+}

@@ -141,6 +141,79 @@ func aliasMatches(aliases, queryTokens []string, query string) bool {
 	return false
 }
 
+// objectParts names the elements that belong to an object, for the object's own
+// search text.
+type objectParts struct {
+	attributes []string
+	metrics    []string
+	relations  []string // "订单客户→客户" style, direction kept because it is meaningful
+	terms      []string
+}
+
+// partsOf collects one object's published parts in a stable order.
+func (v *PublishedReadView) partsOf(objectID string) objectParts {
+	parts := objectParts{}
+	for _, a := range v.attributes[objectID] {
+		if a.Name != "" {
+			parts.attributes = append(parts.attributes, a.Name)
+		}
+	}
+	for _, m := range v.state.Metrics {
+		if m.ObjectID == objectID && m.Name != "" {
+			parts.metrics = append(parts.metrics, m.Name)
+		}
+	}
+	for _, r := range v.state.Relations {
+		if r.Status != ObjectPublished || r.FromObjectID != objectID {
+			continue
+		}
+		to, ok := v.objects[r.ToObjectID]
+		if !ok || to.Status != ObjectPublished {
+			continue
+		}
+		parts.relations = append(parts.relations, r.Name+"→"+to.Name)
+	}
+	for _, term := range v.state.Terms {
+		for _, a := range v.attributes[objectID] {
+			if a.VocabID == term.VocabularyID && term.Label != "" {
+				parts.terms = append(parts.terms, term.Label)
+			}
+		}
+	}
+	sort.Strings(parts.attributes)
+	sort.Strings(parts.metrics)
+	sort.Strings(parts.relations)
+	return parts
+}
+
+// objectSearchText is the embedded text for a concept.
+//
+// Order matters for retrieval: the name and description lead, the parts follow
+// and are capped, so a concept with 40 fields does not drown out a concept with
+// 5. The cap keeps the text budget meaningful and avoids one large object
+// dominating the index.
+func objectSearchText(o Object, parts objectParts) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "对象 %s：%s", o.Name, truncRunes(o.Description, 240))
+	if o.Alias != "" {
+		fmt.Fprintf(&b, "（别名 %s）", o.Alias)
+	}
+	appendPart := func(label string, values []string, max int) {
+		if len(values) == 0 {
+			return
+		}
+		if len(values) > max {
+			values = values[:max]
+		}
+		fmt.Fprintf(&b, " %s %s", label, strings.Join(values, "、"))
+	}
+	appendPart("其字段", parts.attributes, 12)
+	appendPart("其指标", parts.metrics, 6)
+	appendPart("其关系", parts.relations, 6)
+	appendPart("其术语", parts.terms, 6)
+	return b.String()
+}
+
 func (v *PublishedReadView) searchElements() []publishedSearchElement {
 	out := make([]publishedSearchElement, 0, len(v.state.Objects)+len(v.state.Attributes))
 	published := func(id string) (Object, bool) { o, ok := v.objects[id]; return o, ok && o.Status == ObjectPublished }
@@ -155,12 +228,25 @@ func (v *PublishedReadView) searchElements() []publishedSearchElement {
 		if o.Status != ObjectPublished {
 			continue
 		}
+		// The object's own text carries its structure, not just its one-line
+		// description. A 22-character description competes against attributes
+		// that embed a full physical binding string, so the concept lost on
+		// information alone. Naming the parts ("其字段 客户ID、下单时间 …、指标
+		// 销售额、关联 订单客户") describes the concept without pretending to be
+		// each field, so "客户下的单" can match the object that owns them.
 		el := publishedSearchElement{id: o.ID, kind: "对象", domainID: o.DomainID, objectID: o.ID, name: o.Name, detail: o.Description,
-			text: fmt.Sprintf("对象 %s：%s（别名 %s）", o.Name, truncRunes(o.Description, 240), o.Alias)}
+			text: objectSearchText(o, v.partsOf(o.ID))}
 		el.prepare(splitAlias(o.Alias))
 		out = append(out, el)
 		for _, a := range v.attributes[o.ID] {
-			text := fmt.Sprintf("%s 的属性 %s：%s（绑定 %s）", o.Name, a.Name, truncRunes(a.Note, 120), a.Bind)
+			// The object name is deliberately NOT in the embedded text. It used
+			// to lead every attribute ("订单 的属性 客户ID"), so all 265 attributes
+			// inherited the object's meaning and outranked the object itself:
+			// asking for 客户下的单 returned 订单.客户ID、订单.下单时间 … and never
+			// 订单. Discovery is a concept question, so the concept keeps its own
+			// name and its parts describe themselves. The owning object is still
+			// carried in the structured hit (`object`) and shown in the label.
+			text := fmt.Sprintf("属性 %s：%s（绑定 %s）", a.Name, truncRunes(a.Note, 120), a.Bind)
 			// Controlled vocabulary labels act as aliases for the bound attribute
 			// without becoming a second attribute row.
 			if labels := termsByVocab[a.VocabID]; len(labels) > 0 {
@@ -354,15 +440,26 @@ func (v *PublishedReadView) keywordSearch(query string, limit int, allowed map[s
 // searchSeatKey identifies a hit that may appear only once in a result page.
 // Competency questions are keyed by their text: the element ID differs per
 // registration, so an ID key would not dedupe them. Empty means "do not dedupe".
+// searchSeatKey identifies a hit that may appear only once in a result page.
+//
+// Competency questions and vocabulary terms are keyed by their text: the element
+// ID differs per registration (the same question can be registered repeatedly,
+// and one label can live in several vocabularies), so an ID key would not dedupe
+// them. A real query returned 传感器预警 four times and filled the page.
+//
+// Empty means "do not dedupe": attributes that share a generic name such as
+// "名称" are genuinely different elements on different objects.
 func searchSeatKey(hit SearchHit) string {
-	if hit.Kind != "能力问题" {
+	switch hit.Kind {
+	case "能力问题", "词表术语":
+	default:
 		return ""
 	}
-	question := strings.ToLower(strings.Join(strings.Fields(hit.Name), " "))
-	if question == "" {
+	text := strings.ToLower(strings.Join(strings.Fields(hit.Name), " "))
+	if text == "" {
 		return ""
 	}
-	return hit.Kind + "\x00" + question
+	return hit.Kind + "\x00" + text
 }
 
 func validPublishedVector(vector []float32, dimension int) bool {
@@ -486,28 +583,90 @@ func (v *PublishedReadView) semanticQueryVector(ctx context.Context, query strin
 	return queryVector, nil
 }
 
-// Rank only after the caller's live scope has been revalidated following all
-// embedding work. This avoids both revocation leaks and post-top-K starvation.
-func (v *PublishedReadView) rankSemantic(queryVector []float32, limit int, allowed map[string]bool) []SearchHit {
+// semanticKindBoost lifts concepts above their own parts in vector ranking.
+//
+// An object's attributes and relations are built from the object's name
+// ("订单 的属性 客户ID"), so every one of the 265 attributes in this publication
+// carries the object's semantics in its text. Cosine similarity alone therefore
+// ranks a concept below its own fields: "客户下的单" returned 订单.客户ID,
+// 订单客户, 订单.下单时间 … and never the 订单 object itself, which is the only
+// hit an agent can query.
+//
+// Discovery is a "which concept do you mean" question, so a concept that is
+// merely close should outrank a field that is closer. Metrics and controlled
+// vocabulary terms are queryable concepts too and get a smaller lift; attributes
+// and relations stay at zero because they are reached through their object.
+//
+// The lift is deliberately small. At 0.10 every object from an unrelated corner
+// of the publication jumped above the metric that actually answered the
+// question ("东西够不够卖" put 需求预测 above 可用库存合计). 0.04 is enough to break
+// the tie against an attribute with the same name prefix, which is what this
+// exists for, without overriding a clearly better similarity score.
+var semanticKindBoost = map[string]float64{
+	"对象":   0.04,
+	"口径":   0.02,
+	"词表术语": 0.01,
+}
+
+// semanticFloorForQuery lowers the cutoff for conversational sentences.
+//
+// semanticMinScore (0.45) was tuned on short ontology terms, where a real match
+// scores 0.55-0.7. A colloquial question is a different distribution: "东西够不够卖"
+// scored 0.45-0.47 against the inventory metric that actually answers it, so the
+// floor cut away the right answer along with the noise. A long natural-language
+// sentence that is asking something is not evidence of a weak match, so the
+// floor drops a little. Short term lookups keep the strict floor.
+//
+// This is not "lower the bar until something matches": unrelated text still
+// clusters far below 0.40.
+func semanticFloorForQuery(query string) float64 {
+	trimmed := strings.TrimSpace(query)
+	runes := len([]rune(trimmed))
+	if runes == 0 {
+		return semanticMinScore
+	}
+	// Asking, or speaking rather than naming: particles and measure words mark
+	// a sentence ("东西够不够卖"), while a bare term does not ("库存").
+	asking := strings.ContainsAny(trimmed, "？?吗呢吧")
+	// Colloquial markers. Kept to words that do not appear in real ontology names.
+	speaking := strings.Contains(trimmed, "够不够") || strings.Contains(trimmed, "有没有") ||
+		strings.Contains(trimmed, "是不是") || strings.Contains(trimmed, "要不要") ||
+		strings.Contains(trimmed, "多少") || strings.Contains(trimmed, "哪些") ||
+		strings.Contains(trimmed, "比较") || strings.Contains(trimmed, "东西")
+	if asking || speaking || runes >= 8 {
+		return 0.40
+	}
+	return semanticMinScore
+}
+
+// rankSemantic ranks by similarity plus the kind prior above.
+func (v *PublishedReadView) rankSemantic(queryVector []float32, query string, limit int, allowed map[string]bool) []SearchHit {
 	if len(queryVector) == 0 {
 		return []SearchHit{}
 	}
 	type scored struct {
-		index int
-		score float64
+		index    int
+		score    float64 // raw cosine similarity, reported to the caller
+		priority float64 // score plus kind prior, used only for ordering
 	}
 	ranked := make([]scored, 0, len(v.search))
+	floor := semanticFloorForQuery(query)
 	for i, el := range v.search {
 		// Scope must be applied before ranking/top-K, never after it.
 		if !v.visibleSearchElement(el, allowed) {
 			continue
 		}
 		score := cosine32(queryVector, v.semantic.vectors[i])
-		if score >= semanticMinScore {
-			ranked = append(ranked, scored{i, score})
+		if score >= floor {
+			ranked = append(ranked, scored{index: i, score: score, priority: score + semanticKindBoost[el.kind]})
 		}
 	}
-	sort.SliceStable(ranked, func(i, j int) bool { return ranked[i].score > ranked[j].score })
+	sort.SliceStable(ranked, func(i, j int) bool {
+		if ranked[i].priority != ranked[j].priority {
+			return ranked[i].priority > ranked[j].priority
+		}
+		return ranked[i].score > ranked[j].score
+	})
 	// Dedupe before truncation, not after: otherwise duplicate competency
 	// questions occupy every top-K seat and the caller never sees the object or
 	// metric that would answer the question. Each surviving duplicate still
@@ -615,7 +774,7 @@ func (e *Engine) SearchPublishedViewDetailed(ctx context.Context, tenantID uint6
 		return keyword, counts, "已回退关键词匹配：" + reason +
 			"。关键词是字面匹配，count=0 不能作为概念不存在的证据；确认某对象是否存在请用 kg_catalog 遍历该域。", nil
 	}
-	semantic := view.rankSemantic(queryVector, topK, allowed)
+	semantic := view.rankSemantic(queryVector, query, topK, allowed)
 	if mode == "vector" {
 		vectorCounts := map[string]int{}
 		for _, hit := range semantic {
