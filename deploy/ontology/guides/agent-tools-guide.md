@@ -69,6 +69,8 @@ kg_query_sql("物料需求计划") → 净需求 1000(缺口类型:自制)
 - **审批门禁**:`kg_run_action` 中高风险动作进入 action-runs 队列,未批准不执行——模型会收到"待审批"回执而非数据;
 - **行数上限**:50 行/次,防止全表拖取;
 - **沙箱不出旁路**:`shell_exec`/`shell_exec_async` 拒绝 `mysql/psql/mysqldump/redis-cli/mongosh/sqlcmd/clickhouse-client` 等网络数据库客户端(含经 `sudo`、`sh -c` 的调用),业务数据只能走受治理的 kg 工具;`sqlite3` 等纯本地文件工具不受影响。
+- **导出守卫**:`/domains/:id/export`、`/domains/:id/export-ontology`、`/domains/:id/ttl`、`/domains/:id/skill`、`/domains/:id/objects|relations|actions|cqs|vocabularies|grants|stats`、`/objects/:id` 都在路由的租户级 `viewer` 之外再校验**该域的 grant**。路由中间件只证明租户角色,不证明这个用户能看到这个域;导出体里含属性物理绑定(`a.Bind`),所以必须在返回正文前拦住。
+- **发布级读守卫**:`/versions/:id/snapshot` 与 `/versions/:id/compare/:other` 覆盖整个租户的发布版本。判据是「调用者在该版本的域集合里至少有一个 grant」——版本是租户级的,没有单一域可校验;零 grant 账号不得下载全量模型。`ONTOLOGY_ENFORCE_DOMAIN_GRANTS=false` 时守卫失效,保持既有部署行为。
 
 ## 5. 二次开发:新增一个 kg 工具
 

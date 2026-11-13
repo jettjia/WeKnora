@@ -16,6 +16,7 @@ package ontology
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -110,6 +111,72 @@ func (e *Engine) AuthorizeObjectAccess(
 
 func forbidden(msg string) error {
 	return fmt.Errorf("%w: %s", ErrForbidden, msg)
+}
+
+// AuthorizeVersionAccess gates a whole-publication read (version snapshot, version
+// diff, package export). A version is tenant-wide and contains every domain, so
+// there is no single domain to check. The rule is: the caller must be able to
+// see at least one domain in the publication. That keeps the studio usable for a
+// viewer who was granted one domain, while a caller with no grants at all — the
+// account that must not download the whole model — is refused.
+func (e *Engine) AuthorizeVersionAccess(
+	ctx context.Context, tenantID uint64, userID, versionID, requiredRole string,
+) error {
+	if e == nil || !e.cfg.EnforceDomainGrants {
+		return nil
+	}
+	if domainRoleRank(requiredRole) == 0 {
+		return invalidInput("未知域角色: %s", requiredRole)
+	}
+	if strings.TrimSpace(userID) == "" {
+		return forbidden("无法确定当前用户,已拒绝访问")
+	}
+	// Resolve the domains the *version* actually contains, so a caller cannot
+	// satisfy the check with a grant on a domain the version never mentions.
+	domains, err := e.versionDomainIDs(ctx, tenantID, versionID)
+	if err != nil {
+		return err
+	}
+	if len(domains) == 0 {
+		return forbidden("该版本不包含任何业务域,已拒绝访问")
+	}
+	if callerBypassesDomainGrants(ctx) {
+		return nil
+	}
+	for _, domainID := range domains {
+		role, err := e.domainRoleFor(ctx, tenantID, userID, false, domainID)
+		if err != nil {
+			return err
+		}
+		if domainRoleRank(role) >= domainRoleRank(requiredRole) {
+			return nil
+		}
+	}
+	return forbidden("当前用户在该发布版本的所有业务域上都没有授权,已拒绝访问")
+}
+
+// versionDomainIDs lists the distinct domain IDs a version snapshot carries.
+func (e *Engine) versionDomainIDs(ctx context.Context, tenantID uint64, versionID string) ([]string, error) {
+	if strings.TrimSpace(versionID) == "" {
+		return nil, invalidInput("缺少版本标识")
+	}
+	v, err := e.repo.GetVersion(ctx, tenantID, versionID)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	var state elementState
+	if err := json.Unmarshal(v.Snapshot, &state); err != nil {
+		return nil, invalidInput("版本快照解析失败")
+	}
+	seen := make(map[string]bool, len(state.Domains))
+	out := make([]string, 0, len(state.Domains))
+	for _, d := range state.Domains {
+		if d.ID != "" && !seen[d.ID] {
+			seen[d.ID] = true
+			out = append(out, d.ID)
+		}
+	}
+	return out, nil
 }
 
 // callerBypassesDomainGrants:空间管理员与系统管理员不受域 grant 限制。

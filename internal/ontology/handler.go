@@ -38,6 +38,35 @@ func (h *Handler) sysAdmin(c *gin.Context) bool {
 	return types.IsSystemAdminFromContext(c.Request.Context())
 }
 
+// requireDomainViewer is the per-domain gate for read handlers. The route-level
+// `viewer` middleware only proves a tenant role, so a handler that returns one
+// domain's content must additionally check the caller's grant on that domain —
+// otherwise any tenant viewer can read (and download) every domain, including
+// the ones they were explicitly not granted.
+//
+// It writes the error response itself and reports whether the caller may
+// continue, so each handler stays a two-line change.
+func (h *Handler) requireDomainViewer(c *gin.Context, tenantID uint64, userID, domainID string) bool {
+	if err := h.engine.AuthorizeDomainAccess(c.Request.Context(), tenantID, userID, domainID, GrantViewer); err != nil {
+		h.fail(c, err)
+		return false
+	}
+	return true
+}
+
+// requireVersionViewer gates whole-publication reads (version snapshot, diff).
+// A version holds every domain at once, so there is no single domain to check:
+// the caller must hold at least one grant in the tenant, which is what makes
+// the publication visible to them in the studio at all.
+func (h *Handler) requireVersionViewer(c *gin.Context, tenantID uint64, userID string, versionID string) bool {
+	err := h.engine.AuthorizeVersionAccess(c.Request.Context(), tenantID, userID, versionID, GrantViewer)
+	if err != nil {
+		h.fail(c, err)
+		return false
+	}
+	return true
+}
+
 func (h *Handler) fail(c *gin.Context, err error) {
 	if errors.Is(err, ErrNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "record not found"})
@@ -291,9 +320,12 @@ func (h *Handler) DuplicateDomain(c *gin.Context) {
 }
 
 func (h *Handler) DomainStats(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
 		return
 	}
 	st, err := h.engine.DomainStats(c.Request.Context(), tenantID, pathID(c))
@@ -320,9 +352,12 @@ func (h *Handler) MyDomainRole(c *gin.Context) {
 }
 
 func (h *Handler) DomainTTL(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
 		return
 	}
 	ttl, err := h.engine.DomainTTL(c.Request.Context(), tenantID, pathID(c))
@@ -343,9 +378,12 @@ type GrantRequest struct {
 }
 
 func (h *Handler) ListGrants(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
 		return
 	}
 	grants, err := h.engine.repo.ListGrants(c.Request.Context(), tenantID, pathID(c))
@@ -429,9 +467,12 @@ type ObjectRequest struct {
 }
 
 func (h *Handler) ListObjects(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
 		return
 	}
 	objs, err := h.engine.repo.ListObjects(c.Request.Context(), tenantID, pathID(c))
@@ -464,9 +505,12 @@ func (h *Handler) CreateObject(c *gin.Context) {
 }
 
 func (h *Handler) GetObject(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
 		return
 	}
 	detail, err := h.engine.ObjectDetailByID(c.Request.Context(), tenantID, pathID(c))
@@ -675,9 +719,12 @@ type RelationRequest struct {
 }
 
 func (h *Handler) ListRelations(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
 		return
 	}
 	rels, err := h.engine.repo.ListRelations(c.Request.Context(), tenantID, pathID(c))
@@ -799,9 +846,12 @@ func (req ActionRequest) toAction() (*Action, error) {
 }
 
 func (h *Handler) ListActions(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
 		return
 	}
 	acts, err := h.engine.repo.ListActions(c.Request.Context(), tenantID, pathID(c))
@@ -1059,9 +1109,12 @@ type VocabularyRequest struct {
 }
 
 func (h *Handler) ListVocabularies(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
 		return
 	}
 	ctx := c.Request.Context()
@@ -1244,9 +1297,12 @@ type CQRequest struct {
 }
 
 func (h *Handler) ListCQs(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
 		return
 	}
 	cqs, err := h.engine.repo.ListCQs(c.Request.Context(), tenantID, pathID(c))
@@ -1856,9 +1912,17 @@ func (h *Handler) MaskCandidates(c *gin.Context) {
 
 // CompareVersions diffs two version snapshots.
 func (h *Handler) CompareVersions(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	// A diff reveals element names and descriptions from both versions, which
+	// span every domain in the publication.
+	if !h.requireVersionViewer(c, tenantID, userID, c.Param("id")) {
+		return
+	}
+	if !h.requireVersionViewer(c, tenantID, userID, c.Param("other")) {
 		return
 	}
 	diff, err := h.engine.CompareVersions(c.Request.Context(), tenantID, c.Param("id"), c.Param("other"))
@@ -1871,9 +1935,16 @@ func (h *Handler) CompareVersions(c *gin.Context) {
 
 // ExportDomain downloads the domain JSON package (导出面板).
 func (h *Handler) ExportDomain(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	// An export carries the domain's objects, attributes and physical bindings.
+	// The route's tenant-level viewer role is not a per-domain grant, so without
+	// this check any tenant viewer could download a domain they were never
+	// granted. The body is the whole model, so the check must precede it.
+	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
 		return
 	}
 	// ?format=jsonld|rdfxml|ttl → RDF 序列化;缺省/package → 全量保真包 JSON(导入往返用,保持原语义)
@@ -2231,10 +2302,14 @@ func (h *Handler) AdoptAlignment(c *gin.Context) {
 }
 
 // VersionSnapshot downloads a version's immutable snapshot (快照下载).
+// VersionSnapshot downloads one version's full snapshot.
 func (h *Handler) VersionSnapshot(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if !h.requireVersionViewer(c, tenantID, userID, pathID(c)) {
 		return
 	}
 	snap, err := h.engine.VersionSnapshot(c.Request.Context(), tenantID, pathID(c))
@@ -2316,9 +2391,12 @@ func (h *Handler) DeleteRiskType(c *gin.Context) {
 
 // GetDomainSkill 返回域使用指南:自定义优先,否则按域内容自动生成。
 func (h *Handler) GetDomainSkill(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
 		return
 	}
 	var doc string
@@ -2360,9 +2438,12 @@ func (h *Handler) SaveDomainSkill(c *gin.Context) {
 
 // ExportDomainOntology 下载域的 .ontology 规格声明(markdown 单文件)。
 func (h *Handler) ExportDomainOntology(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
 		return
 	}
 	doc, err := h.engine.ExportDomainOntology(c.Request.Context(), tenantID, pathID(c))
