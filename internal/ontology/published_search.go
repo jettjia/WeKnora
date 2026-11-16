@@ -35,12 +35,46 @@ const (
 // builds (including a failed build); the next loaded view may try again. The
 // closed channel lets waiters honor their own cancellation without blocking on
 // Once's mutex. The embedder used to build also embeds queries for this index.
+//
+// mu guards done only. The build goroutine publishes err before closing the
+// channel, so any reader that receives from it also observes err; mu exists
+// because a cached view lets a second request inspect the channel while the
+// first one is still assigning it inside Once (see failed).
 type publishedSemanticIndex struct {
 	once     sync.Once
+	mu       sync.Mutex
 	done     chan struct{}
 	embedder TextEmbedder
 	vectors  [][]float32
 	err      error
+}
+
+func (s *publishedSemanticIndex) channel() chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.done
+}
+
+func (s *publishedSemanticIndex) setChannel(done chan struct{}) {
+	s.mu.Lock()
+	s.done = done
+	s.mu.Unlock()
+}
+
+// failed reports whether a completed build ended in an error. A build still
+// running is not a failure: it may yet succeed, and evicting it would let
+// concurrent requests start duplicate builds of the same index.
+func (s *publishedSemanticIndex) failed() bool {
+	done := s.channel()
+	if done == nil {
+		return false
+	}
+	select {
+	case <-done:
+		return s.err != nil
+	default:
+		return false
+	}
 }
 
 type publishedSearchElement struct {
@@ -550,20 +584,21 @@ func (v *PublishedReadView) semanticQueryVector(ctx context.Context, query strin
 		defer cancel()
 	}
 	v.semantic.once.Do(func() {
-		v.semantic.done = make(chan struct{})
+		done := make(chan struct{})
+		v.semantic.setChannel(done)
 		// One bounded build survives the initiating caller's cancellation; each
 		// waiter retains its own deadline. A conforming TextEmbedder honors ctx.
 		buildCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), publishedSemanticTimeout)
 		go func() {
 			defer stop()
-			defer close(v.semantic.done)
+			defer close(done)
 			v.semantic.err = v.buildSemanticIndex(buildCtx)
 		}()
 	})
 	select {
 	case <-waitBudget.Done():
 		return nil, waitBudget.Err()
-	case <-v.semantic.done:
+	case <-v.semantic.channel():
 	}
 	if v.semantic.err != nil {
 		return nil, v.semantic.err

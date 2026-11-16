@@ -37,8 +37,13 @@ type Engine struct {
 	// twinRunCancels lets this instance stop a backend run it owns. A cancel
 	// request served by another instance still marks the run terminal in the
 	// database; that instance's worker cannot adopt it later.
+	// twinRunsMu 保护 twinRunCancels;同一实例只取消自己发起的运行。
 	twinRunsMu     sync.Mutex
 	twinRunCancels map[string]context.CancelFunc
+	// publishedViews memoizes immutable read views across requests so a
+	// publication's semantic index is built once, not once per agent run.
+	// See published_view_cache.go for why failures are evicted, not cached.
+	publishedViews *publishedViewCache
 }
 
 // NewEngine wires the module service.
@@ -50,6 +55,7 @@ func NewEngine(cfg Config, db *gorm.DB) (*Engine, error) {
 		cube:           newCubeRuntime(cfg.Cube),
 		twinArtifacts:  newTwinDBArtifactVerifier(db),
 		twinRunCancels: map[string]context.CancelFunc{},
+		publishedViews: newPublishedViewCache(),
 	}, nil
 }
 

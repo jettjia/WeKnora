@@ -105,6 +105,21 @@ func (e *Engine) LoadPublishedReadView(ctx context.Context, tenantID uint64, ver
 	if err != nil {
 		return nil, err
 	}
+	// Serving a cached view skips snapshot decoding and, more importantly, keeps
+	// the semantic index that took 29 embedding batches to build. The content
+	// hash identifies the snapshot itself, so a version rewritten under the same
+	// ID never hits a stale entry.
+	//
+	// A view whose semantic build already failed is not reused: the caller would
+	// inherit that error for the life of the process. Dropping it here and
+	// reloading gives the next request a fresh Once and a fresh attempt, which is
+	// the behaviour every request had before this cache existed.
+	if cached := e.publishedViews.get(tenantID, versionID, version.ContentHash); cached != nil {
+		if err := cached.validate(tenantID); err == nil && !cached.semantic.failed() {
+			return cached, nil
+		}
+		e.publishedViews.drop(tenantID, versionID, cached)
+	}
 	state, err := decodePublishedSnapshot(version.Snapshot, tenantID)
 	if err != nil {
 		return nil, err
@@ -146,6 +161,7 @@ func (e *Engine) LoadPublishedReadView(ctx context.Context, tenantID uint64, ver
 		v.bindings[b.AttributeID] = b
 	}
 	v.search = v.searchElements()
+	e.publishedViews.put(tenantID, versionID, version.ContentHash, v)
 	return v, nil
 }
 
