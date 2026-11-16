@@ -137,7 +137,22 @@ func cubeSourceFromSnapshot(st *elementState, tenantID uint64, mappings []Publis
 			}
 			binding, exists := bindings[attr.ID]
 			if !exists || validateDBReadTargetContract(binding, attr) != nil {
-				return spec, invalidInput("Cube publication requires exact frozen database read targets")
+				// Name the object and the attribute: an author seeing only "requires
+				// exact frozen database read targets" cannot tell which of 270 bound
+				// columns lost its target, and the usual cause is a stale structure
+				// snapshot after the source table was re-read.
+				reason := "缺少绑定"
+				if exists {
+					if binding.Error != "" {
+						reason = binding.Error
+					} else if binding.DBReadError != "" {
+						reason = "读取目标不可用: " + binding.DBReadError
+					} else {
+						reason = "读取目标与冻结契约不一致(结构快照可能已过期,请刷新连接结构后重新发布)"
+					}
+				}
+				return spec, invalidInput("对象「%s」的属性「%s」(绑定 %s) 无法冻结为 Cube 读取目标：%s",
+					o.Name, attr.Name, attr.Bind, reason)
 			}
 			if pinned == nil {
 				copy := binding

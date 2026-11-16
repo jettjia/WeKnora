@@ -1632,13 +1632,18 @@ func (h *Handler) TestConnection(c *gin.Context) {
 	h.ok(c, conn)
 }
 
+// RefreshStructure re-reads a connection's structure. ?includeNewTables=true
+// adopts tables the source has gained since the saved selection; without it the
+// saved selection still bounds the snapshot and the diff reports what was
+// withheld, so a modeler is told a table is excluded rather than missing.
 func (h *Handler) RefreshStructure(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	conn, diff, err := h.engine.RefreshStructure(c.Request.Context(), tenantID, userID, pathID(c))
+	includeNew, _ := strconv.ParseBool(c.DefaultQuery("includeNewTables", "false"))
+	conn, diff, err := h.engine.RefreshStructureOptions(c.Request.Context(), tenantID, userID, pathID(c), includeNew)
 	if err != nil {
 		h.fail(c, err)
 		return

@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -77,6 +78,10 @@ type StructureDiff struct {
 	Changed  []string `json:"changed"` // "customer.remark 类型 varchar(255)→varchar(500)" 风格
 	NeedsFix bool     `json:"needsFix"`
 	Summary  string   `json:"summary"`
+	// Withheld lists tables the source exposes but the saved snapshot selection
+	// excludes. Without it a modeler sees "table_missing" at publish time and has
+	// no way to learn the connection can actually read the table.
+	Withheld []string `json:"withheld,omitempty"`
 }
 
 // connectionConfig materializes the decrypted runtime config for dbinspector.
@@ -268,7 +273,24 @@ func (e *Engine) TestConnection(ctx context.Context, tenantID uint64, userID, id
 // RefreshStructure re-reads the read-only structure snapshot and diffs it
 // against the previous one, producing the conclusion the UI shows.
 // db=内省;api=带认证探测+JSON 路径;kb=重建文档元数据;file=以上传解析为准(返回现状)。
+//
+// includeNewTables controls the table-selection narrowing below. It is false for
+// the ordinary "refresh" call, which must not quietly widen what the modeler
+// chose to see, and true for an explicit "re-read everything" call.
 func (e *Engine) RefreshStructure(ctx context.Context, tenantID uint64, userID, id string) (*Connection, *StructureDiff, error) {
+	return e.RefreshStructureOptions(ctx, tenantID, userID, id, false)
+}
+
+// RefreshStructureOptions is RefreshStructure with control over table narrowing.
+//
+// The narrowing used to be unconditional, and that made newly created tables
+// permanently invisible: once a connection's snapshot held any table, every
+// later refresh was intersected with that stored name set. A real connection
+// whose source gained equipment_metric_hour could never see it, so its published
+// object had no frozen read target and every publication failed with a message
+// that named no table. Refresh now reports what the source has that the snapshot
+// does not, and an explicit full re-read adopts it.
+func (e *Engine) RefreshStructureOptions(ctx context.Context, tenantID uint64, userID, id string, includeNewTables bool) (*Connection, *StructureDiff, error) {
 	c, err := e.repo.GetConnection(ctx, tenantID, id)
 	if err != nil {
 		return nil, nil, err
@@ -343,8 +365,22 @@ func (e *Engine) RefreshStructure(ctx context.Context, tenantID uint64, userID, 
 			Summary: fmt.Sprintf("%d 表：文件结构以上传解析为准", len(current))}
 		return c, diff, nil
 	}
-	snap = filterSelectedTables(c, snap)
+	// Withheld tables are reported rather than silently dropped: a modeler who
+	// names a new table in an object binding, and then cannot publish because
+	// that table is "missing", needs to see that the connection can read it and
+	// only the saved selection hides it.
+	withheld := withheldTables(c, snap)
+	if !includeNewTables {
+		snap = filterSelectedTables(c, snap)
+	} else {
+		withheld = nil
+	}
 	diff := diffStructure(c, snap)
+	diff.Withheld = withheld
+	if len(withheld) > 0 {
+		diff.Summary += fmt.Sprintf("；源库另有 %d 张表未纳入快照（%s），需要时请重新全量读取结构",
+			len(withheld), strings.Join(withheld, "、"))
+	}
 	raw, _ := json.Marshal(snap)
 	c.StructureSnapshot = raw
 	now := time.Now()
@@ -355,6 +391,30 @@ func (e *Engine) RefreshStructure(ctx context.Context, tenantID uint64, userID, 
 	e.logChange(ctx, tenantID, "", userID, "连接", "编辑", fmt.Sprintf("连接「%s」重新读取结构：%s", c.Name, diff.Summary), "")
 	e.audit(ctx, tenantID, userID, AuditConnRefresh, "connection:"+c.Name, map[string]any{"tables": len(snap), "needsFix": diff.NeedsFix})
 	return c, diff, nil
+}
+
+// withheldTables names the tables a full re-read returned but the saved
+// selection excludes, so the diff can report them instead of dropping them.
+func withheldTables(c *Connection, snap []SnapshotTable) []string {
+	var stored []SnapshotTable
+	if len(c.StructureSnapshot) > 0 {
+		_ = json.Unmarshal(c.StructureSnapshot, &stored)
+	}
+	if len(stored) == 0 {
+		return nil
+	}
+	keep := make(map[string]bool, len(stored))
+	for _, t := range stored {
+		keep[t.Name] = true
+	}
+	out := make([]string, 0)
+	for _, t := range snap {
+		if !keep[t.Name] {
+			out = append(out, t.Schema+"."+t.Name)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // filterSelectedTables 保留"建模候选可见范围":以已存快照中出现的表名为选择基准
