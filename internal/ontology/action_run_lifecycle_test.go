@@ -84,6 +84,27 @@ func TestFrozenRunContractSurvivesDefinitionEdits(t *testing.T) {
 	require.EqualValues(t, 1, calls.Load())
 }
 
+func TestActionRequesterCannotApproveOwnRun(t *testing.T) {
+	var calls atomic.Int32
+	e, a, _ := newFrozenRunFixture(t, true, func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(200)
+	})
+	e.actionIdentityResolver = func(_ context.Context, _ uint64, id string) (types.TenantRole, bool, error) {
+		if id == "requester" {
+			return types.TenantRoleAdmin, false, nil
+		}
+		return types.TenantRoleContributor, false, nil
+	}
+	res := submitFrozenRun(t, e, a)
+	_, err := e.ApproveRun(context.Background(), 7, "requester", "Requester", "owner", res.RunID, "self approval")
+	require.ErrorContains(t, err, "申请人不能审批自己的行动")
+	require.Zero(t, calls.Load(), "a rejected self-approval must not dispatch the action")
+	run, err := e.repo.GetRun(context.Background(), 7, res.RunID)
+	require.NoError(t, err)
+	require.Equal(t, RunPending, run.Status)
+}
+
 func TestFrozenRunConcurrentApprovalOnlyDispatchesOnce(t *testing.T) {
 	var calls atomic.Int32
 	entered, release := make(chan struct{}), make(chan struct{})

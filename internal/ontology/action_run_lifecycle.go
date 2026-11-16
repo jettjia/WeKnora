@@ -171,6 +171,9 @@ func (e *Engine) ApproveRun(ctx context.Context, tenantID uint64, userID, caller
 	} else if !ok {
 		return nil, forbidden("无审批权限:需要当前域管理员或空间管理员资格")
 	}
+	if run.RequestedBy == userID {
+		return nil, forbidden("申请人不能审批自己的行动，请由其他域负责人或空间管理员审批")
+	}
 	c, err := decodeActionContract(run)
 	if err != nil {
 		return nil, err
