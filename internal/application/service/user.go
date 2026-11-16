@@ -92,6 +92,7 @@ func getJwtSecret() string {
 			panic(fmt.Sprintf("failed to generate JWT secret: %v", err))
 		}
 		jwtSecret = base64.StdEncoding.EncodeToString(randomBytes)
+		logger.Warnf(context.Background(), "[auth] JWT_SECRET is unset or a placeholder; generated an ephemeral secret. Existing access/refresh tokens will be invalid after restart. Set a stable JWT_SECRET in the environment.")
 	})
 
 	return jwtSecret
