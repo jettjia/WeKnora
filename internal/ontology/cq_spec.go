@@ -253,7 +253,7 @@ func validateCQVerificationSpec(spec *CQVerificationSpec, domainID string, objec
 			return invalidInput("CQ verification attribute is missing or outside the object")
 		}
 		parts := strings.Split(a.Bind, ".")
-		if len(parts) != 3 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[0]) != parts[0] || parts[1] == "" || parts[2] == "" || quoteIdent(parts[1]) != parts[1] || quoteIdent(parts[2]) != parts[2] {
+		if len(parts) != 3 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[0]) != parts[0] || parts[1] == "" || parts[2] == "" || !dbReadIdentifier(parts[1]) || !dbReadIdentifier(parts[2]) {
 			return invalidInput("CQ verification attribute requires a supported physical binding")
 		}
 		// A second definition of a masked physical column must not bypass controls.

@@ -381,13 +381,14 @@ func (e *Engine) capabilityObjectDependencies(ctx context.Context, tenantID uint
 		if a.Bind == "" {
 			continue
 		}
-		// The existing executor sanitizes physical identifiers with quoteIdent.
-		// Reject any binding it would rewrite: snapshot evidence for a literal
-		// name must not certify a different execution target. Bound the entire
-		// binding to its model storage contract and reject extra path segments.
+		// The governed executors (dbReadSQL, and the Cube generator it mirrors)
+		// accept exactly dbReadIdentifier names — Unicode letters/digits/_/$,
+		// always quoted — and never rewrite a binding into a different
+		// identifier. Bound the entire binding to that contract and reject
+		// extra path segments.
 		parts := strings.Split(a.Bind, ".")
-		if len(a.Bind) > 255 || len(parts) != 3 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[0]) != parts[0] || parts[1] == "" || parts[2] == "" || quoteIdent(parts[1]) != parts[1] || quoteIdent(parts[2]) != parts[2] {
-			return finish("blocked", "binding_invalid", "物理绑定必须是有界的连接.表.列，且表列标识不能被执行器改写。")
+		if len(a.Bind) > 255 || len(parts) != 3 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[0]) != parts[0] || parts[1] == "" || parts[2] == "" || !dbReadIdentifier(parts[1]) || !dbReadIdentifier(parts[2]) {
+			return finish("blocked", "binding_invalid", "物理绑定必须是有界的连接.表.列，且表列标识必须符合受治理取数的命名规则。")
 		}
 		if _, err := publishedMaskRank(a.Mask); err != nil {
 			return finish("blocked", "mask_invalid", "属性脱敏规则无效。")
@@ -458,6 +459,8 @@ func (e *Engine) capabilityObjectDependencies(ctx context.Context, tenantID uint
 			return finish("unsupported", "source_executor_unsupported", "当前数据库类型没有单对象读取执行器。")
 		}
 	case ConnKindAPI, ConnKindKB, ConnKindDuckDB:
+	case ConnKindFile:
+		return finish("unsupported", "source_executor_unsupported", "文件连接没有受治理的行读取通道：kg_query 与 kg_query_sql 都无法读取实例数据；请为对象改绑数据库/API/知识库连接并重新发布。")
 	default:
 		return finish("unsupported", "source_executor_unsupported", "当前连接类型没有受支持的单对象读取执行器。")
 	}
@@ -528,6 +531,15 @@ func (e *Engine) capabilityObjectDependencies(ctx context.Context, tenantID uint
 	pkCount, boundPK := 0, 0
 	for _, col := range tableEvidence.Columns {
 		found[col.Name] = true
+		if conn.Kind != ConnKindDB {
+			// Non-DB structure snapshots record source paths (an API sampler
+			// stores JSON paths like "data.equipment_id") while binds carry the
+			// leaf field name the API/KB executor resolves. Accept both
+			// spellings as column evidence.
+			if i := strings.LastIndex(col.Name, "."); i >= 0 {
+				found[col.Name[i+1:]] = true
+			}
+		}
 		if col.PrimaryKey {
 			pkCount++
 			if bound[col.Name] {

@@ -315,3 +315,55 @@ func TestCapabilityScopeIsLiveAndCannotBeSpoofed(t *testing.T) {
 	_, _, err = e.capabilityObjectDependencies(ctx, publishedTestTenant, "owner", nil, o)
 	require.ErrorIs(t, err, ErrForbidden)
 }
+
+func TestCapabilityFileConnectionReportsReadChannel(t *testing.T) {
+	ctx := context.Background()
+	e, r, _, o, _ := capabilityFixture(t)
+	// 中文物理列是合法标识符（受治理执行器接受 Unicode）。file 通道缺的是
+	// 行读取执行器，不是绑定格式：报告必须归因到通道，而不是误报绑定无效。
+	snapshot := contractTestJSON(t, []map[string]any{{"name": "failure_records", "columns": []map[string]any{{"name": "设备编号"}}}})
+	require.NoError(t, r.DB().Model(&Connection{}).Where("id = ?", "cap-connection").Updates(map[string]any{"kind": ConnKindFile, "structure_snapshot": snapshot}).Error)
+	require.NoError(t, r.DB().Model(&Attribute{}).Where("id = ?", "cap-title").Update("bind", "cap-source.failure_records.设备编号").Error)
+	_, item, err := e.capabilityObjectDependencies(ctx, publishedTestTenant, "owner", nil, o)
+	require.NoError(t, err)
+	require.Equal(t, "unsupported", item.Readiness)
+	require.Equal(t, "source_executor_unsupported", item.Code)
+	require.Contains(t, item.Detail, "文件连接")
+}
+
+func TestCapabilityAPISnapshotPathsMatchLeafBinds(t *testing.T) {
+	ctx := context.Background()
+	e, r, _, o, _ := capabilityFixture(t)
+	// API 采样快照记录 JSON 路径（如 data.equipment_id），绑定用执行器实际
+	// 解析的叶子名；通道证据必须按叶子比对，否则运行时可读的对象被误报
+	// column_missing。
+	snapshot := contractTestJSON(t, []map[string]any{{"name": "endpoint", "columns": []map[string]any{
+		{"name": "data.equipment_id"}, {"name": "data.title"},
+	}}})
+	require.NoError(t, r.DB().Model(&Connection{}).Where("id = ?", "cap-connection").Updates(map[string]any{"kind": ConnKindAPI, "structure_snapshot": snapshot}).Error)
+	require.NoError(t, r.DB().Model(&Attribute{}).Where("id = ?", "cap-title").Update("bind", "cap-source.endpoint.title").Error)
+	_, item, err := e.capabilityObjectDependencies(ctx, publishedTestTenant, "owner", nil, o)
+	require.NoError(t, err)
+	require.Equal(t, "ready", item.Readiness)
+	require.Equal(t, "object_read_ready", item.Code)
+	// 真正不存在的列仍然拦截。
+	require.NoError(t, r.DB().Model(&Attribute{}).Where("id = ?", "cap-title").Update("bind", "cap-source.endpoint.absent").Error)
+	_, item, err = e.capabilityObjectDependencies(ctx, publishedTestTenant, "owner", nil, o)
+	require.NoError(t, err)
+	require.Equal(t, "blocked", item.Readiness)
+	require.Equal(t, "column_missing", item.Code)
+}
+
+func TestCapabilityUnicodeIdentifiersFollowExecutor(t *testing.T) {
+	ctx := context.Background()
+	e, r, _, o, _ := capabilityFixture(t)
+	// 受治理 DB 取数接受 Unicode 标识符（真实 ERP 有中文表列名）；能力检查
+	// 必须与执行器同一规则，而不是更严的 ASCII 白名单。
+	snapshot := contractTestJSON(t, []map[string]any{{"schema": "capdb", "name": "故障记录表", "columns": []map[string]any{{"name": "设备编号"}}}})
+	require.NoError(t, r.DB().Model(&Connection{}).Where("id = ?", "cap-connection").Update("structure_snapshot", snapshot).Error)
+	require.NoError(t, r.DB().Model(&Attribute{}).Where("id = ?", "cap-title").Update("bind", "cap-source.故障记录表.设备编号").Error)
+	_, item, err := e.capabilityObjectDependencies(ctx, publishedTestTenant, "owner", nil, o)
+	require.NoError(t, err)
+	require.Equal(t, "ready", item.Readiness)
+	require.Equal(t, "object_read_ready", item.Code)
+}
