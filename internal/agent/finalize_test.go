@@ -531,7 +531,9 @@ func TestMaxIterationsCompactsFinalAnswerWithoutReplayingTools(t *testing.T) {
 	require.Equal(t, 1, tool.calls)
 	require.Len(t, model.finals, 1)
 	require.True(t, state.IsComplete)
-	require.Equal(t, "Final answer after tool execution."+maxIterationsNotice, state.FinalAnswer)
+	require.Contains(t, state.FinalAnswer, "Final answer after tool execution.")
+	require.Contains(t, state.FinalAnswer, maxIterationsNotice)
+	require.Contains(t, state.FinalAnswer, "未完成事项（结构化）")
 	require.Len(t, state.RoundSteps, 1)
 	require.NotEmpty(t, recordedOutput)
 	require.Equal(t, recordedOutput, state.RoundSteps[0].ToolCalls[0].Result.Output,
@@ -611,4 +613,23 @@ func TestMaxIterationsPropagatesSynthesisFailureAndStillCompletes(t *testing.T) 
 	require.Equal(t, state.FinalAnswer, completions[0].FinalAnswer)
 	require.Equal(t, state.RoundSteps, completions[0].AgentSteps)
 	require.Equal(t, "message", completions[0].MessageID)
+}
+
+func TestMaxIterationsSummaryListsFailuresAndPendingWork(t *testing.T) {
+	state := &types.AgentState{
+		CurrentRound:         18,
+		PendingSteerMessages: []string{"also check the standby site"},
+		PendingBackground:    []types.BackgroundInjection{{}},
+		RoundSteps: []types.AgentStep{{ToolCalls: []types.ToolCall{
+			{Name: "kg_search", Result: &types.ToolResult{Success: true}},
+			{Name: "kg_query", Result: &types.ToolResult{Success: false, Error: "no Cube mapping"}},
+		}}},
+	}
+	summary := maxIterationsSummary(state, 18)
+	require.Contains(t, summary, "18/18")
+	require.Contains(t, summary, "已执行工具: 2 次，失败 1 次")
+	require.Contains(t, summary, "kg_query: no Cube mapping")
+	require.Contains(t, summary, "待处理用户消息: 1 条")
+	require.Contains(t, summary, "待处理后台结果: 1 条")
+	require.Contains(t, summary, "回复「继续」")
 }

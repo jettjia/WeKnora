@@ -273,6 +273,56 @@ func (e *AgentEngine) compactFinalAnswerContext(
 // as work in progress when no tool call followed.
 const maxIterationsNotice = "\n\n> ⚠️ 已达到最大推理步数，后续行动未执行（Max reasoning steps reached; no further action was executed）。如需继续，请回复「继续」或调高最大迭代次数。"
 
+// maxIterationsSummary turns the exhausted budget into a structured hand-off:
+// what ran, what failed and what is still pending. A bare warning leaves the
+// user (and the next turn) guessing which facts are missing.
+func maxIterationsSummary(state *types.AgentState, max int) string {
+	if state == nil {
+		return ""
+	}
+	calls, failed := 0, 0
+	failures := make([]string, 0)
+	for _, step := range state.RoundSteps {
+		for _, call := range step.ToolCalls {
+			calls++
+			if call.Result == nil || call.Result.Success {
+				continue
+			}
+			failed++
+			reason := strings.TrimSpace(call.Result.Error)
+			if len([]rune(reason)) > 160 {
+				reason = string([]rune(reason)[:160]) + "…"
+			}
+			if reason == "" {
+				reason = "no detail"
+			}
+			failures = append(failures, call.ExecutionName()+": "+reason)
+		}
+	}
+	if calls == 0 && len(state.PendingSteerMessages) == 0 && len(state.PendingBackground) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\n**未完成事项（结构化）**\n")
+	fmt.Fprintf(&b, "- 停止原因: 达到最大推理轮次 %d/%d\n", state.CurrentRound, max)
+	fmt.Fprintf(&b, "- 已执行工具: %d 次，失败 %d 次\n", calls, failed)
+	if len(failures) > 0 {
+		start := 0
+		if len(failures) > 3 {
+			start = len(failures) - 3
+		}
+		fmt.Fprintf(&b, "- 最近失败: %s\n", strings.Join(failures[start:], "；"))
+	}
+	if len(state.PendingSteerMessages) > 0 {
+		fmt.Fprintf(&b, "- 待处理用户消息: %d 条\n", len(state.PendingSteerMessages))
+	}
+	if len(state.PendingBackground) > 0 {
+		fmt.Fprintf(&b, "- 待处理后台结果: %d 条\n", len(state.PendingBackground))
+	}
+	b.WriteString("- 继续方式: 回复「继续」或提高最大迭代次数\n")
+	return b.String()
+}
+
 // handleMaxIterations generates a final answer when the agent loop exhausted all iterations
 // without the LLM producing a natural stop. Completion still persists the
 // fallback and prior steps on failure, while the error remains observable.
@@ -286,7 +336,8 @@ func (e *AgentEngine) handleMaxIterations(
 	})
 
 	// Stream final answer generation through EventBus
-	if err := e.streamFinalAnswerToEventBusWithNotice(ctx, query, state, sessionID, messages, maxIterationsNotice); err != nil {
+	notice := maxIterationsNotice + maxIterationsSummary(state, e.config.MaxIterations)
+	if err := e.streamFinalAnswerToEventBusWithNotice(ctx, query, state, sessionID, messages, notice); err != nil {
 		logger.Errorf(ctx, "Failed to synthesize final answer: %v", err)
 		common.PipelineError(ctx, "Agent", "final_answer_failed", map[string]interface{}{
 			"error": err.Error(),
