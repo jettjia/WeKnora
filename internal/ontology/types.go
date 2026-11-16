@@ -516,7 +516,7 @@ type Version struct {
 	SemverKind  string     `gorm:"type:varchar(8)" json:"semverKind"`
 	Kind        string     `gorm:"type:varchar(8);default:release" json:"kind"`
 	Changelog   string     `gorm:"type:text" json:"changelog"`
-	Snapshot    types.JSON `gorm:"type:jsonb" json:"snapshot"`
+	Snapshot    types.JSON `gorm:"type:jsonb" json:"snapshot,omitempty"`
 	ContentHash string     `gorm:"type:varchar(32)" json:"contentHash"`
 	PublishedBy string     `gorm:"type:varchar(64)" json:"publishedBy"`
 	PublishedAt time.Time  `json:"publishedAt"`

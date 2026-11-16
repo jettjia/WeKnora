@@ -521,18 +521,13 @@ func (r *Repository) PublishChanges(ctx context.Context, tenantID uint64, ids []
 		Update("status", ChangePublished).Error
 }
 
+// ListVersions returns release metadata only. Returning every full snapshot
+// made a 19-version list weigh 3.99 MB and handed every domain's snapshot to
+// any tenant viewer; the dedicated snapshot endpoint is the explicit
+// whole-publication read.
 func (r *Repository) ListVersions(ctx context.Context, tenantID uint64) ([]Version, error) {
-	versions, err := listT[Version](r, ctx, tenantID, "published_at DESC, created_at DESC, id DESC")
-	if err != nil {
-		return nil, err
-	}
-	for i := range versions {
-		versions[i].Snapshot, err = sanitizeVersionSnapshot(versions[i].Snapshot)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return versions, nil
+	return listT[Version](r, ctx, tenantID, "published_at DESC, created_at DESC, id DESC",
+		func(q *gorm.DB) *gorm.DB { return q.Omit("snapshot") })
 }
 
 // latestVersionMetadata never decodes old snapshots just to allocate a version number.

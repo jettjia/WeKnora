@@ -513,3 +513,22 @@ func TestDeliveryConcurrentPublish(t *testing.T) {
 	retry := deliveryPublish(t, e)
 	require.Equal(t, "v1.0.1", retry.Version)
 }
+
+// The version list is UI metadata, not a bulk snapshot export. Returning full
+// snapshots made a 19-version list 3.99 MB and exposed every domain to any
+// tenant viewer; the dedicated snapshot endpoint remains the explicit read.
+func TestListVersionsReturnsMetadataWithoutSnapshots(t *testing.T) {
+	ctx := context.Background()
+	e, r := newTestEngine(t)
+	deliveryObject(t, e)
+	published := deliveryPublish(t, e)
+
+	versions, err := r.ListVersions(ctx, 7)
+	require.NoError(t, err)
+	require.Len(t, versions, 1)
+	require.Nil(t, versions[0].Snapshot, "list responses must not carry full snapshots")
+
+	full, err := r.GetVersion(ctx, 7, published.ID)
+	require.NoError(t, err)
+	require.NotEmpty(t, full.Snapshot, "the explicit version read still returns the snapshot")
+}
