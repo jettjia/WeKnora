@@ -132,7 +132,7 @@ func TestDomainCapabilitiesScopeAndZeroSourceCalls(t *testing.T) {
 	a := Action{ID: "cap-action", TenantID: publishedTestTenant, DomainID: d.ID, TargetObjectID: o.ID, Name: "通知", Status: ObjectPublished, Binding: ActionBindingAPI, BindingConfig: contractTestJSON(t, ActionBindingConfig{Source: "inline", URL: server.URL, Method: "POST", AuthType: "none"})}
 	require.NoError(t, r.DB().Create(&a).Error)
 	require.NoError(t, r.DB().Create(&Metric{ID: "cap-metric", TenantID: publishedTestTenant, ObjectID: o.ID, Name: "计数", Expr: "COUNT(*)"}).Error)
-	require.NoError(t, r.DB().Create(&Relation{ID: "cap-relation", TenantID: publishedTestTenant, DomainID: d.ID, Name: "自关联", FromObjectID: o.ID, ToObjectID: o.ID, ViaType: ViaForeignKey, Status: ObjectPublished}).Error)
+	require.NoError(t, r.DB().Create(&Relation{ID: "cap-relation", TenantID: publishedTestTenant, DomainID: d.ID, Name: "自关联", FromObjectID: o.ID, ToObjectID: o.ID, ViaType: ViaForeignKey, ViaNote: "cap-source.records.title → cap-source.records.title", Status: ObjectPublished}).Error)
 	spec := CQVerificationSpec{Format: 1, Kind: "object_query", ObjectID: o.ID, Filters: []CQFilter{}, Limit: 5, Assertions: []CQAssertion{{Kind: "non_empty"}}}
 	require.NoError(t, r.DB().Create(&CompetencyQuestion{ID: "cap-cq", TenantID: publishedTestTenant, DomainID: d.ID, Question: "记录存在吗", VerificationSpec: contractTestJSON(t, spec)}).Error)
 	require.NoError(t, r.DB().Create(&CompetencyQuestion{ID: "cap-no-spec", TenantID: publishedTestTenant, DomainID: d.ID, Question: "概念已覆盖", Status: "ok"}).Error)
@@ -143,7 +143,8 @@ func TestDomainCapabilitiesScopeAndZeroSourceCalls(t *testing.T) {
 	require.Equal(t, "ready", capabilityItem(t, report, "object", o.ID).Readiness)
 	require.Equal(t, "ready", capabilityItem(t, report, "action", a.ID).Readiness)
 	require.Equal(t, "unsupported", capabilityItem(t, report, "metric", "cap-metric").Readiness)
-	require.Equal(t, "relation_fact_executor_unavailable", capabilityItem(t, report, "relation", "cap-relation").Code)
+	require.Equal(t, "relation_single_hop_ready", capabilityItem(t, report, "relation", "cap-relation").Code)
+	require.Equal(t, "ready", capabilityItem(t, report, "relation", "cap-relation").Readiness)
 	require.Equal(t, "cq_plan_ready", capabilityItem(t, report, "cq", "cap-cq").Code)
 	require.Equal(t, "not_configured", capabilityItem(t, report, "cq", "cap-no-spec").Readiness)
 	raw, err := json.Marshal(report)

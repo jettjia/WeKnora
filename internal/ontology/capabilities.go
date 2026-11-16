@@ -124,11 +124,26 @@ func (e *Engine) domainCapabilitiesView(ctx context.Context, tenantID uint64, us
 		}
 		_, from := objects[relation.FromObjectID]
 		_, to := objects[relation.ToObjectID]
-		item := CapabilityItem{ID: relation.ID, Kind: "relation", Name: relation.Name, Defined: from && to, Readiness: "unsupported", Code: "relation_fact_executor_unavailable", Detail: "仅定义概念路径；正式 Agent 尚无实例关系事实执行器，不支持多跳、跨源、junction/API/doc 事实查询。"}
+		item := CapabilityItem{ID: relation.ID, Kind: "relation", Name: relation.Name, Defined: from && to, Readiness: "unsupported", Code: "relation_fact_executor_unavailable", Detail: "派生/API 关系或未声明外键：仅模型导航，不能查询实例事实；多跳和跨源关系也不支持。"}
 		if !item.Defined {
 			item.Readiness, item.Code, item.Detail = "blocked", "relation_reference_missing", "关系端点缺失或不在同一业务域。"
 		} else if relation.ViaType == ViaForeignKey {
-			item.Detail += "工作台实例图仅提供受限外键样本浏览；此静态检查未读取实例，不能证明关系事实。"
+			if pairs, ok := viaPairs(relation.ViaNote); !ok || len(pairs) == 0 {
+				item.Code = "relation_fact_executor_unavailable"
+				item.Detail = "声明外键但缺少可解析的 table.column → table.column 路径：只能模型导航，不能查询实例事实。"
+			} else {
+				// Single-hop FK facts are executable through kg_relation_facts. The
+				// endpoints' own static readiness gates that claim; multi-hop and
+				// cross-source paths remain out of scope.
+				item.Code = "relation_single_hop_ready"
+				item.Detail = "声明外键单跳事实可经 kg_relation_facts 查询（起点过滤须唯一）；多跳、跨源、junction/API/doc 不支持；静态检查未读取实例。"
+				if preflights[relation.FromObjectID].Readiness != "ready" || preflights[relation.ToObjectID].Readiness != "ready" {
+					item.Readiness, item.Code = "unconfirmed", "relation_fact_endpoint_not_ready"
+					item.Detail = "关系为声明外键，但端点对象的静态读取准备未就绪；单跳事实查询可能不可用。"
+				} else {
+					item.Readiness = "ready"
+				}
+			}
 		}
 		report.Items = append(report.Items, item)
 	}
