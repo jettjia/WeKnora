@@ -272,13 +272,9 @@ func publishedShapeConstraints(s Shape, attrs []Attribute, terms map[string][]Vo
 					dt, e := publishedDatatype(a.Type)
 					matched = matched || e == nil && value == dt
 				case "in":
-					vals := make([]string, 0, len(terms[a.VocabID]))
-					for _, t := range terms[a.VocabID] {
-						vals = append(vals, t.Label)
+					if a.VocabID != "" {
+						matched = matched || publishedInMatches(entry["value"], terms[a.VocabID])
 					}
-					raw, _ := json.Marshal(vals)
-					derived, _ := publishedConstraintValue("in", raw)
-					matched = matched || a.VocabID != "" && derived == value
 				}
 			}
 			if !matched {
@@ -300,6 +296,39 @@ func publishedShapeConstraints(s Shape, attrs []Attribute, terms map[string][]Vo
 		b.WriteString(" ]")
 	}
 	return b.String(), nil
+}
+
+// publishedInMatches compares a legacy sh:in value list with a vocabulary as
+// sets, not as ordered tuples.
+//
+// The renderer sorts terms by ID before building the vocabulary map, so the
+// derived order is stable but unrelated to the order a legacy shape stored.
+// A shape listing ["cancelled","completed","pending"] was rejected against the
+// same three terms in ["pending","completed","cancelled"] order; because the
+// error degrades the entire projection, the durable projection stayed at the
+// last version that rendered. sh:in is unordered, so set equality is the
+// correct test.
+func publishedInMatches(raw json.RawMessage, terms []VocabularyTerm) bool {
+	var vals []string
+	if json.Unmarshal(raw, &vals) != nil || vals == nil || len(vals) != len(terms) {
+		return false
+	}
+	counts := make(map[string]int, len(vals))
+	for _, value := range vals {
+		counts[value]++
+	}
+	for _, term := range terms {
+		counts[term.Label]--
+		if counts[term.Label] < 0 {
+			return false
+		}
+	}
+	for _, count := range counts {
+		if count != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func publishedConstraintValue(kind string, raw json.RawMessage) (string, error) {
