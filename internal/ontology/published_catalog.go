@@ -20,6 +20,20 @@ type CatalogDomain struct {
 	Objects []string `json:"objects,omitempty"`
 }
 
+// Read channels a published object can expose to discovery. They describe how
+// rows would be read, not a physical binding: no host, table or column is
+// exposed by the value itself.
+const (
+	ReadViaCube   = "cube"   // 已发布 Cube 映射：kg_query
+	ReadViaDB     = "db"     // 数据库连接：kg_query_sql（可计数）
+	ReadViaAPI    = "api"    // API 连接：kg_query_sql 采样（不可计数）
+	ReadViaKB     = "kb"     // 知识库挂载：kg_query_sql 读文档元数据
+	ReadViaDuckDB = "duckdb" // DuckDB 连接：kg_query_sql 采样（不可计数）
+	ReadViaFile   = "file"   // 文件连接：没有受治理行读取通道
+	ReadViaMixed  = "mixed"  // 绑定跨多种连接：只能逐对象确认
+	ReadViaNone   = "none"   // 没有可用绑定（或绑定本身不可用）
+)
+
 type CatalogObject struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
@@ -27,6 +41,13 @@ type CatalogObject struct {
 	AttributeCount int    `json:"attributeCount"`
 	MetricCount    int    `json:"metricCount"`
 	RelationCount  int    `json:"relationCount"`
+	// ReadVia tells the caller which governed read channel this object has.
+	// The catalog used to expose only counts, so an object backed by an API, a
+	// knowledge base or a file looked identical to one backed by a database, and
+	// the agent had to try kg_query, fail, then guess kg_query_sql. The value is
+	// coarse by design ("cube", "db", "api", "kb", "duckdb", "file", "mixed",
+	// "none") and never becomes a schema browser.
+	ReadVia string `json:"readVia,omitempty"`
 }
 
 type CatalogAttr struct {
@@ -196,6 +217,52 @@ func compactJoinEnd(end viaEnd) string {
 	return strings.Join(parts[len(parts)-2:], ".")
 }
 
+// objectReadVia reports the coarse governed-read channel of one published
+// object. Cube wins over the physical connection because that is the tool the
+// caller should use; otherwise the frozen connection kind of every bound
+// attribute decides. An object whose binding is itself unusable reports none:
+// promising "db" there would send the caller to a guaranteed failure.
+func (v *PublishedReadView) objectReadVia(objectID string) string {
+	if v.cubeMapped[objectID] {
+		return ReadViaCube
+	}
+	kind := ""
+	unknown := false
+	for _, a := range v.attributes[objectID] {
+		if a.Bind == "" {
+			continue
+		}
+		b, ok := v.bindings[a.ID]
+		if !ok || b.Error != "" {
+			return ReadViaNone
+		}
+		if b.ConnectionKind == "" {
+			// A snapshot published before binding kinds were frozen can still
+			// expose Cube mappings, but not a trustworthy physical channel.
+			unknown = true
+			continue
+		}
+		if kind == "" {
+			kind = b.ConnectionKind
+			continue
+		}
+		if kind != b.ConnectionKind {
+			return ReadViaMixed
+		}
+	}
+	if unknown {
+		return ""
+	}
+	switch kind {
+	case ConnKindDB, ConnKindAPI, ConnKindKB, ConnKindDuckDB, ConnKindFile:
+		return kind
+	case "":
+		return ReadViaNone
+	default:
+		return ReadViaNone
+	}
+}
+
 func (v *PublishedReadView) catalogObject(object Object, allowed map[string]bool) CatalogObject {
 	metrics := 0
 	for _, m := range v.state.Metrics {
@@ -204,7 +271,8 @@ func (v *PublishedReadView) catalogObject(object Object, allowed map[string]bool
 		}
 	}
 	return CatalogObject{ID: object.ID, Name: object.Name, Description: object.Description,
-		AttributeCount: len(v.attributes[object.ID]), MetricCount: metrics, RelationCount: len(v.objectRelations(object.ID, allowed))}
+		AttributeCount: len(v.attributes[object.ID]), MetricCount: metrics, RelationCount: len(v.objectRelations(object.ID, allowed)),
+		ReadVia: v.objectReadVia(object.ID)}
 }
 
 func (v *PublishedReadView) catalogObjectDetail(object Object, allowed map[string]bool) *CatalogObjectDetail {

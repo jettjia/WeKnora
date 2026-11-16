@@ -355,6 +355,7 @@ func (v *PublishedReadView) searchHit(el publishedSearchElement) SearchHit {
 	}
 	if el.objectID != "" {
 		hit.Object = v.objects[el.objectID].Name
+		hit.ReadVia = v.objectReadVia(el.objectID)
 	}
 	if el.kind == "对象" {
 		hit.Attributes = v.hitAttributes(el.objectID)

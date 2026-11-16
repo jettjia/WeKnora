@@ -24,6 +24,7 @@ type PublishedReadView struct {
 	objects     map[string]Object
 	attributes  map[string][]Attribute
 	bindings    map[string]PublishedBinding
+	cubeMapped  map[string]bool
 	search      []publishedSearchElement
 	semantic    publishedSemanticIndex
 }
@@ -159,6 +160,13 @@ func (e *Engine) LoadPublishedReadView(ctx context.Context, tenantID uint64, ver
 	}
 	for _, b := range state.Bindings {
 		v.bindings[b.AttributeID] = b
+	}
+	v.cubeMapped = map[string]bool{}
+	if state.Cube != nil {
+		v.cubeMapped = make(map[string]bool, len(state.Cube.Mappings))
+		for _, m := range state.Cube.Mappings {
+			v.cubeMapped[m.ObjectID] = true
+		}
 	}
 	v.search = v.searchElements()
 	e.publishedViews.put(tenantID, versionID, version.ContentHash, v)

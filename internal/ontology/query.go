@@ -51,6 +51,10 @@ type SearchHit struct {
 	Attributes  []HitAttr   `json:"attributes,omitempty"`
 	Metrics     []HitMetric `json:"metrics,omitempty"`
 	Keywords    []string    `json:"keywords,omitempty"`
+	// ReadVia is the coarse channel for an object hit (cube/db/api/kb/duckdb/
+	// file/mixed/none). It lets kg_search tell the caller which tool to use
+	// before a failed kg_query, without exposing physical bindings.
+	ReadVia string `json:"readVia,omitempty"`
 }
 
 // aliasEquals reports whether objectName equals any comma-separated alias part.

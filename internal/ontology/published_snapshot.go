@@ -18,9 +18,16 @@ const publishedSnapshotFormat = 2
 // PublishedBinding resolves a textual modeling binding once at publication.
 // An unresolved binding remains a definition, not an executable query capability.
 type PublishedBinding struct {
-	AttributeID    string        `json:"attributeId"`
-	ConnectionID   string        `json:"connectionId,omitempty"`
-	ConnectionName string        `json:"connectionName,omitempty"`
+	AttributeID    string `json:"attributeId"`
+	ConnectionID   string `json:"connectionId,omitempty"`
+	ConnectionName string `json:"connectionName,omitempty"`
+	// ConnectionKind is the frozen coarse channel (db, api, kb, file, duckdb).
+	// Discovery needs to say whether an object is read through Cube, SQL, an API
+	// sample or a knowledge-base mount; without it the catalog knows an object
+	// has attributes but not whether any of them can be read, and the agent had
+	// to try kg_query, fail, then guess kg_query_sql. It is a channel label, not
+	// a physical binding: no host, table or column is added.
+	ConnectionKind string        `json:"connectionKind,omitempty"`
 	TargetHash     string        `json:"targetHash,omitempty"`
 	Error          string        `json:"error,omitempty"`
 	DBReadTarget   *DBReadTarget `json:"dbReadTarget,omitempty"`
@@ -31,7 +38,7 @@ type PublishedBinding struct {
 // explicitly null new capability. Unknown binding fields fail closed as well.
 func (binding *PublishedBinding) UnmarshalJSON(raw []byte) error {
 	type plain PublishedBinding
-	fields, err := dbReadContractFields(raw, "attributeId", "connectionId", "connectionName", "targetHash", "error", "dbReadTarget", "dbReadError")
+	fields, err := dbReadContractFields(raw, "attributeId", "connectionId", "connectionName", "connectionKind", "targetHash", "error", "dbReadTarget", "dbReadError")
 	if err != nil {
 		return dbReadError("db_read_target_invalid")
 	}
@@ -136,6 +143,7 @@ func (r *Repository) extendPublishedSnapshot(ctx context.Context, tenantID uint6
 				b.Error = "绑定连接不存在或名称不唯一,请确认连接后重新发布"
 			} else {
 				b.ConnectionID = matches[0].ID
+				b.ConnectionKind = matches[0].Kind
 				b.TargetHash = connectionTargetHash(&matches[0])
 				if matches[0].Kind == ConnKindDB {
 					b.DBReadTarget, b.DBReadError = targets[a.ObjectID], readErrors[a.ObjectID]

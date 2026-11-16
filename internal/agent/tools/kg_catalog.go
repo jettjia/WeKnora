@@ -17,6 +17,14 @@ var kgCatalogTool = BaseTool{
 - objectId: one object's attributes (id/name/type/note), metrics (id/name) and relations.
 Use this first when you need to know what exists, then kg_search for a specific term and kg_query for data.
 Returns only the current publication and the caller's authorized domains; never SQL, physical bindings, Cube members or workspace models.
+- Each object carries readVia: cube | db | api | kb | duckdb | file | mixed | none.
+  - cube → kg_query (published Cube mapping).
+  - db → kg_query_sql, including count=true.
+  - api | kb | duckdb → kg_query_sql (governed rows, but no count/aggregate; kb reads document metadata, use knowledge_search/read_document for content).
+  - file → no governed row read; tell the user the object needs a database/API/KB connection and a republish.
+  - mixed → bindings span several connection kinds; confirm per attribute instead of assuming one channel.
+  - none → no usable binding in this publication.
+Never claim a published object is unqueryable before checking readVia, and never send a non-cube object to kg_query.
 - Attribute notes often carry the unit or value semantics ("MB", "秒", "0=停用 1=在用"). Report the unit from the note; never invent one. If the note is empty and the unit is not otherwise stated, say the unit is undeclared instead of guessing.
 
 ## Relations

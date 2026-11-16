@@ -103,7 +103,14 @@ func (e *Engine) executeCubeBusinessQuery(ctx context.Context, tenantID uint64, 
 		// Cube mapping", an English fragment an agent could only retry: the
 		// device-maintenance run answered it by paging 50 rows instead of
 		// telling the user which object needs a mapping.
-		return nil, invalidInput("对象「%s」在当前发布版本中没有可用的 Cube 映射，无法按业务 ID 查询：请先在业务建模中为该对象配置 Cube 映射并重新发布，或改用 kg_query_sql 直接读取已绑定的物理列", view.objectName(business.ObjectID))
+		readVia := view.objectReadVia(business.ObjectID)
+		if readVia == ReadViaFile {
+			// Suggesting kg_query_sql here would be wrong: a file connection is
+			// the one kind with no governed row read, so the same failed call
+			// would just happen one tool later.
+			return nil, invalidInput("对象「%s」绑定的是文件连接，没有受治理的行读取通道：kg_query 与 kg_query_sql 都无法读取其实例数据。请告知用户该对象需改为数据库/API/知识库连接并重新发布", view.objectName(business.ObjectID))
+		}
+		return nil, invalidInput("对象「%s」在当前发布版本中没有可用的 Cube 映射(readVia=%s)，无法按业务 ID 查询：请先在业务建模中为该对象配置 Cube 映射并重新发布，或改用 kg_query_sql 直接读取已绑定的物理列", view.objectName(business.ObjectID), readVia)
 	}
 	before, err := e.cubeMaterialFor(ctx, tenantID, userID, view)
 	if err != nil {

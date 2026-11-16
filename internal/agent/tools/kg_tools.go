@@ -40,7 +40,8 @@ var kgSearchTool = BaseTool{
 	description: `Search the fixed published ontology (business objects, attributes, metrics and relations).
 - Use before kg_query / kg_query_sql / kg_trace_path to discover what the ontology can answer.
 - Keyword mode tokenizes multi-word queries and ranks name matches first, then whole-word aliases/vocabulary terms, then description coverage; it merges semantic recall.
-- Object hits include their attributes and metrics, so one search can provide IDs for kg_query.
+- Object hits include their attributes, metrics and readVia (cube/db/api/kb/duckdb/file/mixed/none), so one search can provide IDs and the governed read channel.
+- readVia=cube uses kg_query; db/api/kb/duckdb use kg_query_sql (api/kb/duckdb have no count); file has no governed row read; an empty readVia means the publication predates access metadata, so confirm with kg_query_sql instead of assuming.
 - countsByKind reports matched elements before the topk page limit.
 - mode="vector" ranks purely by semantic similarity for colloquial phrasing.
 - For kg_query use object_id, attribute_id, metric_id, relation element_id and attributes[].id; never guess IDs or Cube members.`,
@@ -129,7 +130,7 @@ func (t *KgSearchTool) Execute(ctx context.Context, args json.RawMessage) (*type
 var kgQueryTool = BaseTool{
 	name: ToolKgQuery,
 	description: `Query structured business data through this run's fixed published ontology and current domain/read-policy scope.
-- First use kg_search to discover publication-stable object, attribute, metric and relation IDs. Only published Cube mappings and explicitly permitted members are queryable; discovery is not a grant.
+- First use kg_search to discover publication-stable object, attribute, metric and relation IDs. Only objects with readVia=cube are queryable here, and only published Cube mappings and explicitly permitted members are queryable; discovery is not a grant. Objects with readVia=db/api/kb/duckdb use kg_query_sql; readVia=file has no governed row read.
 - kind="detail" selects attributeIds; the server adds the object's published primary key to the output automatically, so omit it unless you want it in a specific column order. kind="aggregate" selects metricIds with optional groupByIds/timeDimension. Use relationIds only for explicit published join paths.
 - Inputs are business IDs and typed filters/order, never SQL, physical names, Cube members or arbitrary Cube JSON. No workspace/latest fallback.
 - Results are structured data, NOT document evidence. Respect returned publication provenance and metadata coverage/truncated/observedAt; a page is not a full-source count.
@@ -180,7 +181,7 @@ var kgQuerySQLTool = BaseTool{
 - NO ordering: rows come back in the source's natural/primary-key order, and there is no sort parameter. If the request needs "top N by X", "highest/lowest", or any ordering, use kg_query with order instead of this tool.
 - Do not save these rows to a sandbox file and post-process them with a script. A copied page leaves the channel that enforces masking and audit, and it is still only 50 rows, so any conclusion drawn from it is unsound anyway. When the ranking or aggregation you need cannot be expressed here, report the missing metric/mapping or the connection limitation.
 - Masked columns are readable here and return masked values (for example 智****器). The ban on scripts, exports and sandbox copying does not apply to this tool — this tool IS the governed channel.
-- An object bound to a file, API, KB or DuckDB connection has no governed row read; the tool says so. Report that limitation; do not look for another way to obtain the same rows.
+- Channel follows readVia: db supports rows and count=true; api, kb and duckdb support governed rows but not count/aggregate (kb reads document metadata only — use knowledge_search/read_document for content); file has no governed row read and the tool says so. Report that limitation; do not look for another way to obtain the same rows.
 - Legacy compatibility output uses physical column labels. A published Cube mapping runs through governed Cube execution with no raw SQL output; use kg_query for stable-ID detail/aggregate queries.`,
 	schema: utils.GenerateSchema[KgQuerySQLInput](),
 }
