@@ -92,6 +92,9 @@ func TestCubeQueryBusinessAndLegacy(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"title", "amount"}, result.Columns)
 	require.Equal(t, map[string]any{"title": "value", "amount": "value"}, result.Rows[0])
+	require.Len(t, result.Fields, 2)
+	require.Equal(t, QueryField{ID: "title", Name: "标题", Object: "订单", Kind: "attribute", Type: AttrString}, result.Fields[0])
+	require.Equal(t, QueryField{ID: "amount", Name: "金额", Object: "订单", Kind: "attribute", Type: AttrDecimal}, result.Fields[1])
 	require.Empty(t, result.SQL)
 	require.Equal(t, "cube", result.Metadata.Executor)
 	require.Equal(t, "unknown", result.Metadata.Coverage)
@@ -127,6 +130,12 @@ func TestCubeQueryAggregateAndLimits(t *testing.T) {
 	result, err := e.QueryCubePublishedView(context.Background(), publishedTestTenant, "reader", view, b, nil)
 	require.NoError(t, err)
 	require.Equal(t, json.Number("3"), result.Rows[0]["total"])
+	fields := map[string]QueryField{}
+	for _, field := range result.Fields {
+		fields[field.ID] = field
+	}
+	require.Equal(t, QueryField{ID: "total", Name: "订单总量", Object: "订单", Kind: "metric", Aggregation: "count"}, fields["total"])
+	require.Equal(t, "金额", fields["amount"].Name)
 	require.True(t, result.Metadata.Truncated)
 	require.Equal(t, "partial", result.Metadata.Coverage)
 	b.Offset = 10001

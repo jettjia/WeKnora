@@ -247,6 +247,13 @@ func TestKgPublishedCubeQueryPinnedAndLegacyCompatible(t *testing.T) {
 		require.NotEmpty(t, meta["artifactId"])
 		require.Equal(t, "unknown", meta["coverage"])
 		require.NotContains(t, out["rows"].([]any)[0], "raw.sql")
+		if tc.name == ToolKgQuery {
+			fields := out["fields"].([]any)
+			require.NotEmpty(t, fields)
+			field := fields[0].(map[string]any)
+			require.Equal(t, tc.column, field["id"])
+			require.NotEmpty(t, field["name"], "Cube columns must carry their business name, not only an ID")
+		}
 	}
 	require.EqualValues(t, 3, loads.Load())
 	require.NoError(t, f.eng.Repo().DeleteGrant(f.ctx, kgPublishedTenant, grant.ID))

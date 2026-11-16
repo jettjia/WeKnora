@@ -263,6 +263,32 @@ type QueryResult struct {
 	Elapsed  string             `json:"elapsed"`
 	Source   string             `json:"source"` // 连接名 · 只读 · 下推回源
 	Metadata *CubeQueryMetadata `json:"metadata,omitempty"`
+	// Fields explains every output column. Cube identifies columns by published
+	// business ID, so without this an agent sees rows keyed by UUIDs and can only
+	// guess what each value means. It carries semantic metadata already visible
+	// in the catalog, never a physical binding or SQL expression.
+	Fields []QueryField `json:"fields,omitempty"`
+}
+
+// QueryField is the meaning of one output column: the stable business ID, the
+// author's name and unit/semantics, and (for enum attributes) the vocabulary
+// labels that bound the value. Metrics carry their aggregation and window
+// instead of an expression.
+type QueryField struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Object string `json:"object,omitempty"`
+	Kind   string `json:"kind"` // attribute | metric
+	Type   string `json:"type,omitempty"`
+	Note   string `json:"note,omitempty"`
+	Mask   string `json:"mask,omitempty"`
+	// EnumValues lists the vocabulary labels, not a raw-value mapping. The
+	// ontology does not store which label belongs to which raw code, so callers
+	// must not invent that mapping.
+	EnumValues  []string `json:"enumValues,omitempty"`
+	Aggregation string   `json:"aggregation,omitempty"`
+	Window      string   `json:"window,omitempty"`
+	Granularity string   `json:"granularity,omitempty"`
 }
 
 // ExecuteObjectQuery synthesizes and executes a whitelisted SELECT against the

@@ -59,6 +59,7 @@ type cubeQueryPlan struct {
 	query    cubeclient.GovernedQuery
 	columns  []string
 	outputs  map[string]string
+	fields   []QueryField
 	involved map[string]bool
 	// masked maps an output column (attribute ID) to its live mask; every
 	// returned cell in that column is rendered with maskValue.
@@ -213,7 +214,7 @@ func (e *Engine) executeCubeBusinessQuery(ctx context.Context, tenantID uint64, 
 	if truncated || plan.query.Offset > 0 {
 		coverage = "partial"
 	}
-	return &QueryResult{Columns: columns, Rows: rows, Source: "cube", Elapsed: time.Since(start).String(), Metadata: &CubeQueryMetadata{Executor: "cube", ArtifactID: before.Artifact.ID, ModelVersionID: view.versionID, Coverage: coverage, ReturnedRows: len(rows), Truncated: truncated, ObservedAt: time.Now().UTC()}}, nil
+	return &QueryResult{Columns: columns, Rows: rows, Fields: plan.fields, Source: "cube", Elapsed: time.Since(start).String(), Metadata: &CubeQueryMetadata{Executor: "cube", ArtifactID: before.Artifact.ID, ModelVersionID: view.versionID, Coverage: coverage, ReturnedRows: len(rows), Truncated: truncated, ObservedAt: time.Now().UTC()}}, nil
 }
 
 // cubeCellValue accepts the scalar shapes Cube returns and renders a JSON
@@ -628,6 +629,7 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 	if len(plan.columns) > 32 {
 		return fail()
 	}
+	plan.fields = cubeQueryFields(view, material, members, plan.columns, b.TimeDimension)
 	rootSelected := false
 	for id := range selected {
 		if members[id].objectID == b.ObjectID {
@@ -716,6 +718,58 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 		}
 	}
 	return plan, nil
+}
+
+// cubeQueryFields explains the output columns without exposing physical
+// columns. Cube returns rows keyed by business ID, and an agent that only sees
+// UUIDs guesses units and enum meanings; the catalog already holds the name,
+// note and vocabulary labels, so carry them with the result.
+func cubeQueryFields(view *PublishedReadView, material *cubeMaterial, members map[string]cubeQueryMember, columns []string, td *CubeQueryTimeDimension) []QueryField {
+	out := make([]QueryField, 0, len(columns))
+	for _, id := range columns {
+		m, ok := members[id]
+		if !ok {
+			continue
+		}
+		model := material.Models[m.objectID]
+		if model == nil {
+			continue
+		}
+		field := QueryField{ID: id}
+		if m.metric != nil {
+			field.Kind = "metric"
+			field.Aggregation = m.metric.Type
+			for _, metric := range view.state.Metrics {
+				if metric.ID == id {
+					field.Name, field.Window = metric.Name, metric.Window
+					break
+				}
+			}
+			// Carry the measured attribute's type and unit note so an aggregate
+			// is self-describing: "平均恢复耗时 2.0000" must say 秒 without a
+			// second lookup of the source attribute.
+			if a, exists := model.Attributes[m.metric.AttributeID]; exists && m.metric.AttributeID != "" {
+				field.Type, field.Note, field.Mask = a.Type, a.Note, a.Mask
+			}
+		} else if a, exists := model.Attributes[id]; exists {
+			field.Kind, field.Name, field.Type, field.Note, field.Mask = "attribute", a.Name, a.Type, a.Note, a.Mask
+			if a.VocabID != "" {
+				for _, term := range view.state.Terms {
+					if term.VocabularyID == a.VocabID {
+						field.EnumValues = append(field.EnumValues, term.Label)
+					}
+				}
+			}
+		}
+		if o, exists := view.objects[m.objectID]; exists {
+			field.Object = o.Name
+		}
+		if td != nil && td.AttributeID == id {
+			field.Granularity = td.Granularity
+		}
+		out = append(out, field)
+	}
+	return out
 }
 
 func cubeHasID(ids []string, id string) bool {
