@@ -925,6 +925,7 @@ func (h *Handler) UpdateAction(c *gin.Context) {
 	a.TargetType = patch.TargetType
 	a.Binding = patch.Binding
 	a.Risk = patch.Risk
+	a.RiskTypeID = patch.RiskTypeID
 	a.ApprovalRequired = patch.ApprovalRequired
 	a.Identity = patch.Identity
 	a.Description = patch.Description

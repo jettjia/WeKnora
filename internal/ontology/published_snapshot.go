@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -63,6 +64,34 @@ func connectionTargetHash(c *Connection) string {
 	raw, _ := json.Marshal([]any{c.Kind, c.DBType, c.Host, c.Port, c.Database, c.URL})
 	digest := sha256.Sum256(raw)
 	return hex.EncodeToString(digest[:])
+}
+
+// safeActionCaptureError keeps a publication readable when an action cannot
+// freeze. The old message was the same for every cause, so a dangling risk
+// policy, a missing connection and a malformed binding all read as "fix the
+// configuration", and kg_list_actions could not tell the model which one.
+//
+// Only ErrInvalid/ErrForbidden/ErrNotFound text is exposed: those are built by
+// this package from identifiers, never from driver/parser output. Anything else
+// stays generic because it may contain credentials or a raw SQL fragment.
+func safeActionCaptureError(err error) string {
+	const generic = "行动执行绑定无法安全冻结，请修复配置后重新发布"
+	if err == nil {
+		return generic
+	}
+	switch {
+	case errors.Is(err, ErrInvalid):
+		if msg := strings.TrimSpace(strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": ")); msg != "" {
+			return "行动执行绑定无法安全冻结：" + msg
+		}
+	case errors.Is(err, ErrForbidden):
+		if msg := strings.TrimSpace(strings.TrimPrefix(err.Error(), ErrForbidden.Error()+": ")); msg != "" {
+			return "行动执行绑定不可用：" + msg
+		}
+	case errors.Is(err, ErrNotFound):
+		return "行动执行绑定引用的记录不存在，请修复后重新发布"
+	}
+	return generic
 }
 
 func (r *Repository) extendPublishedSnapshot(ctx context.Context, tenantID uint64, st *elementState) error {
@@ -170,8 +199,10 @@ func (r *Repository) extendPublishedSnapshot(ctx context.Context, tenantID uint6
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			// Do not include raw parser/DB errors: they may contain credentials.
-			binding = PublishedActionBinding{ActionID: a.ID, Error: "行动执行绑定无法安全冻结，请修复配置后重新发布"}
+			// Only our own constructed validation errors are safe to publish:
+			// they name the missing reference without embedding a parser/DB
+			// error or a credential. Unknown errors stay generic.
+			binding = PublishedActionBinding{ActionID: a.ID, Error: safeActionCaptureError(captureErr)}
 		}
 		st.ActionBindings = append(st.ActionBindings, binding)
 		// Sanitize both the capability and its read-only definition; stripping
