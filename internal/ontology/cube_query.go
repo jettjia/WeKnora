@@ -179,11 +179,11 @@ func (e *Engine) executeCubeBusinessQuery(ctx context.Context, tenantID uint64, 
 			if !exists {
 				continue
 			}
-			switch value.(type) {
-			case nil, string, bool, json.Number, float64, float32, int, int64, int32, uint, uint64:
-			default:
+			normalized, ok := cubeCellValue(value)
+			if !ok {
 				return nil, invalidInput("Cube returned an invalid cell")
 			}
+			value = normalized
 			if mask := plan.masked[id]; mask != "" && value != nil {
 				if s, ok := value.(string); ok {
 					value = maskValue(mask, s)
@@ -207,6 +207,31 @@ func (e *Engine) executeCubeBusinessQuery(ctx context.Context, tenantID uint64, 
 		coverage = "partial"
 	}
 	return &QueryResult{Columns: columns, Rows: rows, Source: "cube", Elapsed: time.Since(start).String(), Metadata: &CubeQueryMetadata{Executor: "cube", ArtifactID: before.Artifact.ID, ModelVersionID: view.versionID, Coverage: coverage, ReturnedRows: len(rows), Truncated: truncated, ObservedAt: time.Now().UTC()}}, nil
+}
+
+// cubeCellValue accepts the scalar shapes Cube returns and renders a JSON
+// document cell as its JSON text.
+//
+// A MySQL JSON column comes back from Cube as a decoded object/array, not a
+// string. Rejecting it made a detail query over any object with a JSON column
+// fail as "Cube returned an invalid cell", which reads like an upstream fault
+// and hides which column is at issue. The column is a string attribute in the
+// ontology, so its JSON text is the value the caller asked for; the row's other
+// cells are unaffected. The whole response is already capped by
+// GovernedMaxResponseBytes, so stringifying cannot bypass the size budget.
+func cubeCellValue(value any) (any, bool) {
+	switch typed := value.(type) {
+	case nil, string, bool, json.Number, float64, float32, int, int64, int32, uint, uint64:
+		return value, true
+	case map[string]any, []any:
+		encoded, err := json.Marshal(typed)
+		if err != nil {
+			return nil, false
+		}
+		return string(encoded), true
+	default:
+		return nil, false
+	}
 }
 
 func (e *Engine) cubeQueryDomains(ctx context.Context, tenantID uint64, userID string, view *PublishedReadView, scope []string) (map[string]bool, error) {
