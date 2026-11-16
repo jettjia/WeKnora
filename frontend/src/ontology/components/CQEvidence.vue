@@ -117,6 +117,7 @@ async function verify() {
         if (historyVisible.value) await loadHistory()
     } catch {
         // Do not surface raw source responses, SQL, parameters or Axios errors.
+        confirmVisible.value = false
         MessagePlugin.error(t('kg.c1.verifyUnavailable'))
     } finally { verifying.value = false }
 }

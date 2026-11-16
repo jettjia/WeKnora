@@ -90,6 +90,7 @@ test('source exceptions are never surfaced and unavailable history is not an unr
   h.vm.confirmVisible = true
   await h.vm.verify()
   assert.deepEqual(h.errors, ['kg.c1.verifyUnavailable'])
+  assert.equal(h.vm.confirmVisible, false, "a failed verification must close the confirmation dialog")
   assert.equal(h.vm.safeCode('SELECT * FROM SECRET'), '—')
   assert.equal(h.vm.safeCode('dependency_changed'), 'dependency_changed')
 })

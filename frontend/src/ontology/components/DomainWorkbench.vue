@@ -1203,11 +1203,16 @@ const healthDims = computed(() => {
     const withReq = objs.filter((o) => (objDetails.value[o.id]?.attributes || []).some((a) => a.required))
     const complete = withReq.filter((o) => (objDetails.value[o.id]?.attributes || []).every((a) => !a.required || a.bind)).length
     const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0)
+    const namingScore = pct(objs.filter((o) => o.description || o.alias).length, objs.length)
+    const cqScore = pct(cqs.value.filter((q) => q.status === 'ok').length, cqs.value.length)
+    const cqAll = cqs.value.length > 0 && cqs.value.every((q) => q.status === 'ok')
     return [
         { key: 'completeness', label: t('kg.hl.completeness'), score: pct(complete, withReq.length), ok: pct(complete, withReq.length) >= 80 },
         { key: 'rel', label: t('kg.hl.rel'), score: pct(relations.value.filter((r) => r.viaType && r.viaNote).length, relations.value.length), ok: relations.value.every((r) => r.viaType && r.viaNote) },
-        { key: 'cq', label: t('kg.hl.cq'), score: pct(cqs.value.filter((q) => q.status === 'ok').length, cqs.value.length), ok: cqs.value.length > 0 && cqs.value.some((q) => q.status === 'ok') },
-        { key: 'naming', label: t('kg.hl.naming'), score: pct(objs.filter((o) => o.description || o.alias).length, objs.length), ok: true },
+        { key: 'cq', label: t('kg.hl.cq'), score: cqScore, ok: cqAll },
+        { key: 'naming', label: t('kg.hl.naming'), score: namingScore, ok: namingScore >= 80 },
+        // Presence is not validation: the score is shape coverage only. The
+        // instance-validation gap is surfaced as an explicit issue below.
         { key: 'shape', label: t('kg.hl.shape'), score: pct(shapes.value.length, objs.length), ok: shapes.value.length >= objs.length },
     ]
 })
@@ -1224,6 +1229,9 @@ const healthIssues = computed(() => {
     cqs.value.filter((q) => q.status === 'no').forEach((q) => {
         out.push({ sev: 'warn', msg: `${t('kg.dw.cqs')}: ${q.question}`, tab: 'cqs' })
     })
+    if (shapes.value.length > 0) {
+        out.push({ sev: 'warn', msg: t('kg.hl.shapeUnverified'), tab: 'shapes' })
+    }
     return out
 })
 function goIssue(tabKey: string) {

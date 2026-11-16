@@ -143,8 +143,9 @@ const zhCN = {
     hl: {
       tip: '工作区建模完整度与概念覆盖估计；非定期引擎评估、执行成功率或实际验证证据。空维度不计满分。',
       issues: '待办问题（issues）', fix: '去处理',
-      foot: '评估维度：完备性（缺类/缺属性）· 关系完备性 · 能力问题概念覆盖估计· 命名规范 · 约束健康（SHACL 覆盖）',
-      completeness: '完备性', rel: '关系完备性', cq: '能力问题概念覆盖估计', naming: '命名规范', shape: '约束健康',
+      foot: '评估维度：完备性（缺类/缺属性）· 关系完备性 · 能力问题概念覆盖估计· 命名规范 · 约束覆盖（SHACL 存在性，未做实例校验）',
+      completeness: '完备性', rel: '关系完备性', cq: '能力问题概念覆盖估计', naming: '命名规范', shape: '约束覆盖（未实例校验）',
+      shapeUnverified: 'SHACL 尚未执行实例校验；违规数为 0 不代表通过，仅表示未运行。',
       reqUnbound: '必填属性未绑定物理字段', relMissing: '物理路径待补充（路径类型/说明缺失）',
     },
     object: {
@@ -231,7 +232,7 @@ const zhCN = {
         db_read_target_missing: '旧发布版缺少固定数据库读取目标；请审核定义并重新发布，不会自动沿用当前默认结构。', db_read_target_invalid: '固定数据库读取目标无效；请审核定义并重新发布。',
         db_read_schema_missing: '缺少明确的数据库结构快照命名空间，读取已阻断。', db_read_table_ambiguous: '结构快照中存在重复表名；三段绑定无法选择结构，不会自动选第一张表。', db_read_table_missing: '结构快照中缺少读取目标表。', db_read_column_missing: '结构快照中缺少绑定列，请人工复核映射。', db_read_namespace_mismatch: '表结构命名空间与连接数据库不一致，读取已阻断。', db_read_source_unsupported: '当前源类型不支持此数据库读取。', column_ambiguous: '结构快照中的列名重复，无法唯一确认绑定列。',
         relation_fact_executor_unavailable: '仅概念路径；正式实例关系事实执行器未接通，不支持多跳、跨源或 junction/API/doc 查询。', relation_reference_missing: '关系端点缺失或不在同域。',
-        metric_executor_unbound: '已定义指标口径，未绑定显式执行器或 Cube；不会执行表达式。', cq_spec_not_configured: '尚未配置确定性验证规格，概念覆盖不是实际验证。', cq_spec_unsupported: '规格格式、计划或断言不受支持。', cq_spec_invalid: '同域对象、属性引用或敏感控制检查未通过。', cq_plan_ready: '有界只读计划和断言静态检查通过；尚未执行。', cq_object_missing: '验证对象不在当前域。',
+        metric_executor_unbound: '已定义指标口径，未绑定显式执行器或 Cube；不会执行表达式。', metric_conditional_unsupported: '条件指标（count(*) where ...）暂不支持 Cube measure；常量条件可用 kg_query_sql 计数，列比较条件当前不可执行。', cq_spec_not_configured: '尚未配置确定性验证规格，概念覆盖不是实际验证。', cq_spec_unsupported: '规格格式、计划或断言不受支持。', cq_spec_invalid: '同域对象、属性引用或敏感控制检查未通过。', cq_plan_ready: '有界只读计划和断言静态检查通过；尚未执行。', cq_object_missing: '验证对象不在当前域。',
         action_preflight_blocked: '静态行动检查未通过；请复核授权、生命周期、绑定及策略。不执行行动或探测服务。', action_preflight_ready: '静态检查通过；运行时仍需校验参数、实时授权及审批，不代表源可达。',
         table_namespace_unpinned: '当前 PostgreSQL / SQL Server 执行器未固定表命名空间，无法保证读取结构快照对应的表，暂不支持此读取。', table_namespace_unconfirmed: '数据库或结构命名空间元数据缺失，执行目标尚未确认。', table_namespace_mismatch: '绑定表命名空间与当前数据库或结构快照不一致，读取已阻断。',
         object_not_published: '对象尚未发布。', binding_invalid: '物理绑定格式或表列标识不受支持。', mask_invalid: '属性脱敏规则无效。', multi_table_binding: '单对象执行器仅支持单连接、单表。', binding_missing: '缺少可执行的物理字段绑定。', published_binding_unresolved: '发布版缺少稳定连接绑定，请修复后重新发布。', multi_connection_binding: '发布绑定跨越多个连接，不受支持。',
@@ -639,8 +640,9 @@ const enUS: typeof zhCN = {
     hl: {
       tip: 'Workspace model completeness and estimated concept coverage only; not periodic engine evaluation, execution success or observed verification evidence. Empty dimensions are not perfect scores.',
       issues: 'Pending issues', fix: 'Fix',
-      foot: 'Dimensions: completeness (missing classes/attributes) · relation completeness · CQ coverage · naming · shape health (SHACL coverage)',
-      completeness: 'Completeness', rel: 'Relation completeness', cq: 'Estimated CQ concept coverage', naming: 'Naming', shape: 'Shape health',
+      foot: 'Dimensions: completeness (missing classes/attributes) · relation completeness · CQ coverage · naming · shape coverage (SHACL presence only; instance validation not run)',
+      completeness: 'Completeness', rel: 'Relation completeness', cq: 'Estimated CQ concept coverage', naming: 'Naming', shape: 'Shape coverage (not validated)',
+      shapeUnverified: 'SHACL instance validation has not run; zero violations means not evaluated, not passed.',
       reqUnbound: 'required attribute not bound to a physical field', relMissing: 'physical path missing (via type / note)',
     },
     object: {
@@ -727,7 +729,7 @@ const enUS: typeof zhCN = {
         db_read_target_missing: 'This older release has no pinned database read target. Review the definition and republish; the current default schema will not be adopted automatically.', db_read_target_invalid: 'The pinned database read target is invalid. Review the definition and republish.',
         db_read_schema_missing: 'An explicit snapshot schema namespace is missing. Reading is blocked.', db_read_table_ambiguous: 'The snapshot contains duplicate bare table names. Three-part bindings cannot select a schema; the first table is never chosen automatically.', db_read_table_missing: 'The read target table is absent from the snapshot.', db_read_column_missing: 'Bound columns are absent from the snapshot. Review mappings manually.', db_read_namespace_mismatch: 'The table schema namespace differs from the connection database. Reading is blocked.', db_read_source_unsupported: 'This source type does not support the database read.', column_ambiguous: 'Duplicate snapshot column names prevent unique binding resolution.',
         relation_fact_executor_unavailable: 'Concept path only. No formal instance-relation executor for multi-hop, cross-source or junction/API/doc fact queries.', relation_reference_missing: 'Relation endpoints are missing or outside this domain.',
-        metric_executor_unbound: 'Metric definition only; no explicit executor or Cube binding. Expressions are not executed.', cq_spec_not_configured: 'No deterministic verification specification. Concept coverage is not verification.', cq_spec_unsupported: 'Specification format, plan or assertion is unsupported.', cq_spec_invalid: 'Domain references, attributes or sensitive-control checks failed.', cq_plan_ready: 'Bounded read-only plan and assertions passed static checks; not executed.', cq_object_missing: 'The verification object is not in this domain.',
+        metric_executor_unbound: 'Metric definition only; no explicit executor or Cube binding. Expressions are not executed.', metric_conditional_unsupported: 'Conditional metrics (count(*) where ...) have no Cube measure yet. Constant conditions can use kg_query_sql count=true with filters; column-to-column comparisons are not executable.', cq_spec_not_configured: 'No deterministic verification specification. Concept coverage is not verification.', cq_spec_unsupported: 'Specification format, plan or assertion is unsupported.', cq_spec_invalid: 'Domain references, attributes or sensitive-control checks failed.', cq_plan_ready: 'Bounded read-only plan and assertions passed static checks; not executed.', cq_object_missing: 'The verification object is not in this domain.',
         action_preflight_blocked: 'Static action checks failed. Review authorization, lifecycle, binding and policy. No action or service probe was performed.', action_preflight_ready: 'Static checks passed. Parameters, live authorization and approval still apply; source reachability is not confirmed.',
         table_namespace_unpinned: 'The PostgreSQL / SQL Server executor does not pin the table namespace and cannot guarantee the table matches the snapshot. This read is not yet supported.', table_namespace_unconfirmed: 'Database or schema namespace metadata is missing; the execution target is unconfirmed.', table_namespace_mismatch: 'The bound table namespace differs from the current database/schema snapshot. Reading is blocked.',
         object_not_published: 'Object is not published.', binding_invalid: 'Unsupported physical binding format or table/column identifier.', mask_invalid: 'Invalid attribute masking rule.', multi_table_binding: 'The executor supports a single connection and table only.', binding_missing: 'No executable physical column binding.', published_binding_unresolved: 'Published version lacks a stable connection binding. Repair and republish.', multi_connection_binding: 'Published bindings span multiple connections; unsupported.',
