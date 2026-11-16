@@ -84,6 +84,23 @@ func cubeMappedObject(view *PublishedReadView, objectID string) bool {
 	return false
 }
 
+func cubeMetricMapped(view *PublishedReadView, objectID, metricID string) bool {
+	if view == nil || view.state == nil || view.state.Cube == nil {
+		return false
+	}
+	for _, o := range view.state.Cube.Spec.Objects {
+		if o.ID != objectID {
+			continue
+		}
+		for _, m := range o.Metrics {
+			if m.ID == metricID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // QueryCubePublishedView executes only the pinned publication and rechecks all
 // live authority after the load. Neither upstream error strings nor raw members
 // or physical provenance are returned to the caller.
@@ -111,7 +128,26 @@ func (e *Engine) executeCubeBusinessQuery(ctx context.Context, tenantID uint64, 
 			// would just happen one tool later.
 			return nil, invalidInput("对象「%s」绑定的是文件连接，没有受治理的行读取通道：kg_query 与 kg_query_sql 都无法读取其实例数据。请告知用户该对象需改为数据库/API/知识库连接并重新发布", view.objectName(business.ObjectID))
 		}
+		if business.Kind == "aggregate" && (readVia == ReadViaAPI || readVia == ReadViaKB || readVia == ReadViaDuckDB) {
+			return nil, invalidInput("对象「%s」的读取通道是 %s，没有 Cube 映射：kg_query_sql 可以读取受治理样本，但该通道不支持 count/聚合。请告知用户无法给出精确计数", view.objectName(business.ObjectID), readVia)
+		}
 		return nil, invalidInput("对象「%s」在当前发布版本中没有可用的 Cube 映射(readVia=%s)，无法按业务 ID 查询：请先在业务建模中为该对象配置 Cube 映射并重新发布，或改用 kg_query_sql 直接读取已绑定的物理列", view.objectName(business.ObjectID), readVia)
+	}
+	if business.Kind == "aggregate" {
+		for _, metricID := range business.MetricIDs {
+			if cubeMetricMapped(view, business.ObjectID, metricID) {
+				continue
+			}
+			for _, metric := range view.state.Metrics {
+				if metric.ID != metricID || !strings.Contains(strings.ToLower(metric.Expr), " where ") {
+					continue
+				}
+				return nil, invalidInput("指标「%s」是条件指标（%s），当前 Cube measure 不支持 where 过滤：请改用 kg_query_sql 的 count=true 加 filters（仅支持常量等值过滤）；列与列比较的条件当前不可执行", metric.Name, metric.Expr)
+			}
+		}
+	}
+	if attr, blocked := unmaskedPIIAttribute(view.attributes[business.ObjectID]); blocked {
+		return nil, invalidInput("对象「%s」包含未脱敏敏感属性「%s」：请先在治理页设置掩码/哈希并重新发布后再查询；受治理问数不会返回明文敏感值", view.objectName(business.ObjectID), attr.Name)
 	}
 	before, err := e.cubeMaterialFor(ctx, tenantID, userID, view)
 	if err != nil {

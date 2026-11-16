@@ -56,6 +56,38 @@ var piiRules = []piiRule{
 // 只按「整词」匹配 name 本身;组合词如 customer_name 由 custname/姓名 规则覆盖)。
 var asciiNameWord = regexp.MustCompile(`(?:^|[^a-z])(?:real_?name|cust_?omer_?name|user_?name_?full|person_?name|full_?name)(?:[^a-z]|$)`)
 
+var piiMetadataWords = []string{
+	"数量", "个数", "大小", "长度", "日期", "时间", "状态", "是否",
+	"count", "size", "length", "date", "time", "status", "flag", "num",
+}
+
+// piiMetadataOnly reports whether a name/bind describes a count, size, date,
+// status or flag rather than a person's data.
+func piiMetadataOnly(hay string) bool {
+	for _, word := range piiMetadataWords {
+		if strings.Contains(hay, word) {
+			return true
+		}
+	}
+	return false
+}
+
+// unmaskedPIIAttribute finds an attribute that the PII heuristic treats as
+// sensitive while its published mask is still plaintext. Query paths use this
+// to refuse sending such a value to an agent; masking is an explicit modeling
+// decision, not something a read path may silently skip.
+func unmaskedPIIAttribute(attrs []Attribute) (Attribute, bool) {
+	for _, attr := range attrs {
+		if attr.Mask != MaskNone {
+			continue
+		}
+		if level, _ := matchPII(attr.Name, attr.Note, attr.Bind); level != "" {
+			return attr, true
+		}
+	}
+	return Attribute{}, false
+}
+
 // matchPII returns (level, reason) for one attribute, or "" when not sensitive.
 func matchPII(name, note, bind string) (string, string) {
 	hay := strings.ToLower(name + " " + note + " " + bind)
@@ -69,6 +101,11 @@ func matchPII(name, note, bind string) (string, string) {
 		return MaskMask, "疑似邮箱字段"
 	}
 	for _, r := range piiRules {
+		// "邮箱数量" is a count, not an address; metadata-shaped fields are not
+		// PII even when their name contains "邮箱"/"email".
+		if r.reason == "疑似邮箱字段" && piiMetadataOnly(hay) {
+			continue
+		}
 		for _, w := range r.words {
 			if strings.Contains(hay, w) {
 				return r.level, r.reason

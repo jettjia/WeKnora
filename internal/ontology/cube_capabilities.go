@@ -3,6 +3,7 @@ package ontology
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/Tencent/WeKnora/internal/cubemodel"
 )
@@ -125,6 +126,10 @@ func (e *Engine) cubeCapabilityMetric(ctx context.Context, tenantID uint64, user
 		}
 	}
 	if mapped == nil {
+		if strings.Contains(strings.ToLower(metric.Expr), " where ") {
+			item.Code = "metric_conditional_unsupported"
+			item.Detail = "条件指标（count(*) where ...）暂不支持 Cube measure。常量等值条件可改用 kg_query_sql 的 count=true 加 filters；列与列比较的条件当前不可执行。"
+		}
 		return item, nil
 	}
 	material, code, readiness, err := e.cubeCapabilityMaterial(ctx, tenantID, userID, view, &object)

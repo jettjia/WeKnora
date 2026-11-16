@@ -72,6 +72,7 @@ func TestMaskPIIHeuristicsIgnoreEmailTableMetadata(t *testing.T) {
 		{"邮件状态", "灾备演示库.email.email_status"},
 		{"是否重要", "灾备演示库.email.is_important"},
 		{"所属时间点ID", "灾备演示库.email.backup_timepoint_id"},
+		{"邮箱数量", "灾备演示库.exchange_server.mailbox_count"},
 		{"服务器地址", "灾备演示库.recovery_server.server_address"},
 	} {
 		level, _ := matchPII(tc.name, "", tc.bind)
@@ -87,6 +88,21 @@ func TestMaskPIIHeuristicsIgnoreEmailTableMetadata(t *testing.T) {
 		level, _ := matchPII(tc.name, "", tc.bind)
 		require.Equal(t, MaskMask, level, "%s must remain a mask candidate", tc.name)
 	}
+}
+
+func TestUnmaskedPIIAttributeIsBlockedUntilMasked(t *testing.T) {
+	unmasked := []Attribute{{Name: "姓名", Bind: "crm.customer.name"}}
+	attr, blocked := unmaskedPIIAttribute(unmasked)
+	require.True(t, blocked)
+	require.Equal(t, "姓名", attr.Name)
+
+	masked := []Attribute{{Name: "姓名", Bind: "crm.customer.name", Mask: MaskMask}}
+	_, blocked = unmaskedPIIAttribute(masked)
+	require.False(t, blocked, "an explicit mask must pass the read guard")
+
+	metadata := []Attribute{{Name: "邮箱数量", Bind: "crm.customer.mailbox_count"}}
+	_, blocked = unmaskedPIIAttribute(metadata)
+	require.False(t, blocked, "metadata-shaped fields are not PII")
 }
 
 func TestAlignmentAndMerge(t *testing.T) {
