@@ -85,6 +85,8 @@ func (t *KgPublishedTools) Tool(name string) types.Tool {
 		base = kgQuerySQLTool
 	case ToolKgTracePath:
 		base = kgTracePathTool
+	case ToolKgRelationFacts:
+		base = kgRelationFactsTool
 	case ToolKgGetSubgraph:
 		base = kgGetSubgraphTool
 	case ToolKgEnhanceRAG:
@@ -233,6 +235,19 @@ func (t *kgPublishedTool) Execute(ctx context.Context, args json.RawMessage) (*t
 			if input.Count {
 				audit["summary"], audit["count"] = "计数 对象="+input.Object, true
 			}
+		}
+	case ToolKgRelationFacts:
+		var input KgRelationFactsInput
+		if err := json.Unmarshal(args, &input); err != nil {
+			return t.fail(fmt.Errorf("parse args: %w", err))
+		}
+		var result *ontology.QueryResult
+		result, err = eng.QueryRelationFacts(ctx, tenantID, userID, view, ontology.RelationFactQuery{
+			RelationID: input.RelationID, Filters: input.Filters, Limit: input.Limit,
+		}, scope)
+		payload = result
+		if result != nil {
+			audit["summary"], audit["relation"], audit["rows"] = "关系事实="+input.RelationID, input.RelationID, len(result.Rows)
 		}
 	case ToolKgTracePath:
 		var input KgTracePathInput

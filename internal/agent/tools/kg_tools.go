@@ -261,7 +261,8 @@ var kgTracePathTool = BaseTool{
 	description: `Find the shortest relation path between two published ontology objects (BFS over published relations).
 - Returns ordered steps: object → (relation) → object …
 - Relations are followed in both directions: from_object and to_object are interchangeable. A relation stored as 订单客户: 订单 → 客户 also answers the query asked the other way round.
-- Paths never cross unpublished elements. count=0 means no published relation connects them; say so instead of joining the objects by hand.`,
+- Paths never cross unpublished elements. count=0 means no published relation connects them; say so instead of joining the objects by hand.
+- This tool returns model navigation only, not instance facts. For a single-hop fk relation use kg_relation_facts; derived/api relations and multi-hop facts are not executable.`,
 	schema: utils.GenerateSchema[KgTracePathInput](),
 }
 
@@ -455,6 +456,7 @@ func KgDomainToolNames() []string {
 		ToolKgSearch,
 		ToolKgQuerySQL,
 		ToolKgTracePath,
+		ToolKgRelationFacts,
 		ToolKgGetSubgraph,
 		ToolKgEnhanceRAG,
 		ToolKgListActions,

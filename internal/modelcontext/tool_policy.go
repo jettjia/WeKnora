@@ -126,7 +126,8 @@ var toolHandlePolicies = map[string]toolHandlePolicy{
 		sourceTextKeys: map[string]struct{}{"sql": {}},
 		sourceOutput:   true,
 	},
-	"kg_trace_path": {},
+	"kg_trace_path":     {},
+	"kg_relation_facts": {},
 	// 行动执行工具(批次B1):kg_run_action 输出为执行结果摘要(响应截断,无凭据)。
 	"kg_list_actions": {},
 	"kg_run_action":   {},

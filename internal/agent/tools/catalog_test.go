@@ -44,7 +44,7 @@ func TestKgDomainToolNamesAreCatalogSelectableTools(t *testing.T) {
 		selectable[tool.Name] = true
 	}
 	require.ElementsMatch(t, []string{
-		ToolKgCatalog, ToolKgSearch, ToolKgQuerySQL, ToolKgTracePath,
+		ToolKgCatalog, ToolKgSearch, ToolKgQuerySQL, ToolKgTracePath, ToolKgRelationFacts,
 		ToolKgGetSubgraph, ToolKgEnhanceRAG, ToolKgListActions, ToolKgRunAction, ToolKgQuery,
 	}, catalog.KgDomainTools)
 	seen := make(map[string]bool, len(catalog.KgDomainTools))

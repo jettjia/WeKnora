@@ -182,6 +182,7 @@ func AvailableToolDefinitions() []AvailableTool {
 		{Name: ToolKgQuerySQL, Label: "本体问数", Description: "按已发布本体绑定下推只读查询(兼容物理列输出,白名单,不搬数据)", Group: ToolGroupData},
 		{Name: ToolKgQuery, Label: "业务问数", Description: "按固定发布版本与稳定业务 ID 执行受治理的明细或聚合查询;结构化结果不是文档证据", Group: ToolGroupData},
 		{Name: ToolKgTracePath, Label: "本体关系路径", Description: "查找两个业务对象之间的最短关系路径", Group: ToolGroupData},
+		{Name: ToolKgRelationFacts, Label: "关系事实", Description: "沿单跳数据库外键读取已发布关系的目标实例;不支持多跳/派生/API关系", Group: ToolGroupData},
 		{Name: ToolKgGetSubgraph, Label: "本体子图", Description: "以指定对象为中心展开N跳关联子图,获取业务上下文", Group: ToolGroupData},
 		{Name: ToolKgEnhanceRAG, Label: "本体增强RAG", Description: "分析问题涉及的本体对象和属性,增强RAG上下文", Group: ToolGroupData},
 	}

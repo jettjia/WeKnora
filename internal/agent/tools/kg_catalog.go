@@ -32,6 +32,7 @@ Each relation carries id, name, fromObject/fromObjectId, toObject/toObjectId, ca
 - Read direction from from/to and cardinality, never from the Chinese name alone: from=订单 to=客户 with cardinality N:1 means many orders belong to one customer.
 - Use cardinality to decide grain: "per customer" is safe on N:1, but on 1:N the same customer repeats once per child row unless you aggregate.
 - A relation with viaType "derived" or "api" and no via has no physical join key. Say that, and use kg_query_sql on one object at a time instead of inventing a column.
+- A relation with viaType "fk" and database endpoints can answer one-hop instance facts through kg_relation_facts (filters must identify one source row). Multi-hop paths remain model navigation only.
 - These are declared relationships, not row evidence: none of this proves any particular pair of records exists.
 
 ## What absence means
