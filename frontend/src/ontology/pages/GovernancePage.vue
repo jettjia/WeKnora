@@ -85,7 +85,7 @@
                             <template #policy="{ row }">
                                 <t-tag size="small" :theme="maskTheme(row.mask)" variant="light">{{ maskLabel(row.mask) }}</t-tag>
                             </template>
-                            <template #sample="{ row }">{{ maskSample(row.mask) }}</template>
+                            <template #sample="{ row }">{{ maskSample(row.mask, row.type) }}</template>
                             <template #cycle="{ row }">
                                 <t-button variant="text" size="small" :loading="cycling === row.id" @click="cycleMask(row)">{{ t('kg.gov.cycle') }}</t-button>
                             </template>
@@ -681,7 +681,7 @@ const gaps = ref<Gap[]>([])
 const gapLoading = ref(false)
 const maskCandidates = ref<MaskCandidate[]>([])
 const maskLoading = ref(false)
-const maskRules = ref<{ id: string; object: string; name: string; mask: string; domain: string }[]>([])
+const maskRules = ref<{ id: string; object: string; name: string; type: string; mask: string; domain: string }[]>([])
 const cycling = ref('')
 const visRows = ref<{ domain: string; object: string; admin: string; biz: string; agent: string; maskedN: number }[]>([])
 const decisionRows = ref<DecisionRow[]>([])
@@ -927,13 +927,13 @@ async function loadMaskAll() {
         maskLoading.value = false
     }
     // 脱敏规则清单:全部对象属性(轮换操作直接作用于属性)
-    const rows: { id: string; object: string; name: string; mask: string; domain: string }[] = []
+    const rows: { id: string; object: string; name: string; type: string; mask: string; domain: string }[] = []
     for (const d of domains.value) {
         const objs = (await api.listObjects(d.id)) || []
         for (const o of objs) {
             const detail = await api.getObject(o.id)
             for (const a of detail.attributes || []) {
-                rows.push({ id: a.id, object: o.name, name: a.name, mask: a.mask, domain: d.name })
+                rows.push({ id: a.id, object: o.name, name: a.name, type: a.type, mask: a.mask, domain: d.name })
             }
         }
     }
@@ -1004,10 +1004,23 @@ function maskLabel(m: string) {
 function maskTheme(m: string) {
     return m === 'mask' ? 'warning' : m === 'hash' ? 'danger' : 'success'
 }
-function maskSample(m: string) {
-    if (m === 'mask') return '138****6688'
+function maskSample(m: string, type = 'string') {
+    // The sample belongs to the field's type, not to a phone number. A date
+    // column must not preview "13800006688" merely because masking is enabled.
+    const kind = (type || 'string').toLowerCase()
+    const plain = kind === 'date' ? '2026-01-01'
+        : kind === 'boolean' ? 'true'
+        : kind === 'decimal' || kind === 'number' ? '1234.56'
+        : kind === 'integer' ? '1234'
+        : kind === 'enum' ? 'A' : '示例文本'
+    if (m === 'mask') {
+        return kind === 'date' ? '2026-**-**'
+            : kind === 'boolean' ? '***'
+            : kind === 'decimal' || kind === 'number' || kind === 'integer' ? '12****56'
+            : '示****本'
+    }
     if (m === 'hash') return 'a3f****9'
-    return '13800006688'
+    return plain
 }
 
 // gv5:合并裁决

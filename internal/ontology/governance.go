@@ -40,8 +40,13 @@ var piiRules = []piiRule{
 	{[]string{"bank", "cardno", "card_no", "银行卡", "卡号"}, MaskHash, "疑似银行卡/卡号字段"},
 	{[]string{"password", "passwd", "secret", "token", "secretkey", "密码", "密钥"}, MaskHash, "疑似凭据/密钥字段"},
 	{[]string{"phone", "mobile", "tel", "手机", "电话", "联系方式"}, MaskMask, "疑似手机/电话字段"},
-	{[]string{"email", "邮箱", "邮件"}, MaskMask, "疑似邮箱字段"},
-	{[]string{"address", "addr", "地址", "住址"}, MaskMask, "疑似地址字段"},
+	// "email" alone matched every column of an email table (email_date,
+	// email_size, email_status). Require an address-shaped name; a bare
+	// "email" field is still caught below.
+	{[]string{"email_address", "email_addr", "email_sender", "email_recipient", "邮箱", "电子邮件", "发件人", "收件人"}, MaskMask, "疑似邮箱字段"},
+	// "地址"/"address" alone flagged infrastructure fields such as
+	// server_address. Keep personal-address spellings only.
+	{[]string{"home_address", "home_addr", "street_address", "mailing_address", "家庭地址", "住址", "收货地址", "联系地址"}, MaskMask, "疑似地址字段"},
 	{[]string{"birthday", "birth", "生日", "出生"}, MaskMask, "疑似出生日期字段"},
 	{[]string{"salary", "income", "工资", "薪资", "收入"}, MaskMask, "疑似薪资/收入字段"},
 	{[]string{"姓名", "真实姓名"}, MaskMask, "疑似姓名字段"},
@@ -54,6 +59,15 @@ var asciiNameWord = regexp.MustCompile(`(?:^|[^a-z])(?:real_?name|cust_?omer_?na
 // matchPII returns (level, reason) for one attribute, or "" when not sensitive.
 func matchPII(name, note, bind string) (string, string) {
 	hay := strings.ToLower(name + " " + note + " " + bind)
+	// A bare address column is still sensitive even though the broad "email"
+	// keyword was removed to stop flagging email_date/email_size.
+	column := bind
+	if i := strings.LastIndex(bind, "."); i >= 0 {
+		column = bind[i+1:]
+	}
+	if strings.EqualFold(strings.TrimSpace(name), "email") || strings.EqualFold(strings.TrimSpace(column), "email") {
+		return MaskMask, "疑似邮箱字段"
+	}
 	for _, r := range piiRules {
 		for _, w := range r.words {
 			if strings.Contains(hay, w) {

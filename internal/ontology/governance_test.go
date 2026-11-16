@@ -60,6 +60,35 @@ func TestMaskCandidatesHeuristics(t *testing.T) {
 	require.Equal(t, MaskMask, level)
 }
 
+// An email table's metadata columns are not email addresses. The old keyword
+// "email"/"邮件" matched every column and produced ten false candidates,
+// including date, size, status and backup_timepoint_id.
+func TestMaskPIIHeuristicsIgnoreEmailTableMetadata(t *testing.T) {
+	for _, tc := range []struct{ name, bind string }{
+		{"邮件 ID", "灾备演示库.email.id"},
+		{"邮件主题", "灾备演示库.email.email_subject"},
+		{"邮件日期", "灾备演示库.email.email_date"},
+		{"邮件大小", "灾备演示库.email.email_size"},
+		{"邮件状态", "灾备演示库.email.email_status"},
+		{"是否重要", "灾备演示库.email.is_important"},
+		{"所属时间点ID", "灾备演示库.email.backup_timepoint_id"},
+		{"服务器地址", "灾备演示库.recovery_server.server_address"},
+	} {
+		level, _ := matchPII(tc.name, "", tc.bind)
+		require.Empty(t, level, "%s must not be classified as PII", tc.name)
+	}
+
+	for _, tc := range []struct{ name, bind string }{
+		{"邮箱", "crm.customer.email"},
+		{"邮箱名称", "灾备演示库.email.mailbox_name"},
+		{"发件人", "灾备演示库.email.email_sender"},
+		{"家庭住址", "crm.customer.home_address"},
+	} {
+		level, _ := matchPII(tc.name, "", tc.bind)
+		require.Equal(t, MaskMask, level, "%s must remain a mask candidate", tc.name)
+	}
+}
+
 func TestAlignmentAndMerge(t *testing.T) {
 	ctx := context.Background()
 	eng, _ := newTestEngine(t)
