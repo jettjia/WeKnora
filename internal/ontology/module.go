@@ -118,15 +118,17 @@ func Register(v1 *gin.RouterGroup, db *gorm.DB, viewer, contributor, admin gin.H
 	// 启动重投影:引擎重启会清空内嵌图;路由起来后自动补推一次(best-effort)。
 	go func() {
 		time.Sleep(3 * time.Second)
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		// 进程重启会中断后台 Run;把超过执行预算的 running 任务标记失败,
-		// 避免前端永久轮询。先做这件事,避免重投影耗时把清理拖进超时。
-		if n := eng.RecoverStaleTwinRuns(ctx); n > 0 {
-			logger.Infof(ctx, "[ontology] marked %d stale twin run(s) as failed", n)
+		// 清理与重投影使用独立预算：慢清理不应吃掉投影的时间，否则一次
+		// 启动超时会把 durable 状态留在 pending，直到人工 retry。
+		recoverCtx, cancelRecover := context.WithTimeout(context.Background(), 30*time.Second)
+		if n := eng.RecoverStaleTwinRuns(recoverCtx); n > 0 {
+			logger.Infof(recoverCtx, "[ontology] marked %d stale twin run(s) as failed", n)
 		}
-		if n := eng.StartupReproject(ctx); n > 0 {
-			logger.Infof(ctx, "[ontology] startup re-projection pushed %d tenant snapshot(s)", n)
+		cancelRecover()
+		projectCtx, cancelProject := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancelProject()
+		if n := eng.StartupReproject(projectCtx); n > 0 {
+			logger.Infof(projectCtx, "[ontology] startup re-projection pushed %d tenant snapshot(s)", n)
 		}
 	}()
 	return nil

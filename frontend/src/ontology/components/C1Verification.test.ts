@@ -145,7 +145,9 @@ test('capability source and version selection remain separate; static load never
   }, { domainId: 'domain' })
   const panel = vm as any
   await flush()
-  assert.deepEqual(calls[0], ['domain', 'workspace', undefined])
+  // Runtime questions start from the published model; workspace reports are
+  // draft-only and must be an explicit choice.
+  assert.deepEqual(calls[0], ['domain', 'published', undefined])
   assert.equal(panel.items.length, 0)
   panel.source = 'published'
   panel.versionId = 'v1'

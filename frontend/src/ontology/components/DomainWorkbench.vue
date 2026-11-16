@@ -327,6 +327,7 @@
                 <div v-if="currentVersion" class="dw-verhead">
                     <t-tag size="small" theme="success" variant="light">{{ t('kg.dw.currentPub') }} {{ currentVersion }}</t-tag>
                     <t-tag size="small" :theme="projection?.status === 'synced' ? 'success' : 'warning'" variant="light">{{ projectionLabel }}</t-tag>
+                    <t-button v-if="canRetryProjection" size="small" variant="outline" :loading="projectionRetrying" @click="retryProjection">{{ t('kg.dw.projectionRetry') }}</t-button>
                     <span v-if="projectionMeta" class="dw-verhead__meta" aria-live="polite">{{ projectionMeta }}</span>
                     <span class="dw-verhead__meta">{{ versions[0]?.publishedBy }} · {{ fmtTime(versions[0]?.publishedAt) }} · {{ t('kg.dw.pubSnap') }} <code>{{ versions[0]?.contentHash }}</code> · {{ t('kg.dw.pubImmutableShort') }}</span>
                 </div>
@@ -1094,8 +1095,14 @@ const projectionLabel = computed(() => {
         : status === 'pending' ? 'kg.dw.projectionPending'
         : status === 'degraded' ? 'kg.dw.projectionDegraded' : 'kg.dw.projectionUnknown')
 })
+const projectionSafeCode = computed(() => {
+    const code = projection.value?.errorCode || ''
+    return /^[a-z0-9_]{1,80}$/.test(code) ? code : ''
+})
 const projectionMeta = computed(() => projection.value
-    ? t('kg.dw.projectionMeta', { v: projection.value.version, g: projection.value.generation, c: projection.value.confirmedGeneration }) : '')
+    ? t('kg.dw.projectionMeta', { v: projection.value.version, g: projection.value.generation, c: projection.value.confirmedGeneration }) +
+      (projectionSafeCode.value ? ` · ${projectionSafeCode.value}` : '') : '')
+const projectionRetrying = ref(false)
 const qualityTier = ref('strict')
 const graph = ref<api.DomainGraph | null>(null)
 const objDetails = ref<Record<string, api.ObjectDetail>>({})
@@ -1104,6 +1111,22 @@ const healthVisible = ref(false)
 
 const canEdit = computed(() => props.myRole === 'admin' || props.myRole === 'owner' || props.myRole === 'editor')
 const canPublish = computed(() => props.myRole === 'admin' || props.myRole === 'owner')
+const canRetryProjection = computed(() => canPublish.value && (projection.value?.status === 'degraded' || projection.value?.status === 'pending'))
+async function retryProjection() {
+    projectionRetrying.value = true
+    try {
+        projection.value = await api.retryProjection()
+        if (projection.value.status === 'synced') {
+            MessagePlugin.success(t('kg.dw.projectionRetryOK'))
+        } else {
+            MessagePlugin.warning(t('kg.dw.projectionRetryPending', { code: projection.value.errorCode || '' }))
+        }
+    } catch {
+        MessagePlugin.error(t('kg.dw.projectionRetryFailed'))
+    } finally {
+        projectionRetrying.value = false
+    }
+}
 const isDomainAdmin = computed(() => props.myRole === 'admin')
 const isViewer = computed(() => props.myRole === 'viewer')
 const myRoleLabel = computed(() => {

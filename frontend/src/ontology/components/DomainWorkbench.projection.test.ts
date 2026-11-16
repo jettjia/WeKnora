@@ -19,6 +19,7 @@ function workbench(t: TestContext, status: ProjectionState['status'], failStatus
     listVocabularies: async () => [], listShapes: async () => [], listCQs: async () => [],
     listVersions: async () => [{ id: 'v3', version: 'v1.2.0' }], listGrants: async () => [], listChanges: async () => [],
     projectionStatus: async () => { if (failStatus) throw new Error('SECRET'); return state(status) },
+    retryProjection: async () => state('synced'),
     domainGraph: async () => ({ nodes: [], edges: [] }),
     publishVersion: async () => ({ version: 'v1.2.0', projected: status === 'synced', projectionStatus: status, projectionError: 'SECRET' }),
     validateDomain: async () => ({ conforms: true, source: 'builtin', validationMode: 'model_only' }),
@@ -35,7 +36,7 @@ function workbench(t: TestContext, status: ProjectionState['status'], failStatus
     '@/stores/auth': { useAuthStore: () => ({}) },
     '../assistant/state': { setOntologyAssistantContext() {} },
   }, { domainId: 'domain', myRole: 'admin', engineMode: 'engine' })
-  return { vm: vm as { projectionLabel: string; projectionMeta: string; currentVersion: string; publish(): Promise<void>; validate(): Promise<void>; ttlText: string }, notices }
+  return { vm: vm as { projectionLabel: string; projectionMeta: string; currentVersion: string; canRetryProjection: boolean; retryProjection(): Promise<void>; publish(): Promise<void>; validate(): Promise<void>; ttlText: string }, notices }
 }
 
 test('publish keeps database release success distinct from projection synchronization', async t => {
@@ -83,6 +84,16 @@ test('proposal publishing uses the same safe projection degradation notices', as
       assert.deepEqual(notices, [[status === 'synced' ? 'success' : 'warning', status === 'synced' ? 'kg.dw.publishOK' : status === 'unsupported' ? 'kg.dw.publishUnsupported' : 'kg.dw.publishDegraded']])
     })
   }
+})
+
+test('degraded projection can be retried from the version header', async t => {
+  const h = workbench(t, 'degraded')
+  await flush()
+  assert.equal(h.vm.canRetryProjection, true)
+  await h.vm.retryProjection()
+  assert.deepEqual(h.notices.at(-1), ['success', 'kg.dw.projectionRetryOK'])
+  assert.equal(h.vm.projectionLabel, 'kg.dw.projectionSynced')
+  assert.equal(h.vm.canRetryProjection, false)
 })
 
 test('version status template compiles and renders no raw projection errors', () => {

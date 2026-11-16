@@ -115,13 +115,19 @@ func (e *Engine) updateProjectionSync(ctx context.Context, state *ProjectionStat
 	if confirmed {
 		updates["confirmed_generation"], updates["confirmed_version_id"] = state.Generation, state.VersionID
 	}
-	res := e.repo.DB().WithContext(ctx).Model(&ProjectionState{}).
+	// The sync context belongs to the caller and may expire while the engine
+	// call is in flight. Recording the outcome on a detached, bounded context
+	// keeps a timed-out startup attempt from leaving the durable state at
+	// "pending" until someone clicks retry.
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	res := e.repo.DB().WithContext(writeCtx).Model(&ProjectionState{}).
 		Where("tenant_id = ? AND generation = ? AND version_id = ? AND payload_hash = ? AND sync_attempt_id = ?", state.TenantID, state.Generation, state.VersionID, state.PayloadHash, state.SyncAttemptID).Updates(updates)
 	if res.Error != nil {
 		return nil, res.Error
 	}
 	// A late receipt/failure must not overwrite the new desired generation.
-	return e.projectionState(ctx, state.TenantID)
+	return e.projectionState(writeCtx, state.TenantID)
 }
 
 // syncProjection sends exactly this desired release. A newer release may win

@@ -14,6 +14,7 @@
         <div class="dw-panel__bd">
             <p class="dw-hint">{{ t('kg.c1.staticHint') }}</p>
             <p class="dw-hint">{{ t('kg.c1.limitations') }}</p>
+            <p v-if="source === 'workspace'" class="dw-hint capability-warning">{{ t('kg.c1.workspaceWarning') }}</p>
             <p v-if="loading" aria-live="polite">{{ t('kg.c1.loading') }}</p>
             <p v-else-if="failed" role="alert">{{ t('kg.c1.unavailable') }}</p>
             <template v-else-if="report">
@@ -44,7 +45,10 @@ function reasonText(code: string) {
     const key = 'kg.c1.reasons.' + safeCode(code)
     return te?.(key) ? t(key) : t('kg.c1.reasonUnknown')
 }
-const source = ref<CapabilityReport['source']>('workspace')
+// Runtime questions must start from the published model: workspace drafts are
+// intentionally blocked until publication and otherwise read as "everything is
+// broken" while the live agent path is ready.
+const source = ref<CapabilityReport['source']>('published')
 const versionId = ref('')
 const report = ref<CapabilityReport | null>(null)
 const loading = ref(false)
@@ -72,6 +76,7 @@ watch([source, versionId, () => props.refreshKey], load)
 
 <style scoped>
 .capability-panel { margin: 16px 0; }
+.capability-warning { color: var(--td-warning-color); }
 .capability-item { border-top: 1px solid var(--td-component-border); padding: 12px 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .capability-item p { width: 100%; margin: 0; }
 </style>
