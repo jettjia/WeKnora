@@ -3,6 +3,7 @@ package ontology
 import (
 	"context"
 	"sort"
+	"strings"
 )
 
 // Published catalog DTOs are metadata only: no SQL, physical bindings, Cube
@@ -34,6 +35,13 @@ type CatalogAttr struct {
 	Type     string `json:"type"`
 	Required bool   `json:"required"`
 	Mask     string `json:"mask,omitempty"`
+	// Note is the author's semantic note for the attribute, including its unit
+	// ("MB", "秒"). The catalog used to drop it, so an agent asked for a total
+	// capacity and an average duration had to guess the units — one real run
+	// reported a 2-second duration as "2 小时" even though the model said 秒.
+	// Notes are semantic metadata, not a physical binding; they do not turn this
+	// catalog into a schema browser.
+	Note string `json:"note,omitempty"`
 }
 
 type CatalogMetric struct {
@@ -41,6 +49,23 @@ type CatalogMetric struct {
 	Name string `json:"name"`
 }
 
+// CatalogRelation is what an agent can act on: which objects a relation joins,
+// in which direction, and how the rows actually meet.
+//
+// Cardinality was dropped from this DTO and every one of the 28 relations in the
+// real publication surfaced as a bare name plus two endpoints. Asked how the
+// disaster-recovery objects connect, the model wrote "隐含归属" and "隐含关联" and
+// then invented "一个任务产生一个或多个作业" — it could not tell 1:N from N:1, and it
+// had no idea which columns join. A relation an agent cannot act on is a drawing,
+// not an ontology edge.
+//
+// Via is a shape, not a binding: "字段 订单.客户ID → 客户.客户ID" for a foreign
+// key, "派生" for a declared non-physical relation. It comes from ViaNote with
+// table names stripped, so it says which columns meet without republishing the
+// physical schema. kg_search already returns full binds for attributes; the
+// catalog's "no physical bindings" promise is about not becoming a schema
+// browser, and a relation's join key is the one fact an agent must have to query
+// across objects at all.
 type CatalogRelation struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
@@ -48,6 +73,9 @@ type CatalogRelation struct {
 	FromObject   string `json:"fromObject"`
 	ToObjectID   string `json:"toObjectId"`
 	ToObject     string `json:"toObject"`
+	Cardinality  string `json:"cardinality,omitempty"`
+	ViaType      string `json:"viaType,omitempty"`
+	Via          string `json:"via,omitempty"`
 }
 
 type CatalogObjectDetail struct {
@@ -109,7 +137,7 @@ func (v *PublishedReadView) objectRelations(objectID string, allowed map[string]
 		if !allowed[from.DomainID] || !allowed[to.DomainID] {
 			continue
 		}
-		out = append(out, CatalogRelation{ID: r.ID, Name: r.Name, FromObjectID: from.ID, FromObject: from.Name, ToObjectID: to.ID, ToObject: to.Name})
+		out = append(out, catalogRelation(r, from, to))
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Name != out[j].Name {
@@ -118,6 +146,54 @@ func (v *PublishedReadView) objectRelations(objectID string, allowed map[string]
 		return out[i].ID < out[j].ID
 	})
 	return out
+}
+
+// catalogRelation projects one relation for discovery. Cardinality and the join
+// shape travel with it: an agent that knows "N:1, 字段 订单.客户ID → 客户.客户ID"
+// can pick the right join direction and filter; one that only sees two names
+// invents the semantics, which is what happened in every real run before this.
+func catalogRelation(r Relation, from, to Object) CatalogRelation {
+	return CatalogRelation{
+		ID: r.ID, Name: r.Name,
+		FromObjectID: from.ID, FromObject: from.Name,
+		ToObjectID: to.ID, ToObject: to.Name,
+		Cardinality: r.Cardinality, ViaType: r.ViaType,
+		Via: relationViaDisplay(r.ViaType, r.ViaNote),
+	}
+}
+
+// relationViaDisplay renders how two objects meet, without schema or connection
+// names. Both sides of an arrow keep table.column, which is what a caller needs
+// to know the join key; only the schema/database prefix is trimmed because it is
+// deployment detail, not model semantics.
+func relationViaDisplay(viaType, viaNote string) string {
+	pairs, ok := viaPairs(viaNote)
+	if !ok || len(pairs) == 0 {
+		if viaType == "derived" || viaType == "api" {
+			return ""
+		}
+		return ""
+	}
+	parts := make([]string, 0, len(pairs))
+	for _, pair := range pairs {
+		parts = append(parts, compactJoinEnd(pair[0])+" → "+compactJoinEnd(pair[1]))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// compactJoinEnd trims a bound column down to "table.column".
+//
+// viaPairs splits on the FIRST dot only, so "供应链演示库.po.supplier_number" arrives
+// as Table="供应链演示库" and Column="po.supplier_number". Rebuilding the full path
+// and keeping its last two segments handles both that and a plain
+// "orders.customer_id", and it never drops the column name.
+func compactJoinEnd(end viaEnd) string {
+	full := strings.TrimSpace(end.Table + "." + end.Column)
+	parts := strings.Split(full, ".")
+	if len(parts) <= 2 {
+		return full
+	}
+	return strings.Join(parts[len(parts)-2:], ".")
 }
 
 func (v *PublishedReadView) catalogObject(object Object, allowed map[string]bool) CatalogObject {
@@ -134,7 +210,7 @@ func (v *PublishedReadView) catalogObject(object Object, allowed map[string]bool
 func (v *PublishedReadView) catalogObjectDetail(object Object, allowed map[string]bool) *CatalogObjectDetail {
 	detail := &CatalogObjectDetail{CatalogObject: v.catalogObject(object, allowed), Attributes: []CatalogAttr{}, Metrics: []CatalogMetric{}, Relations: v.objectRelations(object.ID, allowed)}
 	for _, a := range v.attributes[object.ID] {
-		detail.Attributes = append(detail.Attributes, CatalogAttr{ID: a.ID, Name: a.Name, Type: a.Type, Required: a.Required, Mask: a.Mask})
+		detail.Attributes = append(detail.Attributes, CatalogAttr{ID: a.ID, Name: a.Name, Type: a.Type, Required: a.Required, Mask: a.Mask, Note: a.Note})
 	}
 	for _, m := range v.state.Metrics {
 		if m.ObjectID == object.ID {
@@ -168,7 +244,7 @@ func (v *PublishedReadView) publishedDomainRelations(domainID string, allowed ma
 		if from.DomainID != domainID || to.DomainID != domainID || !allowed[from.DomainID] || !allowed[to.DomainID] {
 			continue
 		}
-		out = append(out, CatalogRelation{ID: r.ID, Name: r.Name, FromObjectID: from.ID, FromObject: from.Name, ToObjectID: to.ID, ToObject: to.Name})
+		out = append(out, catalogRelation(r, from, to))
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Name != out[j].Name {

@@ -24,6 +24,9 @@ type HitAttr struct {
 	Required bool   `json:"required"`
 	Bind     string `json:"bind,omitempty"`
 	Mask     string `json:"mask,omitempty"`
+	// Note carries the author's unit/semantics ("MB", "秒"). Discovery must not
+	// force the caller to guess a unit before it can report a metric.
+	Note string `json:"note,omitempty"`
 }
 
 // HitMetric is a published metric attached to an object hit. It contains no
@@ -95,7 +98,7 @@ func (e *Engine) SearchPublishedScoped(ctx context.Context, tenantID uint64, key
 			if strings.Contains(strings.ToLower(o.Name), kw) || strings.Contains(strings.ToLower(o.Alias), kw) {
 				hitAttrs := make([]HitAttr, 0, len(attrsByObject[o.ID]))
 				for _, a := range attrsByObject[o.ID] {
-					hitAttrs = append(hitAttrs, HitAttr{Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask})
+					hitAttrs = append(hitAttrs, HitAttr{Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask, Note: a.Note})
 				}
 				out = append(out, SearchHit{Kind: "对象", DomainID: d.ID, DomainName: d.Name, Object: o.Name, Name: o.Name,
 					Detail: o.Description, Attributes: hitAttrs})
@@ -989,7 +992,7 @@ func (e *Engine) GetSubgraphScoped(ctx context.Context, tenantID uint64, centerO
 	hitAttrsOf := func(attrs []Attribute) []HitAttr {
 		out := make([]HitAttr, 0, len(attrs))
 		for _, a := range attrs {
-			out = append(out, HitAttr{Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask})
+			out = append(out, HitAttr{Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask, Note: a.Note})
 		}
 		return out
 	}

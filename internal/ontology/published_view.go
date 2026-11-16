@@ -259,7 +259,7 @@ func (v *PublishedReadView) hitAttributes(objectID string) []HitAttr {
 	attrs := v.attributes[objectID]
 	out := make([]HitAttr, 0, len(attrs))
 	for _, a := range attrs {
-		out = append(out, HitAttr{ID: a.ID, Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask})
+		out = append(out, HitAttr{ID: a.ID, Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask, Note: a.Note})
 	}
 	return out
 }

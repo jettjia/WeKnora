@@ -14,9 +14,17 @@ var kgCatalogTool = BaseTool{
 - No arguments: domains and their published object counts.
 - domainId: published objects in that domain, each with attribute/metric/relation counts.
 - domainId + includeRelations=true: every published relation inside that domain, in one call. Use this to list a domain's relations instead of paging each object.
-- objectId: one object's attributes (id/name/type), metrics (id/name) and relations (id/name/endpoints).
+- objectId: one object's attributes (id/name/type/note), metrics (id/name) and relations.
 Use this first when you need to know what exists, then kg_search for a specific term and kg_query for data.
 Returns only the current publication and the caller's authorized domains; never SQL, physical bindings, Cube members or workspace models.
+- Attribute notes often carry the unit or value semantics ("MB", "秒", "0=停用 1=在用"). Report the unit from the note; never invent one. If the note is empty and the unit is not otherwise stated, say the unit is undeclared instead of guessing.
+
+## Relations
+Each relation carries id, name, fromObject/fromObjectId, toObject/toObjectId, cardinality (1:N, N:1, 1:1, N:M), viaType (fk, derived, api, ...) and via — how the rows actually meet, for example "orders.customer_id → customers.id".
+- Read direction from from/to and cardinality, never from the Chinese name alone: from=订单 to=客户 with cardinality N:1 means many orders belong to one customer.
+- Use cardinality to decide grain: "per customer" is safe on N:1, but on 1:N the same customer repeats once per child row unless you aggregate.
+- A relation with viaType "derived" or "api" and no via has no physical join key. Say that, and use kg_query_sql on one object at a time instead of inventing a column.
+- These are declared relationships, not row evidence: none of this proves any particular pair of records exists.
 
 ## What absence means
 Draft domains, draft objects and draft attributes are not part of a publication, so they never appear here. Absence from this catalog means "not in the published version", not "does not exist in the model": say so, and that the element may still be a draft.

@@ -432,7 +432,7 @@ func (e *Engine) mergeSemanticHits(ctx context.Context, tenantID uint64, out []S
 				attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
 				hitAttrs := make([]HitAttr, 0, len(attrs))
 				for _, a := range attrs {
-					hitAttrs = append(hitAttrs, HitAttr{Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask})
+					hitAttrs = append(hitAttrs, HitAttr{Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask, Note: a.Note})
 				}
 				attrsByObj[o.ID] = hitAttrs
 			}
@@ -502,7 +502,7 @@ func (e *Engine) SearchPublishedVector(ctx context.Context, tenantID uint64, que
 			attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
 			hitAttrs := make([]HitAttr, 0, len(attrs))
 			for _, a := range attrs {
-				hitAttrs = append(hitAttrs, HitAttr{Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask})
+				hitAttrs = append(hitAttrs, HitAttr{Name: a.Name, Type: a.Type, Required: a.Required, Bind: a.Bind, Mask: a.Mask, Note: a.Note})
 			}
 			attrsByObj[o.ID] = hitAttrs
 		}
