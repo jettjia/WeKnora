@@ -62,6 +62,12 @@
         <button class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition disabled:opacity-40"
           :disabled="!worldId" @click="refreshAll">刷新状态</button>
 
+        <button class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center gap-1 disabled:opacity-40"
+          :disabled="!worldId" :title="reportExporting ? '正在导出…' : '导出推演报告(Markdown)'" @click="doExportReport">
+          <Bookmark class="w-3 h-3 text-cyan-400" />
+          <span>导出报告</span>
+        </button>
+
         <button class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center gap-1"
           @click="toggleRight">
           <Columns class="w-3 h-3 text-cyan-400" />
@@ -503,6 +509,22 @@
                 <div v-if="!goalRows.length" class="text-[11px] text-slate-500 p-2 border border-dashed border-slate-800 rounded-lg">
                   在「编辑 KPI」中定义目标值后,这里跟踪达标进度。
                 </div>
+                <!-- KPI 趋势(按 Tick 折线,数据来自 kpiHist) -->
+                <div v-if="kpiSeries.hist.length > 1" class="p-2.5 bg-slate-900/80 border border-slate-800 rounded-lg space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[10px] text-slate-400 font-semibold">KPI 趋势</span>
+                    <span class="text-[9px] text-slate-500 font-mono">T{{ kpiSeries.ticks[0] }} → T{{ kpiSeries.ticks[kpiSeries.ticks.length - 1] }}</span>
+                  </div>
+                  <div v-for="n in kpiSeries.names" :key="n" class="space-y-0.5">
+                    <div class="flex items-center justify-between text-[10px]">
+                      <span class="text-slate-300 truncate">{{ n }}</span>
+                      <span class="font-mono text-slate-400">{{ kpiSeries.hist[kpiSeries.hist.length - 1]?.values?.[n] ?? '—' }}</span>
+                    </div>
+                    <svg viewBox="0 0 100 24" preserveAspectRatio="none" class="w-full h-6">
+                      <polyline :points="kpiLine(n)" fill="none" stroke="var(--td-brand-color)" stroke-width="1.5" />
+                    </svg>
+                  </div>
+                </div>
               </div>
             </template>
           </div>
@@ -533,10 +555,30 @@
     </div>
 
     <!-- 弹窗:新建世界 -->
-    <t-dialog v-model:visible="newDlg" header="新建推演世界" width="460px" :confirm-btn="{ content: '构建世界', loading: creating }" cancel-btn="取消" @confirm="doCreateWorld">
+    <t-dialog v-model:visible="newDlg" header="新建推演世界" width="560px" :confirm-btn="{ content: '构建世界', loading: creating }" cancel-btn="取消" @confirm="doCreateWorld">
       <div class="space-y-3">
         <div class="text-[11px] text-slate-500 leading-relaxed">
           沙盘样本世界:每对象抽样 ≤{{ newForm.samplePerObject }} 实体,全部变更留在隔离世界,源库零写入。
+        </div>
+        <!-- 场景预设:一键把真实业务场景落到克隆世界(行动自动排期,解析不到目标时如实未就绪) -->
+        <div v-if="scenarios.length" class="rounded border border-slate-800 bg-slate-900/40 p-2 space-y-1.5">
+          <div class="text-[10px] text-slate-500 tracking-widest">场景预设 · 点击直接建世界并排期步骤</div>
+          <div v-for="sc in scenarios" :key="sc.key"
+            class="p-2 rounded border text-[11px] transition"
+            :class="sc.ready
+              ? 'border-[var(--td-brand-color)]/50 bg-[var(--td-brand-color-light)]/20 cursor-pointer hover:bg-[var(--td-brand-color-light)]/40'
+              : 'border-slate-800 bg-slate-900/60 opacity-60'">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-medium" :class="sc.ready ? 'text-[var(--td-brand-color)]' : 'text-slate-400'">{{ sc.title }}</span>
+              <t-button v-if="sc.ready" size="small" theme="primary" variant="outline"
+                :loading="scenarioApplying === sc.key" @click="doApplyScenario(sc)">应用场景</t-button>
+              <span v-else class="text-[10px] text-slate-500 shrink-0">未就绪</span>
+            </div>
+            <div class="text-[10px] text-slate-500 mt-0.5 leading-snug">{{ sc.description }}</div>
+            <div v-for="(p, i) in sc.plan || []" :key="i" class="text-[10px] text-slate-400 mt-0.5">· {{ p.summary }}</div>
+            <div v-for="(m, i) in sc.missing || []" :key="'m' + i" class="text-[10px] text-amber-400/80 mt-0.5">✗ {{ m }}</div>
+            <div v-if="sc.suggestedRule" class="text-[10px] text-cyan-300/80 mt-0.5">⚖ {{ sc.suggestedRule }}</div>
+          </div>
         </div>
         <div class="grid grid-cols-2 gap-3">
           <label class="space-y-1 col-span-2">
@@ -599,6 +641,20 @@
         <div class="flex items-center gap-6 text-[11px] text-slate-500">
           <span>基线: {{ cmpResult.a?.name }} (T{{ cmpResult.a?.tick }})</span>
           <span>对比: {{ cmpResult.b?.name }} (T{{ cmpResult.b?.tick }})</span>
+        </div>
+        <!-- KPI 对比:基线快照值 vs 当前值,含目标线 -->
+        <div v-if="(cmpResult.kpi || []).length" class="rounded border border-slate-800 bg-slate-900/50 p-2">
+          <div class="text-[10px] text-slate-500 mb-1 tracking-widest">KPI 变化</div>
+          <div v-for="k in cmpResult.kpi" :key="k.name" class="flex items-center gap-2 text-[11px] py-0.5">
+            <span class="w-28 truncate">{{ k.name }}</span>
+            <span class="font-mono text-slate-400">{{ k.from ?? '—' }}</span>
+            <span class="text-slate-600">→</span>
+            <span class="font-mono" :class="(k.delta ?? 0) > 0 ? 'text-emerald-300' : (k.delta ?? 0) < 0 ? 'text-rose-300' : 'text-slate-300'">{{ k.to ?? '—' }}</span>
+            <span class="font-mono" :class="(k.delta ?? 0) > 0 ? 'text-emerald-400' : (k.delta ?? 0) < 0 ? 'text-rose-400' : 'text-slate-500'">
+              {{ k.delta === undefined || k.delta === null ? '' : (k.delta > 0 ? '+' : '') + k.delta }}
+            </span>
+            <span v-if="(k.target ?? 0) > 0" class="text-[10px] text-slate-500 ml-auto">目标 {{ k.target }}</span>
+          </div>
         </div>
         <table class="w-full text-left text-[11px]">
           <thead class="text-slate-500 border-b border-slate-800">
@@ -760,6 +816,25 @@
         <div v-if="!suggestions.length" class="text-[11px] text-slate-500 p-2">暂无可用建议</div>
       </div>
     </t-dialog>
+
+    <!-- 弹窗:假设注入(仅克隆态;掩码列由后端拒绝) -->
+    <t-dialog v-model:visible="hypDlg" :header="`假设注入 · ${hypEntity?.label || ''}`" width="520px"
+      :confirm-btn="{ content: '注入假设', loading: hypSaving }" cancel-btn="取消" @confirm="doHypothesis">
+      <div class="space-y-3">
+        <div class="text-[11px] text-slate-500 leading-relaxed">
+          直接修改克隆实体的属性值,模拟"如果这个值变了会怎样"。变更只发生在沙盘克隆态,源库零写入;
+          修改会立即写进传播因果链,并触发规则/态势重算。掩码列(如打码后的编码)由服务端拒绝修改。
+        </div>
+        <div class="space-y-1.5 max-h-72 overflow-y-auto">
+          <label v-for="(v, k) in hypForm" :key="k" class="flex items-center gap-2">
+            <span class="text-xs text-slate-400 w-28 shrink-0 truncate" :title="String(k)">{{ k }}</span>
+            <t-input-number v-if="typeof v === 'number'" v-model="hypForm[k]" size="small" theme="normal" class="flex-1" />
+            <t-input v-else v-model="hypForm[k]" size="small" class="flex-1" />
+          </label>
+          <div v-if="!Object.keys(hypForm).length" class="text-[11px] text-slate-500 p-2">该实体没有可见属性</div>
+        </div>
+      </div>
+    </t-dialog>
   </div>
 </template>
 
@@ -776,14 +851,19 @@ import OntologyTab from './tabs/OntologyTab.vue'
 import PropagationTab from './tabs/PropagationTab.vue'
 import InstancesTab from './tabs/InstancesTab.vue'
 import {
-  actApplying, actDlg, actForm, actPreviewing, actions, activeWorlds, addKpiRow, adoptRule,
+  actApplying, actDlg, actForm, actPreviewing, actions, activeWorlds, addKpiRow, adoptForkWorld, adoptRule,
   archived, archivedWorlds, archOpen, autoRun, checkpoints, cmpA, cmpB, cmpDlg, cmpResult, cpDlg, cpName,
   creating, curStage, curWorld, currentTickEffects, deadlineEvent, doApply, doArchive, doCancelEvent,
-  doCompare, doCreateWorld, doPreview, doRestore, doSaveCp, doSaveKpis, doSaveRule, doSchedule, doStep,
-  autoBuildError, autoBuilding, domainFilter, domainName, domainNameOf, domains, effectLabel, ensureWorldForDomain, evtLabel, filterDomainName, fmtTime, goalOkCount, goalRows, kpiDlg, kpiDraft, latestRule,
-  loadWorlds, newDlg, newForm, observations, openCps, openNewWorld, openRule, openSuggest, opLabel, pendingEvents,
-  pickAction, posture, postureLabel, propStages, refreshAll, removeKpiRow, removeRule, ruleDlg, ruleForm,
-  ruleSaving, rules, selectedSubTab, st, stepping, stopAuto, sugDlg, suggestions, switchWorld, tick,
+  doCompare, doCreateWorld, doExportReport, doHypothesis, doPreview, doRestore, doSaveCp, doSaveKpis,
+  doSaveRule, doSchedule, doStep, doApplyScenario,
+  autoBuildError, autoBuilding, domainFilter, domainName, domainNameOf, domains, effectLabel,
+  ensureWorldForDomain, evtLabel, filterDomainName, fmtTime, goalOkCount, goalRows, hypDlg, hypEntity,
+  hypForm, hypSaving, kpiDlg, kpiDraft, kpiSeries, latestRule, listenForkOpen,
+  loadWorlds, newDlg, newForm, observations, openCps, openNewWorld, openRule, openSuggest, opLabel,
+  pendingEvents, pickAction, posture, postureLabel, propStages, refreshAll, removeKpiRow, removeRule,
+  reportExporting, ruleDlg, ruleForm,
+  ruleSaving, rules, scenarioApplying, scenarios, selectedSubTab, st, stepping, stopAuto, sugDlg,
+  suggestions, switchWorld, tick,
   tickStats, toggleRule, topRisks, violatedCount, worldId, worlds,
 } from './useSandbox'
 import { listDomains } from '../api'
@@ -868,6 +948,18 @@ function askAi(text: string) {
   aiRef.value?.ask(text)
 }
 
+// KPI 折线坐标(0-100 × 0-24 视口;空数据退化为底线)
+function kpiLine(name: string): string {
+  const vals = kpiSeries.value.hist.map((r) => Number(r.values?.[name] ?? 0))
+  if (!vals.length) return '0,24 100,24'
+  const min = Math.min(...vals)
+  const max = Math.max(...vals)
+  const span = max - min || 1
+  return kpiSeries.value.hist
+    .map((r, i) => `${(i / Math.max(1, kpiSeries.value.hist.length - 1)) * 100},${22 - ((Number(r.values?.[name] ?? 0) - min) / span) * 20}`)
+    .join(' ')
+}
+
 // ---- 整页全屏:优先原生 Fullscreen API;CSP/浏览器拒绝时退化为 fixed 覆盖层 ----
 const isFull = ref(false)
 const pseudoFull = ref(false)
@@ -885,13 +977,17 @@ async function toggleFull() {
 function onFullChange() { syncFull() }
 
 // ---- 生命周期 ----
+let offFork: (() => void) | null = null
 onMounted(async () => {
   document.addEventListener('fullscreenchange', onFullChange)
   domains.value = (await listDomains().catch(() => [])) || []
   await loadWorlds()
+  // 决策分叉:治理审计页创建分叉世界后,本页接管为当前世界
+  offFork = listenForkOpen((id) => { void adoptForkWorld(id) })
 })
 onBeforeUnmount(() => {
   document.removeEventListener('fullscreenchange', onFullChange)
+  if (offFork) offFork()
   stopAuto()
 })
 </script>

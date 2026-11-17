@@ -1043,6 +1043,17 @@ func (e *Engine) sandboxRecompute(ctx context.Context, w *SimulationWorld) {
 		vJ, _ := json.Marshal(values)
 		e.repo.DB().WithContext(ctx).Create(&SimulationKpiHist{ID: newID(), TenantID: w.TenantID,
 			WorldID: w.ID, Tick: w.Tick, Values: types.JSON(vJ)})
+		e.sandboxPruneKpiHist(ctx, w.ID)
+	}
+}
+
+// sandboxPruneKpiHist 裁剪 KPI 历史到最新 sandboxKpiHistCap 行(防长推演膨胀)。
+func (e *Engine) sandboxPruneKpiHist(ctx context.Context, worldID string) {
+	var ids []string
+	e.repo.DB().WithContext(ctx).Model(&SimulationKpiHist{}).Where("world_id = ?", worldID).
+		Order("tick DESC, created_at DESC").Offset(sandboxKpiHistCap).Limit(1000).Pluck("id", &ids)
+	if len(ids) > 0 {
+		e.repo.DB().WithContext(ctx).Where("id IN ?", ids).Delete(&SimulationKpiHist{})
 	}
 }
 
@@ -1160,6 +1171,9 @@ type sandboxSnapshot struct {
 	Tick     int64              `json:"tick"`
 	Posture  WorldPosture       `json:"posture"`
 	Entities []SimulationEntity `json:"entities"`
+	// Kpis 保存检查点时刻的 KPI 值:同 tick 内多次重算会让"按 tick 回查"读到
+	// 检查点之后的新值,对比必须用快照(旧检查点无此字段时回退按 tick 查)。
+	Kpis map[string]float64 `json:"kpis,omitempty"`
 }
 
 // SaveCheckpoint 保存检查点(实体状态+tick+态势)。
@@ -1173,6 +1187,12 @@ func (e *Engine) SaveCheckpoint(ctx context.Context, tenantID uint64, userID, wo
 	}
 	rows, _ := e.sandboxRawEntities(ctx, w)
 	snap := sandboxSnapshot{Tick: w.Tick, Posture: parseWorldPosture(w.Posture), Entities: rows}
+	if hist, err := e.sandboxKpiHist(ctx, w, 1); err == nil && len(hist) > 0 {
+		kv := map[string]float64{}
+		if json.Unmarshal(hist[0].Values, &kv) == nil {
+			snap.Kpis = kv
+		}
+	}
 	sJ, _ := json.Marshal(snap)
 	cp := SimulationCheckpoint{ID: newID(), TenantID: w.TenantID, WorldID: w.ID, Name: name, Tick: w.Tick, Snapshot: types.JSON(sJ)}
 	if err := e.repo.DB().WithContext(ctx).Create(&cp).Error; err != nil {
@@ -1224,8 +1244,12 @@ func (e *Engine) RestoreCheckpoint(ctx context.Context, tenantID uint64, userID,
 	return e.getWorld(ctx, tenantID, w.ID)
 }
 
-// CompareCheckpoints 分支对比:两检查点(或 current)实体级 diff + 态势对比。
+// CompareCheckpoints 分支对比:两检查点(或 current)实体级 diff + 态势对比 + KPI 对比。
 func (e *Engine) CompareCheckpoints(ctx context.Context, tenantID uint64, worldID, aID, bID string) (map[string]any, error) {
+	world, err := e.getWorld(ctx, tenantID, worldID)
+	if err != nil {
+		return nil, err
+	}
 	load := func(id string) (*sandboxSnapshot, string, int64, error) {
 		if id == "current" {
 			w, err := e.getWorld(ctx, tenantID, worldID)
@@ -1233,7 +1257,14 @@ func (e *Engine) CompareCheckpoints(ctx context.Context, tenantID uint64, worldI
 				return nil, "", 0, err
 			}
 			rows, _ := e.sandboxRawEntities(ctx, w)
-			return &sandboxSnapshot{Tick: w.Tick, Posture: parseWorldPosture(w.Posture), Entities: rows}, "当前", w.Tick, nil
+			snap := sandboxSnapshot{Tick: w.Tick, Posture: parseWorldPosture(w.Posture), Entities: rows}
+			if hist, err := e.sandboxKpiHist(ctx, w, 1); err == nil && len(hist) > 0 {
+				kv := map[string]float64{}
+				if json.Unmarshal(hist[0].Values, &kv) == nil {
+					snap.Kpis = kv
+				}
+			}
+			return &snap, "当前", w.Tick, nil
 		}
 		cp := &SimulationCheckpoint{}
 		if err := e.repo.DB().WithContext(ctx).Where("world_id = ? AND id = ?", worldID, id).First(cp).Error; err != nil {
@@ -1276,11 +1307,58 @@ func (e *Engine) CompareCheckpoints(ctx context.Context, tenantID uint64, worldI
 			}
 		}
 	}
+	// KPI 对比优先用快照值(检查点时刻),旧检查点无快照时回退按 tick 回查。
+	va := sa.Kpis
+	if va == nil {
+		va = e.sandboxKpiValuesAt(ctx, world, ta)
+	}
+	vb := sb.Kpis
+	if vb == nil {
+		vb = e.sandboxKpiValuesAt(ctx, world, tb)
+	}
 	return map[string]any{
 		"a":     map[string]any{"name": na, "tick": ta, "posture": sa.Posture},
 		"b":     map[string]any{"name": nb, "tick": tb, "posture": sb.Posture},
 		"diffs": diffs,
+		"kpi":   e.sandboxCompareKpis(ctx, world, va, vb),
 	}, nil
+}
+
+// sandboxCompareKpis 逐指标输出 from/to/delta(值来自检查点快照或回退查询)。
+func (e *Engine) sandboxCompareKpis(ctx context.Context, w *SimulationWorld, va, vb map[string]float64) []map[string]any {
+	cfg := parseWorldConfig(w.Config)
+	if len(cfg.Kpis) == 0 {
+		return []map[string]any{}
+	}
+	out := make([]map[string]any, 0, len(cfg.Kpis))
+	for _, k := range cfg.Kpis {
+		item := map[string]any{"name": k.Name, "target": k.Target}
+		if f, ok := va[k.Name]; ok {
+			item["from"] = f
+		}
+		if f, ok := vb[k.Name]; ok {
+			item["to"] = f
+		}
+		fa, oka := va[k.Name]
+		fb, okb := vb[k.Name]
+		if oka && okb {
+			item["delta"] = fb - fa
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// sandboxKpiValuesAt 旧检查点无 KPI 快照时的回退:取 ≤ tick 的最新一行。
+func (e *Engine) sandboxKpiValuesAt(ctx context.Context, w *SimulationWorld, tick int64) map[string]float64 {
+	row := &SimulationKpiHist{}
+	if err := e.repo.DB().WithContext(ctx).Where("world_id = ? AND tick <= ?", w.ID, tick).
+		Order("tick DESC, created_at DESC").First(row).Error; err != nil {
+		return map[string]float64{}
+	}
+	out := map[string]float64{}
+	_ = json.Unmarshal(row.Values, &out)
+	return out
 }
 
 // ---- 规则系统 ----
@@ -1509,7 +1587,10 @@ func (e *Engine) SandboxPropagationGraph(ctx context.Context, tenantID uint64, w
 		_ = json.Unmarshal(ef.After, &after)
 		desc, _ := detail["desc"].(string)
 		var srcID string
-		if ef.ActionID != "" {
+		if ef.ActionID == hypothesisActionID {
+			srcID = "act:" + ef.ActionID
+			addNode(srcID, "SimAction", "假设注入", nil)
+		} else if ef.ActionID != "" {
 			srcID = "act:" + ef.ActionID
 			addNode(srcID, "SimAction", "行动: "+actNames[ef.ActionID], nil)
 		} else if ef.RuleID != "" {

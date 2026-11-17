@@ -76,6 +76,55 @@
         </div>
       </div>
     </div>
+
+    <!-- 推演对比:基线检查点 vs 当前(KPI 变化 + 态势 + 实体 diff) -->
+    <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-4">
+      <div class="flex items-center justify-between mb-3 text-xs">
+        <span class="font-semibold text-slate-200">推演对比 · 基线 vs 当前</span>
+        <div class="flex items-center gap-2">
+          <select v-model="diffBase" class="bg-[var(--sbx-input)] border border-slate-800 rounded px-2 py-1 text-[11px] text-slate-300 focus:outline-none cursor-pointer">
+            <option value="" disabled>选择基线检查点</option>
+            <option v-for="c in checkpoints" :key="c.id" :value="c.id">{{ c.name }} (T{{ c.tick }})</option>
+          </select>
+          <button class="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] transition disabled:opacity-40"
+            :disabled="!diffBase || diffLoading" @click="doDiffSummary">对比</button>
+        </div>
+      </div>
+      <div v-if="!diffData" class="text-[11px] text-slate-500 py-2">
+        先「保存检查点」做基线,推演后再回来对比:看假设/行动到底把世界改成了什么样。
+      </div>
+      <div v-else class="space-y-3">
+        <div class="flex items-center gap-6 text-[11px] text-slate-500">
+          <span>基线: {{ diffData.a?.name }} (T{{ diffData.a?.tick }})</span>
+          <span>当前: {{ diffData.b?.name }} (T{{ diffData.b?.tick }})</span>
+          <span>态势: {{ postureShort(diffData.a?.posture) }} → {{ postureShort(diffData.b?.posture) }}</span>
+        </div>
+        <div v-if="(diffData.kpi || []).length" class="grid grid-cols-2 gap-2">
+          <div v-for="k in diffData.kpi" :key="k.name" class="bg-slate-900/60 border border-slate-800 rounded-lg p-2.5">
+            <div class="flex items-center justify-between">
+              <span class="text-[11px] text-slate-300">{{ k.name }}</span>
+              <span class="font-mono text-[11px]" :class="(k.delta ?? 0) > 0 ? 'text-emerald-400' : (k.delta ?? 0) < 0 ? 'text-rose-400' : 'text-slate-500'">
+                {{ k.delta === undefined || k.delta === null ? '—' : (k.delta > 0 ? '+' : '') + k.delta }}
+              </span>
+            </div>
+            <div class="text-[10px] text-slate-500 font-mono mt-0.5">{{ k.from ?? '—' }} → {{ k.to ?? '—' }}<span v-if="(k.target ?? 0) > 0"> · 目标 {{ k.target }}</span></div>
+          </div>
+        </div>
+        <div v-if="(diffData.diffs || []).length">
+          <div class="text-[10px] text-slate-500 font-mono mb-1">实体变更({{ diffData.diffs.length }})</div>
+          <div class="space-y-1 max-h-40 overflow-y-auto">
+            <div v-for="(d, i) in diffData.diffs.slice(0, 8)" :key="i" class="text-[11px] text-slate-300 font-mono flex items-center gap-2">
+              <span class="text-slate-500 truncate w-40">{{ d.entity }}</span>
+              <span class="text-slate-400">{{ d.attr || d.kind }}</span>
+              <span class="text-rose-300">{{ d.from ?? '' }}</span>
+              <span class="text-slate-600">→</span>
+              <span class="text-emerald-300">{{ d.to ?? '' }}</span>
+            </div>
+          </div>
+        </div>
+        <div v-else class="text-[11px] text-slate-500">实体状态与基线一致</div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -83,9 +132,14 @@
 import { computed } from 'vue'
 import { ArrowRight } from 'lucide-vue-next'
 import {
-  archived, domainName, doStep, entities, effects,
+  archived, checkpoints, diffBase, diffData, diffLoading, doDiffSummary, doStep, domainName, entities, effects,
   instFilter, posture, postureLabel, rules, actions, selectedSubTab, stepping, tick, deadlineEvent,
 } from '../useSandbox'
+
+function postureShort(p: any): string {
+  if (!p) return '—'
+  return p.status === 'alert' ? '告警' : p.status === 'watch' ? '需关注' : '平稳'
+}
 
 const healthGrade = computed(() => ((posture.value as any)?.health || '-') as string)
 interface TopoItem { key: string; label: string }

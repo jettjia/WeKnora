@@ -2,12 +2,12 @@
 import { computed, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
-  applySimAction, archiveWorld, cancelSimEvent, compareCheckpoints, createWorld, deleteSimRule,
-  getWorldState, listActions, listCheckpoints, listDomains, listSimRules, listWorlds,
-  previewSimAction, restoreCheckpoint, saveCheckpoint, saveSimRule, scheduleSimEvent, stepWorld,
-  suggestSimRules, updateSimRule, updateWorldKpis,
-  type Action, type Domain, type SimCheckpoint, type SimEffect, type SimRule, type SimWorld,
-  type WorldKpi, type WorldState,
+  applyHypothesis, applySimAction, applySandboxScenario, archiveWorld, cancelSimEvent, compareCheckpoints,
+  createWorld, deleteSimRule, downloadSandboxReport, getWorldState, listActions, listCheckpoints, listDomains,
+  listSandboxScenarios, listSimRules, listWorlds, previewSimAction, restoreCheckpoint, saveCheckpoint,
+  saveSimRule, scheduleSimEvent, stepWorld, suggestSimRules, updateSimRule, updateWorldKpis,
+  type Action, type Domain, type SandboxScenario, type SimCheckpoint, type SimEffect, type SimRule,
+  type SimWorld, type WorldKpi, type WorldState,
 } from '../api'
 
 export type SubTab = 'overview' | 'ontology' | 'propagation' | 'instances'
@@ -244,6 +244,9 @@ export async function doArchive() {
 export const newDlg = ref(false)
 export const creating = ref(false)
 export const newForm = ref({ domainId: '', name: '', samplePerObject: 20, tickMinutes: 30 })
+// 场景预设:一键把"真实业务场景"落到克隆世界(解析自已发布模型,未就绪卡如实显示原因)
+export const scenarios = ref<SandboxScenario[]>([])
+export const scenarioApplying = ref('')
 export async function openNewWorld() {
   newDlg.value = true
   if (!domains.value.length) domains.value = (await listDomains()) || []
@@ -252,6 +255,32 @@ export async function openNewWorld() {
   } else if (!newForm.value.domainId && domains.value.length) {
     newForm.value.domainId = domains.value[0].id
   }
+  void loadScenarios(newForm.value.domainId)
+}
+async function loadScenarios(domainId: string) {
+  scenarios.value = []
+  if (!domainId) return
+  try {
+    scenarios.value = (await listSandboxScenarios(domainId)) || []
+  } catch { scenarios.value = [] }
+}
+watch(() => newForm.value.domainId, (id) => { void loadScenarios(id) })
+export async function doApplyScenario(sc: SandboxScenario) {
+  if (!sc.ready || scenarioApplying.value) return
+  scenarioApplying.value = sc.key
+  try {
+    const r = await applySandboxScenario(newForm.value.domainId, sc.key)
+    MessagePlugin.success(`场景「${sc.title}」已应用:${(r?.applied || []).join(';') || '无排期步骤'}`)
+    newDlg.value = false
+    await loadWorlds()
+    if (r?.world?.id) {
+      domainFilter.value = r.world.domainId || ''
+      worldId.value = r.world.id
+      await refreshAll()
+    }
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || String(e))
+  } finally { scenarioApplying.value = '' }
 }
 export async function doCreateWorld() {
   if (!newForm.value.domainId) return
@@ -458,3 +487,80 @@ export const observations = computed(() => {
   return out.slice(0, 5)
 })
 export const currentTickEffects = computed(() => effects.value.filter((e) => e.tick === tick.value))
+
+// ---- 假设注入:直接编辑克隆实体属性(掩码列由后端拒绝),改完即时重算态势 ----
+export const hypDlg = ref(false)
+export const hypSaving = ref(false)
+export const hypEntity = ref<{ id: string; label: string } | null>(null)
+export const hypForm = ref<Record<string, any>>({})
+export function openHypothesis(e: { id: string; label: string; attrs: Record<string, any> }) {
+  hypEntity.value = { id: e.id, label: e.label }
+  const draft: Record<string, any> = {}
+  for (const [k, v] of Object.entries(e.attrs || {})) draft[k] = v
+  hypForm.value = draft
+  hypDlg.value = true
+}
+export async function doHypothesis() {
+  if (!hypEntity.value || !worldId.value) return
+  hypSaving.value = true
+  try {
+    const res = await applyHypothesis(worldId.value, hypEntity.value.id, hypForm.value)
+    MessagePlugin.success(`假设已注入并在克隆态生效(效果 ${res?.effects?.length ?? 0} 条,推演未写业务库)`)
+    hypDlg.value = false
+    await refreshAll()
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || String(e))
+  } finally { hypSaving.value = false }
+}
+
+// ---- 推演报告(Markdown 下载) ----
+export const reportExporting = ref(false)
+export async function doExportReport() {
+  const w = curWorld.value
+  if (!w || reportExporting.value) return
+  reportExporting.value = true
+  try {
+    await downloadSandboxReport(w)
+    MessagePlugin.success('推演报告已导出(Markdown)')
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || String(e))
+  } finally { reportExporting.value = false }
+}
+
+// ---- 推演对比(基线检查点 vs 当前):KPI 差值 + 态势变化 + 实体 diff ----
+export const diffBase = ref('')
+export const diffData = ref<any>(null)
+export const diffLoading = ref(false)
+export const diffOpen = ref(false)
+export async function doDiffSummary() {
+  if (!diffBase.value || !worldId.value) return
+  diffLoading.value = true
+  try {
+    diffData.value = await compareCheckpoints(worldId.value, diffBase.value, 'current')
+  } catch (e: any) {
+    MessagePlugin.error(e?.message || String(e))
+  } finally { diffLoading.value = false }
+}
+
+// ---- KPI 趋势(目标体系栏折线;数据来自 kpiHist) ----
+export const kpiSeries = computed(() => {
+  const hist = [...(st.value?.kpiHist || [])].sort((a, b) => a.tick - b.tick)
+  const names = new Set<string>()
+  for (const row of hist) for (const k of Object.keys(row.values || {})) names.add(k)
+  return { ticks: hist.map((r) => r.tick), names: [...names], hist }
+})
+
+// ---- 决策分叉接管:治理页创建分叉世界后,沙盘页收编为当前世界 ----
+export async function adoptForkWorld(id: string) {
+  await loadWorlds()
+  if (id && worlds.value.some((w) => w.id === id)) await switchWorld(id)
+}
+export const SANDBOX_OPEN_EVENT = 'weknora:sandbox-open'
+export function listenForkOpen(onOpen: (worldId: string) => void) {
+  const handler = (ev: Event) => {
+    const detail = (ev as CustomEvent).detail || {}
+    if (detail?.worldId) onOpen(String(detail.worldId))
+  }
+  window.addEventListener(SANDBOX_OPEN_EVENT, handler)
+  return () => window.removeEventListener(SANDBOX_OPEN_EVENT, handler)
+}

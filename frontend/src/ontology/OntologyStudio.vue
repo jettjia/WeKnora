@@ -88,8 +88,17 @@ async function pollPendingApprovals() {
 onMounted(() => {
     void pollPendingApprovals()
     approvalsTimer = window.setInterval(pollPendingApprovals, 60_000)
+    // 决策分叉:治理审计页创建沙盘分叉世界后,切入沙盘视图(世界接管由 SandboxPage 监听完成)
+    window.addEventListener('weknora:sandbox-open', onSandboxOpen)
 })
-onUnmounted(() => { if (approvalsTimer) window.clearInterval(approvalsTimer) })
+onUnmounted(() => {
+    if (approvalsTimer) window.clearInterval(approvalsTimer)
+    window.removeEventListener('weknora:sandbox-open', onSandboxOpen)
+})
+function onSandboxOpen(ev: Event) {
+    const worldId = String((ev as CustomEvent).detail?.worldId || '')
+    if (worldId && SANDBOX_TWIN_UI_ENABLED) activeView.value = 'sandbox'
+}
 type StudioView = 'overview' | 'domains' | 'connections' | 'governance' | 'sandbox' | 'twin'
 
 // 沙盘推演与 AI 数字孪生入口开关。2026-11-06 恢复验收:两者重新暴露,

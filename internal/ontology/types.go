@@ -169,6 +169,9 @@ const (
 	AuditSandboxRestore    = "sandbox.restore"
 	AuditSandboxArchive    = "sandbox.archive"
 	AuditSandboxRuleUpdate = "sandbox.rule_update"
+	// 沙盘体验层:假设注入/场景预设(推演不落盘,仅 simulation_* 克隆态)。
+	AuditSandboxHypothesis = "sandbox.hypothesis"
+	AuditSandboxScenario   = "sandbox.scenario"
 )
 
 // Domain 业务域：本体组织单元 + 交付单元（§5.3.0）。

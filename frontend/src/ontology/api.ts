@@ -1421,6 +1421,10 @@ const SB = `${BASE}/sandbox`
 
 export const listWorlds = () => get<SimWorld[]>(`${SB}/worlds`)
 export const createWorld = (b: { domainId: string; name?: string; config?: Partial<WorldConfig> }) => post<SimWorld>(`${SB}/worlds`, b)
+export const createForkWorld = async (fromAuditId: string, name?: string) => {
+  const r = await post<SandboxForkResult>(`${SB}/worlds`, { fromAuditId, name })
+  return r?.world ? r : ({ world: r as unknown as SimWorld, action: undefined, forked: false })
+}
 export const getWorldState = (id: string) => get<WorldState>(`${SB}/worlds/${id}`)
 export const stepWorld = (id: string, n: number) => post<SimWorld>(`${SB}/worlds/${id}/step`, { n })
 export const worldEntities = (id: string, object?: string) =>
@@ -1437,7 +1441,7 @@ export const listCheckpoints = (id: string) => get<SimCheckpoint[]>(`${SB}/world
 export const saveCheckpoint = (id: string, name?: string) => post<SimCheckpoint>(`${SB}/worlds/${id}/checkpoints`, { name })
 export const restoreCheckpoint = (id: string, cid: string) => post<SimWorld>(`${SB}/worlds/${id}/checkpoints/${cid}/restore`, {})
 export const compareCheckpoints = (id: string, a: string, b: string) =>
-  post<{ a: { name: string; tick: number; posture: WorldPosture }; b: { name: string; tick: number; posture: WorldPosture }; diffs: Array<Record<string, any>> }>(
+  post<{ a: { name: string; tick: number; posture: WorldPosture }; b: { name: string; tick: number; posture: WorldPosture }; diffs: Array<Record<string, any>>; kpi?: Array<{ name: string; target?: number; from?: number; to?: number; delta?: number }> }>(
     `${SB}/worlds/${id}/compare`, { a, b })
 export const worldGraph = (id: string) => get<{ nodes: Array<{ id: string; name: string; entities: number; violate: number }>; edges: Array<{ id: string; name: string; from: string; to: string }>; tick: number }>(`${SB}/worlds/${id}/graph`)
 export const worldPropagation = (id: string, from = 0, to = 0) =>
@@ -1445,6 +1449,40 @@ export const worldPropagation = (id: string, from = 0, to = 0) =>
     `${SB}/worlds/${id}/propagation?from=${from}&to=${to}`)
 export const updateWorldKpis = (id: string, kpis: WorldKpi[]) => put<SimWorld>(`${SB}/worlds/${id}/kpis`, { kpis })
 export const archiveWorld = (id: string) => post(`${SB}/worlds/${id}/archive`, {})
+
+// ---- 沙盘体验层:场景预设 / 假设注入 / 决策分叉 / 推演报告 ----
+export interface SandboxScenarioStep {
+  kind: string
+  actionId?: string
+  actionName?: string
+  tickDue: number
+  deadline?: boolean
+  summary: string
+}
+export interface SandboxScenario {
+  key: string
+  title: string
+  description: string
+  ready: boolean
+  missing?: string[]
+  plan?: SandboxScenarioStep[]
+  suggestedRule?: string
+}
+export const listSandboxScenarios = (domainId: string) => get<SandboxScenario[]>(`${BASE}/domains/${domainId}/sandbox-scenarios`)
+export const applySandboxScenario = (domainId: string, key: string) =>
+  post<{ world: SimWorld; applied: string[] }>(`${SB}/worlds/scenario`, { domainId, key })
+export const applyHypothesis = (id: string, entityId: string, changes: Record<string, any>) =>
+  post<SimApplyResult>(`${SB}/worlds/${id}/entities/${entityId}/hypothesis`, { changes })
+export interface SandboxForkResult { world: SimWorld; action?: Action; forked?: boolean }
+export const downloadSandboxReport = async (w: SimWorld) => {
+  const blob = await getDown(`${SB}/worlds/${w.id}/report`)
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `sandbox-report-${w.name || w.id}.md`
+  a.click()
+  URL.revokeObjectURL(url)
+}
 
 export const listSimRules = (domainId: string) => get<SimRule[]>(`${BASE}/domains/${domainId}/sim-rules`)
 export const suggestSimRules = (domainId: string) => get<SimRule[]>(`${BASE}/domains/${domainId}/sim-rules/suggest`)

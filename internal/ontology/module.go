@@ -125,6 +125,19 @@ func Register(v1 *gin.RouterGroup, db *gorm.DB, viewer, contributor, admin gin.H
 			logger.Infof(recoverCtx, "[ontology] marked %d stale twin run(s) as failed", n)
 		}
 		cancelRecover()
+		// 沙盘过期世界清理:sandbox.go 头注释承诺的 Register 启动触发。
+		// 逐租户执行;独立预算,慢清理不吃掉投影时间。
+		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 30*time.Second)
+		var tenantIDs []uint64
+		eng.repo.DB().WithContext(cleanupCtx).Model(&SimulationWorld{}).Distinct().Pluck("tenant_id", &tenantIDs)
+		cleaned := 0
+		for _, tid := range tenantIDs {
+			cleaned += eng.CleanupExpiredWorlds(cleanupCtx, tid)
+		}
+		if cleaned > 0 {
+			logger.Infof(cleanupCtx, "[ontology] archived %d expired sandbox world(s)", cleaned)
+		}
+		cancelCleanup()
 		projectCtx, cancelProject := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancelProject()
 		if n := eng.StartupReproject(projectCtx); n > 0 {
@@ -305,6 +318,11 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.GET("/sandbox/worlds/:id/propagation", h.SandboxPropagation)
 	og.PUT("/sandbox/worlds/:id/kpis", contributor, h.UpdateSandboxKpis)
 	og.POST("/sandbox/worlds/:id/archive", admin, h.ArchiveSandboxWorld)
+	// 沙盘体验层:场景预设/假设注入/推演报告(推演不落盘,仅 simulation_* 克隆态)。
+	og.GET("/domains/:id/sandbox-scenarios", h.ListSandboxScenarios)
+	og.POST("/sandbox/worlds/scenario", contributor, h.ApplySandboxScenario)
+	og.POST("/sandbox/worlds/:id/entities/:eid/hypothesis", contributor, h.ApplySandboxHypothesis)
+	og.GET("/sandbox/worlds/:id/report", h.SandboxWorldReport)
 	// 沙盘 L2 传播规则(域级)
 	og.GET("/domains/:id/sim-rules", h.ListSimRules)
 	og.GET("/domains/:id/sim-rules/suggest", h.SuggestSimRules)

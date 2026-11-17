@@ -5,15 +5,17 @@ package ontology
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 )
 
-// WorldCreateRequest 建世界请求。
+// WorldCreateRequest 建世界请求。FromAuditID 非空时走决策分叉(行动类决策)。
 type WorldCreateRequest struct {
-	DomainID string       `json:"domainId"`
-	Name     string       `json:"name"`
-	Config   *WorldConfig `json:"config"`
+	DomainID    string       `json:"domainId"`
+	Name        string       `json:"name"`
+	Config      *WorldConfig `json:"config"`
+	FromAuditID string       `json:"fromAuditId"`
 }
 
 // ListSandboxWorlds GET /sandbox/worlds
@@ -43,12 +45,103 @@ func (h *Handler) CreateSandboxWorld(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	if strings.TrimSpace(req.FromAuditID) != "" {
+		w, act, err := h.engine.CreateWorldFromDecision(c.Request.Context(), tenantID, userID, req.FromAuditID, req.Name)
+		if err != nil {
+			h.fail(c, err)
+			return
+		}
+		h.ok(c, gin.H{"world": w, "action": act, "forked": true})
+		return
+	}
 	w, err := h.engine.CreateWorld(c.Request.Context(), tenantID, userID, req.DomainID, req.Name, req.Config)
 	if err != nil {
 		h.fail(c, err)
 		return
 	}
 	h.ok(c, w)
+}
+
+// ListSandboxScenarios GET /domains/:id/sandbox-scenarios — 场景预设卡(可应用性解析)。
+func (h *Handler) ListSandboxScenarios(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	out, err := h.engine.ListSandboxScenarios(c.Request.Context(), tenantID, userID, pathID(c))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, out)
+}
+
+// ApplySandboxScenario POST /sandbox/worlds/scenario — 按场景建世界并排期步骤。
+func (h *Handler) ApplySandboxScenario(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req struct {
+		DomainID string `json:"domainId"`
+		Key      string `json:"key"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	w, applied, err := h.engine.ApplySandboxScenario(c.Request.Context(), tenantID, userID, req.DomainID, req.Key)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, gin.H{"world": w, "applied": applied})
+}
+
+// ApplySandboxHypothesis POST /sandbox/worlds/:id/entities/:eid/hypothesis — 假设注入(仅克隆态)。
+func (h *Handler) ApplySandboxHypothesis(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req struct {
+		Changes map[string]any `json:"changes"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	res, err := h.engine.ApplyHypothesis(c.Request.Context(), tenantID, userID, pathID(c), c.Param("eid"), req.Changes)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, res)
+}
+
+// SandboxWorldReport GET /sandbox/worlds/:id/report — 推演报告(Markdown 下载)。
+func (h *Handler) SandboxWorldReport(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	text, err := h.engine.SandboxReport(c.Request.Context(), tenantID, userID, pathID(c))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	w, err := h.engine.getWorld(c.Request.Context(), tenantID, pathID(c))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	filename := urlQuerySafe("sandbox-report-" + w.Name) + ".md"
+	c.Header("Content-Disposition", "attachment; filename=\""+filename+"\"")
+	c.Data(http.StatusOK, "text/markdown; charset=utf-8", []byte(text))
 }
 
 // GetSandboxWorld GET /sandbox/worlds/:id — 世界全景(实体 mask 后)。

@@ -218,6 +218,9 @@
                                 <div class="gv-rowitem__sub">{{ d.sub }}</div>
                             </div>
                             <t-tag size="small" variant="outline">{{ t('kg.gov.replayable') }}</t-tag>
+                            <t-button v-if="d.kind === '行动'" size="small" variant="outline" theme="primary"
+                                :loading="forkingId === d.id" title="克隆当时的世界,在沙盘里试另一种做法(源库零写入)"
+                                @click.stop="forkToSandbox(d)">沙盘分叉</t-button>
                         </div>
                         <p v-if="!decisionsView.length && !decLoading" class="gv-empty">{{ t('kg.gov.noDecisions') }}</p>
                     </div>
@@ -1050,6 +1053,21 @@ function showAudit(row: AuditEntry) {
 async function openReplay(d: DecisionRow) {
     replay.value = await api.decisionReplay(d.id)
     replayVisible.value = true
+}
+// 沙盘分叉:行动类决策 → 克隆世界 + 分叉基线检查点,跳转沙盘试替代方案(源库零写入)
+const forkingId = ref('')
+async function forkToSandbox(d: DecisionRow) {
+    if (forkingId.value) return
+    forkingId.value = d.id
+    try {
+        const r = await api.createForkWorld(d.id)
+        MessagePlugin.success(`已创建沙盘分叉「${r.world?.name || ''}」:克隆世界 + 分叉基线 T0,可试另一种做法`)
+        window.dispatchEvent(new CustomEvent('weknora:sandbox-open', { detail: { worldId: r.world?.id || '' } }))
+    } catch (e: any) {
+        MessagePlugin.error(e?.message || String(e))
+    } finally {
+        forkingId.value = ''
+    }
 }
 async function copyProv() {
     if (!replay.value) return

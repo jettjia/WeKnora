@@ -47,6 +47,10 @@
                 <span v-else class="text-slate-500">—</span>
               </td>
               <td class="p-2.5 text-right whitespace-nowrap">
+                <button class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-[11px] transition whitespace-nowrap mr-1.5"
+                  title="直接改克隆实体属性,模拟'如果这个值变了会怎样'(掩码列由服务端拒绝)" @click.stop="openHypothesis(row)">
+                  注入假设
+                </button>
                 <button class="px-2.5 py-1 rounded bg-[var(--td-brand-color-light)] hover:bg-[var(--td-brand-color-light)] border border-[var(--td-brand-color)] text-[var(--td-brand-color)] text-[11px] transition shadow-sm whitespace-nowrap"
                   @click.stop="locate(row.entityKey, row.objectName)">
                   因果链定位
@@ -99,7 +103,7 @@
 import { computed, ref, watch } from 'vue'
 import { Search } from 'lucide-vue-next'
 import { MessagePlugin } from 'tdesign-vue-next'
-import { curStage, entities, instFilter, propStages, selectedSubTab } from '../useSandbox'
+import { curStage, entities, instFilter, openHypothesis, propStages, selectedSubTab } from '../useSandbox'
 import type { SandboxEntity as Entity } from '../../api'
 
 const kw = ref('')

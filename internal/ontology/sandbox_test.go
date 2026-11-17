@@ -514,3 +514,202 @@ func TestSandboxArchiveGuard(t *testing.T) {
 	_, err = f.eng.ApplySimAction(ctx, 91, "tester", w.ID, f.actProd.ID, map[string]any{"qty": 1, "code": "M-001"}, "")
 	require.Error(t, err, "归档后不能施加行动")
 }
+
+// ---- 体验层:场景预设 / 假设注入 / KPI 对比 / 决策分叉 / 报告 ----
+
+func TestSandboxScenarios(t *testing.T) {
+	ctx := context.Background()
+	f := setupSandbox(t)
+
+	cards, err := f.eng.ListSandboxScenarios(ctx, 91, "tester", f.dom.ID)
+	require.NoError(t, err)
+	byKey := map[string]SandboxScenario{}
+	for _, c := range cards {
+		byKey[c.Key] = c
+	}
+	// fixture:库存类对象(物料需求计划) + 规则行动「下达生产计划」→ 低库存场景就绪
+	inv := byKey["inventory_shock"]
+	require.True(t, inv.Ready, "低库存场景应就绪: %v", inv.Missing)
+	require.Len(t, inv.Plan, 1)
+	require.Equal(t, f.actProd.ID, inv.Plan[0].ActionID)
+	require.NotEmpty(t, inv.Title)
+	// 其余两个场景在 fixture 域解析不到目标,应如实未就绪并给出原因
+	for _, key := range []string{"equipment_overheat", "supplier_delay"} {
+		require.False(t, byKey[key].Ready, "%s 不应就绪", key)
+		require.NotEmpty(t, byKey[key].Missing)
+	}
+
+	// 应用:建世界 + T+1 排期行动事件
+	w, applied, err := f.eng.ApplySandboxScenario(ctx, 91, "tester", f.dom.ID, "inventory_shock")
+	require.NoError(t, err)
+	require.NotEmpty(t, applied)
+	require.Contains(t, w.Name, "低库存冲击生产")
+	pending, _ := f.eng.sandboxEvents(ctx, w, EventPending)
+	require.Len(t, pending, 1, "应排期 1 个行动事件")
+	require.Equal(t, int64(1), pending[0].TickDue)
+
+	// 未知场景 → 未找到
+	_, _, err = f.eng.ApplySandboxScenario(ctx, 91, "tester", f.dom.ID, "no_such")
+	require.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestSandboxHypothesis(t *testing.T) {
+	ctx := context.Background()
+	f := setupSandbox(t)
+	w := f.world(t, ctx)
+	ents, _ := f.eng.sandboxRawEntities(ctx, w)
+	var invEnt *SimulationEntity
+	for i := range ents {
+		if ents[i].ObjectName == "库存" && attrsOf(t, ents[i].Attrs)["available_qty"] != nil {
+			invEnt = &ents[i]
+			break
+		}
+	}
+	require.NotNil(t, invEnt)
+
+	// 正常注入:改克隆态 + 写 L1 效果(来源=假设) + 态势重算
+	res, err := f.eng.ApplyHypothesis(ctx, 91, "tester", w.ID, invEnt.ID,
+		map[string]any{"available_qty": float64(5)})
+	require.NoError(t, err)
+	require.Len(t, res.Effects, 1)
+	require.Equal(t, hypothesisActionID, res.ActionID)
+	row := &SimulationEntity{}
+	require.NoError(t, f.eng.repo.DB().Where("id = ?", invEnt.ID).First(row).Error)
+	require.InDelta(t, float64(5), attrsOf(t, row.Attrs)["available_qty"].(float64), 1e-9)
+	effs, _ := f.eng.sandboxRecentEffects(ctx, w, 10)
+	require.NotEmpty(t, effs)
+	require.Equal(t, hypothesisActionID, effs[0].ActionID)
+	var detail map[string]any
+	require.NoError(t, json.Unmarshal(effs[0].Detail, &detail))
+	require.Equal(t, true, detail["hypothesis"])
+
+	// 掩码列拒绝:material_code 是 hash 列(物理列名与业务属性名都要拦)
+	_, err = f.eng.ApplyHypothesis(ctx, 91, "tester", w.ID, invEnt.ID, map[string]any{"material_code": "X"})
+	require.ErrorContains(t, err, "脱敏")
+	_, err = f.eng.ApplyHypothesis(ctx, 91, "tester", w.ID, invEnt.ID, map[string]any{"物料编码": "X"})
+	require.ErrorContains(t, err, "脱敏")
+
+	// 归档世界拒绝
+	require.NoError(t, f.eng.ArchiveWorld(ctx, 91, "tester", w.ID))
+	_, err = f.eng.ApplyHypothesis(ctx, 91, "tester", w.ID, invEnt.ID, map[string]any{"available_qty": 1})
+	require.Error(t, err)
+}
+
+func TestSandboxCompareKpiDelta(t *testing.T) {
+	ctx := context.Background()
+	f := setupSandbox(t)
+	w, err := f.eng.CreateWorld(ctx, 91, "tester", f.dom.ID, "", &WorldConfig{
+		TickMinutes: 30, SamplePerObject: 20,
+		Kpis: []WorldKpi{{Name: "总可用量", Object: "库存", Attr: "可用量", Agg: "sum", Target: 600}},
+	})
+	require.NoError(t, err)
+	cp, err := f.eng.SaveCheckpoint(ctx, 91, "tester", w.ID, "T0")
+	require.NoError(t, err)
+
+	// 注入假设:M-003 库存 30 → 130(总可用量 610 → 710);推进 1 tick 让"当前"
+	// 侧读到新 tick 的 KPI 行(同 tick 多行不依赖 created_at 精度)。
+	ents, _ := f.eng.sandboxRawEntities(ctx, w)
+	for i := range ents {
+		if attrsOf(t, ents[i].Attrs)["available_qty"] == float64(30) {
+			_, err = f.eng.ApplyHypothesis(ctx, 91, "tester", w.ID, ents[i].ID, map[string]any{"available_qty": float64(130)})
+			require.NoError(t, err)
+		}
+	}
+	_, err = f.eng.StepWorld(ctx, 91, "tester", w.ID, 1)
+	require.NoError(t, err)
+	out, err := f.eng.CompareCheckpoints(ctx, 91, w.ID, cp.ID, "current")
+	require.NoError(t, err)
+	kpis, ok := out["kpi"].([]map[string]any)
+	require.True(t, ok)
+	require.Len(t, kpis, 1)
+	require.Equal(t, "总可用量", kpis[0]["name"])
+	from, okF := kpis[0]["from"].(float64)
+	to, okT := kpis[0]["to"].(float64)
+	require.True(t, okF && okT, "KPI 两侧都应有值: %v", kpis[0])
+	require.InDelta(t, 610.0, from, 1e-9)
+	require.InDelta(t, 710.0, to, 1e-9)
+	require.InDelta(t, 100.0, kpis[0]["delta"].(float64), 1e-9)
+}
+
+func TestSandboxKpiHistPrune(t *testing.T) {
+	ctx := context.Background()
+	f := setupSandbox(t)
+	w, err := f.eng.CreateWorld(ctx, 91, "tester", f.dom.ID, "", &WorldConfig{
+		TickMinutes: 30, SamplePerObject: 20,
+		Kpis: []WorldKpi{{Name: "总可用量", Object: "库存", Attr: "可用量", Agg: "sum"}},
+	})
+	require.NoError(t, err)
+	// 6 × 50 tick = 300 次重算 → 修剪到 cap(200)
+	for i := 0; i < 6; i++ {
+		_, err = f.eng.StepWorld(ctx, 91, "tester", w.ID, 50)
+		require.NoError(t, err)
+	}
+	var n int64
+	f.eng.repo.DB().Model(&SimulationKpiHist{}).Where("world_id = ?", w.ID).Count(&n)
+	require.LessOrEqual(t, n, int64(sandboxKpiHistCap), "KPI 历史应修剪到上限")
+}
+
+func TestSandboxForkFromDecision(t *testing.T) {
+	ctx := context.Background()
+	f := setupSandbox(t)
+
+	// 行动类审计(kg.action,Target=action:<名>) → 分叉
+	f.eng.audit(ctx, 91, "tester", "kg.action", "action:下达生产计划", map[string]any{"run": "r-1", "httpStatus": float64(200)})
+	audits, _ := f.eng.repo.ListAudits(ctx, 91, 10)
+	var auditID string
+	for _, a := range audits {
+		if a.Action == "kg.action" {
+			auditID = a.ID
+		}
+	}
+	require.NotEmpty(t, auditID)
+	w, act, err := f.eng.CreateWorldFromDecision(ctx, 91, "tester", auditID, "")
+	require.NoError(t, err)
+	require.Equal(t, f.actProd.ID, act.ID)
+	require.Contains(t, w.Name, "分叉·下达生产计划")
+	cps, _ := f.eng.ListCheckpoints(ctx, 91, w.ID)
+	require.Len(t, cps, 1, "分叉应自动保存基线检查点")
+	require.Equal(t, "分叉基线 T0", cps[0].Name)
+
+	// 非行动类决策 → 明确报错
+	f.eng.audit(ctx, 91, "tester", "kg.query", "tool:kg_query", map[string]any{"rows": float64(3)})
+	audits, _ = f.eng.repo.ListAudits(ctx, 91, 10)
+	var qID string
+	for _, a := range audits {
+		if a.Action == "kg.query" {
+			qID = a.ID
+		}
+	}
+	_, _, err = f.eng.CreateWorldFromDecision(ctx, 91, "tester", qID, "")
+	require.ErrorContains(t, err, "行动类决策")
+
+	// 未知审计 → 未找到
+	_, _, err = f.eng.CreateWorldFromDecision(ctx, 91, "tester", "no-such-audit", "")
+	require.ErrorIs(t, err, ErrNotFound)
+}
+
+func TestSandboxReport(t *testing.T) {
+	ctx := context.Background()
+	f := setupSandbox(t)
+	w, _, err := f.eng.ApplySandboxScenario(ctx, 91, "tester", f.dom.ID, "inventory_shock")
+	require.NoError(t, err)
+	// 推进到 T2 让排期行动落地,并注入一个假设
+	_, err = f.eng.StepWorld(ctx, 91, "tester", w.ID, 2)
+	require.NoError(t, err)
+	ents, _ := f.eng.sandboxRawEntities(ctx, w)
+	for i := range ents {
+		if ents[i].ObjectName == "库存" {
+			_, err = f.eng.ApplyHypothesis(ctx, 91, "tester", w.ID, ents[i].ID, map[string]any{"available_qty": float64(999)})
+			require.NoError(t, err)
+			break
+		}
+	}
+	text, err := f.eng.SandboxReport(ctx, 91, "tester", w.ID)
+	require.NoError(t, err)
+	for _, section := range []string{
+		"# 沙盘推演报告", "## 世界概要", "## 态势与风险", "## KPI",
+		"## 行动与假设", "## 规则传播", "业务数据库零写入", "假设注入",
+	} {
+		require.Contains(t, text, section, "报告缺章节: %s", section)
+	}
+}
