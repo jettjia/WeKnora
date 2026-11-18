@@ -8,7 +8,7 @@ import { isStreamAuthError } from '@/utils/authRefresh'
 // answer 增量 + complete 终文 + tool 进度回调 + 错误透出,消除轮询竞态。
 
 export interface PanelChatCallbacks {
-  onToolCall?: (tool: string) => void
+  onToolCall?: (tool: string, args?: Record<string, unknown>) => void
 }
 
 export function useAgentPanelChat() {
@@ -49,7 +49,9 @@ export function useAgentPanelChat() {
               if (d.response_type === 'answer' && d.content) {
                 streamingText.value += d.content
               } else if (d.response_type === 'tool_call') {
-                cbs?.onToolCall?.(String(d.data?.tool_name || d.data?.name || 'tool'))
+                const rawArgs = d.data?.arguments
+                const args = rawArgs && typeof rawArgs === 'object' ? rawArgs as Record<string, unknown> : undefined
+                cbs?.onToolCall?.(String(d.data?.tool_name || d.data?.name || 'tool'), args)
               } else if (d.response_type === 'complete') {
                 finalContent = String(d.data?.final_content || streamingText.value || '')
                 resolve(finalContent)

@@ -1,4 +1,4 @@
-finished_product_code,component_name,main_material,material_demand_quantity,planned_date,supply_type
-P-001,主控芯片,M-001,3000,2026-11-01,外购缺口
-P-001,温度传感器,M-002,4000,2026-11-01,外购缺口
-P-001,外壳,M-003,1000,2026-11-01,自制缺口
+id,finished_product_code,component_name,main_material,material_demand_quantity,planned_date,supply_type
+1,P-001,主控芯片,M-001,3000,2026-11-01,外购缺口
+2,P-001,温度传感器,M-002,4000,2026-11-01,外购缺口
+3,P-001,外壳,M-003,1000,2026-11-01,自制缺口

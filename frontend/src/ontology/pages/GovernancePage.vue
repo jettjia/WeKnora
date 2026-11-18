@@ -17,33 +17,27 @@
             <!-- gv1 校验报告:分级统计卡 + 违规明细 + 发布拦截记录 -->
             <t-tab-panel value="report">
                 <template #label>{{ t('kg.gov.report') }}</template>
-                <div class="gv-statgrid">
-                    <div class="gv-stat is-click" :class="{ 'is-on': reportLevel === 'BLOCKER' }" :title="t('kg.gov.clickToFilter')" @click="setLevelFilter('BLOCKER')">
-                        <span>{{ t('kg.gov.blocker') }}</span>
-                        <b class="is-err">{{ report?.blockers ?? 0 }}</b>
-                    </div>
-                    <div class="gv-stat is-click" :class="{ 'is-on': reportLevel === '警告' }" :title="t('kg.gov.clickToFilter')" @click="setLevelFilter('警告')">
-                        <span>{{ t('kg.gov.warn') }}</span>
-                        <b class="is-warn">{{ report?.warnings ?? 0 }}</b>
-                    </div>
-                    <div class="gv-stat is-click" :class="{ 'is-on': reportLevel === '提示' }" :title="t('kg.gov.clickToFilter')" @click="setLevelFilter('提示')">
-                        <span>{{ t('kg.gov.hint') }}</span>
-                        <b class="is-muted">{{ report?.hints ?? 0 }}</b>
-                    </div>
-                    <div class="gv-stat">
-                        <span>{{ t('kg.gov.checkedAt') }}</span>
-                        <b class="gv-stat--time">{{ checkedAtText }}</b>
-                    </div>
-                </div>
                 <div class="gv-panel">
                     <div class="gv-panel__hd">
                         <h4>{{ t('kg.gov.vioDetail') }}</h4>
+                        <div class="gv-pills gv-pills--inline">
+                            <button class="gv-pill" :class="{ 'is-on': reportLevel === 'BLOCKER' }" :title="t('kg.gov.clickToFilter')" @click="setLevelFilter('BLOCKER')">
+                                {{ t('kg.gov.blocker') }} <b>{{ report?.blockers ?? 0 }}</b>
+                            </button>
+                            <button class="gv-pill" :class="{ 'is-on': reportLevel === '警告' }" :title="t('kg.gov.clickToFilter')" @click="setLevelFilter('警告')">
+                                {{ t('kg.gov.warn') }} <b>{{ report?.warnings ?? 0 }}</b>
+                            </button>
+                            <button class="gv-pill" :class="{ 'is-on': reportLevel === '提示' }" :title="t('kg.gov.clickToFilter')" @click="setLevelFilter('提示')">
+                                {{ t('kg.gov.hint') }} <b>{{ report?.hints ?? 0 }}</b>
+                            </button>
+                        </div>
                         <div class="gv-panel__hdr">
-                            <span class="cn-muted">{{ t('kg.gov.vioNote') }}</span>
+                            <span class="cn-muted">{{ t('kg.gov.checkedAt') }}: {{ checkedAtText }}</span>
                             <t-button size="small" variant="outline" :loading="validating" @click="loadReport">{{ t('kg.gov.rerun') }}</t-button>
                             <t-button size="small" variant="text" @click="exportViolationsCsv">{{ t('kg.gov.exportCSV') }}</t-button>
                         </div>
                     </div>
+                    <div class="gv-panel__sub"><span class="cn-muted">{{ t('kg.gov.vioNote') }}</span></div>
                     <t-table row-key="_k" size="small" :data="visibleRows" :columns="vioCols" max-height="380">
                         <template #level="{ row }">
                             <t-tag size="small" variant="light" :theme="row.level === 'BLOCKER' ? 'danger' : row.level === '警告' ? 'warning' : 'default'">{{ row.level }}</t-tag>
@@ -137,7 +131,7 @@
             <t-tab-panel value="align">
                 <template #label>
                     {{ t('kg.gov.align') }}
-                    <t-badge v-if="alignments.length" :count="alignments.length" size="small" />
+                    <span v-if="alignments.length" class="gv-tabcount">{{ alignments.length }}</span>
                 </template>
                 <div class="gv-cols">
                     <div class="gv-panel">
@@ -231,7 +225,7 @@
             <t-tab-panel value="gap">
                 <template #label>
                     {{ t('kg.gov.gap') }}
-                    <t-badge v-if="gapCount" :count="gapCount" size="small" />
+                    <span v-if="gapCount" class="gv-tabcount">{{ gapCount }}</span>
                 </template>
                 <div class="gv-panel">
                     <div class="gv-panel__hd">
@@ -257,7 +251,7 @@
         <t-tab-panel value="approvals">
             <template #label>
                 {{ t('kg.gov.approvals') }}
-                <t-badge v-if="pendingRuns.length" :count="pendingRuns.length" size="small" />
+                <span v-if="pendingRuns.length" class="gv-tabcount">{{ pendingRuns.length }}</span>
             </template>
             <div class="gv-panel">
                 <div class="gv-panel__hd">
@@ -1128,47 +1122,10 @@ function fmtTime(v: string) {
     width: 180px;
 }
 
-.gv-stat.is-click {
-    cursor: pointer;
-    transition: box-shadow 0.15s, background 0.15s;
-}
-
-.gv-stat.is-on {
-    background: var(--td-brand-color-light);
-    box-shadow: inset 0 0 0 1.5px var(--td-brand-color);
-}
-
 .gv-sub {
     color: var(--td-text-color-secondary);
     font-size: 13px;
     margin: 4px 0 0;
-}
-
-.gv-statgrid {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 12px;
-    margin-bottom: 12px;
-}
-
-.gv-stat {
-    background: var(--td-bg-color-container);
-    border: 1px solid var(--td-component-stroke);
-    border-radius: 8px;
-    padding: 12px 16px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-
-    span { color: var(--td-text-color-secondary); font-size: 12px; }
-
-    b { font-size: 26px; }
-
-    .is-err { color: var(--td-error-color); }
-    .is-warn { color: var(--td-warning-color); }
-    .is-muted { color: var(--td-text-color-secondary); }
-
-    .gv-stat--time { font-size: var(--app-text-2xl, 20px); }
 }
 
 .gv-panel {
@@ -1248,6 +1205,32 @@ function fmtTime(v: string) {
     gap: 6px;
     margin-bottom: 10px;
     flex-wrap: wrap;
+}
+
+/* 明细表头内的紧凑统计 pill(替代原顶部大统计卡):不占行、直接联动过滤 */
+.gv-pills--inline {
+    margin-bottom: 0;
+}
+
+/* 页签计数:小号上标胶囊,紧跟文字之后不压字(替代 t-badge 的绝对定位叠字) */
+.gv-tabcount {
+    display: inline-block;
+    margin-left: 5px;
+    min-width: 14px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: var(--td-error-color);
+    color: #fff;
+    font-size: 10px;
+    line-height: 16px;
+    font-weight: 400;
+    text-align: center;
+    vertical-align: 2px;
+}
+
+.gv-pill b {
+    font-weight: 600;
+    margin-left: 2px;
 }
 
 .gv-pill {

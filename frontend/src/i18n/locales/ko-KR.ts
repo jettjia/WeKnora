@@ -1884,6 +1884,7 @@ export default {
       groupWikiEdit: 'Wiki 편집',
       groupWikiIssue: 'Wiki 점검',
       groupData: '데이터 분석',
+      groupSim: '샌드박스 시뮬레이션',
       writeWarning: 'Wiki 내용을 변경합니다',
       dangerTag: '쓰기',
       statusNoKb: '연결된 지식베이스가 없습니다',

@@ -136,6 +136,27 @@ func (t *kgPublishedTool) result(payload any, note, problem string) (*types.Tool
 }
 
 func (t *kgPublishedTool) fail(err error) (*types.ToolResult, error) {
+	// A typed QueryProblem carries its class, machine code, remedy list and
+	// terminal flag so the model can act on the failure instead of guessing:
+	// reshape the request per remedy, or stop and explain the boundary when
+	// terminal=true. Untyped errors keep the legacy single-string behaviour.
+	if qp, ok := ontology.ProblemOf(err); ok {
+		payload := map[string]any{
+			"error_class": qp.Class,
+			"code":        qp.Code,
+			"message":     qp.Message,
+		}
+		if len(qp.Remedy) > 0 {
+			payload["remedy"] = qp.Remedy
+		}
+		if qp.Terminal {
+			payload["terminal"] = true
+		}
+		if qp.Field != "" {
+			payload["field"] = qp.Field
+		}
+		return t.result(payload, "", qp.Message)
+	}
 	return t.result(nil, "", err.Error())
 }
 
@@ -192,7 +213,7 @@ func (t *kgPublishedTool) Execute(ctx context.Context, args json.RawMessage) (*t
 		if err := json.Unmarshal(args, &input); err != nil {
 			return t.fail(fmt.Errorf("parse args: %w", err))
 		}
-		catalog, err := eng.CatalogPublishedViewDetailed(ctx, tenantID, view, t.run.domains, input.DomainID, input.ObjectID, input.Limit, input.Offset, input.IncludeRelations)
+		catalog, err := eng.CatalogPublishedViewDetailed(ctx, tenantID, userID, view, t.run.domains, input.DomainID, input.ObjectID, input.Limit, input.Offset, input.IncludeRelations)
 		if err != nil {
 			return t.fail(err)
 		}

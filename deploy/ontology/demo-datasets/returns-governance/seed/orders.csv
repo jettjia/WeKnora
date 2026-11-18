@@ -1,0 +1,15 @@
+id,customer_id,salesrep_id,org,amount,ordered_at,status,is_deleted,customer_org
+O-1001,C01,S01,orgA,1200.00,2026-10-01 00:00:00.000,completed,0,orgA
+O-1002,C01,S01,orgA,800.50,2026-10-31 23:59:59.999,completed,0,orgA
+O-1003,C02,S02,orgA,1500.00,2026-10-15 12:00:00.000,completed,0,orgA
+O-1004,C03,S01,orgA,900.00,2026-10-12 09:30:00.000,completed,0,orgA
+O-1005,C04,S02,orgA,700.00,2026-10-20 14:00:00.000,completed,0,orgA
+O-1006,C05,S01,orgA,500.00,2026-10-22 16:20:00.000,completed,0,orgA
+O-1007,C06,S02,orgA,90000.01,2026-09-30 23:59:59.999,completed,0,orgA
+O-1008,C06,S02,orgA,90000.02,2026-11-01 00:00:00.000,completed,0,orgA
+O-1009,C06,S02,orgA,90000.03,2026-10-05 08:00:00.000,pending,0,orgA
+O-1010,C06,S02,orgA,90000.04,2026-10-06 08:00:00.000,cancelled,0,orgA
+O-1011,C06,S02,orgA,90000.05,2026-10-07 08:00:00.000,completed,1,orgA
+O-1012,C09,S03,orgB,90000.06,2026-10-08 08:00:00.000,completed,0,orgB
+O-1013,C06,S02,orgA,90000.07,2026-10-09 08:00:00.000,completed,0,orgB
+O-1014,C01,S03,orgB,90000.08,2026-10-10 08:00:00.000,completed,0,orgA

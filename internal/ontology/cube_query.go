@@ -45,14 +45,19 @@ type CubeQueryTimeDimension struct {
 
 // CubeQueryMetadata describes only the returned page, not a full-source count.
 // Partial/unknown coverage must never be interpreted as source completeness.
+// JSON 键名避免 "truncated" 这类歧义词:它表示"按行数上限还有更多行",
+// 不是"数据被截断/损坏"——模型曾把 truncated:true 误读为后者。
 type CubeQueryMetadata struct {
 	Executor       string    `json:"executor"`
 	ArtifactID     string    `json:"artifactId"`
 	ModelVersionID string    `json:"modelVersionId"`
-	Coverage       string    `json:"coverage"`
+	Coverage       string    `json:"row_coverage"`
 	ReturnedRows   int       `json:"returnedRows"`
-	Truncated      bool      `json:"truncated"`
+	Truncated      bool      `json:"more_rows_available"`
 	ObservedAt     time.Time `json:"observedAt"`
+	// RowScope is present when a row-level policy narrowed the result; on an
+	// empty result it explains that the empty page may be scope, not absence.
+	RowScope *CubeRowScopeInfo `json:"rowScope,omitempty"`
 }
 
 type cubeQueryPlan struct {
@@ -126,12 +131,25 @@ func (e *Engine) executeCubeBusinessQuery(ctx context.Context, tenantID uint64, 
 			// Suggesting kg_query_sql here would be wrong: a file connection is
 			// the one kind with no governed row read, so the same failed call
 			// would just happen one tool later.
-			return nil, invalidInput("对象「%s」绑定的是文件连接，没有受治理的行读取通道：kg_query 与 kg_query_sql 都无法读取其实例数据。请告知用户该对象需改为数据库/API/知识库连接并重新发布", view.objectName(business.ObjectID))
+			return nil, problem(&QueryProblem{
+				Class: ProblemChannel, Code: "file_no_row_read",
+				Message:  fmt.Sprintf("对象「%s」绑定的是文件连接，没有受治理的行读取通道：kg_query 与 kg_query_sql 都无法读取其实例数据。请告知用户该对象需改为数据库/API/知识库连接并重新发布", view.objectName(business.ObjectID)),
+				Field:    view.objectName(business.ObjectID),
+				Terminal: true,
+			})
 		}
 		if business.Kind == "aggregate" && (readVia == ReadViaAPI || readVia == ReadViaKB || readVia == ReadViaDuckDB) {
-			return nil, invalidInput("对象「%s」的读取通道是 %s，没有 Cube 映射：kg_query_sql 可以读取受治理样本，但该通道不支持 count/聚合。请告知用户无法给出精确计数", view.objectName(business.ObjectID), readVia)
+			return nil, problem(&QueryProblem{
+				Class: ProblemChannel, Code: "channel_no_aggregate",
+				Message: fmt.Sprintf("对象「%s」的读取通道是 %s，没有 Cube 映射：kg_query_sql 可以读取受治理样本，但该通道不支持 count/聚合。请告知用户无法给出精确计数", view.objectName(business.ObjectID), readVia),
+				Field:   view.objectName(business.ObjectID),
+			})
 		}
-		return nil, invalidInput("对象「%s」在当前发布版本中没有可用的 Cube 映射(readVia=%s)，无法按业务 ID 查询：请先在业务建模中为该对象配置 Cube 映射并重新发布，或改用 kg_query_sql 直接读取已绑定的物理列", view.objectName(business.ObjectID), readVia)
+		return nil, problem(&QueryProblem{
+			Class: ProblemChannel, Code: "no_cube_mapping",
+			Message: fmt.Sprintf("对象「%s」在当前发布版本中没有可用的 Cube 映射(readVia=%s)，无法按业务 ID 查询：请先在业务建模中为该对象配置 Cube 映射并重新发布，或改用 kg_query_sql 直接读取已绑定的物理列", view.objectName(business.ObjectID), readVia),
+			Field:   view.objectName(business.ObjectID),
+		})
 	}
 	if business.Kind == "aggregate" {
 		for _, metricID := range business.MetricIDs {
@@ -142,12 +160,21 @@ func (e *Engine) executeCubeBusinessQuery(ctx context.Context, tenantID uint64, 
 				if metric.ID != metricID || !strings.Contains(strings.ToLower(metric.Expr), " where ") {
 					continue
 				}
-				return nil, invalidInput("指标「%s」是条件指标（%s），当前 Cube measure 不支持 where 过滤：请改用 kg_query_sql 的 count=true 加 filters（仅支持常量等值过滤）；列与列比较的条件当前不可执行", metric.Name, metric.Expr)
+				return nil, problem(&QueryProblem{
+					Class: ProblemMapping, Code: "conditional_metric_unsupported",
+					Message: fmt.Sprintf("指标「%s」是条件指标（%s），当前 Cube measure 不支持 where 过滤：请改用 kg_query_sql 的 count=true 加 filters（仅支持常量等值过滤）；列与列比较的条件当前不可执行", metric.Name, metric.Expr),
+					Field:   metric.Name,
+				})
 			}
 		}
 	}
 	if attr, blocked := unmaskedPIIAttribute(view.attributes[business.ObjectID]); blocked {
-		return nil, invalidInput("对象「%s」包含未脱敏敏感属性「%s」：请先在治理页设置掩码/哈希并重新发布后再查询；受治理问数不会返回明文敏感值", view.objectName(business.ObjectID), attr.Name)
+		return nil, problem(&QueryProblem{
+			Class: ProblemMapping, Code: "unmasked_pii",
+			Message:  fmt.Sprintf("对象「%s」包含未脱敏敏感属性「%s」：请先在治理页设置掩码/哈希并重新发布后再查询；受治理问数不会返回明文敏感值", view.objectName(business.ObjectID), attr.Name),
+			Field:    attr.Name,
+			Terminal: true,
+		})
 	}
 	before, err := e.cubeMaterialFor(ctx, tenantID, userID, view)
 	if err != nil {
@@ -158,7 +185,12 @@ func (e *Engine) executeCubeBusinessQuery(ctx context.Context, tenantID uint64, 
 		return nil, err
 	}
 	if e.cube.loader == nil {
-		return nil, invalidInput("Cube governed execution is unavailable")
+		return nil, problem(&QueryProblem{
+			Class: ProblemUpstream, Code: "execution_unconfigured",
+			Message:  "Cube governed execution is unavailable",
+			Remedy:   []string{"请检查部署中的 Cube 配置；持续失败时向平台管理员反馈"},
+			Terminal: true,
+		})
 	}
 	sec := cubeclient.SecurityContext{Sub: userID, TenantID: tenantID, Groups: []string{"ontology_reader"}, ModelVersionID: view.versionID, ArtifactID: before.Artifact.ID, PolicyRevision: before.PolicyRevision, BindingRevision: before.BindingRevision, EffectiveHash: before.EffectiveHash}
 	start := time.Now()
@@ -197,14 +229,27 @@ func (e *Engine) executeCubeBusinessQuery(ctx context.Context, tenantID uint64, 
 		// the old flat "Cube governed query failed" read as a platform defect and
 		// pushed a model into paging detail rows to recompute.
 		reason, remedy := cubeLoadFailure(loadErr)
-		return nil, invalidInput("Cube 执行受治理查询失败（%s）：%s；不要改用翻页或明细行自行汇总", reason, remedy)
+		return nil, problem(&QueryProblem{
+			Class: ProblemUpstream, Code: "cube_load_failed",
+			Message: fmt.Sprintf("Cube 执行受治理查询失败（%s）：%s；不要改用翻页或明细行自行汇总", reason, remedy),
+		})
 	}
 	if loaded == nil || len(loaded.Data) > plan.query.Limit {
-		return nil, invalidInput("Cube returned an invalid result")
+		return nil, problem(&QueryProblem{
+			Class: ProblemUpstream, Code: "invalid_result",
+			Message:  "Cube returned an invalid result",
+			Remedy:   []string{"请重试一次；持续失败时向平台管理员反馈"},
+			Terminal: true,
+		})
 	}
 	encoded, err := json.Marshal(loaded)
 	if err != nil || len(encoded) > cubeclient.GovernedMaxResponseBytes {
-		return nil, invalidInput("Cube result exceeds response budget")
+		return nil, problem(&QueryProblem{
+			Class: ProblemUpstream, Code: "result_over_budget",
+			Message:  "Cube result exceeds response budget",
+			Remedy:   []string{"请减少输出列、收窄筛选或降低 limit 后重试"},
+			Terminal: false,
+		})
 	}
 	columns := append([]string{}, plan.columns...)
 	if legacyOutputs != nil {
@@ -250,7 +295,61 @@ func (e *Engine) executeCubeBusinessQuery(ctx context.Context, tenantID uint64, 
 	if truncated || plan.query.Offset > 0 {
 		coverage = "partial"
 	}
-	return &QueryResult{Columns: columns, Rows: rows, Fields: plan.fields, Source: "cube", Elapsed: time.Since(start).String(), Metadata: &CubeQueryMetadata{Executor: "cube", ArtifactID: before.Artifact.ID, ModelVersionID: view.versionID, Coverage: coverage, ReturnedRows: len(rows), Truncated: truncated, ObservedAt: time.Now().UTC()}}, nil
+	meta := &CubeQueryMetadata{Executor: "cube", ArtifactID: before.Artifact.ID, ModelVersionID: view.versionID, Coverage: coverage, ReturnedRows: len(rows), Truncated: truncated, ObservedAt: time.Now().UTC()}
+	if rowScope := cubeRowScopeInfo(before, plan.involved); rowScope.Applied {
+		// An empty result under a row-level policy must not read as "no such
+		// data": the model would otherwise retry with different words. Name the
+		// caller's own visible scope (safe: it is the policy applied FOR them).
+		if len(rows) == 0 {
+			rowScope.Note = "返回 0 行可能因行级范围过滤而非数据不存在：当前可见范围见 visibleScope；如需更大范围请向域管理员申请授权"
+		}
+		meta.RowScope = rowScope
+	}
+	return &QueryResult{Columns: columns, Rows: rows, Fields: plan.fields, Source: "cube", Elapsed: time.Since(start).String(), Metadata: meta}, nil
+}
+
+// CubeRowScopeInfo tells the caller which row-level policy narrowed the result.
+// Values are the caller's own scope, applied FOR this caller — naming them
+// leaks nothing about other scopes' data.
+type CubeRowScopeInfo struct {
+	Applied bool `json:"applied"`
+	// VisibleScope renders the applied equals-style filters, e.g.
+	// "客户组织 equals orgA". Capped to keep the payload bounded.
+	VisibleScope []string `json:"visibleScope,omitempty"`
+	// Note is set on an empty result, so "0 rows" is not mistaken for
+	// "the data does not exist".
+	Note string `json:"note,omitempty"`
+}
+
+// cubeRowScopeInfo summarizes the row-level policies of the involved objects.
+func cubeRowScopeInfo(material *cubeMaterial, involved map[string]bool) *CubeRowScopeInfo {
+	info := &CubeRowScopeInfo{}
+	ids := make([]string, 0, len(involved))
+	for id := range involved {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		model := material.Models[id]
+		if model == nil || model.Policy == nil || model.Policy.AllowAll {
+			continue
+		}
+		for _, f := range model.Policy.Filters {
+			name := f.AttributeID
+			if a, ok := model.Attributes[f.AttributeID]; ok && a.Name != "" {
+				name = a.Name
+			}
+			values := f.Values
+			if len(values) > 5 {
+				values = append(append([]string{}, values[:5]...), "…")
+			}
+			if len(info.VisibleScope) < 8 {
+				info.VisibleScope = append(info.VisibleScope, fmt.Sprintf("%s %s %s", name, f.Operator, strings.Join(values, "|")))
+			}
+			info.Applied = true
+		}
+	}
+	return info
 }
 
 // cubeCellValue accepts the scalar shapes Cube returns and renders a JSON
@@ -302,36 +401,39 @@ func (e *Engine) cubeQueryDomains(ctx context.Context, tenantID uint64, userID s
 // answer. That is exactly the ungoverned re-processing the tool text forbids,
 // and it happened because the error could not be acted on.
 func cubeQueryShapeError(b CubeBusinessQuery) error {
+	shape := func(code, message string) error {
+		return problem(&QueryProblem{Class: ProblemShape, Code: code, Message: message})
+	}
 	if b.Kind != "detail" && b.Kind != "aggregate" {
-		return invalidInput("kind 必须为 detail 或 aggregate，收到 %q", b.Kind)
+		return shape("invalid_kind", fmt.Sprintf("kind 必须为 detail 或 aggregate，收到 %q", b.Kind))
 	}
 	if b.Limit < 0 || b.Offset < 0 || b.Offset > cubeclient.GovernedMaxOffset {
-		return invalidInput("limit 必须 >= 0，offset 必须介于 0 和 %d 之间", cubeclient.GovernedMaxOffset)
+		return shape("invalid_paging", fmt.Sprintf("limit 必须 >= 0，offset 必须介于 0 和 %d 之间", cubeclient.GovernedMaxOffset))
 	}
 	if len(b.RelationIDs) > 32 || len(b.Filters) > 32 || len(b.Order) > 32 || len(b.AttributeIDs)+len(b.GroupByIDs)+len(b.MetricIDs) > 32 {
-		return invalidInput("relationIds/filters/order 各最多 32 项，attributeIds+groupByIds+metricIds 合计最多 32 项")
+		return shape("budget_exceeded", "relationIds/filters/order 各最多 32 项，attributeIds+groupByIds+metricIds 合计最多 32 项")
 	}
 	if b.Kind == "detail" {
 		if len(b.MetricIDs) > 0 {
-			return invalidInput("detail 查询不接受 metricIds：detail 返回明细行，聚合口径请改用 kind=aggregate 并只传 metricIds")
+			return shape("detail_with_metrics", "detail 查询不接受 metricIds：detail 返回明细行，聚合口径请改用 kind=aggregate 并只传 metricIds")
 		}
 		if len(b.GroupByIDs) > 0 {
-			return invalidInput("detail 查询不接受 groupByIds：按维度分组请改用 kind=aggregate 并设置 groupByIds")
+			return shape("detail_with_groupby", "detail 查询不接受 groupByIds：按维度分组请改用 kind=aggregate 并设置 groupByIds")
 		}
 		if len(b.AttributeIDs) == 0 {
-			return invalidInput("detail 查询缺少 attributeIds：请至少选择一个已发布属性ID")
+			return shape("detail_missing_attributes", "detail 查询缺少 attributeIds：请至少选择一个已发布属性ID")
 		}
 		if b.TimeDimension != nil && b.TimeDimension.Granularity != "" {
-			return invalidInput("detail 查询不接受 timeDimension.granularity：时间粒度请改用 kind=aggregate，detail 只接受 timeDimension.dateRange")
+			return shape("detail_time_granularity", "detail 查询不接受 timeDimension.granularity：时间粒度请改用 kind=aggregate，detail 只接受 timeDimension.dateRange")
 		}
 		return nil
 	}
 	// aggregate
 	if len(b.AttributeIDs) > 0 {
-		return invalidInput("aggregate 查询不接受 attributeIds（收到 %d 个）：聚合口径只传 metricIds；需要按某属性分组请把它放进 groupByIds，需要看明细行请改用 kind=detail", len(b.AttributeIDs))
+		return shape("aggregate_with_attributes", fmt.Sprintf("aggregate 查询不接受 attributeIds（收到 %d 个）：聚合口径只传 metricIds；需要按某属性分组请把它放进 groupByIds，需要看明细行请改用 kind=detail", len(b.AttributeIDs)))
 	}
 	if len(b.MetricIDs) == 0 {
-		return invalidInput("aggregate 查询缺少 metricIds：请从 kg_catalog 的对象指标中选至少一个已发布 metric_id")
+		return shape("aggregate_missing_metrics", "aggregate 查询缺少 metricIds：请从 kg_catalog 的对象指标中选至少一个已发布 metric_id")
 	}
 	return nil
 }
@@ -385,8 +487,16 @@ func cubeLoadFailure(err error) (reason, remedy string) {
 // member is on a published object this caller may read, more than one object is
 // involved, and relationIds is empty. Everything else keeps the opaque refusal.
 func cubeJoinPathError(view *PublishedReadView, material *cubeMaterial, b CubeBusinessQuery, allowed map[string]bool) error {
+	opaque := func() error {
+		return problem(&QueryProblem{
+			Class: ProblemAuthorization, Code: "object_not_readable",
+			Message:  cubeOpaqueRefusal,
+			Remedy:   []string{"用 kg_catalog 确认当前身份可读的对象与字段", "如确需该对象，向域管理员申请读取策略"},
+			Terminal: true,
+		})
+	}
 	if len(b.RelationIDs) > 0 || view == nil || material == nil {
-		return invalidInput("Invalid or unauthorized Cube business query")
+		return opaque()
 	}
 	objects := map[string]bool{b.ObjectID: true}
 	for _, id := range append(append([]string{}, b.AttributeIDs...), b.GroupByIDs...) {
@@ -400,7 +510,7 @@ func cubeJoinPathError(view *PublishedReadView, material *cubeMaterial, b CubeBu
 	}
 	delete(objects, "")
 	if len(objects) <= 1 {
-		return invalidInput("Invalid or unauthorized Cube business query")
+		return opaque()
 	}
 	names := make([]string, 0, len(objects))
 	for id := range objects {
@@ -408,12 +518,247 @@ func cubeJoinPathError(view *PublishedReadView, material *cubeMaterial, b CubeBu
 		// Naming an object the caller cannot read would turn this message into a
 		// cross-domain existence oracle; fall back to the opaque refusal.
 		if !exists || owner.Status != ObjectPublished || !allowed[owner.DomainID] {
-			return invalidInput("Invalid or unauthorized Cube business query")
+			return opaque()
 		}
 		names = append(names, owner.Name)
 	}
 	sort.Strings(names)
-	return invalidInput("本次查询同时引用了 %s 的属性，但未提供 relationIds：跨对象取数必须显式声明已发布的连接路径，请先用 kg_catalog(domainId, includeRelations=true) 查该域的关系 ID 后放入 relationIds，或把查询拆成按对象分别查询", strings.Join(names, "、"))
+	return problem(&QueryProblem{
+		Class: ProblemShape, Code: "relation_path_required",
+		Message: fmt.Sprintf("本次查询同时引用了 %s 的属性，但未提供 relationIds：跨对象取数必须显式声明已发布的连接路径，请先用 kg_catalog(domainId, includeRelations=true) 查该域的关系 ID 后放入 relationIds，或把查询拆成按对象分别查询", strings.Join(names, "、")),
+		Remedy: []string{"用 kg_catalog(domainId=…, includeRelations=true) 获取关系ID", "把关系ID放入 relationIds，或拆成按对象分别查询"},
+	})
+}
+
+// cubeDuplicateMemberProblem rejects a publication whose Cube mapping declares
+// the same business ID twice. The caller cannot fix this by reshaping the
+// request; it is a mapping defect that an author must republish.
+func cubeDuplicateMemberProblem() *QueryProblem {
+	return &QueryProblem{
+		Class: ProblemMapping, Code: "duplicate_member",
+		Message:  "发布物的 Cube 映射存在重复成员定义，无法构建查询计划；请修正该对象的 Cube 映射并重新发布",
+		Terminal: true,
+	}
+}
+
+// cubeMemberName resolves the ontology name of a referenced member, for error
+// text only. Empty when the member is not in the caller's readable material —
+// in that case the problem must not name it.
+func cubeMemberName(material *cubeMaterial, members map[string]cubeQueryMember, id string) string {
+	m, ok := members[id]
+	if !ok || material == nil {
+		return ""
+	}
+	model := material.Models[m.objectID]
+	if model == nil {
+		return ""
+	}
+	if a, exists := model.Attributes[id]; exists {
+		return a.Name
+	}
+	return ""
+}
+
+// cubeMemberProblem explains why a referenced member cannot be used, to the
+// extent the caller already sees it. An ID outside the caller's material stays
+// opaque (class invalid_member): "does not exist" and "not granted" are
+// indistinguishable by design. A member the caller CAN see may be named — its
+// own catalog entry (mask, usable flags) already discloses as much.
+func cubeMemberProblem(view *PublishedReadView, material *cubeMaterial, members map[string]cubeQueryMember, allowed map[string]bool, id, usage string) *QueryProblem {
+	// Unknown members keep the opaque refusal text — "does not exist", "wrong
+	// object" and "not granted" must stay indistinguishable. The structured
+	// class/code/remedy tell the model what to do without changing the text.
+	unknown := &QueryProblem{
+		Class: ProblemInvalidMember, Code: "member_unknown",
+		Message: cubeOpaqueRefusal,
+		Remedy:  []string{"用 kg_catalog(objectId=…) 获取当前身份可用的字段与指标ID", "确认该成员属于本次查询的对象或已声明的连接"},
+	}
+	m, ok := members[id]
+	if !ok {
+		return unknown
+	}
+	model := material.Models[m.objectID]
+	if model == nil {
+		// The member's object lost its read policy between material builds:
+		// keep the opaque authorization refusal.
+		return &QueryProblem{
+			Class: ProblemAuthorization, Code: "object_not_readable",
+			Message:  cubeOpaqueRefusal,
+			Terminal: true,
+		}
+	}
+	if m.metric != nil {
+		return cubeMetricProblem(view, model, m.metric, usage)
+	}
+	a, exists := model.Attributes[id]
+	if !exists {
+		return unknown
+	}
+	// Mirrors the planner's attribute() checks; keep the order in sync.
+	// 白名单先于脱敏:掩码但不在读取策略的字段,真实原因是 not_in_read_policy——
+	// 若先报脱敏并声称"可作为明细输出列",模型会照文案重试明细输出再撞墙。
+	if !cubeHasID(model.Policy.AttributeIDs, id) {
+		return &QueryProblem{
+			Class: ProblemNotInPolicy, Code: "not_in_read_policy",
+			Message: fmt.Sprintf("字段「%s」不在当前身份的读取策略白名单内，不能%s；kg_catalog 中该字段 usable=false", a.Name, usage),
+			Remedy:  []string{"用 kg_catalog 查看 usable=true 的字段", "如确需该字段，向域管理员申请扩展读取策略"},
+			Field:   a.Name,
+		}
+	}
+	if a.Mask != "" {
+		return &QueryProblem{
+			Class: ProblemMaskedField, Code: "masked_field_restricted",
+			Message: fmt.Sprintf("字段「%s」已脱敏：可用于明细输出列（值以掩码返回）；不可用于%s（分组/筛选/排序/聚合/指标输入会泄露脱敏前的顺序或分布）", a.Name, usage),
+			Remedy:  []string{"把它加入 attributeIds 作为明细列输出（掩码值）", "分组/筛选/排序/聚合改用其他未脱敏字段"},
+			Field:   a.Name,
+		}
+	}
+	if o, exists := view.objects[m.objectID]; !exists || o.Status != ObjectPublished || !allowed[o.DomainID] {
+		return &QueryProblem{
+			Class: ProblemAuthorization, Code: "object_not_readable",
+			Message:  cubeOpaqueRefusal,
+			Terminal: true,
+		}
+	}
+	return &QueryProblem{
+		Class: ProblemUpstream, Code: "member_unexpected",
+		Message:  cubeOpaqueRefusal,
+		Terminal: true,
+	}
+}
+
+// cubeMetricProblem explains why a referenced metric cannot aggregate. Mirrors
+// the planner's metric() rules — keep both in sync.
+func cubeMetricProblem(view *PublishedReadView, model *cubeEffectiveModel, spec *cubemodel.MetricSpec, usage string) *QueryProblem {
+	name := ""
+	for _, m := range view.state.Metrics {
+		if m.ID == spec.ID {
+			name = m.Name
+			break
+		}
+	}
+	if name == "" {
+		name = spec.ID
+	}
+	typeProblem := func(detail string) *QueryProblem {
+		return &QueryProblem{
+			Class: ProblemMapping, Code: "metric_type_unsupported",
+			Message: fmt.Sprintf("指标「%s」无法聚合：%s；请修正该指标定义并重新发布，或改用其他指标", name, detail),
+			Field:   name,
+		}
+	}
+	if !cubeHasID(model.Policy.MetricIDs, spec.ID) {
+		return &QueryProblem{
+			Class: ProblemNotInPolicy, Code: "metric_not_in_policy",
+			Message: fmt.Sprintf("指标「%s」不在当前身份的读取策略白名单内，不能%s；kg_catalog 中该指标 usable=false", name, usage),
+			Remedy:  []string{"用 kg_catalog 查看 usable=true 的指标", "如确需该指标，向域管理员申请扩展读取策略"},
+			Field:   name,
+		}
+	}
+	switch spec.Type {
+	case "count":
+		if spec.AttributeID != "" {
+			return typeProblem("count 指标不应绑定属性")
+		}
+	case "sum", "avg", "min", "max":
+		input := ""
+		usable := false
+		for _, a := range model.Object.Attributes {
+			if a.ID != spec.AttributeID {
+				continue
+			}
+			ont, exists := model.Attributes[a.ID]
+			usable = exists && ont.Mask == "" && cubeHasID(model.Policy.AttributeIDs, a.ID) && a.Type == "number"
+			if exists && ont.Name != "" {
+				// Only name the input when the caller can see it; an attribute
+				// missing from the ontology must not be named.
+				input = ont.Name
+			} else if exists {
+				input = a.ID
+			}
+		}
+		if !usable {
+			if input == "" {
+				return typeProblem("其输入属性不可用（未发布或已不存在）")
+			}
+			return typeProblem(fmt.Sprintf("其输入属性「%s」不可用（不存在、已脱敏、不在读取策略内或类型不是 number）", input))
+		}
+	default:
+		return typeProblem(fmt.Sprintf("不支持的指标类型 %q（仅支持 count/sum/avg/min/max）", spec.Type))
+	}
+	// Even count can reveal masked grain or require a masked join key.
+	for _, pk := range model.Object.PrimaryKeyIDs {
+		if a, ok := model.Attributes[pk]; !ok || a.Mask != "" || !cubeHasID(model.Policy.AttributeIDs, pk) {
+			return &QueryProblem{
+				Class: ProblemNotInPolicy, Code: "primary_key_not_readable",
+				Message: fmt.Sprintf("指标「%s」依赖对象主键列，而主键列不可读（缺失、脱敏或不在读取策略内），无法执行聚合", name),
+				Remedy:  []string{"请为该对象补齐可读主键并重新发布，或改用其他指标"},
+				Field:   name,
+			}
+		}
+	}
+	if o, exists := view.objects[model.Object.ID]; !exists || o.Status != ObjectPublished {
+		return &QueryProblem{
+			Class: ProblemAuthorization, Code: "object_not_readable",
+			Message:  cubeOpaqueRefusal,
+			Terminal: true,
+		}
+	}
+	return &QueryProblem{
+		Class: ProblemUpstream, Code: "member_unexpected",
+		Message:  cubeOpaqueRefusal,
+		Terminal: true,
+	}
+}
+
+// cubeMetricUsable reports whether the caller's own policy lets this metric
+// aggregate, using the same rules the query planner enforces in buildCubeQuery's
+// metric() closure (and its error explainer cubeMetricProblem). Keep all three
+// in sync. reason is a catalog usableReason code, empty when usable.
+func cubeMetricUsable(model *cubeEffectiveModel, metricID string) (bool, string) {
+	if model == nil || model.Policy == nil {
+		return false, "object_policy_missing"
+	}
+	if !cubeHasID(model.Policy.MetricIDs, metricID) {
+		return false, "metric_not_in_policy"
+	}
+	var spec *cubemodel.MetricSpec
+	for i := range model.Object.Metrics {
+		if model.Object.Metrics[i].ID == metricID {
+			spec = &model.Object.Metrics[i]
+			break
+		}
+	}
+	if spec == nil {
+		return false, "metric_not_published"
+	}
+	switch spec.Type {
+	case "count":
+		if spec.AttributeID != "" {
+			return false, "metric_type_unsupported"
+		}
+	case "sum", "avg", "min", "max":
+		inputOK := false
+		for _, a := range model.Object.Attributes {
+			if a.ID != spec.AttributeID {
+				continue
+			}
+			ont, exists := model.Attributes[a.ID]
+			inputOK = exists && ont.Mask == "" && cubeHasID(model.Policy.AttributeIDs, a.ID) && a.Type == "number"
+		}
+		if !inputOK {
+			return false, "metric_input_unusable"
+		}
+	default:
+		return false, "metric_type_unsupported"
+	}
+	// Even count can reveal masked grain or require a masked join key.
+	for _, pk := range model.Object.PrimaryKeyIDs {
+		if a, ok := model.Attributes[pk]; !ok || a.Mask != "" || !cubeHasID(model.Policy.AttributeIDs, pk) {
+			return false, "primary_key_not_readable"
+		}
+	}
+	return true, ""
 }
 
 // memberObject reports which object an artifact member ID belongs to, or "".
@@ -439,9 +784,24 @@ func memberObject(material *cubeMaterial, id string) string {
 	return ""
 }
 
+// cubeOpaqueRefusal is the single authorization-refusal message. It is
+// deliberately identical for "does not exist", "not published", "not granted"
+// and "wrong object", so a caller cannot probe which IDs it lacks. The typed
+// QueryProblem around it adds class/code/remedy without changing the text.
+const cubeOpaqueRefusal = "Invalid or unauthorized Cube business query"
+
 func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusinessQuery, allowed map[string]bool) (*cubeQueryPlan, error) {
+	// Opaque authorization refusal: identical for "does not exist", "not
+	// published" and "no grants", so a caller cannot probe which IDs it lacks.
+	// Class and terminal only tell the model to stop reshaping the request and
+	// explain the boundary instead of trial-and-error.
 	fail := func() (*cubeQueryPlan, error) {
-		return nil, invalidInput("Invalid or unauthorized Cube business query")
+		return nil, problem(&QueryProblem{
+			Class: ProblemAuthorization, Code: "object_not_readable",
+			Message: cubeOpaqueRefusal,
+			Remedy:  []string{"用 kg_catalog 确认当前身份可读的对象与字段", "如确需该对象，向域管理员申请读取策略"},
+			Terminal: true,
+		})
 	}
 	// A request that is malformed on its own terms (shape, mutually exclusive
 	// fields, over-budget lists) gets a specific message naming what to change.
@@ -451,7 +811,12 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 		return nil, err
 	}
 	if material == nil || material.Artifact == nil {
-		return fail()
+		return nil, problem(&QueryProblem{
+			Class: ProblemUpstream, Code: "material_unavailable",
+			Message:  "Cube 查询素材不可用（发布物或读取策略加载失败），无法执行本次查询",
+			Remedy:   []string{"请稍后重试；持续失败时向平台管理员反馈"},
+			Terminal: true,
+		})
 	}
 	limit := b.Limit
 	if limit == 0 || limit > 100 {
@@ -473,7 +838,7 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 			for _, a := range model.Object.Attributes {
 				if a.ID == entry.ID {
 					if _, exists := members[a.ID]; exists {
-						return fail()
+						return nil, cubeDuplicateMemberProblem()
 					}
 					copy := a
 					members[a.ID] = cubeQueryMember{objectID: objectID, member: entry.Member, attr: &copy}
@@ -484,13 +849,19 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 			for _, m := range model.Object.Metrics {
 				if m.ID == entry.ID {
 					if _, exists := members[m.ID]; exists {
-						return fail()
+						return nil, cubeDuplicateMemberProblem()
 					}
 					copy := m
 					members[m.ID] = cubeQueryMember{objectID: objectID, member: entry.Member, metric: &copy}
 				}
 			}
 		}
+	}
+	// A member the request referenced cannot be used: explain why to the extent
+	// the caller already sees it (its own material / catalog), never turning an
+	// unknown ID into an existence oracle.
+	failMember := func(id, usage string) (*cubeQueryPlan, error) {
+		return nil, problem(cubeMemberProblem(view, material, members, allowed, id, usage))
 	}
 	var attribute func(string) (cubeQueryMember, bool)
 	attribute = func(id string) (cubeQueryMember, bool) {
@@ -584,8 +955,14 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 			if !ok {
 				m, mask, ok = maskedOutput(id)
 			}
-			if !ok || !add(id, m) {
-				return fail()
+			if !ok {
+				return failMember(id, "作为明细输出列")
+			}
+			if !add(id, m) {
+				return nil, problem(&QueryProblem{
+					Class: ProblemShape, Code: "duplicate_attribute",
+					Message: "attributeIds 中存在重复的属性ID，请去重后重试",
+				})
 			}
 			if mask != "" {
 				plan.masked[id] = mask
@@ -604,7 +981,10 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 				continue
 			}
 			m, ok := attribute(pk)
-			if !ok || !add(pk, m) {
+			if !ok {
+				return failMember(pk, "作为主键列参与明细去重分页")
+			}
+			if !add(pk, m) {
 				return fail()
 			}
 			plan.query.Dimensions = append(plan.query.Dimensions, m.member)
@@ -615,23 +995,42 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 		}
 		for _, id := range b.GroupByIDs {
 			m, ok := attribute(id)
-			if !ok || !add(id, m) {
-				return fail()
+			if !ok {
+				return failMember(id, "作为分组维度")
+			}
+			if !add(id, m) {
+				return nil, problem(&QueryProblem{
+					Class: ProblemShape, Code: "duplicate_group_by",
+					Message: "groupByIds 中存在重复的属性ID，请去重后重试",
+				})
 			}
 			plan.query.Dimensions = append(plan.query.Dimensions, m.member)
 		}
 		for _, id := range b.MetricIDs {
 			m, ok := metric(id)
-			if !ok || !add(id, m) {
-				return fail()
+			if !ok {
+				return failMember(id, "作为聚合指标")
+			}
+			if !add(id, m) {
+				return nil, problem(&QueryProblem{
+					Class: ProblemShape, Code: "duplicate_metric",
+					Message: "metricIds 中存在重复的指标ID，请去重后重试",
+				})
 			}
 			plan.query.Measures = append(plan.query.Measures, m.member)
 		}
 	}
 	for _, f := range b.Filters {
 		m, ok := attribute(f.AttributeID)
-		if !ok || !cubeValidFilter(f) {
-			return fail()
+		if !ok {
+			return failMember(f.AttributeID, "作为筛选条件")
+		}
+		if !cubeValidFilter(f) {
+			return nil, problem(&QueryProblem{
+				Class: ProblemShape, Code: "invalid_filter",
+				Message: "筛选条件非法：operator 仅支持 equals/notEquals/contains/in（values 非空）、gt/gte/lt/lte（恰好 1 个值）、set/notSet（不带 values）、inDateRange（恰好 2 个值），且 values 最多 100 项、单项最长 1024 字符",
+				Field:   cubeMemberName(material, members, f.AttributeID),
+			})
 		}
 		operator := f.Operator
 		if operator == "in" {
@@ -644,17 +1043,37 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 	}
 	if td := b.TimeDimension; td != nil {
 		m, ok := attribute(td.AttributeID)
-		if !ok || m.attr.Type != "time" || (len(td.DateRange) != 0 && !cubeDateRange(td.DateRange)) {
-			return fail()
+		if !ok {
+			return failMember(td.AttributeID, "作为时间维度")
+		}
+		if m.attr.Type != "time" {
+			return nil, problem(&QueryProblem{
+				Class: ProblemShape, Code: "time_dimension_not_time",
+				Message: fmt.Sprintf("时间维度字段的类型不是 time（实际 %s），无法按时间过滤或分组；请改用对象上类型为 time 的属性", m.attr.Type),
+				Field:   cubeMemberName(material, members, td.AttributeID),
+			})
+		}
+		if len(td.DateRange) != 0 && !cubeDateRange(td.DateRange) {
+			return nil, problem(&QueryProblem{
+				Class: ProblemShape, Code: "invalid_date_range",
+				Message: "timeDimension.dateRange 必须恰好是两个合法日期（起、止），例如 [\"2026-10-01\",\"2026-10-31\"]",
+				Field:   cubeMemberName(material, members, td.AttributeID),
+			})
 		}
 		switch td.Granularity {
 		case "", "second", "minute", "hour", "day", "week", "month", "quarter", "year":
 		default:
-			return fail()
+			return nil, problem(&QueryProblem{
+				Class: ProblemShape, Code: "invalid_time_granularity",
+				Message: fmt.Sprintf("timeDimension.granularity 仅支持 second/minute/hour/day/week/month/quarter/year，收到 %q", td.Granularity),
+			})
 		}
 		if td.Granularity != "" {
 			if selected[td.AttributeID] {
-				return fail()
+				return nil, problem(&QueryProblem{
+					Class: ProblemShape, Code: "duplicate_time_column",
+					Message: "时间维度字段已在输出列中，不能同时作为分组时间粒度；请从 groupByIds/attributeIds 中去掉它",
+				})
 			}
 			selected[td.AttributeID] = true
 			plan.columns = append(plan.columns, td.AttributeID)
@@ -663,7 +1082,10 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 		plan.query.TimeDimensions = []cubeclient.GovernedTimeDimension{{Dimension: m.member, DateRange: append([]string{}, td.DateRange...), Granularity: td.Granularity}}
 	}
 	if len(plan.columns) > 32 {
-		return fail()
+		return nil, problem(&QueryProblem{
+			Class: ProblemShape, Code: "output_budget_exceeded",
+			Message: "输出列超过 32 个上限（attributeIds + groupByIds + 时间粒度列合计）；请精简输出列或拆分查询",
+		})
 	}
 	plan.fields = cubeQueryFields(view, material, members, plan.columns, b.TimeDimension)
 	rootSelected := false
@@ -673,7 +1095,10 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 		}
 	}
 	if !rootSelected {
-		return fail()
+		return nil, problem(&QueryProblem{
+			Class: ProblemShape, Code: "root_column_required",
+			Message: "查询没有包含根对象的任何输出列：请至少输出根对象的一个属性（明细）或指标（聚合），或把它加入分组",
+		})
 	}
 	inherited, ok := cubeInheritedRelations(material, b)
 	if !ok {
@@ -703,7 +1128,7 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 		}
 		key, ok := attribute(join.ToAttributeID)
 		if !ok {
-			return fail()
+			return failMember(join.ToAttributeID, "作为继承行范围的连接键")
 		}
 		plan.query.Filters = append(plan.query.Filters, cubeclient.GovernedFilter{Member: key.member, Operator: "set"})
 		// A target the caller also joined explicitly keeps the normal detail
@@ -715,20 +1140,82 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 	for id := range plan.involved {
 		model := material.Models[id]
 		if model.Mapping.Grain.Kind != "primary_key" || len(model.Mapping.Grain.AttributeIDs) == 0 {
-			return fail()
+			return nil, problem(&QueryProblem{
+				Class: ProblemMapping, Code: "grain_not_primary_key",
+				Message:  "参与查询的对象映射缺少主键粒度（grain 非 primary_key），无法保证明细去重与稳定分页；请修正该对象的 Cube 映射并重新发布",
+				Terminal: true,
+			})
 		}
 		for _, pk := range model.Mapping.Grain.AttributeIDs {
-			if _, ok := attribute(pk); !ok || (b.Kind == "detail" && !inheritedOnly[id] && !selected[pk]) {
-				return fail()
+			if _, ok := attribute(pk); !ok {
+				return failMember(pk, "作为主键列")
+			}
+			if b.Kind == "detail" && !inheritedOnly[id] && !selected[pk] {
+				return nil, problem(&QueryProblem{
+					Class: ProblemShape, Code: "joined_primary_key_not_selected",
+					Message: fmt.Sprintf("跨对象明细查询要求输出对象「%s」的主键列「%s」用于去重分页：请把该主键属性加入 attributeIds", view.objectName(id), cubeMemberName(material, members, pk)),
+					Field:   cubeMemberName(material, members, pk),
+				})
 			}
 		}
 	}
 	ordered := map[string]bool{}
 	for _, o := range b.Order {
 		m, exists := members[o.MemberID]
+		if !exists {
+			return failMember(o.MemberID, "作为排序依据")
+		}
 		// Sorting by a masked column would reveal the order of hidden values.
-		if !exists || !selected[o.MemberID] || plan.masked[o.MemberID] != "" || ordered[o.MemberID] || (o.Direction != "asc" && o.Direction != "desc") {
-			return fail()
+		// The check runs before the selected check on purpose: telling the model
+		// to "output the column first" would only move it into the same wall one
+		// round later. The masked attribute is caller-visible (it can be output
+		// as a masked detail column), so naming it is safe.
+		if model := material.Models[m.objectID]; model != nil {
+			if a, ok := model.Attributes[o.MemberID]; ok && a.Mask != "" {
+				// 白名单先于脱敏:掩码但不在读取策略的字段连明细输出都会被拒,
+				// 此处不能声称"可以作为明细列输出"——那是模型重试的诱因。
+				if !cubeHasID(model.Policy.AttributeIDs, o.MemberID) {
+					return nil, problem(&QueryProblem{
+						Class: ProblemNotInPolicy, Code: "not_in_read_policy",
+						Message: fmt.Sprintf("字段「%s」不在当前身份的读取策略白名单内，不能作为排序依据；kg_catalog 中该字段 usable=false", a.Name),
+						Remedy:  []string{"用 kg_catalog 查看 usable=true 的字段", "如确需该字段，向域管理员申请扩展读取策略"},
+						Field:   a.Name,
+					})
+				}
+				return nil, problem(&QueryProblem{
+					Class: ProblemMaskedField, Code: "masked_field_not_sortable",
+					Message: fmt.Sprintf("字段「%s」已脱敏：可用于明细输出列（值以掩码返回）；不可用于排序（会泄露脱敏前值的顺序）。排序请改用其他未脱敏字段，或不排序", a.Name),
+					Remedy:  []string{"改用未脱敏字段排序", "去掉排序参数，仅输出该列的脱敏值"},
+					Field:   a.Name,
+				})
+			}
+		}
+		if plan.masked[o.MemberID] != "" {
+			return nil, problem(&QueryProblem{
+				Class: ProblemMaskedField, Code: "masked_field_not_sortable",
+				Message: "排序字段已脱敏：按它排序会泄露脱敏前值的顺序，因此不允许；请改用其他未脱敏字段排序",
+			})
+		}
+		if !selected[o.MemberID] {
+			return nil, problem(&QueryProblem{
+				Class: ProblemShape, Code: "order_column_not_selected",
+				Message: "排序列必须是本次查询已输出的字段：先把它加入 attributeIds（明细）或 groupByIds（聚合），再按它排序",
+				Field:   cubeMemberName(material, members, o.MemberID),
+			})
+		}
+		if ordered[o.MemberID] {
+			return nil, problem(&QueryProblem{
+				Class: ProblemShape, Code: "duplicate_order",
+				Message: "同一字段重复出现在排序中，请去重",
+				Field:   cubeMemberName(material, members, o.MemberID),
+			})
+		}
+		if o.Direction != "asc" && o.Direction != "desc" {
+			return nil, problem(&QueryProblem{
+				Class: ProblemShape, Code: "invalid_order_direction",
+				Message: fmt.Sprintf("排序方向仅支持 asc|desc，收到 %q", o.Direction),
+				Field:   cubeMemberName(material, members, o.MemberID),
+			})
 		}
 		ordered[o.MemberID] = true
 		plan.query.Order = append(plan.query.Order, cubeclient.GovernedOrder{Member: m.member, Direction: o.Direction})

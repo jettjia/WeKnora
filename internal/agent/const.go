@@ -72,7 +72,9 @@ const (
 
 	// maxConsecutiveFailedToolCalls is the number of identical failed tool
 	// calls allowed before the model is asked to switch tools or strategies.
-	maxConsecutiveFailedToolCalls = 3
+	// 2 次就干预:结构化错误的 remedy 一次就能修好,连续两次同一错误基本是
+	// 在无方向地重试,第三次只会烧 token(外部复测发现的同错重试案例)。
+	maxConsecutiveFailedToolCalls = 2
 
 	// maxConsecutiveLengthRounds is how many rounds in a row may be cut off at
 	// the completion-token cap before the loop gives up. A truncated answer

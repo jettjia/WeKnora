@@ -1,0 +1,13 @@
+id,order_id,org,customer_org,amount,reason_code,requested_at,status,is_deleted
+R-101,O-1001,orgA,orgA,400.30,quality,2026-10-11 10:00:00.000,approved,0
+R-102,O-1002,orgA,orgA,200.20,no_reason,2026-10-18 10:00:00.000,approved,0
+R-103,O-1003,orgA,orgA,600.50,quality,2026-10-16 10:00:00.000,approved,0
+R-104,O-1004,orgA,orgA,350.00,quality,2026-10-13 10:00:00.000,approved,0
+R-105,O-1005,orgA,orgA,300.00,no_reason,2026-10-21 10:00:00.000,approved,0
+R-106,O-1006,orgA,orgA,150.00,out_of_stock,2026-10-23 10:00:00.000,approved,0
+R-107,O-1007,orgA,orgA,90000.11,quality,2026-10-25 10:00:00.000,pending,0
+R-108,O-1009,orgA,orgA,90000.12,no_reason,2026-10-26 10:00:00.000,approved,1
+R-109,O-1012,orgB,orgB,90000.13,quality,2026-10-27 10:00:00.000,approved,0
+R-110,O-1013,orgA,orgB,90000.14,quality,2026-10-28 10:00:00.000,approved,0
+R-111,O-1014,orgB,orgA,90000.15,no_reason,2026-10-29 10:00:00.000,approved,0
+R-999,O-1006,orgA,orgA,800.00,quality,2026-10-30 10:00:00.000,draft,0

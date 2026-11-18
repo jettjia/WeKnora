@@ -705,6 +705,7 @@ type WorldConfig struct {
 	TickMinutes     int        `json:"tickMinutes"`     // 1 tick = 多少分钟模拟时间
 	SamplePerObject int        `json:"samplePerObject"` // 每对象克隆实体上限(≤50)
 	Kpis            []WorldKpi `json:"kpis"`            // 场景 KPI 定义
+	Origin          string     `json:"origin,omitempty"` // 创建来源:agent-sim=智能体一次性 what-if 世界(新建时自动归档同域上一个)
 }
 
 // WorldKpi 场景 KPI:对世界内某对象某属性做聚合。

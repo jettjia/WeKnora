@@ -8124,6 +8124,7 @@ export default {
       groupWikiEdit: 'Wiki編集',
       groupWikiIssue: 'Wikiレビュー',
       groupData: 'データ分析',
+      groupSim: 'サンドボックス推演',
       writeWarning: 'Wikiの内容を変更します',
       dangerTag: '書き込み',
       statusNoKb: 'ナレッジベースが紐付けられていません',

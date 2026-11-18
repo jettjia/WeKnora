@@ -43,13 +43,6 @@
           </t-dropdown-menu>
         </t-dropdown>
 
-        <select v-model="autoRun" class="bg-slate-800 border border-slate-700 rounded px-2 py-0.5 text-slate-300 text-[11px] focus:outline-none cursor-pointer disabled:opacity-40"
-          :disabled="!worldId || archived">
-          <option value="">自动执行: 关</option>
-          <option value="2000">每 2 秒</option>
-          <option value="5000">每 5 秒</option>
-        </select>
-
         <button class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition disabled:opacity-40"
           :disabled="!worldId || archived" @click="saveCpQuick">保存检查点</button>
 
@@ -128,17 +121,8 @@
     <div class="h-24 shrink-0 bg-[var(--sbx-panel)] border-b border-slate-800 px-4 py-2 grid grid-cols-12 gap-2.5 items-stretch">
       <!-- 卡1 推进控制 -->
       <div class="col-span-2 bg-slate-900/80 border border-slate-800 rounded-lg p-2 flex flex-col justify-between">
-        <div class="flex items-center gap-2">
-          <button class="flex-1 py-1 px-2 rounded font-medium flex items-center justify-center gap-1 shadow-sm transition disabled:opacity-40"
-            :class="autoRun ? 'bg-amber-600 hover:bg-amber-500 text-white' : 'bg-blue-600 hover:bg-blue-500 text-white'"
-            :disabled="!worldId || archived" @click="toggleAuto">
-            <Pause v-if="autoRun" class="w-3 h-3" /><Play v-else class="w-3 h-3" />
-            <span>{{ autoRun ? '暂停推演' : '自动推进' }}</span>
-          </button>
-          <label class="flex items-center gap-1 text-[10px] text-slate-500 cursor-not-allowed" title="v1:分叉请用「检查点」保存与对比">
-            <input type="checkbox" disabled class="rounded bg-slate-800 border-slate-700" />
-            <span>全分支</span>
-          </label>
+        <div class="text-[9px] text-slate-500 truncate" title="what-if 推演由 AI 对话驱动;手动步进用于专家检查世界状态">
+          what-if 推演 → 右侧 AI 对话提问
         </div>
         <div class="flex items-center gap-1.5 my-1">
           <button class="flex-1 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-mono transition text-[11px] disabled:opacity-40"
@@ -148,6 +132,9 @@
         </div>
         <div class="text-[10px] text-slate-400 font-mono leading-tight truncate">
           <div>Tick: <b class="text-cyan-400 font-bold">{{ tick }}</b> · 阶段: <b class="text-purple-400 font-bold">{{ curStage }}/{{ propStages.length }}</b></div>
+          <div class="text-[9px] truncate" :class="pendingEventCount ? 'text-emerald-400' : 'text-amber-400'">
+            {{ pendingEventCount ? `待执行事件 ${pendingEventCount} 条` : '无待执行事件:推进不会产生业务变化' }}
+          </div>
           <div class="text-[9px] text-slate-500">sim_time: {{ fmtTime(st?.world?.simTime) }}</div>
         </div>
       </div>
@@ -407,6 +394,19 @@
 
                 <div v-for="(ob, i) in observations" :key="'ob' + i" class="p-2 rounded-lg bg-[var(--sbx-inset)] border border-slate-800 text-[10px] text-amber-300/90 flex items-start gap-1.5">
                   <AlertTriangle class="w-3 h-3 mt-0.5 shrink-0" /><span>{{ ob }}</span>
+                </div>
+
+                <!-- 推演结论:AI 对话跑完推演后,结论按世界挂到这里,看传播链时直接对照 -->
+                <div v-if="simConclusion && simConclusion.worldId === worldId"
+                  class="p-2.5 rounded-lg bg-cyan-950/30 border border-cyan-500/30 space-y-1">
+                  <div class="flex items-center justify-between">
+                    <span class="font-semibold text-xs text-cyan-300 flex items-center gap-1">
+                      <Sparkles class="w-3 h-3" /> 推演结论
+                    </span>
+                    <span class="text-[10px] text-slate-500 font-mono">{{ simConclusion.at }}</span>
+                  </div>
+                  <p class="text-slate-200 text-[11px] leading-relaxed whitespace-pre-wrap max-h-64 overflow-y-auto">{{ simConclusion.text }}</p>
+                  <p class="text-[10px] text-slate-500">来自右侧 AI 推演对话 · 沙盘模拟结果,业务库零写入</p>
                 </div>
               </div>
             </template>
@@ -839,11 +839,11 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useTheme } from '@/composables/useTheme'
 import {
   AlertTriangle, Bookmark, ChevronDown, ChevronLeft, ChevronRight, Clock, Columns, Maximize2, Minimize2,
-  Pause, Play, Plus, RefreshCw,
+  Plus, RefreshCw, Sparkles,
 } from 'lucide-vue-next'
 import AiCockpit from './AiCockpit.vue'
 import OverviewTab from './tabs/OverviewTab.vue'
@@ -852,7 +852,7 @@ import PropagationTab from './tabs/PropagationTab.vue'
 import InstancesTab from './tabs/InstancesTab.vue'
 import {
   actApplying, actDlg, actForm, actPreviewing, actions, activeWorlds, addKpiRow, adoptForkWorld, adoptRule,
-  archived, archivedWorlds, archOpen, autoRun, checkpoints, cmpA, cmpB, cmpDlg, cmpResult, cpDlg, cpName,
+  archived, archivedWorlds, archOpen, checkpoints, cmpA, cmpB, cmpDlg, cmpResult, cpDlg, cpName,
   creating, curStage, curWorld, currentTickEffects, deadlineEvent, doApply, doArchive, doCancelEvent,
   doCompare, doCreateWorld, doExportReport, doHypothesis, doPreview, doRestore, doSaveCp, doSaveKpis,
   doSaveRule, doSchedule, doStep, doApplyScenario,
@@ -862,7 +862,7 @@ import {
   loadWorlds, newDlg, newForm, observations, openCps, openNewWorld, openRule, openSuggest, opLabel,
   pendingEvents, pickAction, posture, postureLabel, propStages, refreshAll, removeKpiRow, removeRule,
   reportExporting, ruleDlg, ruleForm,
-  ruleSaving, rules, scenarioApplying, scenarios, selectedSubTab, st, stepping, stopAuto, sugDlg,
+  ruleSaving, rules, scenarioApplying, scenarios, selectedSubTab, simConclusion, st, stepping, sugDlg,
   suggestions, switchWorld, tick,
   tickStats, toggleRule, topRisks, violatedCount, worldId, worlds,
 } from './useSandbox'
@@ -933,10 +933,9 @@ function startDrag(kind: 'left' | 'trace' | 'ai', e: MouseEvent) {
 
 // ---- 头部/状态条交互 ----
 function toggleRight() { rightOpen.value = !rightOpen.value; persistLayout() }
-function toggleAuto() {
-  if (!worldId.value || archived.value) return
-  autoRun.value = autoRun.value ? '' : '2000'
-}
+// 待执行事件数:0 条时手动步进只会推进时间,不会产生任何业务变化——
+// 必须让用户在推进前就知道,否则"Step"看起来就是"点了没效果"。
+const pendingEventCount = computed(() => (st.value?.pendingEvents || []).length)
 function saveCpQuick() { void doSaveCp() }
 function onActionsMenu(v: string | number) {
   const a = actions.value.find((x) => x.id === String(v))
@@ -988,7 +987,6 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   document.removeEventListener('fullscreenchange', onFullChange)
   if (offFork) offFork()
-  stopAuto()
 })
 </script>
 

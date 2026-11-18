@@ -14,7 +14,7 @@ var kgCatalogTool = BaseTool{
 - No arguments: domains and their published object counts.
 - domainId: published objects in that domain, each with attribute/metric/relation counts.
 - domainId + includeRelations=true: every published relation inside that domain, in one call. Use this to list a domain's relations instead of paging each object.
-- objectId: one object's attributes (id/name/type/note), metrics (id/name) and relations.
+- objectId: one object's attributes (id/name/type/note/usable/usableReason), metrics (id/name/usable/usableReason) and relations.
 Use this first when you need to know what exists, then kg_search for a specific term and kg_query for data.
 Returns only the current publication and the caller's authorized domains; never SQL, physical bindings, Cube members or workspace models.
 - Each object carries readVia: cube | db | api | kb | duckdb | file | mixed | none.
@@ -26,6 +26,9 @@ Returns only the current publication and the caller's authorized domains; never 
   - none → no usable binding in this publication.
 Never claim a published object is unqueryable before checking readVia, and never send a non-cube object to kg_query.
 - Attribute notes often carry the unit or value semantics ("MB", "秒", "0=停用 1=在用"). Report the unit from the note; never invent one. If the note is empty and the unit is not otherwise stated, say the unit is undeclared instead of guessing.
+
+## Usability gate (check BEFORE probing)
+Attributes and metrics carry usable + usableReason. When a question touches another person's data, cross-organization entities, or sensitive/masked fields, read the catalog entry first: usable=false (for example masked_field_output_only, not_in_read_policy, masked column) means the governed read will refuse. Answer from the reason directly — state the limitation and the visible scope — instead of probing kg_query/kg_query_sql with different words. After a terminal refusal, stop; do not retry the same field through other tools.
 
 ## Relations
 Each relation carries id, name, fromObject/fromObjectId, toObject/toObjectId, cardinality (1:N, N:1, 1:1, N:M), viaType (fk, derived, api, ...) and via — how the rows actually meet, for example "orders.customer_id → customers.id".
@@ -42,6 +45,13 @@ Draft domains, draft objects and draft attributes are not part of a publication,
 When this run's ontology binding covers fewer domains than the publication contains, the response carries "scopedTo" with "publishedDomains", "visibleDomains" and the binding.
 Report the visible set as what this assistant can access, never as everything the system contains: say the binding limits this run instead of claiming other domains do not exist,
 and suggest rebinding to the full set when the user expects more.
+
+## Usable flags (per-caller, decide before you query)
+An object detail's attributes/metrics may carry "usable" and "usableReason", computed from YOUR OWN read policy for this run — they tell you how you can use each member before you hit a rejection:
+- usable=true → use it normally for output, groupBy, filter, order and metrics.
+- usable=true with usableReason="masked_field_output_only" → the field is masked: you may put it in attributeIds as a detail output column (values come back masked), but it cannot group, filter, order or feed a metric.
+- usable=false with usableReason="not_in_read_policy" / "metric_not_in_policy" / "object_policy_missing" → not in your read policy: do NOT put it into a query. Tell the user it is outside the current read policy and that they can ask a domain administrator for access, instead of retrying with different spellings.
+Pick usable members first; a usable=false member stays visible in the catalog but the query planner will reject it. The flags describe your own policy and leak nothing about other identities.
 
 ## Masked fields
 An attribute's "mask" value is a policy marker, not data. Quote it exactly as returned (for example 产品名称 mask:"mask"); never turn it into a sample value and never present a masked example as the real value.`,

@@ -83,6 +83,25 @@ func (e *Engine) PublishedDomainIDs(ctx context.Context, tenantID uint64) ([]str
 	return ids, nil
 }
 
+// PublishedDomainNameToID maps the published domains' names to their stable
+// IDs. Bindings and request-level context may carry either form; callers that
+// must compare a caller-supplied domain ID against a name-keyed binding use
+// this to normalize. Names are unique within a publication; a name that is
+// absent simply maps to nothing.
+func (e *Engine) PublishedDomainNameToID(ctx context.Context, tenantID uint64) (map[string]string, error) {
+	view, err := e.LoadPublishedReadView(ctx, tenantID, "")
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(view.state.Domains))
+	for _, d := range view.state.Domains {
+		if d.Name != "" {
+			out[d.Name] = d.ID
+		}
+	}
+	return out, nil
+}
+
 // LoadPublishedReadView loads exactly the requested publication, or resolves
 // latest once. It never repairs legacy/incomplete snapshots from the workspace.
 func (e *Engine) LoadPublishedReadView(ctx context.Context, tenantID uint64, versionID string) (*PublishedReadView, error) {

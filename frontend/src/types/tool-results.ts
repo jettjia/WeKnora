@@ -38,7 +38,24 @@ export type DisplayType =
     | 'run_operation'
     | 'search_weknora_docs'
     | 'read_weknora_doc'
-    | 'work_wait';
+    | 'work_wait'
+    // kg tools compared in ToolResultRenderer (rendered via KgToolResult).
+    | 'kg_search'
+    | 'kg_query_sql'
+    | 'kg_trace_path'
+    | 'kg_get_subgraph'
+    | 'kg_enhance_rag'
+    | 'kg_list_actions'
+    | 'kg_run_action'
+    | 'sim_list_worlds'
+    | 'sim_create_world'
+    | 'sim_get_state'
+    | 'sim_inject_hypothesis'
+    | 'sim_preview_action'
+    | 'sim_apply_action'
+    | 'sim_step_world'
+    | 'sim_compare'
+    | 'sim_report';
 
 // Search result item
 export interface SearchResultItem {

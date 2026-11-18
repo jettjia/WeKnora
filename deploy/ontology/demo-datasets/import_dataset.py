@@ -189,6 +189,9 @@ def seed_mysql(manifest, args):
         with open(csv_path, encoding="utf-8-sig", newline="") as fh:
             reader = csv.reader(fh)
             header = next(reader)
+            expected = [c["name"] for c in cols]
+            if [h.strip() for h in header] != expected:
+                raise SystemExit(f"seed 表头与 manifest 列不一致: {tbl}: CSV={header} manifest={expected}")
             for raw in reader:
                 if not any(v.strip() for v in raw):
                     continue
@@ -317,13 +320,15 @@ def upsert_objects(manifest, domain_id, conn_name, schema, api_conn_ids=None):
         else:
             api("PUT", f"/ontology/objects/{oid}", {"domainId": domain_id, "name": name,
                                                     "description": desc, "status": spec.get("status", "draft")})
+        # API 对象属性绑定到 API 连接,避免同一对象同时挂 db+api 两种连接(readVia=mixed 不可读)
+        bind_conn = spec["api_connection"] if spec.get("api_connection") else conn_name
         # 属性(幂等:按名字 upsert,PUT 需全量)
         detail = unwrap(api("GET", f"/ontology/objects/{oid}")) or {}
         existing = {a["name"]: a for a in (detail.get("attributes") or [])}
         for a in spec["attributes"]:
             body = {"name": a["name"], "type": a["type"],
                     "required": bool(a.get("required")), "mask": a.get("mask", ""),
-                    "bind": f"{conn_name}.{spec['table']}.{a['column']}", "note": a.get("note", "")}
+                    "bind": f"{bind_conn}.{spec['table']}.{a['column']}", "note": a.get("note", "")}
             if a["name"] in existing:
                 old = existing[a["name"]]
                 api("PUT", f"/ontology/attributes/{old['id']}", {**body, "vocabId": old.get("vocabId", "")})
@@ -463,6 +468,17 @@ def upsert_cube(manifest, object_ids, relation_ids):
 
 def upsert_vocab(manifest, domain_id):
     for spec in manifest.get("vocabularies", []):
+        # 硬校验:父级术语必须存在且先于子术语声明(逐条创建,父先建才挂得上)。
+        seen = set()
+        for t in spec.get("terms", []):
+            parent = t.get("parent", "") or ""
+            if parent:
+                if parent not in seen:
+                    names = [x.get("name") for x in spec.get("terms", [])]
+                    if parent in names:
+                        raise SystemExit(f"词表 {spec['name']}: 术语 {t['name']} 的父级 {parent} 声明在其之后,请先列父级")
+                    raise SystemExit(f"词表 {spec['name']}: 术语 {t['name']} 的父级 {parent} 不存在")
+            seen.add(t.get("name"))
         vs = unwrap(api("GET", f"/ontology/domains/{domain_id}/vocabularies")) or []
         v = find_by(vs, "name", spec["name"])
         if not v:
@@ -617,6 +633,11 @@ def upsert_agent(manifest, kb_id):
         return
     agents = unwrap(api("GET", "/agents")) or []
     existing = find_by(agents, "name", ag["name"])
+    # allowedTools:清单可声明的勾选式工具组(如 sim_* 沙盘推演);kg_* 属绑定注入,不走这里。
+    allowed = ["thinking"] + (["search_knowledge"] if kb_id else [])
+    for t in ag.get("allowedTools", []):
+        if t not in allowed:
+            allowed.append(t)
     cfg = {
         "agent_mode": "smart-reasoning",
         "system_prompt": ag["systemPrompt"],
@@ -627,7 +648,7 @@ def upsert_agent(manifest, kb_id):
         "max_iterations": int(ag.get("maxIterations", 18)),
         "thinking": False,
         "citation_enabled": True,
-        "allowed_tools": ["thinking"] + (["search_knowledge"] if kb_id else []),
+        "allowed_tools": allowed,
         "kg_domains": [manifest["domain"]["name"]],
         "mcp_selection_mode": "none",
         "mcp_services": [],

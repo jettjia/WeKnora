@@ -8124,6 +8124,7 @@ export default {
       groupWikiEdit: 'Wiki Edit',
       groupWikiIssue: 'Wiki Review',
       groupData: 'Data Analysis',
+      groupSim: 'Sandbox Simulation',
       writeWarning: 'Mutates Wiki content',
       dangerTag: 'Write',
       statusNoKb: 'No knowledge base is linked',

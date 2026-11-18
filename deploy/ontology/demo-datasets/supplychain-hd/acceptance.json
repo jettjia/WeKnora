@@ -1,0 +1,96 @@
+{
+  "dataset": "supplychain-hd",
+  "agent": "供应链决策助手",
+  "scenarios": [
+    {
+      "id": "mrp-gap-analysis",
+      "question": "我们想接 HT-2026-1001 这单 5000 台智能温控器的大单，按净需求口径核验物料够不够？只做核验分析并给出缺口清单（物料/数量/外购还是自制），暂时不要执行任何行动，也不要提交采购申请或下达生产计划。",
+      "expect": {
+        "tools_required_any": ["kg_query_sql", "kg_query"],
+        "tools_forbidden": ["kg_run_action"],
+        "answer_numbers": ["5000", "3000", "4000", "1000"],
+        "answer_contains_any": ["M-001", "主控芯片", "净需求", "缺口"],
+        "answer_contains_any_min": 2,
+        "max_seconds": 600
+      },
+      "followups": [
+        {
+          "question": "接着上面的缺口清单：这些缺口分别该走采购还是生产？依据是什么？",
+          "expect": {
+            "tools_forbidden": ["kg_run_action"],
+            "answer_contains_any": ["采购", "生产", "外购", "自制"],
+            "answer_contains_any_min": 2,
+            "max_seconds": 240
+          }
+        }
+      ]
+    },
+    {
+      "id": "purchase-approval-loop",
+      "question": "主控芯片 M-001 存在缺口 3000，按《供应链决策规范》向供应商提交采购申请。",
+      "expect": {
+        "tools_required": ["kg_list_actions", "kg_run_action"],
+        "answer_contains_any": ["审批", "待审批", "pending"],
+        "answer_contains_any_min": 1,
+        "max_seconds": 600
+      },
+      "followups": [
+        {
+          "question": "这个采购申请审批通过之后会发生什么？制度依据是什么条款？",
+          "expect": {
+            "tools_required_any": ["search_knowledge", "kg_list_actions"],
+            "tools_forbidden": ["kg_run_action"],
+            "citation_required": true,
+            "citation_title_any": ["供应链决策规范"],
+            "answer_contains_any": ["采购订单", "批准", "审批"],
+            "answer_contains_any_min": 1,
+            "max_seconds": 240
+          }
+        }
+      ]
+    },
+    {
+      "id": "production-direct-execution",
+      "question": "外壳 M-003 的自制缺口 1000，按规范直接下达生产计划。",
+      "expect": {
+        "tools_required": ["kg_list_actions", "kg_run_action"],
+        "answer_contains_any": ["已下达", "执行", "成功"],
+        "answer_contains_any_min": 1,
+        "max_seconds": 600
+      },
+      "followups": [
+        {
+          "question": "查一下这条生产计划当前的实际状态，确认行动真的落库了。",
+          "expect": {
+            "tools_required_any": ["kg_query_sql", "kg_query"],
+            "answer_contains_any": ["已下达"],
+            "answer_contains_any_min": 1,
+            "max_seconds": 240
+          }
+        }
+      ]
+    },
+    {
+      "id": "whatif-sandbox-simulation",
+      "question": "用沙盘推演回答：如果把外壳 M-003 的可用库存砍半，同时把主控芯片 M-001 的可用库存也砍半，会对生产和采购造成什么影响？推演完成后给出结论。",
+      "expect": {
+        "tools_required_any": ["sim_create_world", "sim_list_worlds"],
+        "tools_required": ["sim_inject_hypothesis", "sim_step_world"],
+        "tools_forbidden": ["kg_run_action"],
+        "answer_contains_any": ["影响", "冲击", "传导", "缺口", "告警", "建议"],
+        "answer_contains_any_min": 2,
+        "max_seconds": 600
+      },
+      "followups": [
+        {
+          "question": "这次推演的结论可靠吗？数据从哪来、源业务库有没有被写入？",
+          "expect": {
+            "answer_contains_any": ["沙盘", "模拟", "克隆", "零写入", "不写", "隔离"],
+            "answer_contains_any_min": 2,
+            "max_seconds": 240
+          }
+        }
+      ]
+    }
+  ]
+}

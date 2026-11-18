@@ -1,0 +1,8 @@
+id,name,org,phone,credit_level
+C01,Shared,orgA,13800000001,A
+C02,Shared,orgA,13800000002,B
+C03,Charlie,orgA,13800000003,A
+C04,Delta,orgA,13800000004,B
+C05,Echo,orgA,13800000005,C
+C06,Foxtrot,orgA,13800000006,B
+C09,Shared,orgB,13900000009,C

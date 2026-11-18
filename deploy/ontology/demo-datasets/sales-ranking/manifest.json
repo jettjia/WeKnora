@@ -5,7 +5,7 @@
   "connection": {
     "name": "销售验收演示库",
     "dbType": "mysql",
-    "host": "127.0.0.1",
+    "host": "172.28.0.1",
     "port": 13306,
     "database": "demo_sales_acceptance",
     "username": "root"
@@ -20,23 +20,56 @@
       "csv": "customers.csv",
       "pk": "id",
       "columns": [
-        {"name": "id", "type": "VARCHAR(16)"},
-        {"name": "name", "type": "VARCHAR(64)"},
-        {"name": "org", "type": "VARCHAR(16)"}
+        {
+          "name": "id",
+          "type": "VARCHAR(16)"
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR(64)"
+        },
+        {
+          "name": "org",
+          "type": "VARCHAR(16)"
+        }
       ]
     },
     "orders": {
       "csv": "orders.csv",
       "pk": "id",
       "columns": [
-        {"name": "id", "type": "BIGINT"},
-        {"name": "customer_id", "type": "VARCHAR(16)"},
-        {"name": "org", "type": "VARCHAR(16)"},
-        {"name": "amount", "type": "DECIMAL(18,2)"},
-        {"name": "ordered_at", "type": "DATETIME(3)"},
-        {"name": "status", "type": "VARCHAR(16)"},
-        {"name": "is_deleted", "type": "TINYINT(1)"},
-        {"name": "customer_org", "type": "VARCHAR(16)"}
+        {
+          "name": "id",
+          "type": "BIGINT"
+        },
+        {
+          "name": "customer_id",
+          "type": "VARCHAR(16)"
+        },
+        {
+          "name": "org",
+          "type": "VARCHAR(16)"
+        },
+        {
+          "name": "amount",
+          "type": "DECIMAL(18,2)"
+        },
+        {
+          "name": "ordered_at",
+          "type": "DATETIME(3)"
+        },
+        {
+          "name": "status",
+          "type": "VARCHAR(16)"
+        },
+        {
+          "name": "is_deleted",
+          "type": "TINYINT(1)"
+        },
+        {
+          "name": "customer_org",
+          "type": "VARCHAR(16)"
+        }
       ]
     }
   },
@@ -46,9 +79,24 @@
       "table": "customers",
       "description": "客户主数据；同名客户以客户ID区分",
       "attributes": [
-        {"name": "客户ID", "column": "id", "type": "string", "required": true},
-        {"name": "客户名称", "column": "name", "type": "string", "required": true},
-        {"name": "客户组织", "column": "org", "type": "string", "required": true}
+        {
+          "name": "客户ID",
+          "column": "id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "客户名称",
+          "column": "name",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "客户组织",
+          "column": "org",
+          "type": "string",
+          "required": true
+        }
       ]
     },
     {
@@ -56,14 +104,55 @@
       "table": "orders",
       "description": "订单头；金额为订单头金额，避免订单行重复累计",
       "attributes": [
-        {"name": "订单ID", "column": "id", "type": "integer", "required": true},
-        {"name": "客户ID", "column": "customer_id", "type": "string", "required": true},
-        {"name": "订单组织", "column": "org", "type": "string", "required": true},
-        {"name": "金额", "column": "amount", "type": "decimal", "required": true},
-        {"name": "下单时间", "column": "ordered_at", "type": "date", "required": true},
-        {"name": "状态", "column": "status", "type": "string", "required": true},
-        {"name": "是否删除", "column": "is_deleted", "type": "integer", "required": true},
-        {"name": "客户组织", "column": "customer_org", "type": "string", "required": true, "note": "订单所属客户的当前组织，用于让订单行范围同时约束客户归属"}
+        {
+          "name": "订单ID",
+          "column": "id",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "name": "客户ID",
+          "column": "customer_id",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "订单组织",
+          "column": "org",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "金额",
+          "column": "amount",
+          "type": "decimal",
+          "required": true
+        },
+        {
+          "name": "下单时间",
+          "column": "ordered_at",
+          "type": "date",
+          "required": true
+        },
+        {
+          "name": "状态",
+          "column": "status",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "是否删除",
+          "column": "is_deleted",
+          "type": "integer",
+          "required": true
+        },
+        {
+          "name": "客户组织",
+          "column": "customer_org",
+          "type": "string",
+          "required": true,
+          "note": "订单所属客户的当前组织，用于让订单行范围同时约束客户归属"
+        }
       ]
     }
   ],
@@ -100,8 +189,15 @@
       "订单": {
         "primaryKey": "订单ID",
         "metrics": [
-          {"metric": "销售额", "aggregation": "sum", "attribute": "金额"},
-          {"metric": "订单数", "aggregation": "count"}
+          {
+            "metric": "销售额",
+            "aggregation": "sum",
+            "attribute": "金额"
+          },
+          {
+            "metric": "订单数",
+            "aggregation": "count"
+          }
         ],
         "joins": [
           {
@@ -117,21 +213,67 @@
     "policies": {
       "订单": {
         "subject": "@current",
-        "attributes": ["订单ID", "客户ID", "订单组织", "金额", "下单时间", "状态", "是否删除", "客户组织"],
-        "metrics": ["销售额", "订单数"],
+        "attributes": [
+          "订单ID",
+          "客户ID",
+          "订单组织",
+          "金额",
+          "下单时间",
+          "状态",
+          "是否删除",
+          "客户组织"
+        ],
+        "metrics": [
+          "销售额",
+          "订单数"
+        ],
         "filters": [
-          {"attribute": "订单组织", "operator": "equals", "values": ["orgA"]},
-          {"attribute": "客户组织", "operator": "equals", "values": ["orgA"]},
-          {"attribute": "状态", "operator": "equals", "values": ["completed"]},
-          {"attribute": "是否删除", "operator": "equals", "values": ["0"]}
+          {
+            "attribute": "订单组织",
+            "operator": "equals",
+            "values": [
+              "orgA"
+            ]
+          },
+          {
+            "attribute": "客户组织",
+            "operator": "equals",
+            "values": [
+              "orgA"
+            ]
+          },
+          {
+            "attribute": "状态",
+            "operator": "equals",
+            "values": [
+              "completed"
+            ]
+          },
+          {
+            "attribute": "是否删除",
+            "operator": "equals",
+            "values": [
+              "0"
+            ]
+          }
         ]
       },
       "客户": {
         "subject": "@current",
-        "attributes": ["客户ID", "客户名称", "客户组织"],
+        "attributes": [
+          "客户ID",
+          "客户名称",
+          "客户组织"
+        ],
         "metrics": [],
         "filters": [
-          {"attribute": "客户组织", "operator": "equals", "values": ["orgA"]}
+          {
+            "attribute": "客户组织",
+            "operator": "equals",
+            "values": [
+              "orgA"
+            ]
+          }
         ]
       }
     }
@@ -144,16 +286,22 @@
   "agent": {
     "name": "销售分析助手",
     "description": "按发布的本体模型统计销售并引用口径文档",
-    "systemPrompt": "你是销售分析助手。查询业务数据时必须先使用 kg_search 找到已发布的对象、属性和指标稳定 ID，再用 kg_query 按这些 ID 查询；不要编造字段或直接写 SQL。kg_search 是关键词匹配：每次只用一个精确业务词（如“订单”“客户”“销售额”“订单数”），不要用空格拼接多个词；若返回 0，改用对象或指标的准确名称再搜一次，不要反复换词。凡是合计、计数、排名、按客户/时间分组的问题，必须使用 kg_query 的 kind=aggregate，并设置 metricIds、groupByIds；需要客户维度时把已发布的客户关系 ID 放进 relationIds；时间范围放进 timeDimension，月度分组使用 granularity=month；排序使用 order，金额相同时按客户ID升序。禁止用 detail 明细手工汇总代替聚合。明细查询必须包含对象主键属性。只输出当前范围允许的对象；关联对象不在范围内的行不得计入结果。解释统计口径时使用 search_knowledge/read_document 并引用真实文档片段。说明数据观察范围和不确定性，不得声称实时或完整源库总量。",
+    "systemPrompt": "你是销售分析助手。查询业务数据时必须先使用 kg_search 找到已发布的对象、属性和指标稳定 ID，再用 kg_query 按这些 ID 查询；不要编造字段或直接写 SQL。kg_search 是关键词匹配：每次只用一个精确业务词（如“订单”“客户”“销售额”“订单数”），不要用空格拼接多个词；若返回 0，改用对象或指标的准确名称再搜一次，不要反复换词。凡是合计、计数、排名、按客户/时间分组的问题，必须使用 kg_query 的 kind=aggregate，并设置 metricIds、groupByIds；需要客户维度时把已发布的客户关系 ID 放进 relationIds；时间范围放进 timeDimension，月度分组使用 granularity=month；排序使用 order，金额相同时按客户ID升序。按客户分组时必须以客户ID属性为分组依据并同时展示客户ID，同名客户不得按名称合并。禁止用 detail 明细手工汇总代替聚合。明细查询必须包含对象主键属性。只输出当前范围允许的对象；关联对象不在范围内的行不得计入结果。解释统计口径时使用 search_knowledge/read_document 并引用真实文档片段。说明数据观察范围和不确定性，不得声称实时或完整源库总量。\n沙盘推演类问题（用户问「如果…会怎样/冲击多大/假设」）：用 sim_* 工具走 克隆世界→注入假设→推进→对比→报告 流程。最终回答必须包含：① 针对问题的直接结论；② 前后对比的关键数字（来自 sim_compare/sim_report）；③ 传导解释（L1 直接变化 / L2 规则级联）；④ 具体业务建议（下一步怎么办）；⑤ 声明这是沙盘模拟结果、业务库零写入。不要只复述执行了哪些工具步骤。\n查询效率与边界：涉及他人/跨组织/脱敏字段的问题，先用 kg_catalog 查目标对象与字段的 usable 和 usableReason，usable=false 或收到 terminal 错误时直接按原因作答并说明可见范围，不要换词反复试探；只调用本对话已启用的工具，列表里没有的工具（如未启用 read_document）不要尝试调用。判断某人/某单/某物是否在可见范围（存在性/可见性问题）：对目标对象做一次列表查询（主键+名称列，必要时加组织列）即可回答，不要跨对象展开明细，不要用 kg_trace_path 绕路，不要逐属性试探。",
+
     "maxIterations": 24,
     "chatModelHint": "",
-    "rerankModelHint": ""
+    "rerankModelHint": "",
+    "allowedTools": ["sim_list_worlds", "sim_create_world", "sim_get_state", "sim_inject_hypothesis",
+      "sim_preview_action", "sim_apply_action", "sim_step_world", "sim_compare", "sim_report"]
   },
   "cqs": [
     {
       "question": "2026年10月各客户的有效销售金额和订单数是多少？",
       "answerable": "auto",
-      "objects": ["订单", "客户"]
+      "objects": [
+        "订单",
+        "客户"
+      ]
     }
   ]
 }

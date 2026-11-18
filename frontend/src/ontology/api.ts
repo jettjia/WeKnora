@@ -1323,6 +1323,7 @@ export interface SimWorld {
   config?: WorldConfig
   retentionHours: number
   createdBy?: string
+  createdAt?: string
   updatedAt?: string
 }
 

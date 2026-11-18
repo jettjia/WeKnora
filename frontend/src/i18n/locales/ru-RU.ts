@@ -1884,6 +1884,7 @@ export default {
       groupWikiEdit: 'Редактирование Wiki',
       groupWikiIssue: 'Проверка Wiki',
       groupData: 'Анализ данных',
+      groupSim: 'Симуляция песочницы',
       writeWarning: 'Изменяет содержимое Wiki',
       dangerTag: 'Запись',
       statusNoKb: 'База знаний не подключена',

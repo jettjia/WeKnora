@@ -41,7 +41,6 @@ func TestExecuteLoopPromptsForAlternativeAfterRepeatedFailedToolCall(t *testing.
 	model := &mockChat{responses: []mockResponse{
 		failedToolResponse("call-1"),
 		failedToolResponse("call-2"),
-		failedToolResponse("call-3"),
 		{chunks: []types.StreamResponse{{
 			ResponseType: types.ResponseTypeAnswer,
 			Content:      "I will try another approach.",
@@ -61,15 +60,16 @@ func TestExecuteLoopPromptsForAlternativeAfterRepeatedFailedToolCall(t *testing.
 
 	require.NoError(t, err)
 	require.True(t, state.IsComplete)
-	require.Equal(t, 3, tool.calls, "identical failed calls must be bounded before trying again")
-	require.Len(t, model.calls, 4)
+	require.Equal(t, 2, tool.calls, "two identical failed calls already trigger the strategy nudge")
+	require.Len(t, model.calls, 3)
 
 	var retryGuidance strings.Builder
-	for _, message := range model.calls[3] {
+	for _, message := range model.calls[2] {
 		if message.Role == "user" {
 			retryGuidance.WriteString(message.Content)
 		}
 	}
-	require.Contains(t, retryGuidance.String(), "Do not call it again with those arguments")
-	require.Contains(t, retryGuidance.String(), "Switch to a different tool or use another approach")
+	require.Contains(t, retryGuidance.String(), "with the same failure")
+	require.Contains(t, retryGuidance.String(), "Do not keep varying the arguments to the same tool")
+	require.Contains(t, retryGuidance.String(), "stop retrying and explain")
 }

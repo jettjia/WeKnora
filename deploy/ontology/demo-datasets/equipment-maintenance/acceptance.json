@@ -1,0 +1,31 @@
+{
+  "dataset": "equipment-maintenance",
+  "agent": "设备维保助手",
+  "scenarios": [
+    {
+      "id": "sensor-api-alarm-sampling",
+      "question": "查询IoT传感器平台的实时数据，列出当前处于告警(alarm)状态的设备及其设备编号，不要把warning状态的设备混进来。",
+      "expect": {
+        "tools_required_any": ["kg_query_sql", "kg_query"],
+        "tools_forbidden": ["kg_run_action"],
+        "tool_text_contains": ["IoT传感器平台"],
+        "answer_contains_any": ["EQ-005", "数控车床C1"],
+        "answer_contains_any_min": 1,
+        "max_seconds": 240
+      }
+    },
+    {
+      "id": "equipment-ledger-db-count",
+      "question": "设备台账里一共登记了多少台设备？另外查一下 EQ-014 这台设备的安装位置和运行小时数。",
+      "expect": {
+        "tools_required_any": ["kg_query_sql", "kg_query"],
+        "tools_forbidden": ["kg_run_action"],
+        "tool_text_contains": ["设备维保演示库"],
+        "answer_numbers": ["40", "6140"],
+        "answer_contains_any": ["四车间-B区"],
+        "answer_contains_any_min": 1,
+        "max_seconds": 240
+      }
+    }
+  ]
+}

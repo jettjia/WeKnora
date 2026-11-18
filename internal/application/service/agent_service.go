@@ -1507,6 +1507,17 @@ func (s *agentService) registerTools(
 	// Deduplicate while preserving original order.
 	allowedTools = dedupStrings(allowedTools)
 
+	// 沙盘推演(sim_*):勾选式工具组。域围栏沿用业务域绑定语义——绑定域集合
+	// 由 expandKgAllDomains 解析(mode=all 展开为全部已发布域);未绑定任何域时
+	// 围栏为空,sim_create_world 会拒绝建世界,与 kg 工具"未绑定即禁用"一致。
+	var simTools *tools.SimTools
+	for _, n := range tools.SimToolNames() {
+		if slices.Contains(allowedTools, n) {
+			simTools = tools.NewSimTools(expandKgAllDomains(ctx, types.MustTenantIDFromContext(ctx), config))
+			break
+		}
+	}
+
 	// logger.Infof(ctx, "Registering tools: %v, webSearchEnabled: %v", allowedTools, config.WebSearchEnabled)
 	// Register each allowed tool
 	for _, toolName := range allowedTools {
@@ -1563,6 +1574,9 @@ func (s *agentService) registerTools(
 		case tools.ToolKgCatalog, tools.ToolKgSearch, tools.ToolKgQuery, tools.ToolKgQuerySQL, tools.ToolKgTracePath,
 			tools.ToolKgRelationFacts, tools.ToolKgGetSubgraph, tools.ToolKgEnhanceRAG, tools.ToolKgListActions, tools.ToolKgRunAction:
 			toolToRegister = kgPublished.Tool(toolName)
+		case tools.ToolSimListWorlds, tools.ToolSimCreateWorld, tools.ToolSimGetState, tools.ToolSimInjectHypothesis,
+			tools.ToolSimPreviewAction, tools.ToolSimApplyAction, tools.ToolSimStepWorld, tools.ToolSimCompare, tools.ToolSimReport:
+			toolToRegister = simTools.Tool(toolName)
 		case tools.ToolOntologyModeling:
 			toolToRegister = tools.NewOntologyModelingTool()
 		case tools.ToolWebSearch:

@@ -63,11 +63,27 @@ type CatalogAttr struct {
 	// Notes are semantic metadata, not a physical binding; they do not turn this
 	// catalog into a schema browser.
 	Note string `json:"note,omitempty"`
+	// Usable/UsableReason describe how THIS caller may use the attribute,
+	// computed from the caller's own read policy (never another identity's):
+	//   usable=true                      可正常用于输出/分组/筛选/排序/聚合
+	//   usable=true  masked_field_output_only  仅可作为明细输出列（值已脱敏），
+	//                                          不可分组/筛选/排序/聚合
+	//   usable=false not_in_read_policy  不在当前身份读取策略白名单
+	//   usable=false object_policy_missing  当前身份对该对象没有读取策略
+	// Only cube-mapped objects carry the flags; other channels have no
+	// per-attribute policy to describe.
+	Usable       *bool  `json:"usable,omitempty"`
+	UsableReason string `json:"usableReason,omitempty"`
 }
 
 type CatalogMetric struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Usable/UsableReason mirror CatalogAttr for metrics:
+	//   metric_not_in_policy / metric_not_published / metric_input_unusable /
+	//   metric_type_unsupported / primary_key_not_readable / object_policy_missing
+	Usable       *bool  `json:"usable,omitempty"`
+	UsableReason string `json:"usableReason,omitempty"`
 }
 
 // CatalogRelation is what an agent can act on: which objects a relation joins,
@@ -395,14 +411,16 @@ func (v *PublishedReadView) catalog(allowed map[string]bool, domainID, objectID 
 
 // CatalogPublishedView returns a bounded, permission-filtered catalog of the
 // pinned publication. It never falls back to the workspace or another version.
-func (e *Engine) CatalogPublishedView(ctx context.Context, tenantID uint64, view *PublishedReadView, scope []string, domainID, objectID string, limit, offset int) (*PublishedCatalog, error) {
-	return e.CatalogPublishedViewDetailed(ctx, tenantID, view, scope, domainID, objectID, limit, offset, false)
+func (e *Engine) CatalogPublishedView(ctx context.Context, tenantID uint64, userID string, view *PublishedReadView, scope []string, domainID, objectID string, limit, offset int) (*PublishedCatalog, error) {
+	return e.CatalogPublishedViewDetailed(ctx, tenantID, userID, view, scope, domainID, objectID, limit, offset, false)
 }
 
 // CatalogPublishedViewDetailed is CatalogPublishedView plus the optional
 // domain-wide relation list, so one call can answer "list this domain's
-// relations" instead of paging every object.
-func (e *Engine) CatalogPublishedViewDetailed(ctx context.Context, tenantID uint64, view *PublishedReadView, scope []string, domainID, objectID string, limit, offset int, includeRelations bool) (*PublishedCatalog, error) {
+// relations" instead of paging every object. When userID is non-empty and the
+// object detail is requested, attributes/metrics carry usable flags computed
+// from that caller's own read policy.
+func (e *Engine) CatalogPublishedViewDetailed(ctx context.Context, tenantID uint64, userID string, view *PublishedReadView, scope []string, domainID, objectID string, limit, offset int, includeRelations bool) (*PublishedCatalog, error) {
 	allowed, err := e.publishedAllowedDomains(ctx, tenantID, view, scope)
 	if err != nil {
 		return nil, err
@@ -410,6 +428,9 @@ func (e *Engine) CatalogPublishedViewDetailed(ctx context.Context, tenantID uint
 	catalog, err := view.catalog(allowed, domainID, objectID, limit, offset, includeRelations)
 	if err != nil || catalog == nil {
 		return catalog, err
+	}
+	if catalog.Object != nil && userID != "" {
+		e.annotateCatalogUsable(ctx, tenantID, userID, view, catalog.Object)
 	}
 	// Only a domain listing can be misleadingly narrow; object/domain detail
 	// already names its subject.
@@ -425,6 +446,61 @@ func (e *Engine) CatalogPublishedViewDetailed(ctx context.Context, tenantID uint
 		}
 	}
 	return catalog, nil
+}
+
+// annotateCatalogUsable stamps each attribute/metric of one object detail with
+// how THIS caller may use it, computed from the caller's own cube material
+// (their policy, their masks). Only cube-mapped objects carry the flags: the
+// db/api channels have no per-attribute policy to describe. A material that
+// cannot be built (Cube unconfigured, no policy anywhere) leaves the catalog
+// unannotated instead of failing discovery.
+func (e *Engine) annotateCatalogUsable(ctx context.Context, tenantID uint64, userID string, view *PublishedReadView, detail *CatalogObjectDetail) {
+	if detail == nil || view.state == nil || view.state.Cube == nil {
+		return
+	}
+	if e.cube == nil || e.cube.config.Secret == "" || e.cube.config.AdmissionKey == "" {
+		return
+	}
+	material, err := e.cubeMaterialFor(ctx, tenantID, userID, view)
+	if err != nil {
+		return
+	}
+	model := material.Models[detail.ID]
+	no, yes := false, true
+	for i := range detail.Attributes {
+		a := &detail.Attributes[i]
+		if model == nil {
+			a.Usable, a.UsableReason = &no, "object_policy_missing"
+			continue
+		}
+		// Mirrors the query planner's attribute()/maskedOutput() rules.
+		ont, exists := model.Attributes[a.ID]
+		switch {
+		case !exists:
+			a.Usable, a.UsableReason = &no, "not_published"
+		case ont.Mask != "" && cubeHasID(model.Policy.AttributeIDs, a.ID):
+			// Readable as a masked detail output column only — usable, with the
+			// restriction spelled out. This matches the planner, which admits
+			// masked members as detail outputs and rejects them everywhere else.
+			a.Usable, a.UsableReason = &yes, "masked_field_output_only"
+		case cubeHasID(model.Policy.AttributeIDs, a.ID):
+			a.Usable, a.UsableReason = &yes, ""
+		default:
+			a.Usable, a.UsableReason = &no, "not_in_read_policy"
+		}
+	}
+	for i := range detail.Metrics {
+		m := &detail.Metrics[i]
+		if model == nil {
+			m.Usable, m.UsableReason = &no, "object_policy_missing"
+			continue
+		}
+		if ok, reason := cubeMetricUsable(model, m.ID); ok {
+			m.Usable, m.UsableReason = &yes, ""
+		} else {
+			m.Usable, m.UsableReason = &no, reason
+		}
+	}
 }
 
 // PublishedCatalogForCaller returns the published catalog the signed-in caller
@@ -446,7 +522,7 @@ func (e *Engine) PublishedCatalogForCaller(ctx context.Context, tenantID uint64,
 			scope = append(scope, d.ID)
 		}
 	}
-	catalog, err := e.CatalogPublishedView(ctx, tenantID, view, scope, "", "", limit, 0)
+	catalog, err := e.CatalogPublishedView(ctx, tenantID, "", view, scope, "", "", limit, 0)
 	if err != nil || catalog == nil {
 		return catalog, err
 	}

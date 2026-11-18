@@ -5,7 +5,7 @@
 流程:
   1. 登录(账密或 token,凭据只从环境变量/参数读取,不落盘不打印)
   2. 默认调用 import_dataset.py 创建/更新业务模型与 Agent(--no-import 可跳过)
-  3. 按 <dataset>/acceptance.json 逐题发起真实 agent-chat(SSE)
+  3. 按 <dataset>/acceptance.json 逐题发起真实 agent-chat(SSE);场景带 followups 时在同一会话继续追问,每轮独立断言
   4. 抓取工具调用、最终答案、引用,按预期断言
   5. 输出汇总与 acceptance-report.json;全部通过才退出 0
 
@@ -194,7 +194,9 @@ def normalize_numbers(text):
 
 def numbers_in(text):
     out = []
-    for raw in re.findall(r"(?<![\w.])-?\d+(?:\.\d+)?", normalize_numbers(text)):
+    # lookbehind 仅排除 ASCII 标识符/小数片段;\\w 在 Unicode 下会匹配中文,
+    # 导致“是1350.80元”这类紧贴中文的答案数字被漏掉。
+    for raw in re.findall(r"(?<![A-Za-z0-9_.])-?\d+(?:\.\d+)?", normalize_numbers(text)):
         try:
             out.append(Decimal(raw))
         except InvalidOperation:
@@ -254,6 +256,14 @@ def evaluate(expect, trace, persisted, elapsed):
     for name in expect.get("tools_forbidden", []):
         if name in tools:
             failures.append(f"出现禁止工具 {name}")
+
+    required_any = expect.get("tools_required_any", [])
+    if required_any and not any(name in ok_tools for name in required_any):
+        failures.append(f"至少需要成功调用其中一个工具 {required_any};实际成功={sorted(ok_tools)}")
+
+    for token in expect.get("tool_text_contains", []):
+        if token.lower() not in tool_text(trace, persisted).lower():
+            failures.append(f"工具输出缺少通道标识 {token}")
 
     executor = expect.get("query_executor")
     if executor:
@@ -371,7 +381,7 @@ def run(args):
         sid = ""
         record = {"id": scenario.get("id", ""), "question": scenario.get("question", ""),
                   "status": "fail", "failures": [], "tools": [], "answer": "",
-                  "session_id": "", "message_id": "", "elapsed_seconds": 0}
+                  "session_id": "", "message_id": "", "elapsed_seconds": 0, "followups": []}
         t0 = time.time()
         try:
             created = unwrap(api("POST", "/sessions", {"title": f"[acceptance] {args.dataset}/{scenario['id']}"}))
@@ -379,19 +389,45 @@ def run(args):
             if not sid:
                 raise ScenarioError("创建会话失败")
             record["session_id"] = sid
-            trace = run_chat(sid, scenario["question"], agent_id, args.timeout)
-            persisted, warn = load_persisted(sid)
-            if warn:
-                record["persisted_warning"] = warn
-            record["answer"] = trace["final"]
-            record["message_id"] = trace["assistant_message_id"]
-            record["tools"] = sorted(collect_tools(trace, persisted))
-            record["tool_trace"] = [
-                {"name": e.get("name"), "success": e.get("success"),
-                 "error": e.get("error", "")} for e in trace["tools"].values()]
-            failures = evaluate(scenario.get("expect") or {}, trace, persisted, time.time() - t0)
-            record["failures"] = failures
-            record["status"] = "pass" if not failures else "fail"
+
+            # 多轮:首轮 + followups 共用同一会话;每轮独立计时、独立断言。
+            turns = [(scenario.get("question", ""), scenario.get("expect") or {}, "")]
+            for i, fu in enumerate(scenario.get("followups") or []):
+                turns.append((fu.get("question", ""), fu.get("expect") or {}, f"#{i + 2}"))
+
+            all_failures = []
+            for question, expect, label in turns:
+                t_turn = time.time()
+                trace = run_chat(sid, question, agent_id, args.timeout)
+                persisted, warn = load_persisted(sid)
+                failures = evaluate(expect, trace, persisted, time.time() - t_turn)
+                entry = {"question": question,
+                         "tools": sorted(collect_tools(trace, persisted)),
+                         "answer": trace["final"],
+                         "message_id": trace["assistant_message_id"],
+                         "tool_trace": [
+                             {"name": e.get("name"), "success": e.get("success"),
+                              "error": e.get("error", "")} for e in trace["tools"].values()],
+                         "elapsed_seconds": round(time.time() - t_turn, 2),
+                         "failures": failures,
+                         "status": "pass" if not failures else "fail"}
+                if warn:
+                    entry["persisted_warning"] = warn
+                if not label:  # 首轮:保持 record 顶层字段向后兼容
+                    record["tools"] = entry["tools"]
+                    record["answer"] = entry["answer"]
+                    record["message_id"] = entry["message_id"]
+                    record["tool_trace"] = entry["tool_trace"]
+                    if warn:
+                        record["persisted_warning"] = warn
+                    record["failures"] = failures
+                    all_failures.extend(failures)
+                else:
+                    entry["id"] = f"{scenario.get('id', '')}{label}"
+                    record["followups"].append(entry)
+                    all_failures.extend(f"{label} {f}" for f in failures)
+            record["failures"] = all_failures
+            record["status"] = "pass" if not all_failures else "fail"
         except Exception as e:  # 单个场景失败不阻断其余场景
             record["failures"] = [str(e)]
         record["elapsed_seconds"] = round(time.time() - t0, 2)
@@ -410,6 +446,9 @@ def run(args):
         if args.verbose:
             print(f"  tools={record['tools']}")
             print(f"  answer={record['answer'][:500]}")
+            for fu in record["followups"]:
+                print(f"  [{fu['id']}] tools={fu['tools']}")
+                print(f"  [{fu['id']}] answer={fu['answer'][:500]}")
 
     summary = {"dataset": args.dataset, "agent_id": agent_id, "base_url": BASE,
                "started_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "elapsed_seconds": round(time.time() - started, 2),

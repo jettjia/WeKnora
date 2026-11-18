@@ -293,7 +293,13 @@ func (e *Engine) objectInstancesOnGroup(ctx context.Context, tenantID uint64, co
 			Columns: kbCols, Rows: res.Rows, Total: int64(len(res.Rows)), Limited: true}}, nil
 	}
 	if conn.Kind != ConnKindDB {
-		return nil, fmt.Errorf("连接「%s」类型(%s)暂不支持实例浏览", connName, conn.Kind)
+		// 4xx 而非 500:这是调用方请求了通道不支持的浏览能力,不是服务端故障。
+		return nil, problem(&QueryProblem{
+			Class: ProblemChannel, Code: "unsupported_connection_kind",
+			Message: fmt.Sprintf("连接「%s」类型(%s)暂不支持实例浏览：仅数据库(db)连接支持按行浏览实例", connName, conn.Kind),
+			Remedy:  []string{"给该对象补一个数据库绑定并重新发布", "用 kg_query_sql 走受治理读取查看该对象数据"},
+			Terminal: true,
+		})
 	}
 	// 参数边界
 	if q.Limit <= 0 || q.Limit > instMaxLimit {
@@ -514,7 +520,12 @@ func (e *Engine) ObjectInstances(ctx context.Context, tenantID uint64, objectID 
 	attrs, _ := e.repo.ListAttributes(ctx, tenantID, o.ID)
 	connName, table, cols := primaryBindingGroup(attrs)
 	if connName == "" {
-		return nil, fmt.Errorf("对象「%s」还没有物理绑定,无法浏览实例", o.Name)
+		return nil, problem(&QueryProblem{
+			Class: ProblemChannel, Code: "no_physical_binding",
+			Message: fmt.Sprintf("对象「%s」还没有物理绑定,无法浏览实例", o.Name),
+			Remedy:  []string{"到建模页为该对象绑定数据库/知识库连接并重新发布"},
+			Terminal: true,
+		})
 	}
 	rels, _ := e.repo.ListRelations(ctx, tenantID, o.DomainID)
 	extras := viaKeyExtras(o.ID, table, cols, rels)

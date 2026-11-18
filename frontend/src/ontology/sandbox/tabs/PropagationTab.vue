@@ -78,7 +78,11 @@
         <div class="w-12 h-12 mx-auto rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center">
           <Activity class="w-5 h-5 text-slate-500" />
         </div>
-        <p class="text-xs text-slate-400">尚无传播效果 —— 施加行动或推进世界后,这里播放真实因果级联</p>
+        <p class="text-xs text-slate-400">尚无传播效果 —— 此世界还没有触发过任何行动或规则</p>
+        <p class="text-[11px] text-slate-500 max-w-md leading-relaxed">
+          自动推进不会凭空产生变化:推进只走时间,只有「应用场景」排期的行动或行动卡里手动排期的行动到期执行后,
+          这里才会逐阶段播放因果级联。当前世界若无待执行事件,先回「场景/行动」施加冲击。
+        </p>
         <div class="flex items-center justify-center gap-2">
           <button class="px-3 py-1 rounded bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium transition" @click="doStep(1)">
             推进世界 Step +1

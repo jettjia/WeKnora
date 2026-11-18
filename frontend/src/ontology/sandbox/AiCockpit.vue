@@ -29,7 +29,7 @@
     <template v-if="tab === 'chat'">
       <div ref="chatBox" class="flex-1 overflow-y-auto p-3 space-y-3">
         <div v-if="!agentId" class="text-[11px] text-slate-500 leading-relaxed p-2 border border-dashed border-slate-800 rounded-lg">
-          未绑定智能体:到「智能体」页为本域配置一个绑定知识图谱的助手;下方快捷操作仍可直接驱动沙盘。
+          本域未绑定智能体:到「智能体」页为本业务域绑定一个助手后,这里会自动启用;下方快捷操作仍可直接驱动沙盘。
         </div>
         <div v-else class="border border-slate-800/70 bg-slate-900/40 rounded-lg p-2 text-[11px] text-slate-400 leading-relaxed">
           我是本域的推演指挥。可以问我世界态势、风险实体、行动建议,或解读最新传播链。
@@ -77,12 +77,9 @@
           class="w-full bg-slate-950 border border-slate-800 rounded-md p-2 text-slate-200 placeholder-slate-500 text-xs focus:outline-none focus:border-cyan-500/60 resize-none"
           @keydown="onKey" />
         <div class="flex items-center justify-between gap-2">
-          <select v-model="agentId" class="bg-slate-900 border border-slate-800 rounded px-2 py-0.5 text-slate-300 text-[11px] focus:outline-none cursor-pointer max-w-[140px]"
-            @change="onAgentChange">
-            <option value="">{{ agentPool.length ? '选择智能体' : '未配置智能体' }}</option>
-            <option v-for="a in agentPool" :key="a.id" :value="a.id">{{ a.name }}</option>
-          </select>
-          <div class="flex items-center gap-1.5">
+          <span v-if="agentName" class="text-[10px] text-slate-500 truncate min-w-0" :title="agentName">推演指挥 · {{ agentName }}</span>
+          <span v-else class="text-[10px] text-slate-500">本域未绑定智能体</span>
+          <div class="flex items-center gap-1.5 shrink-0">
             <button class="px-2 py-0.5 rounded hover:bg-slate-800 text-slate-400 text-xs transition" @click="draft = ''">清空</button>
             <button class="px-3 py-1 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-medium text-xs transition"
               :disabled="!agentId || !draft.trim() || isStreaming" @click="send">发送</button>
@@ -142,7 +139,7 @@ import { listAgents } from '@/api/agent'
 import { listCQs } from '../api'
 import { useAgentPanelChat } from '../agent-panel-chat'
 import {
-  archived, doStep, domainName, effects, tick, topRisks, worldId,
+  adoptForkWorld, archived, doStep, domainName, effects, loadWorlds, refreshAll, simConclusion, tick, topRisks, worldId, worlds,
 } from './useSandbox'
 
 const props = defineProps<{ domainId: string }>()
@@ -156,7 +153,6 @@ const tabDefs = [
 ]
 
 const agents = ref<Array<{ id: string; name: string }>>([])
-const agentId = ref(localStorage.getItem(`weknora.sb.agent.${props.domainId}`) || '')
 const sessionKey = `weknora.sb.session.${props.domainId}`
 const sessionId = ref(localStorage.getItem(sessionKey) || '')
 const msgs = ref<Array<{ role: 'user' | 'assistant' | 'note'; text: string; time: string }>>([])
@@ -166,7 +162,61 @@ const { streaming: isStreaming, streamingText, error: chatError, send: sendChat 
 const toolHint = ref('')
 const cqs = ref<Array<{ id: string; question: string; status: string }>>([])
 
+// ---- 推演跟随:agent 在对话里用 sim_* 工具克隆/复用/推进世界时,沙盘主视图自动跟过去 ----
+// 否则推演发生在另一个世界,主视图还停在旧世界,用户"对话了却看不到推演传播动"。
+// SSE tool_call 事件带 arguments,延迟 1.6s(工具完成)后按三条路径认领:
+// ① 参数直指:工具参数带 world_id(读/写都指),按它精确接管;
+// ② 新建:找对话开始后新出现的世界;
+// ③ 复用兜底:注入/推进都会碰 updatedAt,找对话期间被更新的世界。
+let preChatWorldIds = new Set<string>()
+let chatStartTs = 0
+let createSeen = false
+let pendingWorldId = ''
+let usedSimInChat = false
+let followTimer: number | undefined
+function scheduleFollow(tool: string, args?: Record<string, unknown>) {
+  if (tool.startsWith('sim_')) createSeen = tool === 'sim_create_world' || createSeen
+  const wid = String(args?.world_id || args?.worldId || '')
+  if (wid) pendingWorldId = wid
+  if (followTimer) window.clearTimeout(followTimer)
+  followTimer = window.setTimeout(() => { void followSim() }, 1600)
+}
+async function adoptIfDifferent(w: { id: string; name: string }) {
+  if (w.id === worldId.value) { await refreshAll(); return }
+  await adoptForkWorld(w.id)
+  MessagePlugin.success(`已跟随推演世界「${w.name}」,推演传播会随对话更新`)
+}
+async function followSim() {
+  try {
+    await loadWorlds()
+    if (createSeen) {
+      createSeen = false
+      const fresh = worlds.value
+        .filter((w) => !preChatWorldIds.has(w.id) && w.status === 'active')
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0]
+      if (fresh) { await adoptIfDifferent(fresh); return }
+    }
+    if (pendingWorldId) {
+      const target = worlds.value.find((w) => w.id === pendingWorldId)
+      pendingWorldId = ''
+      if (target) { await adoptIfDifferent(target); return }
+    }
+    const touched = worlds.value
+      .filter((w) => {
+        const ts = Date.parse(String(w.updatedAt || ''))
+        return w.status === 'active' && !Number.isNaN(ts) && ts >= chatStartTs - 5000
+      })
+      .sort((a, b) => Date.parse(String(b.updatedAt || '')) - Date.parse(String(a.updatedAt || '')))[0]
+    if (touched) await adoptIfDifferent(touched)
+    else if (worldId.value) await refreshAll()
+  } catch { /* 跟随失败不影响对话本身 */ }
+}
+
 const agentPool = computed(() => agents.value.filter((a: any) => a.config?.agent_mode))
+// 智能体随业务域自动解析(kg_domains 绑定),不再二次手选——推演世界下拉已隐含域选择
+const boundAgent = computed(() => agentPool.value.find((a: any) => (a.config?.kg_domains || []).includes(domainName.value)))
+const agentId = computed(() => boundAgent.value?.id || '')
+const agentName = computed(() => boundAgent.value?.name || '')
 const effectsSorted = computed(() => [...effects.value].sort((a, b) => b.tick - a.tick))
 
 function now() { return new Date().toTimeString().slice(0, 8) }
@@ -176,25 +226,10 @@ onMounted(async () => {
   try {
     const res: any = await listAgents({ creator: 'all' })
     agents.value = (res?.data || res || []).filter((a: any) => !a.is_builtin)
-    autoPickAgent()
   } catch { agents.value = [] }
   loadCQs()
 })
 watch(tab, (v) => { if (v === 'ask') loadCQs() })
-
-function autoPickAgent() {
-  if (!agentPool.value.length || !domainName.value) return
-  if (agentId.value && agentPool.value.some((a: any) => a.id === agentId.value)) return
-  const bound = agentPool.value.find((a: any) => (a.config?.kg_domains || []).includes(domainName.value))
-  agentId.value = (bound || agentPool.value[0]).id
-  localStorage.setItem(`weknora.sb.agent.${props.domainId}`, agentId.value)
-}
-watch(domainName, autoPickAgent)
-
-function onAgentChange() {
-  if (agentId.value) localStorage.setItem(`weknora.sb.agent.${props.domainId}`, agentId.value)
-  else localStorage.removeItem(`weknora.sb.agent.${props.domainId}`)
-}
 
 async function loadCQs() {
   if (!props.domainId) return
@@ -224,13 +259,34 @@ async function runChat(q: string) {
   const sid = await ensureSession()
   if (!sid) { MessagePlugin.error('会话创建失败'); return }
   toolHint.value = ''
+  preChatWorldIds = new Set(worlds.value.map((w) => w.id))
+  chatStartTs = Date.now()
   const answer = await sendChat(sid, q, agentId.value, [domainName.value], {
-    onToolCall: (tool: string) => { toolHint.value = tool; scrollBottom() },
+    onToolCall: (tool: string, args?: Record<string, unknown>) => {
+      toolHint.value = tool
+      if (tool.startsWith('sim_')) {
+        usedSimInChat = true
+        appendNote(`⚙ ${tool}`) // 推演链在对话里可见,不再只有一闪而过的提示
+        scheduleFollow(tool, args)
+      }
+      scrollBottom()
+    },
   })
   msgs.value.push({ role: 'assistant', text: answer || '(未收到回复)', time: now() })
   streamingText.value = ''
   toolHint.value = ''
   scrollBottom()
+  if (usedSimInChat && answer) {
+    // 结论挂到跟随落地后的世界;2.1s 等推演跟随(1.6s)先完成,避免挂到旧世界
+    const ans = answer
+    const wid0 = worldId.value
+    window.setTimeout(() => {
+      const wid = worldId.value || wid0
+      if (wid) simConclusion.value = { worldId: wid, text: ans, at: now() }
+    }, 2100)
+  }
+  usedSimInChat = false
+  if (worldId.value) void refreshAll() // 收尾:把最后一次推进的效果落到传播页
 }
 async function askCQ(cq: { question: string }) {
   if (!agentId.value) { MessagePlugin.info('请先在下方选择智能体'); return }

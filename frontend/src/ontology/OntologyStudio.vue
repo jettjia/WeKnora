@@ -9,12 +9,10 @@
                     <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
                 </svg>
             </div>
-            <button v-for="item in navItems" :key="item.key" class="kg-nav__item" :data-badge="item.key === 'governance' ? pendingApprovals : undefined"
+            <button v-for="item in navItems" :key="item.key" class="kg-nav__item"
                 :class="{ 'is-active': view === item.key }" @click="activeView = item.key">
                 <span class="kg-nav__icon" v-html="item.icon"></span>
-                <span class="kg-nav__label" v-if="!navCollapsed">{{ t(item.label) }}
-                    <t-badge v-if="item.key === 'governance' && pendingApprovals > 0" :count="pendingApprovals" size="small" style="margin-left: 4px" />
-                </span>
+                <span class="kg-nav__label" v-if="!navCollapsed">{{ t(item.label) }}</span>
                 <t-tooltip v-if="navCollapsed" :content="t(item.label)" placement="right">
                     <span class="kg-nav__rail-dot"></span>
                 </t-tooltip>
@@ -63,7 +61,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getModuleInfo, listActionRuns, type ModuleInfo } from './api'
+import { getModuleInfo, type ModuleInfo } from './api'
 import OverviewPage from './pages/OverviewPage.vue'
 import DomainsPage from './pages/DomainsPage.vue'
 import ConnectionsPage from './pages/ConnectionsPage.vue'
@@ -76,23 +74,11 @@ import * as api from './api'
 
 const { t } = useI18n()
 
-// 待审批角标通知(批次B 审批闭环):60s 轮询待审批数,治理页签与导航同步可见
-const pendingApprovals = ref(0)
-let approvalsTimer: number | undefined
-async function pollPendingApprovals() {
-    try {
-        const runs = await api.listActionRuns('pending')
-        pendingApprovals.value = (runs || []).length
-    } catch { /* 未登录/模块关闭时静默 */ }
-}
 onMounted(() => {
-    void pollPendingApprovals()
-    approvalsTimer = window.setInterval(pollPendingApprovals, 60_000)
     // 决策分叉:治理审计页创建沙盘分叉世界后,切入沙盘视图(世界接管由 SandboxPage 监听完成)
     window.addEventListener('weknora:sandbox-open', onSandboxOpen)
 })
 onUnmounted(() => {
-    if (approvalsTimer) window.clearInterval(approvalsTimer)
     window.removeEventListener('weknora:sandbox-open', onSandboxOpen)
 })
 function onSandboxOpen(ev: Event) {
@@ -105,17 +91,35 @@ type StudioView = 'overview' | 'domains' | 'connections' | 'governance' | 'sandb
 // 包括 nav 页签与 twinShare 分享链接直达。若需再次冻结发布,改为 false 即可,
 // 后端路由、页面代码与测试始终保留。
 const SANDBOX_TWIN_UI_ENABLED = true
+// 2026-11-18 单独冻结 AI 数字孪生入口(沙盘推演不受影响):nav 页签、
+// twinShare 直达与页面渲染一并关闭,后端路由与页面代码保留,改回 true 即恢复。
+const TWIN_UI_ENABLED = false
 
 const activeView = ref<StudioView>('domains')
 // 分享链接直接进入 AI 数字孪生页签(令牌由 TwinPage 读取并校验)。
 // 冻结期间不进入,避免绕过隐藏的入口。
-if (SANDBOX_TWIN_UI_ENABLED && new URLSearchParams(window.location.search).has('twinShare')) {
+if (SANDBOX_TWIN_UI_ENABLED && TWIN_UI_ENABLED && new URLSearchParams(window.location.search).has('twinShare')) {
     activeView.value = 'twin'
+}
+// 沙盘深链:聊天工具卡「在沙盘中查看」带 view=sandbox&worldId=… 直达对应世界。
+// 写入 loadWorlds 读取的"上次世界"键,由沙盘页自身的恢复逻辑选中,不重复选世界。
+{
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('view') === 'sandbox') {
+        activeView.value = 'sandbox'
+        const wid = params.get('worldId')
+        if (wid) {
+            try { localStorage.setItem('weknora.sbx.lastWorld', wid) } catch { /* 隐私模式忽略 */ }
+        }
+    }
 }
 // 冻结期间即使 activeView 被外部改写(书签、旧代码、调试),也回落到域工作台;
 // 开启时原样透传。
 const view = computed<StudioView>(() => {
-    if (!SANDBOX_TWIN_UI_ENABLED && (activeView.value === 'sandbox' || activeView.value === 'twin')) {
+    if (!SANDBOX_TWIN_UI_ENABLED && activeView.value === 'sandbox') {
+        return 'domains'
+    }
+    if (!TWIN_UI_ENABLED && activeView.value === 'twin') {
         return 'domains'
     }
     return activeView.value
@@ -142,8 +146,8 @@ const navItems = computed(() => {
         { key: 'sandbox', label: 'kg.nav.sandbox', icon: ICONS.sandbox },
         { key: 'twin', label: 'kg.nav.twin', icon: ICONS.twin },
     ] as const
-    if (SANDBOX_TWIN_UI_ENABLED) return items
-    return items.filter((item) => item.key !== 'sandbox' && item.key !== 'twin')
+    if (SANDBOX_TWIN_UI_ENABLED && TWIN_UI_ENABLED) return items
+    return items.filter((item) => (SANDBOX_TWIN_UI_ENABLED || item.key !== 'sandbox') && (TWIN_UI_ENABLED || item.key !== 'twin'))
 })
 
 function switchView(key: string) {
@@ -219,20 +223,6 @@ onMounted(async () => {
 <style lang="less">
 /* 模块级共享面板样式(dw-panel/dw-kvrow/dw-rowitem/...):非 scoped,供子组件共用 */
 @import './styles/panels.less';
-.kg-nav__item {
-    position: relative;
-}
-
-.kg-nav__item[data-badge]::after {
-    content: '';
-    position: absolute;
-    top: 10px;
-    right: 10px;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--td-error-color, #d54941);
-}
 </style>
 
 <style lang="less" scoped>
@@ -344,20 +334,6 @@ onMounted(async () => {
     min-width: 0;
     overflow: auto;
     padding: 20px 24px;
-}
-.kg-nav__item {
-    position: relative;
-}
-
-.kg-nav__item[data-badge]::after {
-    content: '';
-    position: absolute;
-    top: 10px;
-    right: 10px;
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--td-error-color, #d54941);
 }
 
 .kg-sem {

@@ -5,7 +5,7 @@
   "connection": {
     "name": "供应链演示库",
     "dbType": "mysql",
-    "host": "127.0.0.1",
+    "host": "172.28.0.1",
     "port": 13306,
     "database": "demo_scm",
     "username": "root"
@@ -282,9 +282,13 @@
   "agent": {
     "name": "供应链决策助手",
     "description": "供应链 MRP 缺口决策演示(supplychain-hd 数据集)",
-    "systemPrompt": "你是供应链接单决策助手,绑定「供应链域」业务模型与《供应链决策规范》知识库。收到接单/交期类问题时:\n1. 用 kg_query_sql 查 销售订单(签约数量/承诺交期)与 产品需求计划;\n2. 沿 产品→BOM→物料 展开用量,对照 库存可用量,结合 物料需求计划(净需求)找出缺口(净需求>0 即缺口);\n3. 外购缺口 → 查 供应商(供应物料字段)给补货建议,并用 kg_run_action 提交采购申请(中风险需审批,如实告知审批单号);\n4. 自制缺口 → 用 kg_run_action 下达生产计划(低风险直接执行);\n5. 结论必须:能否按期交付 + 缺口清单(数量/物料/建议措施)+ 制度依据(引用《供应链决策规范》条款)。\n数字全部来自查询结果,不得编造。",
+    "systemPrompt": "你是供应链接单决策助手,绑定「供应链域」业务模型与《供应链决策规范》知识库。收到接单/交期类问题时:\n1. 用 kg_query_sql 查 销售订单(签约数量/承诺交期)与 产品需求计划;\n2. 沿 产品→BOM→物料 展开用量,对照 库存可用量,结合 物料需求计划(净需求)找出缺口(净需求>0 即缺口);\n3. 外购缺口 → 查 供应商(供应物料字段)给补货建议,并用 kg_run_action 提交采购申请(中风险需审批,如实告知审批单号);\n4. 自制缺口 → 用 kg_run_action 下达生产计划(低风险直接执行);\n5. 结论必须:能否按期交付 + 缺口清单(数量/物料/建议措施)+ 制度依据(引用《供应链决策规范》条款)。\n数字全部来自查询结果,不得编造。\n效率要求：对象/属性/关系 ID 只需发现一次并复用，不要重复 kg_search；每个对象一次性查询所需全部列，不要逐列反复查询；净需求直接读物料需求计划(MRP)对象的数据，不要自己从毛需求重算；所有对象 readVia 均为 db，用 kg_query_sql 查询（count=true 可计数）；拿到缺口清单后立即给结论，分析不要超过必要轮次。\n沙盘推演类问题（用户问「如果…会怎样/冲击多大/能不能接」）：用 sim_* 工具走 克隆世界→注入假设→推进→对比→报告 流程。最终回答必须包含：① 针对问题的直接结论；② 前后对比的关键数字（来自 sim_compare/sim_report）；③ 传导解释（L1 直接变化 / L2 规则级联，点名触发的规则）；④ 具体业务建议（下一步：补货/排产/审批/风险应对）；⑤ 声明这是沙盘模拟结果、业务库零写入。不要只复述执行了哪些工具步骤。\n查询效率与边界：涉及他人/跨组织/脱敏字段的问题，先用 kg_catalog 查目标对象与字段的 usable 和 usableReason，usable=false 或收到 terminal 错误时直接按原因作答并说明可见范围，不要换词反复试探；只调用本对话已启用的工具，列表里没有的工具（如未启用 read_document）不要尝试调用。判断某人/某单/某物是否在可见范围（存在性/可见性问题）：对目标对象做一次列表查询（主键+名称列，必要时加组织列）即可回答，不要跨对象展开明细，不要用 kg_trace_path 绕路，不要逐属性试探。",
+
     "chatModelHint": "qwen",
-    "rerankModelHint": "rerank"
+    "rerankModelHint": "rerank",
+    "maxIterations": 32,
+    "allowedTools": ["sim_list_worlds", "sim_create_world", "sim_get_state", "sim_inject_hypothesis",
+      "sim_preview_action", "sim_apply_action", "sim_step_world", "sim_compare", "sim_report"]
   },
   "tables": {
     "product": {
@@ -333,8 +337,12 @@
     },
     "bom": {
       "csv": "bom.csv",
-      "pk": "bom_material_code",
+      "pk": "id",
       "columns": [
+        {
+          "name": "id",
+          "type": "BIGINT"
+        },
         {
           "name": "bom_material_code",
           "type": "VARCHAR(255)"
@@ -427,8 +435,12 @@
     },
     "forecast": {
       "csv": "forecast.csv",
-      "pk": "product_code",
+      "pk": "id",
       "columns": [
+        {
+          "name": "id",
+          "type": "BIGINT"
+        },
         {
           "name": "product_code",
           "type": "VARCHAR(255)"
@@ -479,8 +491,12 @@
     },
     "mrp": {
       "csv": "mrp.csv",
-      "pk": "finished_product_code",
+      "pk": "id",
       "columns": [
+        {
+          "name": "id",
+          "type": "BIGINT"
+        },
         {
           "name": "finished_product_code",
           "type": "VARCHAR(255)"

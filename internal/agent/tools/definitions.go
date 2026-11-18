@@ -102,6 +102,7 @@ const (
 	ToolGroupWikiEdit  = "wiki_edit"
 	ToolGroupWikiIssue = "wiki_issue"
 	ToolGroupData      = "data"
+	ToolGroupSim       = "sim"
 )
 
 // AvailableTool describes a tool an agent's allowed_tools list may select.
@@ -185,6 +186,16 @@ func AvailableToolDefinitions() []AvailableTool {
 		{Name: ToolKgRelationFacts, Label: "关系事实", Description: "沿单跳数据库外键读取已发布关系的目标实例;不支持多跳/派生/API关系", Group: ToolGroupData},
 		{Name: ToolKgGetSubgraph, Label: "本体子图", Description: "以指定对象为中心展开N跳关联子图,获取业务上下文", Group: ToolGroupData},
 		{Name: ToolKgEnhanceRAG, Label: "本体增强RAG", Description: "分析问题涉及的本体对象和属性,增强RAG上下文", Group: ToolGroupData},
+		// 沙盘推演(sim_*):问答即推演。勾选式工具组;建世界时按智能体绑定的业务域做围栏。
+		{Name: ToolSimListWorlds, Label: "沙盘世界列表", Description: "列出可复用的活跃沙盘世界(隔离克隆,源库零写入)", Group: ToolGroupSim},
+		{Name: ToolSimCreateWorld, Label: "创建沙盘世界", Description: "为 what-if/冲击/决策类问题克隆隔离沙盘世界;自动保存基线检查点供前后对比", Group: ToolGroupSim},
+		{Name: ToolSimGetState, Label: "沙盘世界态势", Description: "读取沙盘世界的态势/风险/待执行事件/最近效果/KPI;可按对象取实体清单", Group: ToolGroupSim},
+		{Name: ToolSimInjectHypothesis, Label: "沙盘假设注入", Description: "向沙盘世界注入 what-if 假设(单实体 1..10 个属性变更;脱敏列拒绝)", Danger: true, Group: ToolGroupSim},
+		{Name: ToolSimPreviewAction, Label: "沙盘行动预览", Description: "干跑已发布行动对沙盘世界的影响(零写入),含下游传导预估", Group: ToolGroupSim},
+		{Name: ToolSimApplyAction, Label: "沙盘应用行动", Description: "在沙盘世界内应用已发布行动(仅克隆体生效,不外呼不落决策链)", Danger: true, Group: ToolGroupSim},
+		{Name: ToolSimStepWorld, Label: "推进沙盘世界", Description: "推进沙盘世界 1..12 个 tick:到期事件执行、规则传导、态势/KPI 重算", Group: ToolGroupSim},
+		{Name: ToolSimCompare, Label: "沙盘前后对比", Description: "对比两个检查点/当前状态的实体差异、态势变化与 KPI 增减", Group: ToolGroupSim},
+		{Name: ToolSimReport, Label: "沙盘推演报告", Description: "导出沙盘世界的完整推演报告(Markdown):态势、KPI、行动与规则传导", Group: ToolGroupSim},
 	}
 }
 

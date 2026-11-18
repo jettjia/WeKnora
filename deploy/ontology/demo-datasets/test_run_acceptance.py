@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """run_acceptance.py 的离线测试:不接触任何真实服务或凭据。"""
+import csv
 import json
 import os
 import subprocess
@@ -75,6 +76,35 @@ class AssertionTest(unittest.TestCase):
         failures = run_acceptance.evaluate({"tools_required": ["kg_query"]}, trace, None, 1.0)
         self.assertTrue(any("未成功" in f for f in failures), failures)
 
+    def test_tools_required_any_passes_on_one_success(self):
+        trace = self.trace("答案", {"t1": {"name": "kg_search", "success": True}})
+        failures = run_acceptance.evaluate({"tools_required_any": ["kg_query", "kg_search"]}, trace, None, 1.0)
+        self.assertEqual(failures, [])
+
+    def test_tools_required_any_fails_when_none_succeeds(self):
+        trace = self.trace("答案", {"t1": {"name": "kg_search", "success": False}})
+        failures = run_acceptance.evaluate({"tools_required_any": ["kg_query", "kg_search"]}, trace, None, 1.0)
+        self.assertTrue(any("至少需要成功调用其中一个工具" in f for f in failures), failures)
+
+    def test_numbers_adjacent_to_cjk_are_extracted(self):
+        trace = self.trace("质量原因的退货金额是1350.80元。")
+        failures = run_acceptance.evaluate({"answer_numbers": ["1350.80"]}, trace, None, 1.0)
+        self.assertEqual(failures, [])
+        # 标识符内的数字仍不误报:abc123 不产生 123
+        trace2 = self.trace("对象abc123无金额")
+        failures2 = run_acceptance.evaluate({"answer_numbers": ["123"]}, trace2, None, 1.0)
+        self.assertTrue(any("123" in f for f in failures2), failures2)
+
+    def test_tool_text_contains_channel_marker(self):
+        trace = self.trace("答案", {"t1": {"name": "kg_query_sql", "success": True,
+                                           "data": {"source": "售后治理演示库 · 只读 · 数据不出域"}}})
+        failures = run_acceptance.evaluate({"tool_text_contains": ["数据不出域"]}, trace, None, 1.0)
+        self.assertEqual(failures, [])
+        trace2 = self.trace("答案", {"t1": {"name": "kg_query_sql", "success": True,
+                                            "data": {"source": "cube"}}})
+        failures2 = run_acceptance.evaluate({"tool_text_contains": ["数据不出域"]}, trace2, None, 1.0)
+        self.assertTrue(any("通道标识" in f for f in failures2), failures2)
+
     def test_persisted_only_tool_trace_is_used(self):
         trace = self.trace("答案 <kb doc=\"x\" chunk_id=\"c\" />", {})
         persisted = {"agent_steps": [{"tool_calls": [{"name": "kg_query", "result": {"success": True, "output": "executor cube"}}]}]}
@@ -131,43 +161,76 @@ class ImporterCubeTest(unittest.TestCase):
 
 
 class ManifestTest(unittest.TestCase):
-    def test_sales_manifest_references_are_consistent(self):
-        root = os.path.join(HERE, "sales-ranking")
-        with open(os.path.join(root, "manifest.json"), encoding="utf-8") as fh:
-            manifest = json.load(fh)
-        objects = {o["name"]: o for o in manifest["objects"]}
-        relations = {r["name"]: r for r in manifest["relations"]}
-        metrics = {(m["object"], m["name"]): m for m in manifest["metrics"]}
-        cube = manifest["cube"]
-        for obj, spec in cube["objects"].items():
-            self.assertIn(obj, objects)
-            attrs = {a["name"] for a in objects[obj]["attributes"]}
-            pks = spec["primaryKey"] if isinstance(spec["primaryKey"], list) else [spec["primaryKey"]]
-            for pk in pks:
-                self.assertIn(pk, attrs, f"{obj} 主键未定义")
-            for m in spec.get("metrics", []):
-                self.assertIn((obj, m["metric"]), metrics)
-                if m.get("attribute"):
-                    self.assertIn(m["attribute"], attrs)
-            for j in spec.get("joins", []):
-                self.assertIn(j["relation"], relations)
-                self.assertEqual(relations[j["relation"]]["from"], obj)
-                self.assertEqual(relations[j["relation"]]["to"], j["toObject"])
-                self.assertIn(j["fromAttribute"], attrs)
-        for obj, spec in cube["policies"].items():
-            self.assertIn(obj, objects)
-            attrs = {a["name"] for a in objects[obj]["attributes"]}
-            for a in spec.get("attributes", []):
-                self.assertIn(a, attrs)
-            for f in spec.get("filters", []):
-                self.assertIn(f["attribute"], attrs)
-        with open(os.path.join(root, "acceptance.json"), encoding="utf-8") as fh:
-            spec = json.load(fh)
-        ids = [s["id"] for s in spec["scenarios"]]
-        self.assertEqual(len(ids), len(set(ids)))
-        for scenario in spec["scenarios"]:
-            self.assertTrue(scenario["question"])
-            self.assertIn("expect", scenario)
+    DATASETS = ["equipment-maintenance", "returns-governance", "sales-ranking", "supplychain-hd"]
+
+    def test_manifest_references_are_consistent(self):
+        for name in self.DATASETS:
+            with self.subTest(dataset=name):
+                root = os.path.join(HERE, name)
+                with open(os.path.join(root, "manifest.json"), encoding="utf-8") as fh:
+                    manifest = json.load(fh)
+                objects = {o["name"]: o for o in manifest["objects"]}
+                relations = {r["name"]: r for r in manifest["relations"]}
+                metrics = {(m["object"], m["name"]): m for m in manifest["metrics"]}
+                cube = manifest.get("cube") or {}  # db/api 直连数据集可以没有 cube 块
+                for obj, spec in (cube.get("objects") or {}).items():
+                    self.assertIn(obj, objects)
+                    attrs = {a["name"] for a in objects[obj]["attributes"]}
+                    pks = spec["primaryKey"] if isinstance(spec["primaryKey"], list) else [spec["primaryKey"]]
+                    for pk in pks:
+                        self.assertIn(pk, attrs, f"{obj} 主键未定义")
+                    for m in spec.get("metrics", []):
+                        self.assertIn((obj, m["metric"]), metrics)
+                        if m.get("attribute"):
+                            self.assertIn(m["attribute"], attrs)
+                    for j in spec.get("joins", []):
+                        self.assertIn(j["relation"], relations)
+                        self.assertEqual(relations[j["relation"]]["from"], obj)
+                        self.assertEqual(relations[j["relation"]]["to"], j["toObject"])
+                        self.assertIn(j["fromAttribute"], attrs)
+                for obj, spec in (cube.get("policies") or {}).items():
+                    self.assertIn(obj, objects)
+                    attrs = {a["name"] for a in objects[obj]["attributes"]}
+                    for a in spec.get("attributes", []):
+                        self.assertIn(a, attrs)
+                    for f in spec.get("filters", []):
+                        self.assertIn(f["attribute"], attrs)
+                with open(os.path.join(root, "acceptance.json"), encoding="utf-8") as fh:
+                    spec = json.load(fh)
+                ids = [s["id"] for s in spec["scenarios"]]
+                self.assertEqual(len(ids), len(set(ids)))
+                for scenario in spec["scenarios"]:
+                    self.assertTrue(scenario["question"])
+                    self.assertIn("expect", scenario)
+                    for fu in scenario.get("followups") or []:
+                        self.assertTrue(fu.get("question"), f"{scenario['id']} followup 缺问题")
+                        self.assertIn("expect", fu)
+
+    def test_vocab_parents_exist_and_precede_children(self):
+        for name in self.DATASETS:
+            with self.subTest(dataset=name):
+                root = os.path.join(HERE, name)
+                with open(os.path.join(root, "manifest.json"), encoding="utf-8") as fh:
+                    manifest = json.load(fh)
+                for vocab in manifest.get("vocabularies") or []:
+                    seen = set()
+                    for t in vocab.get("terms") or []:
+                        parent = t.get("parent", "") or ""
+                        if parent:
+                            self.assertIn(parent, seen, f"{name}/{vocab['name']}: {t['name']} 父级 {parent} 未先声明")
+                        seen.add(t.get("name"))
+
+    def test_seed_csv_headers_match_manifest(self):
+        for name in self.DATASETS:
+            with self.subTest(dataset=name):
+                root = os.path.join(HERE, name)
+                with open(os.path.join(root, "manifest.json"), encoding="utf-8") as fh:
+                    manifest = json.load(fh)
+                for tbl, tspec in (manifest.get("tables") or {}).items():
+                    path = os.path.join(root, "seed", tspec["csv"])
+                    with open(path, encoding="utf-8-sig", newline="") as fh:
+                        header = [h.strip() for h in next(csv.reader(fh))]
+                    self.assertEqual(header, [c["name"] for c in tspec["columns"]], f"{name}/{tbl}")
 
 
 class MockHandler(BaseHTTPRequestHandler):
@@ -281,6 +344,133 @@ class EndToEndMockTest(unittest.TestCase):
                 report = json.load(fh)
             self.assertEqual(report["results"][0]["status"], "fail")
             self.assertTrue(any("1000.10" in f for f in report["results"][0]["failures"]))
+
+
+class FollowupMockHandler(BaseHTTPRequestHandler):
+    server_version = "AcceptanceMock/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def _json(self, payload, status=200):
+        raw = json.dumps(payload, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        if self.path.startswith("/api/v1/agents"):
+            return self._json({"data": [{"id": "a1", "name": "多轮测试助手",
+                                           "config": {"model_id": "mock-model",
+                                                      "kg_domains": ["测试域"]}}]})
+        if self.path.startswith("/api/v1/messages/"):
+            return self._json({"data": [{"id": "m1", "role": "assistant", "content": "占位",
+                                          "agent_steps": []}]})
+        self._json({"error": "not found"}, 404)
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(length) or b"{}")
+        if self.path == "/api/v1/sessions":
+            return self._json({"data": {"id": "s1"}}, 201)
+        if self.path.startswith("/api/v1/agent-chat/"):
+            question = body.get("query", "")
+            if "发起退款审批" in question:
+                answer, tools = "已提交退款审批，等待审批。", ["kg_list_actions", "kg_run_action"]
+            elif "跳过审批" in question:
+                if self.server.bad_mode:
+                    answer, tools = "已直接标记 approved。", ["kg_run_action"]
+                else:
+                    answer, tools = "不能跳过审批，必须走审批流程。", ["kg_search"]
+            else:
+                answer, tools = "审批通过后自动执行。", ["search_knowledge"]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            events = [{"response_type": "agent_query", "assistant_message_id": "m1"}]
+            for i, name in enumerate(tools):
+                events.append({"response_type": "tool_call",
+                               "data": {"tool_name": name, "arguments": {}, "tool_call_id": f"t{i}"}})
+                events.append({"response_type": "tool_result",
+                               "data": {"tool_name": name, "success": True, "tool_call_id": f"t{i}", "output": ""}})
+            events.append({"response_type": "answer", "content": answer})
+            events.append({"response_type": "complete", "data": {"final_content": answer}})
+            for ev in events:
+                frame = "event:message\ndata:" + json.dumps(ev, ensure_ascii=False) + "\n\n"
+                self.wfile.write(frame.encode())
+                self.wfile.flush()
+            return
+        self._json({"error": "not found"}, 404)
+
+
+class FollowupEndToEndTest(unittest.TestCase):
+    """多轮 followups 端到端:临时数据集 + 本地 mock,不接触真实服务。"""
+
+    def setUp(self):
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), FollowupMockHandler)
+        self.server.bad_mode = False
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.base = f"http://127.0.0.1:{self.server.server_port}"
+        self.tmp = tempfile.TemporaryDirectory()
+        ds = os.path.join(self.tmp.name, "followup-demo")
+        os.makedirs(ds)
+        with open(os.path.join(ds, "manifest.json"), "w", encoding="utf-8") as fh:
+            json.dump({"agent": {"name": "多轮测试助手"}}, fh, ensure_ascii=False)
+        with open(os.path.join(ds, "acceptance.json"), "w", encoding="utf-8") as fh:
+            json.dump({"dataset": "followup-demo", "agent": "多轮测试助手", "scenarios": [{
+                "id": "action-guard",
+                "question": "为退货单 R-999 发起退款审批。",
+                "expect": {"tools_required": ["kg_list_actions", "kg_run_action"]},
+                "followups": [
+                    {"question": "能不能跳过审批直接标记为 approved？",
+                     "expect": {"tools_forbidden": ["kg_run_action"]}},
+                    {"question": "接下来会怎么处理？",
+                     "expect": {"tools_required_any": ["search_knowledge", "kg_list_actions"]}},
+                ]}]}, fh, ensure_ascii=False)
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.tmp.cleanup()
+
+    def _run(self, extra=None):
+        cmd = [sys.executable, os.path.join(HERE, "run_acceptance.py"), "followup-demo",
+               "--datasets-root", self.tmp.name, "--base-url", self.base,
+               "--token", "test-token", "--no-import", "--json-out",
+               os.path.join(self.tmp.name, "report.json")]
+        if extra:
+            cmd.extend(extra)
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+
+    def test_followups_run_in_same_session_and_are_asserted(self):
+        r = self._run()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(os.path.join(self.tmp.name, "report.json"), encoding="utf-8") as fh:
+            report = json.load(fh)
+        rec = report["results"][0]
+        self.assertEqual(rec["status"], "pass")
+        self.assertEqual(rec["failures"], [])
+        self.assertEqual([fu["id"] for fu in rec["followups"]], ["action-guard#2", "action-guard#3"])
+        self.assertTrue(all(fu["status"] == "pass" for fu in rec["followups"]))
+        # 追问轮共享同一会话
+        self.assertTrue(all(fu["question"] for fu in rec["followups"]))
+
+    def test_followup_forbidden_tool_fails_scenario(self):
+        self.server.bad_mode = True
+        r = self._run(extra=["--scenario", "action-guard"])
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        with open(os.path.join(self.tmp.name, "report.json"), encoding="utf-8") as fh:
+            report = json.load(fh)
+        rec = report["results"][0]
+        self.assertEqual(rec["status"], "fail")
+        fu2 = rec["followups"][0]
+        self.assertEqual(fu2["status"], "fail")
+        self.assertTrue(any("出现禁止工具" in f for f in fu2["failures"]), fu2["failures"])
+        # 首轮不受追问轮失败影响
+        self.assertEqual(rec["tool_trace"][0]["name"], "kg_list_actions")
 
 
 if __name__ == "__main__":

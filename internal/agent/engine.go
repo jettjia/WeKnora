@@ -574,14 +574,23 @@ type loopGuards struct {
 	// the completion-token cap.
 	consecutiveLength int
 	// failedToolCallSignature and consecutiveFailedToolCalls track identical
-	// failed calls across rounds. A single guidance message is sent per streak.
+	// failures across rounds. A single guidance message is sent per streak.
 	failedToolCallSignature    string
 	consecutiveFailedToolCalls int
 	failedToolCallNudged       bool
 }
 
-// recordFailedToolCall tracks consecutive failures of the same model-facing
-// tool name and arguments. A successful or different call breaks the streak.
+// maxFailedErrorText caps the error text used in a failure signature, so a
+// verbose or tool-dependent message cannot grow the guard state unboundedly.
+const maxFailedErrorText = 200
+
+// recordFailedToolCall tracks consecutive failures with the same failure
+// reason. Models rarely repeat byte-identical arguments: when a rejection is
+// opaque they vary the payload (a different field, object or filter) and hit
+// the same wall again, which an args-based signature never catches. The
+// signature is therefore the tool name plus its error text when the call
+// failed with one, and name+args otherwise. A success, a different failure
+// reason, or an un-signatureable call breaks the streak.
 func (g *loopGuards) recordFailedToolCall(call types.ToolCall) (string, int, bool) {
 	if call.Result != nil && call.Result.Success {
 		g.resetFailedToolCallStreak()
@@ -591,12 +600,21 @@ func (g *loopGuards) recordFailedToolCall(call types.ToolCall) (string, int, boo
 		g.resetFailedToolCallStreak()
 		return "", 0, false
 	}
-	args, err := json.Marshal(call.Args)
-	if err != nil {
-		g.resetFailedToolCallStreak()
-		return "", 0, false
+	signature := call.Name
+	if call.Result != nil && call.Result.Error != "" {
+		errText := call.Result.Error
+		if len(errText) > maxFailedErrorText {
+			errText = errText[:maxFailedErrorText]
+		}
+		signature += "\x00err\x00" + errText
+	} else {
+		args, err := json.Marshal(call.Args)
+		if err != nil {
+			g.resetFailedToolCallStreak()
+			return "", 0, false
+		}
+		signature += "\x00" + string(args)
 	}
-	signature := call.Name + "\x00" + string(args)
 	if signature != g.failedToolCallSignature {
 		g.failedToolCallSignature = signature
 		g.consecutiveFailedToolCalls = 1
@@ -1401,9 +1419,11 @@ func (e *AgentEngine) runReActIteration(
 		logger.Warnf(ctx, "[Agent][Round-%d] Repeated failed call to %q (%d attempts); "+
 			"asking the model to change strategy", round, failedToolName, failedToolAttempts)
 		guidance := fmt.Sprintf(
-			"The tool %q has failed %d consecutive times with identical arguments. "+
-				"Do not call it again with those arguments. Switch to a different tool "+
-				"or use another approach to complete the task.",
+			"The tool %q has failed %d consecutive times with the same failure. "+
+				"Do not keep varying the arguments to the same tool. Read the error's "+
+				"error_class/code/remedy fields if present and act on the remedy; if the "+
+				"failure is terminal or you cannot correct it, stop retrying and explain "+
+				"the limitation to the user instead of trying other ways to get the same data.",
 			failedToolName, failedToolAttempts,
 		)
 		*messagesPtr = append(*messagesPtr, chat.Message{Role: "user", Content: guidance})

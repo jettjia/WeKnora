@@ -163,14 +163,9 @@ export const tickStats = computed(() => {
   return { entities: ents.size || ef.length, rules: ef.filter((e) => e.level === 'L2').length, edges: ef.length }
 })
 
-// ---- 自动执行 ----
-export const autoRun = ref('') // '' | '2000' | '5000'
-let autoTimer: number | null = null
-watch(autoRun, (v) => {
-  if (autoTimer) { clearInterval(autoTimer); autoTimer = null }
-  if (v && worldId.value && !archived.value) autoTimer = window.setInterval(() => { void doStep(1, true) }, Number(v))
-})
-export function stopAuto() { autoRun.value = '' }
+// 最近一次对话推演的结论(按世界关联):AI 指挥台跑完推演后写入,
+// 传播过程面板底部展示,让看传播链的人直接对照结论;切换世界不串。
+export const simConclusion = ref<{ worldId: string; text: string; at: string } | null>(null)
 
 // ---- 加载 ----
 const WORLD_KEY = 'weknora.sbx.lastWorld'
@@ -219,14 +214,14 @@ export async function refreshAll() {
     loading.value = false
   }
 }
-export async function doStep(n: number, silent = false) {
+export async function doStep(n: number) {
   if (!worldId.value || archived.value || stepping.value) return
   stepping.value = true
   try {
     const w = await stepWorld(worldId.value, n)
     if (st.value) st.value = { ...st.value, world: w }
     await refreshAll()
-    if (!silent) MessagePlugin.success(`已推进 ${n} 个 Tick → T${st.value?.world?.tick ?? '?'}`)
+    MessagePlugin.success(`已推进 ${n} 个 Tick → T${st.value?.world?.tick ?? '?'}`)
   } catch (e: any) {
     MessagePlugin.error(e?.message || String(e))
   } finally {

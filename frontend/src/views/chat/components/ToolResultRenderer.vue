@@ -116,7 +116,15 @@
       :output="output"
     />
 
-    <!-- Unmatched display types still reuse the shell card when the payload is a work list. -->
+        <!-- Sandbox simulation tools (问答即推演) -->
+    <SimToolResult
+      v-else-if="displayType === 'sim_list_worlds' || displayType === 'sim_create_world' || displayType === 'sim_get_state' || displayType === 'sim_inject_hypothesis' || displayType === 'sim_preview_action' || displayType === 'sim_apply_action' || displayType === 'sim_step_world' || displayType === 'sim_compare' || displayType === 'sim_report'"
+      :tool-name="displayType"
+      :data="toolData"
+      :output="output"
+    />
+
+<!-- Unmatched display types still reuse the shell card when the payload is a work list. -->
     <div v-else-if="workItems.length" class="work-wait-results">
       <p v-if="workNote" class="work-wait-note">{{ workNote }}</p>
       <ShellExecResult
@@ -185,6 +193,7 @@ import ImageViewResult from './tool-results/ImageViewResult.vue';
 import OperationsResult from './tool-results/OperationsResult.vue';
 import WeKnoraDocResult from './tool-results/WeKnoraDocResult.vue';
 import KgToolResult from './tool-results/KgToolResult.vue';
+import SimToolResult from './tool-results/SimToolResult.vue';
 
 interface Props {
   success?: boolean;

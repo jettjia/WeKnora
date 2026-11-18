@@ -1,0 +1,9 @@
+id,order_id,product_code,qty,line_amount,org,customer_org
+I-1,O-1001,P-001,2,800.00,orgA,orgA
+I-2,O-1001,P-002,1,400.00,orgA,orgA
+I-3,O-1003,P-001,3,1500.00,orgA,orgA
+I-4,O-1004,P-003,2,900.00,orgA,orgA
+I-5,O-1005,P-002,7,700.00,orgA,orgA
+I-6,O-1006,P-003,5,500.00,orgA,orgA
+I-7,O-1012,P-009,1,90000.31,orgB,orgB
+I-8,O-1013,P-010,1,90000.32,orgA,orgB

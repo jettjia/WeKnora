@@ -1886,6 +1886,7 @@ export default {
       groupWikiEdit: 'Wiki 編輯',
       groupWikiIssue: 'Wiki 巡檢',
       groupData: '資料分析',
+      groupSim: '沙盤推演',
       writeWarning: '會修改 Wiki 內容',
       dangerTag: '可寫',
       statusNoKb: '當前未關聯任何知識庫',

@@ -134,6 +134,18 @@ var toolHandlePolicies = map[string]toolHandlePolicy{
 	"kg_get_subgraph": {},
 	"kg_enhance_rag":  {},
 
+	// 沙盘推演工具族:世界/实体/效果均为本次克隆的临时 ID,跨会话无持久句柄,
+	// 输出里也不含源库表名或凭据;空策略与 kg 工具族同语义。
+	"sim_list_worlds":       {},
+	"sim_create_world":      {},
+	"sim_get_state":         {},
+	"sim_inject_hypothesis": {},
+	"sim_preview_action":    {},
+	"sim_apply_action":      {},
+	"sim_step_world":        {},
+	"sim_compare":           {},
+	"sim_report":            {},
+
 	// data_analysis exposes the selected document as a fixed table name, so
 	// its SQL never carries a document handle; only knowledge_id is decoded.
 	toolDataAnalysis: {

@@ -79,7 +79,16 @@ func (h *Handler) fail(c *gin.Context, err error) {
 	}
 	if errors.Is(err, ErrInvalid) {
 		message := strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": ")
-		c.JSON(http.StatusBadRequest, gin.H{"error": message})
+		body := gin.H{"error": message}
+		// QueryProblem 携带机器可读的 code/class/remedy,监控与前端按码分流而不是猜文案。
+		if p, ok := ProblemOf(err); ok {
+			body["code"] = p.Code
+			body["error_class"] = p.Class
+			if len(p.Remedy) > 0 {
+				body["remedy"] = p.Remedy
+			}
+		}
+		c.JSON(http.StatusBadRequest, body)
 		return
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
