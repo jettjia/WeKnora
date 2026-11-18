@@ -101,7 +101,7 @@ var versionedSQLiteColumns = map[string][]string{
 	}, // 000028
 }
 
-const expectedSQLiteMigrationVersion = 52
+const expectedSQLiteMigrationVersion = 53
 
 // The fork sequence (migrations/fork-sqlite) books against its own watermark
 // table; 000001-000004 stay reserved for the feat/jett-0.8.2 line (semantic /

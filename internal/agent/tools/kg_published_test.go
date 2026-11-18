@@ -245,7 +245,7 @@ func TestKgPublishedCubeQueryPinnedAndLegacyCompatible(t *testing.T) {
 		require.Equal(t, "cube", meta["executor"])
 		require.Equal(t, pinned.VersionID, meta["modelVersionId"])
 		require.NotEmpty(t, meta["artifactId"])
-		require.Equal(t, "unknown", meta["coverage"])
+		require.Equal(t, "unknown", meta["row_coverage"])
 		require.NotContains(t, out["rows"].([]any)[0], "raw.sql")
 		if tc.name == ToolKgQuery {
 			fields := out["fields"].([]any)

@@ -188,9 +188,13 @@ func (e *AgentEngine) streamFinalAnswerToEventBusWithNotice(
 		})
 		return err
 	}
-	_, tail := splitter.Flush()
-	// Safety net: strip any residual  thinking blocks that may have leaked through
+	// Validate the visible answer before publishing a successful terminal event.
 	fullAnswer := agenttools.StripThinkBlocks(llmResult.Content)
+	if strings.TrimSpace(fullAnswer) == "" {
+		return fmt.Errorf("final answer synthesis returned no visible content")
+	}
+	_, tail := splitter.Flush()
+	truncated := isLengthFinishReason(llmResult.FinishReason)
 	finalContent := terminalContent + tail
 	if closingNote != "" {
 		finalContent += closingNote
@@ -198,7 +202,7 @@ func (e *AgentEngine) streamFinalAnswerToEventBusWithNotice(
 	}
 	_ = e.eventBus.Emit(ctx, event.Event{
 		ID: answerID, Type: event.EventAgentFinalAnswer, SessionID: sessionID,
-		Data: event.AgentFinalAnswerData{Content: finalContent, Done: true},
+		Data: event.AgentFinalAnswerData{Content: finalContent, Done: true, Truncated: truncated},
 	})
 
 	logger.Infof(ctx, "[Agent][FinalAnswer] Final answer generated: %d characters", len(fullAnswer))
@@ -206,9 +210,9 @@ func (e *AgentEngine) streamFinalAnswerToEventBusWithNotice(
 		"session_id": sessionID,
 		"answer_len": len(fullAnswer),
 	})
-	// Delegated callers must distinguish a synthesized partial answer from a
-	// completed deliverable too, including the iteration-budget fallback path.
-	if e.collaboration != nil && e.collaboration.Child != nil && isLengthFinishReason(llmResult.FinishReason) {
+	// History is rebuilt from steps, not live answer events. Record a partial
+	// synthesis for every run so reloads and delegated callers retain the cap.
+	if truncated {
 		state.RoundSteps = append(state.RoundSteps, types.AgentStep{
 			Iteration: state.CurrentRound,
 			Thought:   fullAnswer, Truncated: true, Timestamp: time.Now(),
