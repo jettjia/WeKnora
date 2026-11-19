@@ -138,7 +138,6 @@
                                     @fork="handleFork"
                                     @rewind="handleRewind"
                                     @ask-assistant="handleAskAssistant"
-                                    @remedy-ask="handleRemedyAsk"
                                     @render-complete-change="(ready) => handleAnswerRenderComplete(session, ready)">
                                 </botmsg>
                                 <FollowUpSuggestions v-if="!isAutomationSession && session.answerFullyRendered && !session.steerForked && !session.suggestionsDismissed"
@@ -493,11 +492,6 @@ function handleAskAssistant(messageId) {
     askedMessage.value = { sessionId: props.session_id, messageId };
     assistant.restorePageContext();
     assistant.open();
-}
-// 失败工具的"按建议继续提问"：只预填不发送，用户确认后再发
-function handleRemedyAsk(question) {
-    if (!question) return;
-    inputFieldRef.value?.prefill?.(question);
 }
 
 const backgroundWorkStamp = computed(() => messagesList.map((message) => {

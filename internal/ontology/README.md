@@ -9,6 +9,34 @@
 本扩展面向**单企业私有化部署**。`tenant_id` 延续宿主框架的作用域约定，
 不代表本轮建设多租户 SaaS。业务域用于企业内部建模、使用与权限边界。
 
+## GraphRAG 社区层 spike（2026-11-19，L 批）
+
+KG 社区发现 + 社区摘要喂回检索（GraphRAG 的模式，不是 Microsoft graphrag 库）。
+零新镜像：gonum（BSD-3）Louvain 在 BFF 进程内运行，semantica 引擎不动。
+
+- **构建时机只允许写上下文**：发布后 best-effort（`Publish` 末尾，抽取式同步、
+  LLM 升级后台）与 `POST /domains/:id/communities/rebuild`（contributor）。
+  发布读路径零写入纪律由 `TestPublishedReadsDoNotWriteWorkspace` 守卫；
+  检索/读端点只做 SELECT 水合（`ensureCommunityState`）。
+- **发布快照不可变 ⇒ 按版本全量重建**：`(tenant_id, version_id)` delete+insert
+  幂等，社区 ID 只在单次构建内稳定（c000…按 规模降序→最小成员 ID 排序）；
+  回滚/重发布天然正确，旧版本行保留可审计。fork/fork-sqlite **000031**。
+- **按域聚类**：社区行携带 `domain_id`，检索按域授权裁剪；不做跨域社区。
+- **摘要两级**：内置抽取式（确定性模板，零 LLM 成本，`model=extractive`）+
+  可选 LLM 升级（`SetCommunitySummarizer` 注入 seam，生产接线在 M1 LLM 通道；
+  任一失败保留抽取式文本，不重试风暴——升级只发生在构建时刻）。
+- **预算/门槛**：单域对象 >5000 拒绝构建（demo 规模的划分是噪声，先拒绝）；
+  每域社区 ≤200；每域无关系边/空域跳过并记日志。固定随机源 + 确定性节点
+  插入序，同图同划分（测试强制 5 次）。
+- **检索**：`kg_search` 结果并入 `Kind=社区` 命中（含语义降级路径），
+  `countsByKind` 带 `社区` 计数；词面命中 ≥1 个查询词即候选，
+  按命中数→规模→社区 ID 确定性排序；topK 截断内与对象命中竞争席位。
+- **当前限制**：Louvain 单层划分（分层社区是后续项）；摘要不含实例行级数据；
+  效果验收（对照题集 vs 基线）需要真实 LLM 端点，spike 只验证管道与确定性；
+  图规模门槛未在真实大图上校准。
+- 测试：`go test ./internal/ontology -run 'TestCommunity'`（划分/确定性/跳过/
+  预算/幂等/检索/授权裁剪/跨引擎水合/LLM 升级与失败路径/发布钩子/降级）。
+
 ## Cube governed reads（2026-11-05，迁移中）
 
 数据库读执行新增显式 Cube 路径：Ontology 管业务定义、不可变发布、当前授权与证据；Cube 管数据库驱动与查询；Semantica 保留正式图/SHACL；文档仍走现有 RAG 工具。

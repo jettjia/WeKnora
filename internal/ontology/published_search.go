@@ -781,6 +781,26 @@ func (e *Engine) SearchPublishedViewDetailed(ctx context.Context, tenantID uint6
 		return nil, nil, "", err
 	}
 	keyword, counts := view.keywordSearch(query, topK, allowed)
+	// 社区命中(GraphRAG spike):只水合不写入(发布读路径零写入纪律);构建
+	// 发生在发布后与显式重建端点。这里立即并入 keyword——下面的语义降级
+	// 提前返回也要携带社区命中,否则无嵌入模型部署永远看不到社区。
+	communityHits := e.communitySearchHits(fallbackCtx, tenantID, view, query, allowed, topK)
+	if len(communityHits) > 0 {
+		counts["社区"] = len(communityHits)
+		communitySeen := make(map[string]bool, len(keyword))
+		for _, h := range keyword {
+			communitySeen[h.Kind+"\x00"+h.ElementID] = true
+		}
+		for _, h := range communityHits {
+			if len(keyword) >= topK {
+				break
+			}
+			if !communitySeen[h.Kind+"\x00"+h.ElementID] {
+				keyword = append(keyword, h)
+				communitySeen[h.Kind+"\x00"+h.ElementID] = true
+			}
+		}
+	}
 	if semErr != nil {
 		// Classify instead of one catch-all sentence. The caller needs to know
 		// whether to retry (timeout / build in flight) or stop trying (no
@@ -825,6 +845,15 @@ func (e *Engine) SearchPublishedViewDetailed(ctx context.Context, tenantID uint6
 		seen[key(h)] = true
 	}
 	for _, h := range semantic {
+		if len(out) >= topK {
+			break
+		}
+		if !seen[key(h)] {
+			out = append(out, h)
+			seen[key(h)] = true
+		}
+	}
+	for _, h := range communityHits {
 		if len(out) >= topK {
 			break
 		}

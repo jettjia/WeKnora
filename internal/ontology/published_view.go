@@ -27,6 +27,9 @@ type PublishedReadView struct {
 	cubeMapped  map[string]bool
 	search      []publishedSearchElement
 	semantic    publishedSemanticIndex
+	// communities GraphRAG 社区层状态(community.go):懒水合/懒构建,
+	// 挂视图缓存;nil 表示旧构造路径未初始化,检索钩子直接跳过。
+	communities *publishedCommunityState
 }
 
 func (v *PublishedReadView) VersionID() string {
@@ -188,6 +191,7 @@ func (e *Engine) LoadPublishedReadView(ctx context.Context, tenantID uint64, ver
 		}
 	}
 	v.search = v.searchElements()
+	v.communities = &publishedCommunityState{}
 	e.publishedViews.put(tenantID, versionID, version.ContentHash, v)
 	return v, nil
 }

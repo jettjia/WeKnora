@@ -43,6 +43,9 @@ type Engine struct {
 	// publication's semantic index is built once, not once per agent run.
 	// See published_view_cache.go for why failures are evicted, not cached.
 	publishedViews *publishedViewCache
+	// communitySummarizer 可选 LLM 社区摘要器(GraphRAG spike,community.go)。
+	// nil = 只用内置抽取式摘要,社区仍可被关键词检索命中。
+	communitySummarizer CommunitySummarizer
 	// 投影降级自愈(见 projection_retry_auto.go):每租户同一时刻最多一个
 	// 退避重试循环。map 懒初始化,测试手工构造的 Engine 不受影响。
 	projectionRetryMu     sync.Mutex

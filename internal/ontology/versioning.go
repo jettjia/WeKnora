@@ -453,6 +453,9 @@ func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog
 	result.Generation = intent.Generation
 	e.audit(ctx, tenantID, userID, AuditVersionPublish, "version:"+version.Version,
 		map[string]any{"hash": version.ContentHash, "changes": changeCount, "projected": result.ProjectOK})
+	// 社区摘要(GraphRAG spike):发布后 best-effort 构建(这里是写上下文,
+	// 满足"发布读路径零写入"纪律;抽取式纯 CPU,失败只记日志、检索侧自然降级)。
+	e.buildCommunitiesBestEffort(ctx, tenantID, version.ID)
 	return result, nil
 }
 

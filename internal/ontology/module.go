@@ -38,6 +38,7 @@ func ModuleModels() []any {
 		&SimulationCheckpoint{}, &SimulationRule{}, &SimulationKpiHist{},
 		&TwinScene{}, &TwinSceneVersion{}, &TwinGenerationRun{},
 		&TwinSceneReview{}, &TwinScenePermission{}, &TwinSceneSchedule{}, &TwinSceneShare{},
+		&OntologyCommunitySummary{},
 	}
 }
 
@@ -226,6 +227,9 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	// 能力问题
 	og.GET("/domains/:id/cqs", h.ListCQs)
 	og.GET("/domains/:id/capabilities", h.DomainCapabilities)
+	// GraphRAG 社区摘要:读 viewer(只水合);重建为写路径 contributor。
+	og.GET("/domains/:id/communities", h.ListDomainCommunities)
+	og.POST("/domains/:id/communities/rebuild", contributor, h.RebuildDomainCommunities)
 	og.POST("/domains/:id/capabilities/probe", contributor, h.ProbeDomainCapabilities)
 	og.POST("/cqs/:id/verify", contributor, h.VerifyCQ)
 	og.GET("/cqs/:id/validation-runs", h.ListCQValidationRuns)
