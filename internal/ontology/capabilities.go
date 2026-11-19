@@ -556,6 +556,7 @@ func (e *Engine) capabilityObjectDependencies(ctx context.Context, tenantID uint
 		}
 	}
 	if conn.Status != ConnOK {
+		item.ConnectionID = conn.ID
 		return finish("unconfirmed", "connection_unverified", "当前连接尚无成功状态证据；静态检查不会尝试连接。")
 	}
 	return finish("ready", "object_read_ready", "单连接、单表及快照列检查通过；仅执行前准备，不代表已取数或源系统当前一定可达。主键证据独立影响实例身份。")

@@ -130,6 +130,18 @@ func (e *Engine) updateProjectionSync(ctx context.Context, state *ProjectionStat
 	return e.projectionState(writeCtx, state.TenantID)
 }
 
+// finishProjectionSync records the attempt outcome and arms the auto-retry
+// ladder when the outcome is degraded (projection_retry_auto.go). synced and
+// unsupported need no retry: unsupported is a deployment-shape fact that
+// retries cannot change.
+func (e *Engine) finishProjectionSync(ctx context.Context, state *ProjectionState, status, code string, confirmed bool) (*ProjectionState, error) {
+	next, err := e.updateProjectionSync(ctx, state, status, code, confirmed)
+	if status == "degraded" {
+		e.scheduleProjectionRetry(state.TenantID)
+	}
+	return next, err
+}
+
 // syncProjection sends exactly this desired release. A newer release may win
 // concurrently; both the engine and the local confirmation are fenced.
 func (e *Engine) syncProjection(ctx context.Context, state *ProjectionState) (*ProjectionState, error) {
@@ -154,22 +166,22 @@ func (e *Engine) syncProjection(ctx context.Context, state *ProjectionState) (*P
 		return e.projectionState(ctx, state.TenantID)
 	}
 	if state.PayloadHash == "" {
-		return e.updateProjectionSync(ctx, state, "degraded", "render_invalid", false)
+		return e.finishProjectionSync(ctx, state, "degraded", "render_invalid", false)
 	}
 	supported, err := e.ec.PublishedCapabilities(ctx)
 	if err != nil {
-		return e.updateProjectionSync(ctx, state, "degraded", "unavailable", false)
+		return e.finishProjectionSync(ctx, state, "degraded", "unavailable", false)
 	}
 	if !supported {
 		return e.updateProjectionSync(ctx, state, "unsupported", "unsupported", false)
 	}
 	version, err := e.repo.GetVersion(ctx, state.TenantID, state.VersionID)
 	if err != nil {
-		return e.updateProjectionSync(ctx, state, "degraded", "render_invalid", false)
+		return e.finishProjectionSync(ctx, state, "degraded", "render_invalid", false)
 	}
 	domains, hash, err := renderPublishedProjection(version)
 	if err != nil || hash != state.PayloadHash || version.ContentHash != state.SnapshotHash {
-		return e.updateProjectionSync(ctx, state, "degraded", "render_invalid", false)
+		return e.finishProjectionSync(ctx, state, "degraded", "render_invalid", false)
 	}
 	pkg := &ProjectionPackage{Key: state.Key, Generation: state.Generation, VersionID: state.VersionID, Version: state.Version,
 		SnapshotHash: state.SnapshotHash, PayloadHash: state.PayloadHash, Domains: domains}
@@ -187,16 +199,16 @@ func (e *Engine) syncProjection(ctx context.Context, state *ProjectionState) (*P
 		if code == "unsupported" {
 			status = "unsupported"
 		}
-		return e.updateProjectionSync(ctx, state, status, code, false)
+		return e.finishProjectionSync(ctx, state, status, code, false)
 	}
 	if receipt == nil || *receipt != projectionReceipt(state) {
-		return e.updateProjectionSync(ctx, state, "degraded", "receipt_mismatch", false)
+		return e.finishProjectionSync(ctx, state, "degraded", "receipt_mismatch", false)
 	}
 	// Confirm the durable store still holds this receipt, not merely a delayed
 	// response from a process whose projection store has since disappeared.
 	stored, err := e.ec.PublishedStatus(ctx, state.Key)
 	if err != nil || stored == nil || *stored != projectionReceipt(state) {
-		return e.updateProjectionSync(ctx, state, "degraded", "receipt_mismatch", false)
+		return e.finishProjectionSync(ctx, state, "degraded", "receipt_mismatch", false)
 	}
 	return e.updateProjectionSync(ctx, state, "synced", "", true)
 }

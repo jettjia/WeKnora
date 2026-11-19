@@ -8,6 +8,7 @@ help:
 	@echo "  build             构建应用"
 	@echo "  run               运行应用"
 	@echo "  test              运行测试"
+	@echo "  verify-agent      智能体验收回归门禁（LIVE=1 追加实机验收）"
 	@echo "  anydoc-lib        构建 anydoc 静态库（需要 Rust 工具链）"
 	@echo "  build-anydoc      构建带 anydoc 解析引擎的应用"
 	@echo "  clean             清理构建文件"
@@ -128,6 +129,18 @@ model-catalog-check:
 .PHONY: model-catalog-diff
 model-catalog-diff:
 	@python3 scripts/model_catalog_diff.py $(if $(VENDOR),--vendor $(VENDOR),)
+
+# Agent 验收回归门禁：默认只跑离线断言（manifest/场景/DSL 一致性，无需后端与
+# LLM，可进 PR 流水线）。LIVE=1 追加实机验收：需要本地后端 :8080 与
+# WEKNORA_USER/WEKNORA_PASSWORD，走真实 LLM（慢且有 token 成本），只做手动/定时，
+# 不要放进 PR 门禁。supplychain-hd 的行动场景有落库副作用，重跑前先 --reseed。
+.PHONY: verify-agent
+verify-agent:
+	python3 -I deploy/ontology/demo-datasets/test_run_acceptance.py
+ifeq ($(LIVE),1)
+	python3 -I deploy/ontology/demo-datasets/run_acceptance.py supplychain-hd
+	python3 -I deploy/ontology/demo-datasets/run_acceptance.py returns-governance
+endif
 
 # Clean build artifacts
 clean:

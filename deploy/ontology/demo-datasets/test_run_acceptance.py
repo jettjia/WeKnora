@@ -76,6 +76,13 @@ class AssertionTest(unittest.TestCase):
         failures = run_acceptance.evaluate({"tools_required": ["kg_query"]}, trace, None, 1.0)
         self.assertTrue(any("未成功" in f for f in failures), failures)
 
+    def test_answer_contains_all_requires_every_token(self):
+        trace = self.trace("退款额口径是 sum，单位元", {})
+        failures = run_acceptance.evaluate({"answer_contains_all": ["sum", "元"]}, trace, None, 1.0)
+        self.assertEqual(failures, [])
+        failures = run_acceptance.evaluate({"answer_contains_all": ["sum", "kg"]}, trace, None, 1.0)
+        self.assertTrue(any("缺少必备关键词" in f for f in failures))
+
     def test_tools_required_any_passes_on_one_success(self):
         trace = self.trace("答案", {"t1": {"name": "kg_search", "success": True}})
         failures = run_acceptance.evaluate({"tools_required_any": ["kg_query", "kg_search"]}, trace, None, 1.0)

@@ -39,6 +39,15 @@ export interface Overview {
   recent: { at: string; dot: string; title: string; sub: string; tag: string }[]
   domainBars: { id: string; name: string; status: string; audience: string; objects: number; drafts: number; myRole: string }[]
   engine: EngineStatus
+  /** 投影摘要:degraded 或引擎确认代次落后时,总览页顶部横幅提示(C1 自愈) */
+  projection?: {
+    status: string
+    errorCode?: string
+    version?: string
+    generation: number
+    confirmedVersion?: string
+    confirmedGeneration: number
+  }
 }
 
 export const getOverview = () => get<Overview>(`${BASE}/overview`)
@@ -507,6 +516,8 @@ export interface CapabilityItem {
   detail: string
   objectId?: string
   identity?: string
+  /** 仅连接类 unconfirmed 条目携带:探测端点据此做一次真实握手 */
+  connectionId?: string
 }
 export interface CapabilityReport {
   source: 'workspace' | 'published'
@@ -538,6 +549,9 @@ export interface CQValidationRun {
 }
 export const getCapabilities = (domainId: string, source: CapabilityReport['source'] = 'workspace', versionId?: string) =>
   get<CapabilityReport>(`${BASE}/domains/${encodeURIComponent(domainId)}/capabilities?${new URLSearchParams({ source, ...(source === 'published' && versionId ? { versionId } : {}) })}`)
+// 探测:对连接类 unconfirmed 条目做一次真实握手(不读业务行),返回刷新后的报告。
+export const probeCapabilities = (domainId: string, source: CapabilityReport['source'] = 'workspace', versionId?: string) =>
+  post<{ report: CapabilityReport; probed: number }>(`${BASE}/domains/${encodeURIComponent(domainId)}/capabilities/probe?${new URLSearchParams({ source, ...(source === 'published' && versionId ? { versionId } : {}) })}`, {})
 // The server chooses the latest published specification. Never submit a workspace plan here.
 export const verifyCQ = (id: string) => post<CQValidationRun>(`${BASE}/cqs/${encodeURIComponent(id)}/verify`, {})
 export const listCQValidationRuns = (id: string, limit = 20, offset = 0) =>

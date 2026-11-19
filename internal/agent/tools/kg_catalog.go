@@ -14,7 +14,7 @@ var kgCatalogTool = BaseTool{
 - No arguments: domains and their published object counts.
 - domainId: published objects in that domain, each with attribute/metric/relation counts.
 - domainId + includeRelations=true: every published relation inside that domain, in one call. Use this to list a domain's relations instead of paging each object.
-- objectId: one object's attributes (id/name/type/note/usable/usableReason), metrics (id/name/usable/usableReason) and relations.
+- objectId: one object's attributes (id/name/type/note/usable/usableReason/enumValues), metrics (id/name/aggregation/window/note/usable/usableReason) and relations.
 Use this first when you need to know what exists, then kg_search for a specific term and kg_query for data.
 Returns only the current publication and the caller's authorized domains; never SQL, physical bindings, Cube members or workspace models.
 - Each object carries readVia: cube | db | api | kb | duckdb | file | mixed | none.
@@ -26,6 +26,8 @@ Returns only the current publication and the caller's authorized domains; never 
   - none → no usable binding in this publication.
 Never claim a published object is unqueryable before checking readVia, and never send a non-cube object to kg_query.
 - Attribute notes often carry the unit or value semantics ("MB", "秒", "0=停用 1=在用"). Report the unit from the note; never invent one. If the note is empty and the unit is not otherwise stated, say the unit is undeclared instead of guessing.
+- Metrics carry aggregation (count/sum/avg/min/max, from the published mapping — state it, do not guess) and window (the model's declared time window, e.g. natural_month; absent = undeclared). A metric's note is inherited from the aggregated attribute, so "退款额(sum) · note 元" answers "退款总额口径" in one discovery step. Pick the aggregation the question needs; do not re-derive it by probing.
+- Enum attributes carry enumValues — the official labels from the domain vocabulary. These are the allowed-value labels, NOT a raw-code mapping: never invent "0=待入职" style code assignments from them; report the labels and, when the stored values are codes, say the label-to-code mapping is not in the model.
 
 ## Usability gate (check BEFORE probing)
 Attributes and metrics carry usable + usableReason. When a question touches another person's data, cross-organization entities, or sensitive/masked fields, read the catalog entry first: usable=false (for example masked_field_output_only, not_in_read_policy, masked column) means the governed read will refuse. Answer from the reason directly — state the limitation and the visible scope — instead of probing kg_query/kg_query_sql with different words. After a terminal refusal, stop; do not retry the same field through other tools.

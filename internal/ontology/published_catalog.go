@@ -2,6 +2,7 @@ package ontology
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"strings"
 )
@@ -74,11 +75,22 @@ type CatalogAttr struct {
 	// per-attribute policy to describe.
 	Usable       *bool  `json:"usable,omitempty"`
 	UsableReason string `json:"usableReason,omitempty"`
+	// EnumValues 是该枚举属性在领域词表里的官方标签（SKOS 概念），只声明
+	// "合法取值叫什么"，不是原始码到标签的映射——原始码语义不在模型里，
+	// 调用方不得据此臆造 0/1 → 标签的对应关系。
+	EnumValues []string `json:"enumValues,omitempty"`
 }
 
 type CatalogMetric struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Aggregation 来自发布版 Cube 映射（count/sum/avg/min/max），模型层事实，
+	// 非猜测：模型发现阶段即可确定"销售额是 sum"而不用试查。
+	Aggregation string `json:"aggregation,omitempty"`
+	// Window 是模型定义的时间窗口（time_window 列），如 natural_month；空=未声明。
+	Window string `json:"window,omitempty"`
+	// Note 继承被聚合属性的语义注释（单位 "元"、"秒"）；指标自身不带单位定义。
+	Note string `json:"note,omitempty"`
 	// Usable/UsableReason mirror CatalogAttr for metrics:
 	//   metric_not_in_policy / metric_not_published / metric_input_unusable /
 	//   metric_type_unsupported / primary_key_not_readable / object_policy_missing
@@ -293,12 +305,60 @@ func (v *PublishedReadView) catalogObject(object Object, allowed map[string]bool
 
 func (v *PublishedReadView) catalogObjectDetail(object Object, allowed map[string]bool) *CatalogObjectDetail {
 	detail := &CatalogObjectDetail{CatalogObject: v.catalogObject(object, allowed), Attributes: []CatalogAttr{}, Metrics: []CatalogMetric{}, Relations: v.objectRelations(object.ID, allowed)}
+	// 口径发现(A1):聚合方式来自发布版 Cube 映射,枚举标签来自领域词表——
+	// 都是发布快照里的模型层事实,投影只做拼装,不猜测、不读业务行。
+	type metricCaliber struct{ agg, attrID string }
+	aggByMetric := map[string]metricCaliber{}
+	if v.state.Cube != nil {
+		for _, mapping := range v.state.Cube.Mappings {
+			for _, mm := range mapping.Definition.Metrics {
+				if mm.Aggregation != "" {
+					aggByMetric[mm.MetricID] = metricCaliber{agg: mm.Aggregation, attrID: mm.AttributeID}
+				}
+			}
+		}
+	}
+	attrsByID := map[string]Attribute{}
 	for _, a := range v.attributes[object.ID] {
-		detail.Attributes = append(detail.Attributes, CatalogAttr{ID: a.ID, Name: a.Name, Type: a.Type, Required: a.Required, Mask: a.Mask, Note: a.Note})
+		attrsByID[a.ID] = a
+	}
+	enumByAttrName := map[string][]string{}
+	for _, voc := range v.state.Vocabularies {
+		var usedBy []string
+		if err := json.Unmarshal(voc.UsedBy, &usedBy); err != nil {
+			continue
+		}
+		labels := make([]string, 0)
+		for _, term := range v.state.Terms {
+			if term.VocabularyID == voc.ID {
+				labels = append(labels, term.Label)
+			}
+		}
+		if len(labels) == 0 {
+			continue
+		}
+		sort.Strings(labels)
+		for _, name := range usedBy {
+			enumByAttrName[name] = labels
+		}
+	}
+	for _, a := range v.attributes[object.ID] {
+		attr := CatalogAttr{ID: a.ID, Name: a.Name, Type: a.Type, Required: a.Required, Mask: a.Mask, Note: a.Note}
+		if a.Type == AttrEnum {
+			attr.EnumValues = enumByAttrName[a.Name]
+		}
+		detail.Attributes = append(detail.Attributes, attr)
 	}
 	for _, m := range v.state.Metrics {
 		if m.ObjectID == object.ID {
-			detail.Metrics = append(detail.Metrics, CatalogMetric{ID: m.ID, Name: m.Name})
+			metric := CatalogMetric{ID: m.ID, Name: m.Name, Window: m.Window}
+			if cal, ok := aggByMetric[m.ID]; ok {
+				metric.Aggregation = cal.agg
+				if src, ok := attrsByID[cal.attrID]; ok {
+					metric.Note = src.Note
+				}
+			}
+			detail.Metrics = append(detail.Metrics, metric)
 		}
 	}
 	sort.SliceStable(detail.Metrics, func(i, j int) bool {

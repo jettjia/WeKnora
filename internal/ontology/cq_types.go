@@ -69,6 +69,8 @@ type CapabilityItem struct {
 	Detail    string `json:"detail"`
 	ObjectID  string `json:"objectId,omitempty"`
 	Identity  string `json:"identity,omitempty"` // confirmed | unconfirmed (not list-query readiness)
+	// ConnectionID 仅连接类 unconfirmed 条目携带:探测端点据此做一次真实握手。
+	ConnectionID string `json:"connectionId,omitempty"`
 }
 
 type CapabilityReport struct {

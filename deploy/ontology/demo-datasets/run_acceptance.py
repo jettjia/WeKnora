@@ -294,6 +294,11 @@ def evaluate(expect, trace, persisted, elapsed):
         if normalize_numbers(token).lower() in answer.lower():
             failures.append(f"答案包含禁止值 {token}")
 
+    # all-of 关键词:口径类验收要求"聚合方式与单位同时出现",any-of 表达不了
+    for token in expect.get("answer_contains_all", []):
+        if token.lower() not in answer.lower():
+            failures.append(f"答案缺少必备关键词 {token}")
+
     contains_any = expect.get("answer_contains_any", [])
     if contains_any:
         hit = [k for k in contains_any if k.lower() in answer.lower()]

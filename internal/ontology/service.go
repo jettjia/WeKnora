@@ -44,6 +44,10 @@ type Engine struct {
 	// publication's semantic index is built once, not once per agent run.
 	// See published_view_cache.go for why failures are evicted, not cached.
 	publishedViews *publishedViewCache
+	// 投影降级自愈(见 projection_retry_auto.go):每租户同一时刻最多一个
+	// 退避重试循环。map 懒初始化,测试手工构造的 Engine 不受影响。
+	projectionRetryMu     sync.Mutex
+	projectionRetryActive map[uint64]bool
 }
 
 // NewEngine wires the module service.
@@ -1495,6 +1499,18 @@ type Overview struct {
 	Pending        []PendingRow `json:"pending"`        // 待处理四类
 	Recent         []RecentRow  `json:"recent"`         // 最近动态时间线
 	DomainBars     []DomainBar  `json:"domainBars"`     // 业务域交付条(§5.3.0)
+	// Projection 投影摘要:degraded 或引擎确认代次落后时,总览页顶部横幅提示。
+	Projection *OverviewProjection `json:"projection,omitempty"`
+}
+
+// OverviewProjection 总览横幅的投影摘要。
+type OverviewProjection struct {
+	Status              string `json:"status"`
+	ErrorCode           string `json:"errorCode,omitempty"`
+	Version             string `json:"version,omitempty"`           // 最新发布版本名
+	Generation          int64  `json:"generation"`
+	ConfirmedVersion    string `json:"confirmedVersion,omitempty"` // 引擎已确认版本名
+	ConfirmedGeneration int64  `json:"confirmedGeneration"`
 }
 
 // ConnHealth 连接健康条一段色带(绿=正常 红=失败 黄=结构待复核 紫=知识库挂载)。
@@ -1676,6 +1692,18 @@ func (e *Engine) Overview(ctx context.Context, tenantID uint64) (*Overview, erro
 	}
 	total, _ := e.repo.CountAudits(ctx, tenantID)
 	ov.ProvEvents = total
+	// 投影摘要:degraded/代次落后是总览横幅的数据源;读取失败不阻塞总览。
+	if st, err := e.ProjectionStatus(ctx, tenantID); err == nil && st != nil {
+		p := &OverviewProjection{Status: st.Status, ErrorCode: st.ErrorCode,
+			Version: st.Version, Generation: st.Generation,
+			ConfirmedGeneration: st.ConfirmedGeneration}
+		if st.ConfirmedVersionID != "" {
+			if cv, err := e.repo.GetVersion(ctx, tenantID, st.ConfirmedVersionID); err == nil {
+				p.ConfirmedVersion = cv.Version
+			}
+		}
+		ov.Projection = p
+	}
 	return ov, nil
 }
 

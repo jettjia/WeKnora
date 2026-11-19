@@ -216,6 +216,23 @@
                     </div>
                   </div>
 
+                  <div v-if="!event.pending && event.success === false && getToolProblem(event)"
+                    class="remedy-card" @click.stop>
+                    <div class="remedy-badges">
+                      <span v-if="getToolProblem(event)?.error_class" class="remedy-chip">{{ getToolProblem(event)?.error_class }}</span>
+                      <span v-if="getToolProblem(event)?.code" class="remedy-chip remedy-chip--code">{{ getToolProblem(event)?.code }}</span>
+                      <span v-if="getToolProblem(event)?.terminal" class="remedy-chip remedy-chip--terminal">终态</span>
+                    </div>
+                    <ul v-if="getToolProblem(event)?.remedy?.length" class="remedy-list">
+                      <li v-for="(r, ri) in getToolProblem(event)?.remedy" :key="ri">{{ r }}</li>
+                    </ul>
+                    <div class="remedy-actions">
+                      <button type="button" class="remedy-btn" @click.stop="copyRemedy(event)">复制修复建议</button>
+                      <button v-if="!embeddedMode" type="button" class="remedy-btn remedy-btn--primary"
+                        @click.stop="askRemedy(event)">按建议继续提问</button>
+                    </div>
+                  </div>
+
                   <div v-if="event.reasoning && isEventExpanded(event.reasoning.id)"
                     class="action-reasoning thinking-detail-content markdown-content" @click.stop>
                     <div v-html="renderMarkdownContent(event.reasoning.content)"></div>
@@ -628,6 +645,23 @@
                   </div>
                 </div>
 
+                <div v-if="!event.pending && event.success === false && getToolProblem(event)"
+                  class="remedy-card" @click.stop>
+                  <div class="remedy-badges">
+                    <span v-if="getToolProblem(event)?.error_class" class="remedy-chip">{{ getToolProblem(event)?.error_class }}</span>
+                    <span v-if="getToolProblem(event)?.code" class="remedy-chip remedy-chip--code">{{ getToolProblem(event)?.code }}</span>
+                    <span v-if="getToolProblem(event)?.terminal" class="remedy-chip remedy-chip--terminal">终态</span>
+                  </div>
+                  <ul v-if="getToolProblem(event)?.remedy?.length" class="remedy-list">
+                    <li v-for="(r, ri) in getToolProblem(event)?.remedy" :key="ri">{{ r }}</li>
+                  </ul>
+                  <div class="remedy-actions">
+                    <button type="button" class="remedy-btn" @click.stop="copyRemedy(event)">复制修复建议</button>
+                    <button v-if="!embeddedMode" type="button" class="remedy-btn remedy-btn--primary"
+                      @click.stop="askRemedy(event)">按建议继续提问</button>
+                  </div>
+                </div>
+
                 <div v-if="event.reasoning && isEventExpanded(event.reasoning.id)"
                   class="action-reasoning thinking-detail-content markdown-content" @click.stop>
                   <div v-html="renderMarkdownContent(event.reasoning.content)"></div>
@@ -733,6 +767,9 @@
       </div>
     </div>
 
+    <!-- 证据面板：完成后在时间线收尾展示口径/范围/数据版本/引用/步骤/用量 -->
+    <EvidencePanel v-if="isConversationDone" :session="session" />
+
   </div>
   <!-- 引用 hover 浮层（与历史消息共用同一组件） -->
   <ChatCitationFloat :float="citationFloat" :on-enter="cancelCitationClose" :on-leave="scheduleCitationClose" />
@@ -795,6 +832,7 @@ import 'katex/dist/katex.min.css';
 import SandboxCommandProgress from '@/components/SandboxCommandProgress.vue';
 import ToolResultRenderer from './ToolResultRenderer.vue';
 import CollaborationTasks from './CollaborationTasks.vue';
+import EvidencePanel from './EvidencePanel.vue';
 import { childAgentTabsKey, childAgentTaskLookupKey } from '@/composables/useChildAgentTabs';
 import { useChildAgentViewer } from '@/composables/useChildAgentViewer';
 import { defineAsyncComponent } from 'vue';
@@ -1247,6 +1285,7 @@ const emit = defineEmits<{
   (event: 'render-complete-change', ready: boolean): void;
   (event: 'fork', messageId: string): void;
   (event: 'rewind', messageId: string): void;
+  (event: 'remedy-ask', question: string): void;
 }>();
 
 const canFork = computed(() => props.canFork === true && !props.embeddedMode)
@@ -1261,6 +1300,61 @@ const emitRewind = () => {
   const messageId = persistedAssistantId(props.session) || String(props.session?.id || '')
   if (messageId) emit('rewind', messageId)
 }
+
+// ---- 失败工具的结构化错误卡（remedy）----
+// kg_* 工具失败时 Output 是 {error_class, code, message, remedy[], terminal, field}
+// 的 JSON（kg_published.go fail()）；普通失败仍是纯文本，解析不出就回退原样展示。
+interface ToolProblem {
+  error_class?: string;
+  code?: string;
+  message?: string;
+  remedy?: string[];
+  terminal?: boolean;
+  field?: string;
+}
+const toolProblemCache = new Map<string, ToolProblem | null>();
+const getToolProblem = (ev: any): ToolProblem | null => {
+  if (!ev || ev.pending || ev.success !== false) return null;
+  const key = String(ev.tool_call_id || '');
+  if (toolProblemCache.has(key)) return toolProblemCache.get(key) ?? null;
+  let parsed: ToolProblem | null = null;
+  const raw = String((ev as Record<string, unknown>).output ?? '');
+  if (raw.trim().startsWith('{')) {
+    try {
+      const p = JSON.parse(raw) as ToolProblem;
+      if (p && typeof p === 'object' && (p.code || p.remedy || p.error_class)) parsed = p;
+    } catch {
+      // 非结构化失败输出，保持 null 走原样式
+    }
+  }
+  if (toolProblemCache.size > 200) toolProblemCache.clear();
+  toolProblemCache.set(key, parsed);
+  return parsed;
+};
+const remedyClipboardText = (ev: any): string => {
+  const p = getToolProblem(ev);
+  if (!p) return '';
+  const parts = [p.message || String(ev.error || '')];
+  if (p.remedy?.length) parts.push(`修复建议：\n${p.remedy.map((r) => `- ${r}`).join('\n')}`);
+  return parts.filter(Boolean).join('\n\n');
+};
+const copyRemedy = async (ev: any) => {
+  const text = remedyClipboardText(ev);
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    MessagePlugin.success('修复建议已复制');
+  } catch {
+    MessagePlugin.warning('复制失败，请手动选择文本复制');
+  }
+};
+const askRemedy = (ev: any) => {
+  const p = getToolProblem(ev);
+  if (!p) return;
+  const fixes = (p.remedy || []).join('；');
+  const question = `刚才「${getToolTitle(ev)}」调用失败了（${p.code || p.message || '见上方说明'}）。请按修复建议重试：${fixes || '请先查看可用字段与权限范围'}`;
+  emit('remedy-ask', question);
+};
 
 const embedAuthProps = computed(() => ({
   embeddedMode: props.embeddedMode,
@@ -3569,6 +3663,82 @@ const handleAddToKnowledge = (answerEvent: any) => {
 
   &.is-embedded {
     margin-bottom: 0;
+  }
+}
+
+// 失败工具的结构化 remedy 卡：错误分类/机器码徽标 + 修复建议 + 动作按钮。
+// 顶层定义，主时间线与折叠视图两个 tool_call 模板共用。
+.remedy-card {
+  margin: 6px 0 2px 30px;
+  padding: 8px 10px;
+  border: 1px solid var(--td-error-color-2, rgba(227, 77, 89, 0.25));
+  border-left: 3px solid var(--td-error-color);
+  border-radius: 6px;
+  background: var(--td-error-color-1, rgba(227, 77, 89, 0.06));
+  font-size: 12px;
+
+  .remedy-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+
+  .remedy-chip {
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: 9px;
+    background: var(--td-error-color-2, rgba(227, 77, 89, 0.18));
+    color: var(--td-error-color);
+    font-size: 11px;
+    line-height: 16px;
+
+    &--code {
+      font-family: monospace;
+      background: transparent;
+      border: 1px solid var(--td-error-color-2, rgba(227, 77, 89, 0.3));
+    }
+
+    &--terminal {
+      background: var(--td-warning-color-2, rgba(231, 142, 12, 0.15));
+      color: var(--td-warning-color);
+    }
+  }
+
+  .remedy-list {
+    margin: 4px 0 6px;
+    padding-left: 18px;
+    color: var(--td-text-color-primary);
+
+    li + li {
+      margin-top: 2px;
+    }
+  }
+
+  .remedy-actions {
+    display: flex;
+    gap: 8px;
+  }
+
+  .remedy-btn {
+    padding: 2px 10px;
+    border: 1px solid var(--td-component-border, var(--td-border-level-2-color, #dcdcdc));
+    border-radius: 4px;
+    background: var(--td-bg-color-container, #fff);
+    color: var(--td-text-color-primary);
+    font-size: 12px;
+    line-height: 20px;
+    cursor: pointer;
+
+    &:hover {
+      border-color: var(--td-brand-color);
+      color: var(--td-brand-color);
+    }
+
+    &--primary {
+      border-color: var(--td-brand-color);
+      color: var(--td-brand-color);
+    }
   }
 }
 

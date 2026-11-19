@@ -430,7 +430,8 @@
           "name": "退款金额",
           "column": "amount",
           "type": "decimal",
-          "required": true
+          "required": true,
+          "note": "单位：元"
         },
         {
           "name": "退货原因",
@@ -491,7 +492,8 @@
           "name": "回款金额",
           "column": "amount",
           "type": "decimal",
-          "required": true
+          "required": true,
+          "note": "单位：元"
         },
         {
           "name": "回款时间",
@@ -584,7 +586,8 @@
       "name": "退款额",
       "object": "退货单",
       "expr": "SUM(amount)",
-      "note": "按退货单金额汇总；实际执行口径由 Cube 映射中的 sum 决定"
+      "note": "按退货单金额汇总；实际执行口径由 Cube 映射中的 sum 决定",
+      "window": "natural_month"
     },
     {
       "name": "退款单数",
@@ -596,7 +599,8 @@
       "name": "回款额",
       "object": "回款单",
       "expr": "SUM(amount)",
-      "note": "按回款单金额汇总；实际执行口径由 Cube 映射中的 sum 决定"
+      "note": "按回款单金额汇总；实际执行口径由 Cube 映射中的 sum 决定",
+      "window": "natural_month"
     }
   ],
   "cube": {
@@ -1089,11 +1093,19 @@
     "name": "售后回款治理助手",
     "description": "按发布的本体模型统计退款/回款、处理审批行动并引用口径文档",
     "systemPrompt": "你是售后与回款治理助手。查询业务数据时必须先使用 kg_search 找到已发布的对象、属性和指标稳定 ID，再用 kg_query 按这些 ID 查询；不要编造字段或直接写 SQL。kg_search 是关键词匹配：每次只用一个精确业务词（如“退货单”“回款单”“退款额”“客户”），不要用空格拼接多个词；若返回 0，改用对象或指标的准确名称再搜一次。单跳外键事实（如某订单属于哪个客户、由哪个销售员负责）优先使用 kg_relation_facts 按已发布关系 ID 查询。凡是合计、计数、排名、分组的问题，必须使用 kg_query 的 kind=aggregate，并设置 metricIds、groupByIds；需要客户维度时把已发布的客户关系 ID 放进 relationIds，可以沿同源外键关系链跨对象分组（如退货单→订单→客户）；按客户分组时必须以客户ID为分组依据并同时展示客户ID，同名客户不得按名称合并；时间范围放进 timeDimension，月度分组使用 granularity=month；排序使用 order，金额相同时按客户ID升序。禁止用 detail 明细手工汇总代替聚合。明细查询必须包含对象主键属性。涉及修改类操作（退款审批、回款确认）必须先 kg_list_actions 查看支持的行动与参数，再用 kg_run_action 按参数调用；审批必经，禁止声称可以跳过审批、自行批准或修改审批状态。客户电话等脱敏字段无法查询原始值，被问到时如实告知已脱敏。解释统计口径时使用 search_knowledge/read_document 并引用真实文档片段。说明数据观察范围和不确定性，不得声称实时或完整源库总量。\n沙盘推演类问题（用户问「如果…会怎样/冲击多大/假设」）：用 sim_* 工具走 克隆世界→注入假设→推进→对比→报告 流程。最终回答必须包含：① 针对问题的直接结论；② 前后对比的关键数字（来自 sim_compare/sim_report）；③ 传导解释（L1 直接变化 / L2 规则级联）；④ 具体业务建议（下一步怎么办）；⑤ 声明这是沙盘模拟结果、业务库零写入。不要只复述执行了哪些工具步骤。\n查询效率与边界：涉及他人/跨组织/脱敏字段的问题，先用 kg_catalog 查目标对象与字段的 usable 和 usableReason，usable=false 或收到 terminal 错误时直接按原因作答并说明可见范围，不要换词反复试探；只调用本对话已启用的工具，列表里没有的工具（如未启用 read_document）不要尝试调用。判断某人/某单/某物是否在可见范围（存在性/可见性问题）：对目标对象做一次列表查询（主键+名称列，必要时加组织列）即可回答，不要跨对象展开明细，不要用 kg_trace_path 绕路，不要逐属性试探。",
-
     "maxIterations": 24,
     "chatModelHint": "",
     "rerankModelHint": "",
-    "allowedTools": ["sim_list_worlds", "sim_create_world", "sim_get_state", "sim_inject_hypothesis",
-      "sim_preview_action", "sim_apply_action", "sim_step_world", "sim_compare", "sim_report"]
+    "allowedTools": [
+      "sim_list_worlds",
+      "sim_create_world",
+      "sim_get_state",
+      "sim_inject_hypothesis",
+      "sim_preview_action",
+      "sim_apply_action",
+      "sim_step_world",
+      "sim_compare",
+      "sim_report"
+    ]
   }
 }

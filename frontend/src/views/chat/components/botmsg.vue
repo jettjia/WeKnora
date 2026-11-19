@@ -23,6 +23,7 @@
                     :can-rewind="canRewind"
                     @fork="emit('fork', $event)"
                     @rewind="emit('rewind', $event)"
+                    @remedy-ask="emit('remedy-ask', $event)"
                     @render-complete-change="emit('render-complete-change', $event)" />
             </div>
             <template v-else>
@@ -42,6 +43,7 @@
                     :can-rewind="canRewind"
                     @fork="emit('fork', $event)"
                     @rewind="emit('rewind', $event)"
+                    @remedy-ask="emit('remedy-ask', $event)"
                     @render-complete-change="emit('render-complete-change', $event)" />
             </template>
             <deepThink :deepSession="session" v-if="session.showThink && !session.isAgentMode"></deepThink>
@@ -213,7 +215,7 @@ const mentionTagIcon = (item) => {
     return 'file';
 };
 
-const emit = defineEmits(['scroll-bottom', 'render-complete-change', 'fork', 'rewind', 'ask-assistant'])
+const emit = defineEmits(['scroll-bottom', 'render-complete-change', 'fork', 'rewind', 'ask-assistant', 'remedy-ask'])
 const { t } = useI18n()
 const uiStore = useUIStore();
 let parentMd = ref()

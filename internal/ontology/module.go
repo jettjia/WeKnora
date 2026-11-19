@@ -226,6 +226,7 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	// 能力问题
 	og.GET("/domains/:id/cqs", h.ListCQs)
 	og.GET("/domains/:id/capabilities", h.DomainCapabilities)
+	og.POST("/domains/:id/capabilities/probe", contributor, h.ProbeDomainCapabilities)
 	og.POST("/cqs/:id/verify", contributor, h.VerifyCQ)
 	og.GET("/cqs/:id/validation-runs", h.ListCQValidationRuns)
 	og.POST("/cqs", contributor, h.CreateCQ)

@@ -8,8 +8,9 @@ const close = () => {
 }
 </script>
 <template>
-    <t-image-viewer :visible="reviewImg" closeOnOverlay closeOnEscKeydown @close="close"
-        :images="reviewUrl ? [reviewUrl] : []">
+    <!-- reviewUrl 为空时绝不打开查看器：空 images 会渲染"图片无法显示"的坏图态 -->
+    <t-image-viewer v-if="reviewImg && reviewUrl" :visible="true" closeOnOverlay closeOnEscKeydown
+        @close="close" :images="[reviewUrl]">
     </t-image-viewer>
 </template>
 <style scoped lang="less"></style>

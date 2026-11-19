@@ -172,6 +172,9 @@ const (
 	// 沙盘体验层:假设注入/场景预设(推演不落盘,仅 simulation_* 克隆态)。
 	AuditSandboxHypothesis = "sandbox.hypothesis"
 	AuditSandboxScenario   = "sandbox.scenario"
+	// 投影降级自愈:自动重试的结果留痕,供失败率统计与告警。
+	AuditProjectionAutoRecovered     = "projection.auto_recovered"
+	AuditProjectionAutoRetryExhausted = "projection.auto_retry_exhausted"
 )
 
 // Domain 业务域：本体组织单元 + 交付单元（§5.3.0）。

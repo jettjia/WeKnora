@@ -39,6 +39,24 @@ func (h *Handler) DomainCapabilities(c *gin.Context) {
 	h.ok(c, result)
 }
 
+// ProbeDomainCapabilities POST /domains/:id/capabilities/probe?source=&versionId=
+// 对连接类 unconfirmed 条目做真实握手并返回刷新后的报告。会写连接探测状态，
+// 与 /connections/:id/test 同门槛（contributor），路由侧已限制。
+func (h *Handler) ProbeDomainCapabilities(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	source := c.DefaultQuery("source", "workspace")
+	result, probed, err := h.engine.ProbeDomainCapabilities(c.Request.Context(), tenantID, userID, pathID(c), source, c.Query("versionId"))
+	if err != nil {
+		h.failCQValidation(c, err)
+		return
+	}
+	h.ok(c, gin.H{"report": result, "probed": probed})
+}
+
 func (h *Handler) VerifyCQ(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {

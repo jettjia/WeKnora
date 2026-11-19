@@ -35,6 +35,13 @@ func (e *Engine) cubeCapabilityObject(ctx context.Context, tenantID uint64, user
 	}
 	item.Code, item.Readiness = code, readiness
 	item.Detail = "Cube 元数据静态准备检查未通过；需要当前显式策略、有效发布绑定和运行配置（掩码成员只能作为后端脱敏的明细输出列，不能作主键、筛选、排序、分组或指标）。未访问 Cube 或源库，不会回退直连数据库。"
+	if code == "cube_connection_unverified" && material != nil {
+		if model := material.Models[obj.ID]; model != nil {
+			if conn := material.Connections[model.Object.DatasourceID]; conn != nil {
+				item.ConnectionID = conn.ID
+			}
+		}
+	}
 	dep := []any{obj.ID, view.state.Cube.ArtifactID, obj.Status, code}
 	if material != nil {
 		dep = append(dep, material.PolicyRevision, material.BindingRevision, material.EffectiveHash)
@@ -137,6 +144,13 @@ func (e *Engine) cubeCapabilityMetric(ctx context.Context, tenantID uint64, user
 		return item, err
 	}
 	item.Readiness, item.Code, item.Detail = readiness, code, "Cube 指标静态准备检查未通过；显式成员授权、当前绑定和运行配置是独立必要条件。"
+	if code == "cube_connection_unverified" && material != nil {
+		if model := material.Models[object.ID]; model != nil {
+			if conn := material.Connections[model.Object.DatasourceID]; conn != nil {
+				item.ConnectionID = conn.ID
+			}
+		}
+	}
 	if code != "" {
 		return item, nil
 	}

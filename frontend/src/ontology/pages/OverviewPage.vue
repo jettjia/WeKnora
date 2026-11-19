@@ -11,6 +11,11 @@
             </div>
         </div>
 
+        <!-- 投影降级/代次落后横幅(C1 自愈:后端正按 30s/2min/10min 自动重试,恢复前持续可见) -->
+        <t-alert v-if="projectionBanner" :theme="projectionBanner.theme" class="ov-proj-banner">
+            <span>{{ projectionBanner.text }}</span>
+        </t-alert>
+
         <!-- 统计卡 ×4(§5.1:概念/关系含草稿数 · 连接数带"纯链接"角标 · 可答率 · 近 7 日问数) -->
         <div class="ov-grid">
             <div class="ov-card" @click="$emit('goto', { view: 'domains' })">
@@ -158,6 +163,25 @@ const engineOnline = computed(() => !!data.value?.engine?.reachable)
 const pendingRows = computed(() => data.value?.pending || [])
 const provEventsText = computed(() => (data.value?.provEvents ?? 0).toLocaleString())
 
+// 投影横幅:降级(自愈进行中)或引擎确认代次落后(图谱基于旧版本渲染)时可见
+const projectionBanner = computed<{ theme: 'error' | 'warning'; text: string } | null>(() => {
+    const p = data.value?.projection
+    if (!p) return null
+    if (p.status === 'degraded') {
+        return {
+            theme: 'error',
+            text: `发布投影降级（${p.errorCode || '原因未知'}）：系统正按 30s/2min/10min 退避自动重试，恢复前图谱与孪生基于最近一次确认的版本渲染`,
+        }
+    }
+    if (p.generation > p.confirmedGeneration && p.confirmedGeneration > 0) {
+        return {
+            theme: 'warning',
+            text: `图谱基于 v${p.confirmedVersion || p.confirmedGeneration} 的图渲染，最新发布为 v${p.version || p.generation}，正在同步`,
+        }
+    }
+    return null
+})
+
 onMounted(async () => {
     try {
         data.value = await getOverview()
@@ -189,6 +213,10 @@ function fmtTime(v: string) {
 </script>
 
 <style lang="less" scoped>
+.ov-proj-banner {
+    margin-bottom: 12px;
+}
+
 .ov-headrow {
     display: flex;
     align-items: flex-start;
