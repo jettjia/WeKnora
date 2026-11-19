@@ -810,27 +810,8 @@ export function parseTermList(raw: string): string[] {
   return out
 }
 
-// ---- 提案评审 + AI 起草(批次 7) ----
+// ---- AI 起草(批次 7) ----
 
-export interface Proposal {
-  id: string
-  title: string
-  status: 'draft' | 'proposed' | 'approved' | 'rejected' | 'published'
-  changes: { section: string; op: string; description: string }[]
-  impact: Record<string, number>
-  shaclPreflight: { blockers: number }
-  source: string
-  submittedBy: string
-  reviewedBy: string
-  createdAt: string
-}
-
-export const listProposals = (status = '') => get<Proposal[]>(`${BASE}/proposals?status=${status}`)
-export const submitProposal = (title: string) => post<Proposal>(`${BASE}/proposals`, { title })
-export const approveProposal = (id: string) => post<Proposal>(`${BASE}/proposals/${id}/approve`, {})
-export const rejectProposal = (id: string) => post<Proposal>(`${BASE}/proposals/${id}/reject`, {})
-export const publishProposal = (id: string) =>
-  post<PublishResult>(`${BASE}/proposals/${id}/publish`, {})
 export const aiDraft = (domainId: string, connectionId: string, tables?: string[]) =>
   post<{ count: number }>(`${BASE}/domains/${domainId}/ai-draft`, { connectionId, tables })
 
@@ -905,6 +886,7 @@ export interface AutoDraftPlan {
   tables: string[]
   objects: AutoDraftObject[]
   relations: AutoDraftRelation[]
+  candidates?: AutoDraftCandidateRelation[]
   issues: AutoDraftIssue[]
   counts: AutoDraftCounts
   planHash: string
@@ -915,6 +897,22 @@ export const previewAutoDraft = (domainId: string, connectionId: string, tables?
 
 export const applyAutoDraft = (domainId: string, connectionId: string, planHash: string, tables?: string[]) =>
   post<AutoDraftPlan>(`${BASE}/domains/${domainId}/auto-draft/apply`, { connectionId, tables, planHash })
+
+// 命名约定候选关系（*_id 推断）：只进预览，采纳走独立端点
+export interface AutoDraftCandidateRelation {
+  sourceTable: string
+  sourceColumn: string
+  sourceColumnNote?: string
+  targetTable: string
+  targetColumn: string
+  fromObject: string
+  toObject: string
+  cardinality: string
+  reason?: string
+}
+
+export const applyAutoDraftCandidates = (domainId: string, connectionId: string, planHash: string, picks: AutoDraftCandidateRelation[], tables?: string[]) =>
+  post<{ created: number }>(`${BASE}/domains/${domainId}/auto-draft/candidates/apply`, { connectionId, tables, planHash, picks })
 
 // ---- 治理审计(§5.6):对齐合并/知识缺口/脱敏候选(批次收尾) ----
 
@@ -1172,21 +1170,7 @@ export interface InstanceGraph {
 
 export const objectInstanceGraph = (objectId: string, limit = 12) =>
   get<InstanceGraph>(`${BASE}/objects/${objectId}/instance-graph?limit=${limit}`)
-// ---- 提案评论 + KB 抽取 ----
-
-export interface ProposalComment {
-  id: string
-  proposalId: string
-  userId: string
-  userName: string
-  content: string
-  createdAt: string
-}
-
-export const listProposalComments = (proposalId: string) =>
-  get<{ comments: ProposalComment[] }>(`${BASE}/proposals/${proposalId}/comments`)
-export const addProposalComment = (proposalId: string, content: string) =>
-  post<ProposalComment>(`${BASE}/proposals/${proposalId}/comments`, { content })
+// ---- KB 抽取 ----
 
 
 // 图谱两点路径追踪(限本域)

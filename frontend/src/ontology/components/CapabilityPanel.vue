@@ -15,6 +15,8 @@
             <p class="dw-hint">{{ t('kg.c1.staticHint') }}</p>
             <p class="dw-hint">{{ t('kg.c1.limitations') }}</p>
             <p v-if="source === 'workspace'" class="dw-hint capability-warning">{{ t('kg.c1.workspaceWarning') }}</p>
+            <!-- 建模完整度五维 + 待办问题由父组件经此插槽并入（一个面板一个口径） -->
+            <slot name="health" />
             <p v-if="loading" aria-live="polite">{{ t('kg.c1.loading') }}</p>
             <p v-else-if="failed" role="alert">{{ t('kg.c1.unavailable') }}</p>
             <template v-else-if="report">
@@ -25,7 +27,8 @@
                     <t-tag size="small" :theme="readinessTheme(item.readiness)">{{ t('kg.c1.' + item.readiness) }}</t-tag>
                     <span v-if="item.identity">{{ t('kg.c1.identity') }}: {{ t(item.identity === 'confirmed' ? 'kg.c1.confirmed' : 'kg.c1.unconfirmed') }}</span>
                     <p>{{ reasonText(item.code) }} <code>{{ safeCode(item.code) }}</code></p>
-                    <p v-if="item.readiness === 'unconfirmed'" class="capability-unconfirmed-hint">{{ t('kg.c1.unconfirmedHint') }}</p>
+                    <!-- 原因已本地化时不再重复通用提示(两句语义重叠,F 批次验收) -->
+                    <p v-if="item.readiness === 'unconfirmed' && !hasLocalizedReason(item.code)" class="capability-unconfirmed-hint">{{ t('kg.c1.unconfirmedHint') }}</p>
                     <t-button v-if="item.readiness === 'unconfirmed' && item.connectionId" size="small" variant="outline"
                         :loading="probingId === item.kind + ':' + item.id" @click="probe(item)">{{ t('kg.c1.probe') }}</t-button>
                     <t-button v-if="item.objectId || ['object', 'cq', 'relation', 'action'].includes(item.kind)" size="small" variant="text" @click="$emit('locate', item)">{{ t('kg.c1.locate') }}</t-button>
@@ -48,6 +51,9 @@ function safeCode(code: string) { return /^[a-z0-9_]{1,80}$/.test(code) ? code :
 function reasonText(code: string) {
     const key = 'kg.c1.reasons.' + safeCode(code)
     return te?.(key) ? t(key) : t('kg.c1.reasonUnknown')
+}
+function hasLocalizedReason(code: string) {
+    return !!te?.('kg.c1.reasons.' + safeCode(code))
 }
 // 三档可视化:unconfirmed 必须与 blocked 区分——"未验证"不是"不可用"。
 function readinessTheme(readiness: string) {

@@ -82,6 +82,7 @@ const (
 	ViaCrossAlign = "align"    // 跨连接对齐
 	ViaAPI        = "api"      // API 方式调用
 	ViaDoc        = "doc"      // 文档知识
+	ViaInferred   = "inferred" // 命名约定推断（无声明外键，仅模型导航）
 )
 
 // Action risk levels.
@@ -471,9 +472,12 @@ type Shape struct {
 // CompetencyQuestion 能力问题（本体建设的靶子，§5.3.1a ③）。
 type CompetencyQuestion struct {
 	ID        string     `gorm:"type:varchar(36);primaryKey" json:"id"`
-	TenantID  uint64     `gorm:"index" json:"tenantId"`
-	DomainID  string     `gorm:"type:varchar(36);index" json:"domainId"`
+	TenantID  uint64     `gorm:"index;uniqueIndex:idx_ont_cq_norm,priority:1" json:"tenantId"`
+	DomainID  string     `gorm:"type:varchar(36);index;uniqueIndex:idx_ont_cq_norm,priority:2" json:"domainId"`
 	Question  string     `gorm:"type:text" json:"question"`
+	// QuestionNorm 是去重键（lower+trim 的规范化文本）；同域同文只允许一行，
+	// 由 000028 迁移回填并建唯一索引，写入侧经 cqNormalize 维护。
+	QuestionNorm string     `gorm:"type:text;not null;default:'';uniqueIndex:idx_ont_cq_norm,priority:3" json:"-"`
 	Priority  string     `gorm:"type:varchar(8);default:P2" json:"priority"`
 	Category  string     `gorm:"type:varchar(16)" json:"category"` // aggregate|relation|metric|value|temporal
 	Status    string     `gorm:"type:varchar(8);default:no" json:"status"`
@@ -615,46 +619,6 @@ const AuditConnUpdate = "connection.update"
 const AuditConnDelete = "connection.delete"
 const AuditConnTest = "connection.test"
 const AuditConnRefresh = "connection.refresh"
-
-// Proposal status machine (§5.3.3: draft→proposed→approved→published/rejected).
-const (
-	ProposalDraft     = "draft"
-	ProposalProposed  = "proposed"
-	ProposalApproved  = "approved"
-	ProposalRejected  = "rejected"
-	ProposalPublished = "published"
-)
-
-// Proposal sources.
-const (
-	ProposalSourceManual = "manual"
-	ProposalSourceGap    = "gap"
-	ProposalSourceAI     = "ai"
-)
-
-// Proposal 提案：变更集 diff + 影响面 + SHACL 预检（评审员批准后才可发布）。
-type Proposal struct {
-	ID             string     `gorm:"type:varchar(36);primaryKey" json:"id"`
-	TenantID       uint64     `gorm:"index" json:"tenantId"`
-	Title          string     `gorm:"type:varchar(255)" json:"title"`
-	Status         string     `gorm:"type:varchar(16);default:proposed" json:"status"`
-	Changes        types.JSON `gorm:"type:jsonb" json:"changes"`
-	Impact         types.JSON `gorm:"type:jsonb" json:"impact"`
-	ShaclPreflight types.JSON `gorm:"type:jsonb" json:"shaclPreflight"`
-	Source         string     `gorm:"type:varchar(16);default:manual" json:"source"`
-	SubmittedBy    string     `gorm:"type:varchar(64)" json:"submittedBy"`
-	ReviewedBy     string     `gorm:"type:varchar(64)" json:"reviewedBy"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	UpdatedAt      time.Time  `json:"updatedAt"`
-}
-
-// TableName 显式表名。
-func (Proposal) TableName() string { return "ontology_proposals" }
-
-const AuditProposalSubmit = "proposal.submit"
-const AuditProposalApprove = "proposal.approve"
-const AuditProposalReject = "proposal.reject"
-const AuditProposalPublish = "proposal.publish"
 
 // ---- 推演沙盘(参照 OntoFlow 沙盘推演模块) ----
 // 世界=抽样克隆的隔离状态:变更只落在 simulation_* 表,引擎代码路径不调用

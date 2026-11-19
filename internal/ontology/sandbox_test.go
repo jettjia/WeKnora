@@ -153,7 +153,7 @@ func TestSandboxCloneAndState(t *testing.T) {
 	require.Equal(t, []string{"物料需求计划", "库存"}, f.samplerHits)
 
 	// mask 渲染:GetWorldState 出参中 material_code 被掩码/哈希,引擎内部原值
-	state, err := f.eng.GetWorldState(ctx, 91, w.ID)
+	state, err := f.eng.GetWorldState(ctx, 91, "tester", w.ID)
 	require.NoError(t, err)
 	ents := state["entities"].([]SandboxEntityView)
 	for _, v := range ents {
@@ -178,7 +178,7 @@ func TestSandboxApplyAndPreview(t *testing.T) {
 	w := f.world(t, ctx)
 
 	// 预览:不落任何变更
-	prev, err := f.eng.PreviewSimAction(ctx, 91, w.ID, f.actProd.ID,
+	prev, err := f.eng.PreviewSimAction(ctx, 91, "tester", w.ID, f.actProd.ID,
 		map[string]any{"qty": float64(60), "code": "M-001"}, "")
 	require.NoError(t, err)
 	require.Len(t, prev.Effects, 1)
@@ -228,7 +228,7 @@ func TestSandboxRulePropagationAndPosture(t *testing.T) {
 	w := f.world(t, ctx)
 
 	// KPI 定义(库存总量),验证传播前后的 KPI 历史
-	w, err := f.eng.UpdateWorldKpis(ctx, 91, w.ID, []WorldKpi{
+	w, err := f.eng.UpdateWorldKpis(ctx, 91, "tester", w.ID, []WorldKpi{
 		{Name: "总可用量", Object: "库存", Attr: "available_qty", Agg: "sum"},
 	})
 	require.NoError(t, err)
@@ -316,7 +316,7 @@ func TestSandboxRuleCooldownAndDedup(t *testing.T) {
 	require.Empty(t, pending, "冷却期内不应再次生成规则事件")
 
 	// 禁用规则后不再触发
-	rules, _ := f.eng.ListSimRules(ctx, 91, f.dom.ID)
+	rules, _ := f.eng.ListSimRules(ctx, 91, "tester", f.dom.ID)
 	rules[0].Enabled = false
 	_, err = f.eng.SaveSimRule(ctx, 91, "tester", &rules[0])
 	require.NoError(t, err)
@@ -359,7 +359,7 @@ func TestSandboxEvents(t *testing.T) {
 	// 取消机制
 	ev2, _ := f.eng.ScheduleEvent(ctx, 91, "tester", w.ID, f.actProd.ID,
 		map[string]any{"qty": float64(5), "code": "M-001"}, "", 5, false)
-	require.NoError(t, f.eng.CancelEvent(ctx, 91, w.ID, ev2.ID))
+	require.NoError(t, f.eng.CancelEvent(ctx, 91, "tester", w.ID, ev2.ID))
 	w, _ = f.eng.StepWorld(ctx, 91, "tester", w.ID, 3)
 	rows, _ = f.eng.sandboxRawEntities(ctx, w)
 	for _, r := range rows {
@@ -391,7 +391,7 @@ func TestSandboxCheckpoints(t *testing.T) {
 	require.EqualValues(t, 1, cpB.Tick)
 
 	// 对比 A vs B:planned_qty 差异非空
-	cmp, err := f.eng.CompareCheckpoints(ctx, 91, w.ID, cpA.ID, cpB.ID)
+	cmp, err := f.eng.CompareCheckpoints(ctx, 91, "tester", w.ID, cpA.ID, cpB.ID)
 	require.NoError(t, err)
 	diffs := cmp["diffs"].([]map[string]any)
 	require.NotEmpty(t, diffs)
@@ -423,7 +423,7 @@ func TestSandboxKpiAndGraphs(t *testing.T) {
 	w := f.world(t, ctx)
 
 	// KPI 定义更新 + 重算
-	w, err := f.eng.UpdateWorldKpis(ctx, 91, w.ID, []WorldKpi{
+	w, err := f.eng.UpdateWorldKpis(ctx, 91, "tester", w.ID, []WorldKpi{
 		{Name: "总可用量", Object: "库存", Attr: "available_qty", Agg: "sum", Unit: "件"},
 		{Name: "物料数", Object: "库存", Attr: "material_code", Agg: "count"},
 	})
@@ -436,7 +436,7 @@ func TestSandboxKpiAndGraphs(t *testing.T) {
 	require.Equal(t, float64(3), vals["物料数"])
 
 	// 世界模型图:2 超节点 + 1 关系边
-	g, err := f.eng.SandboxWorldGraph(ctx, 91, w.ID)
+	g, err := f.eng.SandboxWorldGraph(ctx, 91, "tester", w.ID)
 	require.NoError(t, err)
 	require.Len(t, g["nodes"].([]map[string]any), 2)
 	require.Len(t, g["edges"].([]map[string]any), 1)
@@ -445,7 +445,7 @@ func TestSandboxKpiAndGraphs(t *testing.T) {
 	_, err = f.eng.ApplySimAction(ctx, 91, "tester", w.ID, f.actProd.ID,
 		map[string]any{"qty": float64(10), "code": "M-001"}, "")
 	require.NoError(t, err)
-	pg, err := f.eng.SandboxPropagationGraph(ctx, 91, w.ID, 0, 0)
+	pg, err := f.eng.SandboxPropagationGraph(ctx, 91, "tester", w.ID, 0, 0)
 	require.NoError(t, err)
 	kinds := map[string]int{}
 	for _, n := range pg["nodes"].([]map[string]any) {
@@ -465,7 +465,7 @@ func TestSandboxSuggestAndCleanup(t *testing.T) {
 	f := setupSandbox(t)
 
 	// 规则建议:来自行动 WHERE + 关系邻接
-	sugs, err := f.eng.SuggestSimRules(ctx, 91, f.dom.ID)
+	sugs, err := f.eng.SuggestSimRules(ctx, 91, "tester", f.dom.ID)
 	require.NoError(t, err)
 	require.NotEmpty(t, sugs)
 	require.Equal(t, "物料需求计划", sugs[0].WhenObject)
@@ -488,8 +488,8 @@ func TestSandboxSuggestAndCleanup(t *testing.T) {
 	require.Error(t, err)
 
 	// 删除(软删)后列表为空
-	require.NoError(t, f.eng.DeleteSimRule(ctx, 91, saved.ID))
-	rules, _ := f.eng.ListSimRules(ctx, 91, f.dom.ID)
+	require.NoError(t, f.eng.DeleteSimRule(ctx, 91, "tester", saved.ID))
+	rules, _ := f.eng.ListSimRules(ctx, 91, "tester", f.dom.ID)
 	require.Empty(t, rules)
 
 	// 到期清理:retention=0 + updated_at 推老 → 归档清数据
@@ -617,7 +617,7 @@ func TestSandboxCompareKpiDelta(t *testing.T) {
 	}
 	_, err = f.eng.StepWorld(ctx, 91, "tester", w.ID, 1)
 	require.NoError(t, err)
-	out, err := f.eng.CompareCheckpoints(ctx, 91, w.ID, cp.ID, "current")
+	out, err := f.eng.CompareCheckpoints(ctx, 91, "tester", w.ID, cp.ID, "current")
 	require.NoError(t, err)
 	kpis, ok := out["kpi"].([]map[string]any)
 	require.True(t, ok)
@@ -667,7 +667,7 @@ func TestSandboxForkFromDecision(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, f.actProd.ID, act.ID)
 	require.Contains(t, w.Name, "分叉·下达生产计划")
-	cps, _ := f.eng.ListCheckpoints(ctx, 91, w.ID)
+	cps, _ := f.eng.ListCheckpoints(ctx, 91, "tester", w.ID)
 	require.Len(t, cps, 1, "分叉应自动保存基线检查点")
 	require.Equal(t, "分叉基线 T0", cps[0].Name)
 
@@ -712,4 +712,42 @@ func TestSandboxReport(t *testing.T) {
 	} {
 		require.Contains(t, text, section, "报告缺章节: %s", section)
 	}
+}
+
+// G0 沙盘旁路修补:世界级操作必须过域授权矩阵——无授权用户连列表都看不到,
+// viewer 可读不可写,editor/owner 才能推进与注入。此前仅场景应用与报告有校验。
+func TestSandboxWorldAuthorization(t *testing.T) {
+	f := setupSandbox(t)
+	ctx := context.Background()
+	const outsider = "stranger"
+	const viewer = "viewer"
+	require.NoError(t, f.eng.repo.DB().Create(&Grant{ID: newID(), TenantID: 91, DomainID: f.dom.ID,
+		SubjectType: SubjectUser, SubjectID: viewer, Role: GrantViewer}).Error)
+
+	// 无授权:列表不可见、建世界被拒
+	worlds, err := f.eng.ListWorlds(ctx, 91, outsider)
+	require.NoError(t, err)
+	require.Empty(t, worlds, "无授权用户看不到任何世界")
+	_, err = f.eng.CreateWorld(ctx, 91, outsider, f.dom.ID, "", nil)
+	require.Error(t, err, "无授权用户不能创建世界")
+
+	// tester 建世界后:viewer 可读不可写
+	_, err = f.eng.CreateWorld(ctx, 91, "tester", f.dom.ID, "", nil)
+	require.NoError(t, err)
+	worlds, err = f.eng.ListWorlds(ctx, 91, viewer)
+	require.NoError(t, err)
+	require.NotEmpty(t, worlds)
+	w := worlds[0]
+	_, err = f.eng.GetWorldState(ctx, 91, viewer, w.ID)
+	require.NoError(t, err, "viewer 可以读世界状态")
+	_, err = f.eng.StepWorld(ctx, 91, viewer, w.ID, 1)
+	require.Error(t, err, "viewer 不能推进世界")
+	_, err = f.eng.ApplyHypothesis(ctx, 91, viewer, w.ID, "any-entity", map[string]any{"x": 1.0})
+	require.Error(t, err, "viewer 不能注入假设")
+	_, err = f.eng.ApplySimAction(ctx, 91, viewer, w.ID, f.actProd.ID, nil, "")
+	require.Error(t, err, "viewer 不能施加行动")
+
+	// owner(建域者 tester):读写皆可
+	_, err = f.eng.StepWorld(ctx, 91, "tester", w.ID, 1)
+	require.NoError(t, err)
 }

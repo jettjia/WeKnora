@@ -8,10 +8,6 @@
                     <p class="dp-sub">{{ t('kg.domain.subtitle') }}</p>
                 </div>
                 <div class="dp-headbtns">
-                    <button class="dp-chip" @click="openProposalsDrawer">
-                        {{ t('kg.gov.proposals') }}
-                        <span v-if="openProposals" class="dp-chip__num">{{ openProposals }}</span>
-                    </button>
                     <template v-if="isGlobalAdmin">
                         <t-button size="small" variant="outline" @click="mgrVisible = true">{{ t('kg.domain.mgr') }}</t-button>
                         <t-button size="small" theme="primary" @click="openEditor()">＋ {{ t('kg.domain.create') }}</t-button>
@@ -142,44 +138,6 @@
             </ul>
         </t-dialog>
 
-        <!-- 提案评审弹层(原型 modal-lg 680px,内容单行不被挤压) -->
-        <t-dialog v-model:visible="propVisible" :header="t('kg.gov.proposals')" width="680px" :footer="false">
-            <div v-for="p in proposals" :key="p.id" class="dp-prop">
-                <div class="dp-prop__head">
-                    <b>{{ p.title }}</b>
-                    <t-tag size="small" :theme="propTheme(p.status)" variant="light">{{ p.status }}</t-tag>
-                </div>
-                <p class="dp-prop__meta">{{ shortUser(p.submittedBy) }} · {{ new Date(p.createdAt).toLocaleString('zh-CN') }} · source: {{ p.source }}</p>
-                <div class="dp-prop__changes">
-                    <span v-for="(c, i) in (p.changes || []).slice(0, 5)" :key="i">{{ c.section }} · {{ c.op }} — {{ c.description }}</span>
-                </div>
-                <div class="dp-prop__ops">
-                    <t-tag size="small" :theme="p.shaclPreflight?.blockers ? 'danger' : 'success'" variant="light">
-                        BLOCKER {{ p.shaclPreflight?.blockers ?? 0 }}
-                    </t-tag>
-                    <t-button v-if="p.status === 'proposed'" size="small" variant="outline" @click="review(p, 'approve')">批准</t-button>
-                    <t-button v-if="p.status === 'proposed'" size="small" variant="outline" theme="danger" @click="review(p, 'reject')">驳回</t-button>
-                    <t-button v-if="p.status === 'approved'" size="small" theme="primary" @click="review(p, 'publish')">发布</t-button>
-                    <t-button size="small" variant="text" @click="openComments(p)">{{ t('kg.gov.comments') }}<t-badge v-if="commentCount(p.id)" :count="commentCount(p.id)" size="small" /></t-button>
-                </div>
-                <!-- 行内评论列表 -->
-                <div v-if="commentsFor === p.id" class="dp-prop__comments">
-                    <div v-for="cm in comments" :key="cm.id" class="dp-prop__comment">
-                        <b>{{ cm.userId }}</b>
-                        <span>{{ cm.content }}</span>
-                        <i>{{ new Date(cm.createdAt).toLocaleString() }}</i>
-                    </div>
-                    <p v-if="!comments.length" class="dp-empty">{{ t('kg.gov.noComments') }}</p>
-                    <div class="dp-prop__cmtrow">
-                        <t-input v-model="commentDraft" size="small" :placeholder="t('kg.gov.addComment')" @enter="sendComment(p)" />
-                        <t-button size="small" variant="outline" @click="sendComment(p)">{{ t('kg.gov.sendComment') }}</t-button>
-                    </div>
-                </div>
-            </div>
-            <p v-if="!proposals.length" class="dp-empty">暂无提案</p>
-            <t-button v-if="pendingCount" block variant="outline" @click="submitProposalFromDraft">将 {{ pendingCount }} 条草稿变更提交评审</t-button>
-        </t-dialog>
-
         <!-- 图谱探索抽屉(批次 6) -->
         <GraphExploreDrawer v-model:visible="exploreVisible" :domain-id="exploreDomainId" />
     </div>
@@ -192,7 +150,7 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import DomainWorkbench from '../components/DomainWorkbench.vue'
 import GraphExploreDrawer from '../components/GraphExploreDrawer.vue'
 import * as api from '../api'
-import type { DomainView, Proposal } from '../api'
+import type { DomainView } from '../api'
 import { setOntologyAssistantContext } from '../assistant/state'
 
 const props = defineProps<{ initialDomainId?: string; initialTab?: string }>()
@@ -232,11 +190,6 @@ const form = reactive({ name: '', description: '', status: 'draft', audience: ''
 const createMode = ref<'blank' | 'import'>('blank')
 const impFormat = ref('package')
 const impContent = ref('')
-const propVisible = ref(false)
-const proposals = ref<Proposal[]>([])
-const commentsFor = ref('')
-const comments = ref<api.ProposalComment[]>([])
-const commentDraft = ref('')
 const menuDom = ref<DomainView | null>(null)
 const menuStyle = ref<Record<string, string>>({})
 // 治理页「直达」页签只在第一次进入时生效;之后从卡片进入默认概览
@@ -250,63 +203,7 @@ function canEditDom(d: DomainView) {
     return d.myRole === 'admin' || d.myRole === 'owner' || d.myRole === 'editor'
 }
 
-function commentCount(pid: string) {
-    return commentsFor.value === pid ? comments.value.length : 0
-}
-
-async function openComments(p: Proposal) {
-    if (commentsFor.value === p.id) {
-        commentsFor.value = ''
-        return
-    }
-    commentsFor.value = p.id
-    comments.value = (await api.listProposalComments(p.id)).comments || []
-}
-
-async function sendComment(p: Proposal) {
-    const content = commentDraft.value.trim()
-    if (!content) return
-    await api.addProposalComment(p.id, content)
-    commentDraft.value = ''
-    comments.value = (await api.listProposalComments(p.id)).comments || []
-}
-const openProposals = computed(() => proposals.value.filter((p) => p.status === 'proposed').length)
-const pendingCount = computed(() => 0)
-
-async function openProposalsDrawer() {
-    proposals.value = (await api.listProposals()) || []
-    propVisible.value = true
-}
-
-function shortUser(u: string) {
-    return u && u.length > 12 ? u.slice(0, 8) + '…' : u || '—'
-}
-
-function propTheme(s: string) {
-    return s === 'approved' ? 'primary' : s === 'published' ? 'success' : s === 'rejected' ? 'danger' : 'warning'
-}
-
 // 三模式(原型 md-draft):data=连接结构 / text=知识库文档 / scratch=引擎 LLM 通道(当前版本不可用,给明示)
-
-
-async function review(p: Proposal, action: 'approve' | 'reject' | 'publish') {
-    if (action === 'approve') await api.approveProposal(p.id)
-    else if (action === 'reject') await api.rejectProposal(p.id)
-    else {
-        const result = await api.publishProposal(p.id)
-        if (result.projectionStatus === 'synced' && result.projected) {
-            MessagePlugin.success(t('kg.dw.publishOK', { v: result.version }))
-        } else {
-            MessagePlugin.warning(t(result.projectionStatus === 'unsupported' ? 'kg.dw.publishUnsupported' : 'kg.dw.publishDegraded', { v: result.version }))
-        }
-    }
-    proposals.value = (await api.listProposals()) || []
-}
-
-async function submitProposalFromDraft() {
-    await api.submitProposal('草稿区变更 ' + new Date().toLocaleDateString())
-    proposals.value = (await api.listProposals()) || []
-}
 
 const cascade = computed(() => {
     const s = delTarget.value?.stats
@@ -531,43 +428,6 @@ function openExplore(domainId: string) {
     }
 }
 
-/* 提案评审 pill(原型 hdr-chip:圆角胶囊 + 红色数字角标) */
-.dp-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    height: 30px;
-    padding: 0 10px;
-    white-space: nowrap;
-    flex-shrink: 0;
-    border-radius: 16px;
-    border: 1px solid var(--td-component-border);
-    background: var(--td-bg-color-container);
-    font-size: 13px;
-    font-weight: 500;
-    cursor: pointer;
-    color: var(--td-text-color-primary);
-
-    &:hover {
-        border-color: var(--td-brand-color);
-        color: var(--td-brand-color);
-    }
-
-    &__num {
-        min-width: 16px;
-        height: 16px;
-        padding: 0 4px;
-        border-radius: 8px;
-        background: var(--td-error-color);
-        color: #fff;
-        font-size: 11px;
-        font-weight: 600;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-    }
-}
-
 .dp-hint {
     color: var(--td-text-color-secondary);
     font-size: 12px;
@@ -577,40 +437,6 @@ function openExplore(domainId: string) {
 .dp-impfile {
     font-size: 12px;
     max-width: 100%;
-}
-
-.dp-prop {
-    border: 1px solid var(--td-component-stroke);
-    border-radius: 8px;
-    padding: 10px 12px;
-    margin-bottom: 10px;
-
-    &__head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-    }
-
-    &__meta {
-        color: var(--td-text-color-secondary);
-        font-size: 12px;
-        margin: 4px 0;
-    }
-
-    &__changes {
-        display: flex;
-        flex-direction: column;
-        gap: 2px;
-        font-size: 12px;
-        color: var(--td-text-color-secondary);
-        margin-bottom: 6px;
-    }
-
-    &__ops {
-        display: flex;
-        gap: 8px;
-        align-items: center;
-    }
 }
 
 .dp-headrow {

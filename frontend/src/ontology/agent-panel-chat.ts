@@ -15,6 +15,15 @@ export function useAgentPanelChat() {
   const streaming = ref(false)
   const streamingText = ref('')
   const error = ref('')
+  const stopped = ref(false)
+  let current: AbortController | null = null
+
+  // 用户主动停止:abort 当前流。推演一跑几分钟,不能中途停没法用;
+  // 中断不算错误,已生成的增量原样保留、stopped 置位供调用方标注。
+  function stop() {
+    stopped.value = true
+    current?.abort()
+  }
 
   async function send(sessionId: string, query: string, agentId: string, kgDomains: string[], cbs?: PanelChatCallbacks): Promise<string> {
     streaming.value = true
@@ -33,6 +42,10 @@ export function useAgentPanelChat() {
     let finalContent = ''
     const runOnce = (signal: AbortSignal): Promise<string> =>
       new Promise((resolve, reject) => {
+        // fetch-event-source 对 abort 是「静默 resolve」(dispose 后直接 resolve，
+        // 不走 onerror)——不自己监听信号,abort 后 await 永远挂起,streaming 永不复位。
+        if (signal.aborted) { resolve(streamingText.value); return }
+        signal.addEventListener('abort', () => resolve(streamingText.value), { once: true })
         fetchEventSource(url, {
           method: 'POST',
           headers,
@@ -68,8 +81,14 @@ export function useAgentPanelChat() {
       })
 
     try {
-      return await runOnce(new AbortController().signal)
+      const ctrl = new AbortController()
+      current = ctrl
+      stopped.value = false
+      return await runOnce(ctrl.signal)
     } catch (e) {
+      if (current?.signal.aborted) {
+        return streamingText.value || ''
+      }
       if (isStreamAuthError(e)) {
         error.value = '登录态失效,请重新登录'
       } else {
@@ -78,8 +97,9 @@ export function useAgentPanelChat() {
       return streamingText.value || ''
     } finally {
       streaming.value = false
+      current = null
     }
   }
 
-  return { streaming, streamingText, error, send }
+  return { streaming, streamingText, error, stopped, send, stop }
 }

@@ -20,12 +20,12 @@ type WorldCreateRequest struct {
 
 // ListSandboxWorlds GET /sandbox/worlds
 func (h *Handler) ListSandboxWorlds(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	out, err := h.engine.ListWorlds(c.Request.Context(), tenantID)
+	out, err := h.engine.ListWorlds(c.Request.Context(), tenantID, userID)
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -146,12 +146,12 @@ func (h *Handler) SandboxWorldReport(c *gin.Context) {
 
 // GetSandboxWorld GET /sandbox/worlds/:id — 世界全景(实体 mask 后)。
 func (h *Handler) GetSandboxWorld(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	state, err := h.engine.GetWorldState(c.Request.Context(), tenantID, pathID(c))
+	state, err := h.engine.GetWorldState(c.Request.Context(), tenantID, userID, pathID(c))
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -180,12 +180,12 @@ func (h *Handler) StepSandboxWorld(c *gin.Context) {
 
 // SandboxWorldEntities GET /sandbox/worlds/:id/entities?object=
 func (h *Handler) SandboxWorldEntities(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	out, err := h.engine.SandboxWorldEntities(c.Request.Context(), tenantID, pathID(c), c.Query("object"))
+	out, err := h.engine.SandboxWorldEntities(c.Request.Context(), tenantID, userID, pathID(c), c.Query("object"))
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -201,14 +201,14 @@ type simActionParams struct {
 
 // PreviewSandboxAction POST /sandbox/worlds/:id/preview/:aid
 func (h *Handler) PreviewSandboxAction(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req simActionParams
 	_ = c.ShouldBindJSON(&req)
-	res, err := h.engine.PreviewSimAction(c.Request.Context(), tenantID, pathID(c), c.Param("aid"), req.Params, req.EntityKey)
+	res, err := h.engine.PreviewSimAction(c.Request.Context(), tenantID, userID, pathID(c), c.Param("aid"), req.Params, req.EntityKey)
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -282,12 +282,12 @@ func (h *Handler) ScheduleSandboxEvent(c *gin.Context) {
 
 // CancelSandboxEvent DELETE /sandbox/events/:eid
 func (h *Handler) CancelSandboxEvent(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	if err := h.engine.CancelEvent(c.Request.Context(), tenantID, c.Query("worldId"), pathID(c)); err != nil {
+	if err := h.engine.CancelEvent(c.Request.Context(), tenantID, userID, c.Query("worldId"), pathID(c)); err != nil {
 		h.fail(c, err)
 		return
 	}
@@ -296,12 +296,12 @@ func (h *Handler) CancelSandboxEvent(c *gin.Context) {
 
 // ListSandboxCheckpoints GET /sandbox/worlds/:id/checkpoints
 func (h *Handler) ListSandboxCheckpoints(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	out, err := h.engine.ListCheckpoints(c.Request.Context(), tenantID, pathID(c))
+	out, err := h.engine.ListCheckpoints(c.Request.Context(), tenantID, userID, pathID(c))
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -345,7 +345,7 @@ func (h *Handler) RestoreSandboxCheckpoint(c *gin.Context) {
 
 // CompareSandboxCheckpoints POST /sandbox/worlds/:id/compare {a, b}
 func (h *Handler) CompareSandboxCheckpoints(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
@@ -358,7 +358,7 @@ func (h *Handler) CompareSandboxCheckpoints(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "需要 a/b 两个检查点标识(b 可为 current)"})
 		return
 	}
-	out, err := h.engine.CompareCheckpoints(c.Request.Context(), tenantID, pathID(c), req.A, req.B)
+	out, err := h.engine.CompareCheckpoints(c.Request.Context(), tenantID, userID, pathID(c), req.A, req.B)
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -368,14 +368,14 @@ func (h *Handler) CompareSandboxCheckpoints(c *gin.Context) {
 
 // SandboxPropagation GET /sandbox/worlds/:id/propagation?from=&to=
 func (h *Handler) SandboxPropagation(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	from := parseInt64Q(c, "from", 0)
 	to := parseInt64Q(c, "to", 0)
-	out, err := h.engine.SandboxPropagationGraph(c.Request.Context(), tenantID, pathID(c), from, to)
+	out, err := h.engine.SandboxPropagationGraph(c.Request.Context(), tenantID, userID, pathID(c), from, to)
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -385,12 +385,12 @@ func (h *Handler) SandboxPropagation(c *gin.Context) {
 
 // SandboxWorldGraph GET /sandbox/worlds/:id/graph — 世界模型超节点图。
 func (h *Handler) SandboxWorldGraph(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	out, err := h.engine.SandboxWorldGraph(c.Request.Context(), tenantID, pathID(c))
+	out, err := h.engine.SandboxWorldGraph(c.Request.Context(), tenantID, userID, pathID(c))
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -400,7 +400,7 @@ func (h *Handler) SandboxWorldGraph(c *gin.Context) {
 
 // UpdateSandboxKpis PUT /sandbox/worlds/:id/kpis {kpis:[]}
 func (h *Handler) UpdateSandboxKpis(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
@@ -412,7 +412,7 @@ func (h *Handler) UpdateSandboxKpis(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	w, err := h.engine.UpdateWorldKpis(c.Request.Context(), tenantID, pathID(c), req.Kpis)
+	w, err := h.engine.UpdateWorldKpis(c.Request.Context(), tenantID, userID, pathID(c), req.Kpis)
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -438,12 +438,12 @@ func (h *Handler) ArchiveSandboxWorld(c *gin.Context) {
 
 // ListSimRules GET /domains/:id/sim-rules
 func (h *Handler) ListSimRules(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	out, err := h.engine.ListSimRules(c.Request.Context(), tenantID, pathID(c))
+	out, err := h.engine.ListSimRules(c.Request.Context(), tenantID, userID, pathID(c))
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -453,12 +453,12 @@ func (h *Handler) ListSimRules(c *gin.Context) {
 
 // SuggestSimRules GET /domains/:id/sim-rules/suggest
 func (h *Handler) SuggestSimRules(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	out, err := h.engine.SuggestSimRules(c.Request.Context(), tenantID, pathID(c))
+	out, err := h.engine.SuggestSimRules(c.Request.Context(), tenantID, userID, pathID(c))
 	if err != nil {
 		h.fail(c, err)
 		return
@@ -494,13 +494,13 @@ func (h *Handler) SaveSimRule(c *gin.Context) {
 
 // DeleteSimRule DELETE /sim-rules/:rid
 func (h *Handler) DeleteSimRule(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
+	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	// 路由参数是 :rid(pathID 读的是 :id,会静默匹配 0 行)
-	if err := h.engine.DeleteSimRule(c.Request.Context(), tenantID, c.Param("rid")); err != nil {
+	if err := h.engine.DeleteSimRule(c.Request.Context(), tenantID, userID, c.Param("rid")); err != nil {
 		h.fail(c, err)
 		return
 	}

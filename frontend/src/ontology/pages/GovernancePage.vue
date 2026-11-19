@@ -43,9 +43,11 @@
                             <t-tag size="small" variant="light" :theme="row.level === 'BLOCKER' ? 'danger' : row.level === '警告' ? 'warning' : 'default'">{{ row.level }}</t-tag>
                         </template>
                         <template #op="{ row }">
-                            <t-button v-if="row.action === 'fix'" variant="text" size="small" @click="jumpFix(row)">{{ t('kg.gov.goFix') }}</t-button>
+                            <t-button v-if="row._hintGroup" variant="text" size="small" @click="toggleHint(row._hintGroup)">{{ row._hintOpen ? t('kg.gov.hideDetail') : t('kg.gov.viewDetail') }}</t-button>
+                            <t-button v-else-if="row.action === 'fix'" variant="text" size="small" @click="jumpFix(row)">{{ t('kg.gov.goFix') }}</t-button>
                             <t-button v-else-if="row.action === 'mask' && row.attrId" variant="text" size="small" @click="quickMask(row)">{{ t('kg.gov.goMask') }}</t-button>
                             <t-button v-else-if="row.action === 'later'" variant="text" size="small" @click="laterRow(row)">{{ t('kg.gov.later') }}</t-button>
+                            <span v-else-if="row._hintChild" class="cn-muted"></span>
                             <span v-else class="cn-muted">{{ t('kg.gov.advice') }}</span>
                         </template>
                     </t-table>
@@ -701,13 +703,42 @@ const checkedAtText = computed(() => {
         ? t('kg.ov.today') + ' ' + d.toTimeString().slice(0, 5)
         : `${d.getMonth() + 1}-${d.getDate()} ${d.toTimeString().slice(0, 5)}`
 })
-const visibleRows = computed(() =>
+const filteredRows = computed(() =>
     (report.value?.rows || [])
         .map((r, i) => ({ ...r, _k: `${i}-${r.target}` }))
         .filter((r) => !laterRowKeys.value.has(r._k))
         .filter((r) => !reportLevel.value || r.level === reportLevel.value)
         .filter((r) => hitAny(r, ['target', 'detail', 'kind', 'domain'])),
 )
+// 同质建模提示按「约束类型+说明」聚合(实测 60 条里 54 条同文 minLength,
+// 淹没 BLOCKER/警告);搜索单个属性时跳过聚合直接列原始行。点击展开明细。
+const expandedHints = ref<string[]>([])
+function toggleHint(key: string) {
+    expandedHints.value = expandedHints.value.includes(key)
+        ? expandedHints.value.filter((k) => k !== key)
+        : [...expandedHints.value, key]
+}
+const visibleRows = computed(() => {
+    if (searchQ.value) return filteredRows.value
+    const out: (api.ViolationRow & { _k: string; _hintGroup?: string; _hintOpen?: boolean; _hintChild?: boolean })[] = []
+    const groups = new Map<string, (api.ViolationRow & { _k: string })[]>()
+    for (const r of filteredRows.value) {
+        if (r.level !== '提示') { out.push(r); continue }
+        const key = `${r.kind}\u0000${r.detail}`
+        const g = groups.get(key)
+        if (g) g.push(r)
+        else groups.set(key, [r])
+    }
+    for (const [key, g] of groups) {
+        const doms = [...new Set(g.map((r) => r.domain).filter(Boolean))]
+        const domText = doms.length > 1 ? `${doms[0]} ${t('kg.gov.hintDomainMore', { n: doms.length - 1 })}` : doms[0] || ''
+        const open = expandedHints.value.includes(key)
+        out.push({ ...g[0], target: t('kg.gov.hintAttrs', { n: g.length }), domain: domText,
+            _k: 'hint-' + key, _hintGroup: key, _hintOpen: open })
+        if (open) for (const r of g) out.push({ ...r, _hintChild: true })
+    }
+    return out
+})
 const shownAlignments = computed(() => alignments.value.filter((_, i) => !laterAlignIdx.value.has(i)))
 
 const auditFilters = computed(() => [
@@ -770,7 +801,7 @@ function exportCsv(name: string, headers: string[], rows: (string | number)[][])
 }
 function exportViolationsCsv() {
     exportCsv('governance_violations', ['级别', '域', '目标', '类型', '说明'],
-        visibleRows.value.map((r) => [r.level, r.domain, r.target, r.kind, r.detail]))
+        filteredRows.value.map((r) => [r.level, r.domain, r.target, r.kind, r.detail]))
 }
 function exportAuditsCsv() {
     exportCsv('governance_audits', ['时间', '分类', '对象', '操作人'],

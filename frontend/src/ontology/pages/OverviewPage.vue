@@ -84,7 +84,7 @@
                         <div class="ov-row__sub">{{ p.sub }}</div>
                     </div>
                     <t-button variant="text" size="small" @click="$emit('goto', { view: p.goTo, domainId: p.domainId, tab: p.tab })">
-                        {{ p.kind === 'conn' ? t('kg.ov.retest') : p.kind === 'proposal' ? t('kg.ov.review') : t('kg.ov.fix') }}
+                        {{ p.kind === 'conn' ? t('kg.ov.retest') : t('kg.ov.fix') }}
                     </t-button>
                 </div>
                 <p v-if="!pendingRows.length" class="ov-empty">{{ t('kg.ov.allClear') }}</p>

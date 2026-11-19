@@ -33,7 +33,7 @@ func ModuleModels() []any {
 		&Domain{}, &Object{}, &Attribute{}, &Metric{}, &Relation{}, &Action{}, &CubeObjectMapping{}, &CubeReadPolicy{},
 		&Vocabulary{}, &VocabularyTerm{}, &Shape{}, &CompetencyQuestion{}, &CQValidationRun{},
 		&Grant{}, &Change{}, &Version{}, &ProjectionState{}, &AuditLog{}, &RiskType{},
-		&Connection{}, &Proposal{}, &ProposalComment{}, &ActionRun{}, &OntologyEmbedding{},
+		&Connection{}, &ActionRun{}, &OntologyEmbedding{},
 		&SimulationWorld{}, &SimulationEntity{}, &SimulationEvent{}, &SimulationEffect{},
 		&SimulationCheckpoint{}, &SimulationRule{}, &SimulationKpiHist{},
 		&TwinScene{}, &TwinSceneVersion{}, &TwinGenerationRun{},
@@ -256,19 +256,13 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.PUT("/connections/:id/tables", contributor, h.SetConnectionTables)
 	// CSV 导入
 	og.PUT("/connections/:id/enabled", contributor, h.SetConnectionEnabled)
-	// 提案评审（读 viewer；提交/评审 contributor+；发布 admin）
-	og.GET("/proposals", h.ListProposals)
-	og.POST("/proposals", contributor, h.SubmitProposal)
-	og.GET("/proposals/:id/comments", h.ListProposalComments)
-	og.POST("/proposals/:id/comments", contributor, h.AddProposalComment)
-	og.POST("/proposals/:id/approve", contributor, h.ApproveProposal)
-	og.POST("/proposals/:id/reject", contributor, h.RejectProposal)
-	og.POST("/proposals/:id/publish", admin, h.PublishProposal)
 	// 旧版选表直建（兼容保留）：只建对象+属性，不做关系/类型推断。
 	// 新流程走下面的 auto-draft：预览 → 携带 planHash 应用，仍只落草稿。
 	og.POST("/domains/:id/ai-draft", contributor, h.AiDraft)
 	og.POST("/domains/:id/auto-draft/preview", contributor, h.PreviewAutoDraft)
 	og.POST("/domains/:id/auto-draft/apply", contributor, h.ApplyAutoDraft)
+	// 命名约定候选关系：只采纳用户勾选的候选（*_id 推断，非声明外键）
+	og.POST("/domains/:id/auto-draft/candidates/apply", contributor, h.ApplyAutoDraftCandidates)
 	// 治理审计（§5.6:对齐合并/知识缺口/脱敏候选）
 	og.GET("/governance/alignments", h.AlignmentCandidates)
 	og.GET("/governance/alignment-suggest", h.AlignmentSuggestions)

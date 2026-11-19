@@ -1461,50 +1461,7 @@ func (e *Engine) ObjectLiveSample(ctx context.Context, tenantID uint64, objectID
 		SQL: sqlText, Columns: cols, Rows: rows, Limited: len(rows) >= limit}, nil
 }
 
-// ---- ⑦ 提案评论 + 角色主体 ----
-
-// ProposalComment is one review comment on a proposal (提案评论,§5.3.2).
-type ProposalComment struct {
-	ID         string    `json:"id"`
-	TenantID   uint64    `gorm:"index" json:"tenantId"`
-	ProposalID string    `gorm:"type:varchar(36);index" json:"proposalId"`
-	UserID     string    `gorm:"type:varchar(64)" json:"userId"`
-	UserName   string    `gorm:"type:varchar(128)" json:"userName"`
-	Content    string    `gorm:"type:text" json:"content"`
-	CreatedAt  time.Time `json:"createdAt"`
-}
-
-// TableName 显式表名。
-func (ProposalComment) TableName() string { return "ontology_proposal_comments" }
-
-const AuditProposalComment = "proposal.comment"
-
-func (r *Repository) ListProposalComments(ctx context.Context, tenantID uint64, proposalID string) ([]ProposalComment, error) {
-	return listT[ProposalComment](r, ctx, tenantID, "created_at ASC", func(q *gorm.DB) *gorm.DB {
-		return q.Where("proposal_id = ?", proposalID)
-	})
-}
-
-func (r *Repository) CreateProposalComment(ctx context.Context, c *ProposalComment) error {
-	return r.create(ctx, c)
-}
-
-// AddProposalComment appends a review comment.
-func (e *Engine) AddProposalComment(ctx context.Context, tenantID uint64, userID, proposalID, content string) (*ProposalComment, error) {
-	if strings.TrimSpace(content) == "" {
-		return nil, fmt.Errorf("评论内容不能为空")
-	}
-	if _, err := e.repo.GetProposal(ctx, tenantID, proposalID); err != nil {
-		return nil, err
-	}
-	c := &ProposalComment{ID: newID(), TenantID: tenantID, ProposalID: proposalID,
-		UserID: userID, Content: strings.TrimSpace(content), CreatedAt: time.Now()}
-	if err := e.repo.CreateProposalComment(ctx, c); err != nil {
-		return nil, err
-	}
-	e.audit(ctx, tenantID, userID, AuditProposalComment, "proposal:"+proposalID, nil)
-	return c, nil
-}
+// ---- ⑦ 角色主体 ----
 
 // domainRoleFor computes the effective domain role, now honouring role-subject
 // grants (主体=平台角色 owner/admin/contributor/viewer) in addition to user grants.

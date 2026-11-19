@@ -17,7 +17,6 @@
             </div>
             <div class="dw-actions">
                 <t-button v-if="isDomainAdmin" size="small" variant="outline" @click="editVisible = true">{{ t('kg.domain.editInfo') }}</t-button>
-                <t-button size="small" variant="outline" @click="openHealth">{{ t('kg.dw.health') }}</t-button>
                 <t-button v-if="canPublish" size="small" theme="primary" @click="openPub">{{ t('kg.dw.publish') }}</t-button>
             </div>
         </div>
@@ -85,7 +84,25 @@
                         <p v-else class="dw-hint">{{ t('kg.dw.giEmpty') }}</p>
                     </div>
                 </div>
-                <CapabilityPanel :domain-id="domainId" :versions="versions" :refresh-key="capabilityRefresh" @locate="locateCapability" />
+                <CapabilityPanel :domain-id="domainId" :versions="versions" :refresh-key="capabilityRefresh" @locate="locateCapability">
+                    <template #health>
+                        <!-- 健康分五维 + 待办问题（原独立抽屉并入,2026-11-19 测评 F2） -->
+                        <p class="dw-hint">{{ t('kg.hl.tip') }}</p>
+                        <div v-for="d in healthDims" :key="d.key" class="dw-hbar">
+                            <span class="dw-hbar__label">{{ d.label }}</span>
+                            <span class="dw-hbar__track"><i :style="{ width: d.score + '%', background: d.ok ? 'var(--td-success-color)' : 'var(--td-warning-color)' }" /></span>
+                            <span class="dw-hbar__num">{{ d.score }}</span>
+                        </div>
+                        <h4 class="dw-sectitle">{{ t('kg.hl.issues') }}</h4>
+                        <div v-for="(it, i) in healthIssues" :key="i" class="dw-rowitem">
+                            <i class="dw-dot" :class="it.sev === 'critical' ? 'is-red' : 'is-warn'" />
+                            <span class="dw-rowitem__t">{{ it.msg }}</span>
+                            <t-button variant="text" size="small" @click="goIssue(it.tab)">{{ t('kg.hl.fix') }}</t-button>
+                        </div>
+                        <p v-if="!healthIssues.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
+                        <p class="dw-hint" style="margin-top: 12px">{{ t('kg.hl.foot') }}</p>
+                    </template>
+                </CapabilityPanel>
                 <div class="dw-cols2">
                     <div class="dw-panel">
                         <div class="dw-panel__hd">
@@ -305,7 +322,7 @@
                     <div class="dw-panel__bd">
                         <p class="dw-hint">{{ t('kg.dw.cqHint') }}</p>
                         <div v-for="c in cqs" :key="c.id" class="dw-cq">
-                            <span>{{ t('kg.c1.coverage') }}: <t-tag size="small" :theme="cqTheme(c.status)">{{ cqLabel(c.status) }}</t-tag></span>
+                            <span><t-tag size="small" :theme="cqTheme(c.status)" :title="t('kg.c1.coverage')">{{ cqLabel(c.status) }}</t-tag></span>
                             <CQEvidence :cq="c" :can-edit="canEdit" :readiness="cqReadiness(c.id)" :refresh-key="capabilityRefresh" @verified="refreshCapabilities" />
                             <t-tag size="small" variant="outline">{{ c.priority }}</t-tag>
                             <span class="dw-cq__q">{{ c.question }}</span>
@@ -437,24 +454,6 @@
             </template>
         </div>
 
-        <!-- 健康分抽屉(v1.15 openHealth:五维条 + 待办问题) -->
-        <t-drawer v-model:visible="healthVisible" size="480px" :close-btn="true" :header="t('kg.dw.health')">
-            <p class="dw-hint">{{ t('kg.hl.tip') }}</p>
-            <div v-for="d in healthDims" :key="d.key" class="dw-hbar">
-                <span class="dw-hbar__label">{{ d.label }}</span>
-                <span class="dw-hbar__track"><i :style="{ width: d.score + '%', background: d.ok ? 'var(--td-success-color)' : 'var(--td-warning-color)' }" /></span>
-                <span class="dw-hbar__num">{{ d.score }}</span>
-            </div>
-            <h4 class="dw-sectitle">{{ t('kg.hl.issues') }}</h4>
-            <div v-for="(it, i) in healthIssues" :key="i" class="dw-rowitem">
-                <i class="dw-dot" :class="it.sev === 'critical' ? 'is-red' : 'is-warn'" />
-                <span class="dw-rowitem__t">{{ it.msg }}</span>
-                <t-button variant="text" size="small" @click="goIssue(it.tab)">{{ t('kg.hl.fix') }}</t-button>
-            </div>
-            <p v-if="!healthIssues.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
-            <p class="dw-hint" style="margin-top: 12px">{{ t('kg.hl.foot') }}</p>
-        </t-drawer>
-
         <!-- 域信息编辑 -->
         <t-dialog v-model:visible="editVisible" :header="t('kg.domain.editInfo')" width="520px" @confirm="saveDomain">
             <t-form label-width="88px">
@@ -520,6 +519,7 @@
             </t-form>
             <template v-if="fromConn">
                 <p class="dw-hint">{{ t('kg.obj.pickTables', { n: fromConn.structure?.length ?? 0 }) }}</p>
+                <t-alert v-if="fromConn.kind === 'file'" theme="warning" :message="t('kg.obj.fileConnHint')" />
                 <t-checkbox-group v-model="pickedTables">
                     <div class="dw-tablerows">
                         <label v-for="tb in fromConnTables" :key="tb.key" class="dw-tablerow">
@@ -551,6 +551,19 @@
                         {{ rel.name }}：{{ rel.fromObject }} → {{ rel.toObject }} <code>{{ rel.viaNote }}</code>
                     </li>
                 </ul>
+                <template v-if="(fromConnPlan.candidates || []).length">
+                    <p class="dw-hint">{{ t('kg.obj.auto.candidatesTitle') }}</p>
+                    <t-checkbox-group v-model="pickedCandidates">
+                        <div v-for="c in fromConnPlan.candidates" :key="c.sourceTable + '.' + c.sourceColumn" class="dw-autoplan__cand">
+                            <t-checkbox :value="c.sourceTable + '.' + c.sourceColumn">{{ c.fromObject }} → {{ c.toObject }}<template v-if="c.sourceColumnNote">（{{ c.sourceColumnNote }}）</template></t-checkbox>
+                            <code>{{ c.sourceTable }}.{{ c.sourceColumn }} → {{ c.targetTable }}.{{ c.targetColumn }}</code>
+                            <span class="dw-autoplan__meta">{{ c.reason }}</span>
+                        </div>
+                    </t-checkbox-group>
+                    <t-button size="small" variant="outline" :disabled="!pickedCandidates.length || fromConnBusy" @click="adoptCandidates">
+                        {{ t('kg.obj.auto.adoptCandidates') }}
+                    </t-button>
+                </template>
                 <t-alert v-if="fromConnPreviewIssues.length" theme="warning" :message="t('kg.obj.auto.issues')">
                     <ul class="dw-autoplan__issues">
                         <li v-for="issue in fromConnPreviewIssues" :key="issue.level + issue.code + issue.table + issue.column">
@@ -589,6 +602,7 @@
                         <t-option value="fk" label="外键" /><t-option value="junction" label="中间表" />
                         <t-option value="align" label="跨连接对齐" /><t-option value="api" label="API 方式调用" />
                         <t-option value="doc" label="文档知识" />
+                        <t-option value="inferred" label="命名推断（仅导航）" />
                     </t-select>
                 </t-form-item>
                 <t-form-item :label="t('kg.rel.viaNote')"><t-input v-model="relForm.viaNote" /></t-form-item>
@@ -1106,8 +1120,6 @@ const projectionRetrying = ref(false)
 const qualityTier = ref('strict')
 const graph = ref<api.DomainGraph | null>(null)
 const objDetails = ref<Record<string, api.ObjectDetail>>({})
-const detailsLoaded = ref(false)
-const healthVisible = ref(false)
 
 const canEdit = computed(() => props.myRole === 'admin' || props.myRole === 'owner' || props.myRole === 'editor')
 const canPublish = computed(() => props.myRole === 'admin' || props.myRole === 'owner')
@@ -1197,23 +1209,27 @@ const tabChips = computed(() => [
     { key: 'skill', label: t('kg.dw.skillTab'), n: null as number | null },
 ])
 
-// ---- 健康分(五维 + 待办问题,openHealth 交互) ----
+// ---- 健康分(五维 + 待办问题;渲染并入能力报告卡 #health 插槽) ----
+// F 批次验收:分数必须与真实缺口联动——"能力问题覆盖"扣掉未配验证的条目,
+// "约束覆盖"在未做实例校验时封顶 69,不再显示虚假满分。
+const shapeValidated = ref(false)
 const healthDims = computed(() => {
     const objs = objects.value
     const withReq = objs.filter((o) => (objDetails.value[o.id]?.attributes || []).some((a) => a.required))
     const complete = withReq.filter((o) => (objDetails.value[o.id]?.attributes || []).every((a) => !a.required || a.bind)).length
     const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0)
     const namingScore = pct(objs.filter((o) => o.description || o.alias).length, objs.length)
-    const cqScore = pct(cqs.value.filter((q) => q.status === 'ok').length, cqs.value.length)
-    const cqAll = cqs.value.length > 0 && cqs.value.every((q) => q.status === 'ok')
+    const cqVerified = cqs.value.filter((q) => q.status === 'ok' && q.verificationSpec).length
+    const cqScore = pct(cqVerified, cqs.value.length)
+    const shapeCoverage = pct(shapes.value.length, objs.length)
+    const shapeScore = shapes.value.length && !shapeValidated.value ? Math.min(shapeCoverage, 69) : shapeCoverage
     return [
         { key: 'completeness', label: t('kg.hl.completeness'), score: pct(complete, withReq.length), ok: pct(complete, withReq.length) >= 80 },
         { key: 'rel', label: t('kg.hl.rel'), score: pct(relations.value.filter((r) => r.viaType && r.viaNote).length, relations.value.length), ok: relations.value.every((r) => r.viaType && r.viaNote) },
-        { key: 'cq', label: t('kg.hl.cq'), score: cqScore, ok: cqAll },
+        { key: 'cq', label: t('kg.hl.cq'), score: cqScore, ok: cqs.value.length > 0 && cqScore >= 80 },
         { key: 'naming', label: t('kg.hl.naming'), score: namingScore, ok: namingScore >= 80 },
-        // Presence is not validation: the score is shape coverage only. The
-        // instance-validation gap is surfaced as an explicit issue below.
-        { key: 'shape', label: t('kg.hl.shape'), score: pct(shapes.value.length, objs.length), ok: shapes.value.length >= objs.length },
+        // 覆盖率只是存在性;未做实例校验时封顶,实例校验缺口在下方待办问题里明示。
+        { key: 'shape', label: t('kg.hl.shape'), score: shapeScore, ok: shapes.value.length >= objs.length && (shapeValidated.value || shapes.value.length === 0) },
     ]
 })
 const healthIssues = computed(() => {
@@ -1229,13 +1245,16 @@ const healthIssues = computed(() => {
     cqs.value.filter((q) => q.status === 'no').forEach((q) => {
         out.push({ sev: 'warn', msg: `${t('kg.dw.cqs')}: ${q.question}`, tab: 'cqs' })
     })
+    // 概念已覆盖但未配确定性验证:不算健康,进待办(F 批次验收)
+    cqs.value.filter((q) => q.status === 'ok' && !q.verificationSpec).forEach((q) => {
+        out.push({ sev: 'warn', msg: `${q.question} — ${t('kg.hl.cqUnverified')}`, tab: 'cqs' })
+    })
     if (shapes.value.length > 0) {
         out.push({ sev: 'warn', msg: t('kg.hl.shapeUnverified'), tab: 'shapes' })
     }
     return out
 })
 function goIssue(tabKey: string) {
-    healthVisible.value = false
     tab.value = tabKey
 }
 
@@ -1264,6 +1283,7 @@ const canCreateFromConn = computed(() => !fromConnLoading.value && selectedImpor
 // 回选表步，避免把旧预览应用到新的表集合。
 const fromConnStep = ref<'select' | 'preview'>('select')
 const fromConnPlan = ref<api.AutoDraftPlan | null>(null)
+const pickedCandidates = ref<string[]>([])
 const fromConnError = ref('')
 const canPreviewFromConn = computed(() => canCreateFromConn.value && !fromConnBusy.value)
 const fromConnConfirm = computed(() => fromConnStep.value === 'select'
@@ -1731,22 +1751,6 @@ async function loadObjectSourceTypes() {
     objDetails.value = { ...objDetails.value, ...details }
 }
 
-async function loadHealthDetails() {
-    if (detailsLoaded.value) return
-    detailsLoaded.value = true
-    const results = await Promise.allSettled(objects.value.map((o) => api.getObject(o.id)))
-    const details: Record<string, api.ObjectDetail> = {}
-    results.forEach((r, i) => {
-        if (r.status === 'fulfilled') details[objects.value[i].id] = r.value
-    })
-    objDetails.value = details
-}
-
-function openHealth() {
-    healthVisible.value = true
-    loadHealthDetails()
-}
-
 function fmtTime(v: string) {
     return v ? new Date(v).toLocaleString() : ''
 }
@@ -1864,6 +1868,42 @@ function resetFromConnPreview() {
     fromConnStep.value = 'select'
     fromConnPlan.value = null
     fromConnError.value = ''
+    pickedCandidates.value = []
+}
+
+function candidateKey(c: api.AutoDraftCandidateRelation) {
+    return c.sourceTable + '.' + c.sourceColumn
+}
+
+// 采纳勾选的命名推断候选：独立端点写入 inferred 草稿关系；成功后重新预览
+// 刷新候选（planHash 随草稿变化失效）。
+async function adoptCandidates() {
+    if (!fromConnPlan.value || fromConnBusy.value || !pickedCandidates.value.length) return
+    fromConnBusy.value = true
+    fromConnError.value = ''
+    try {
+        const selection = await revalidateFromConn()
+        if (!selection) return
+        const plan = fromConnPlan.value
+        const picks = (plan.candidates || []).filter((c) => pickedCandidates.value.includes(candidateKey(c)))
+        const res = await api.applyAutoDraftCandidates(props.domainId, plan.connectionId, plan.planHash, picks, selection.tableNames)
+        MessagePlugin.success(t('kg.obj.auto.candidatesAdopted', { n: res.created }))
+        pickedCandidates.value = []
+        await reload()
+        emit('reload')
+        fromConnPlan.value = await api.previewAutoDraft(props.domainId, selection.connectionId, selection.tableNames)
+    } catch (err) {
+        const status = (err as { status?: number })?.status
+        if (status === 409) {
+            resetFromConnPreview()
+            fromConnError.value = t('kg.obj.auto.stale')
+        } else {
+            fromConnError.value = (err as { message?: string })?.message || String(err)
+        }
+        MessagePlugin.error(fromConnError.value)
+    } finally {
+        fromConnBusy.value = false
+    }
 }
 
 async function previewFromConn() {
@@ -2136,6 +2176,8 @@ async function regen() {
 }
 async function validate() {
     const r = await api.validateDomain(props.domainId)
+    // 实例校验证据:健康分"约束覆盖"维据此解除封顶(F 批次验收:不能永远 100)
+    shapeValidated.value = r.conforms && r.validationMode === 'data'
     ttlText.value = `${r.conforms ? t('kg.shape.conforms') : t('kg.shape.notConforms')}\n${t(r.validationMode === 'data' ? 'kg.dw.validationData' : 'kg.dw.validationModelOnly')}\n\n${r.message || ''}\n[${r.source === 'engine' ? t('kg.shape.srcEngine') : t('kg.shape.srcBuiltin')}]`
     ttlVisible.value = true
 }
@@ -2510,6 +2552,20 @@ async function rollback(v: Version) {
     margin-left: 6px;
     font-size: 11px;
     color: var(--td-text-color-secondary);
+}
+
+.dw-autoplan__cand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    margin-bottom: 4px;
+
+    code {
+        font-size: 11px;
+        color: var(--td-text-color-secondary);
+    }
 }
 
 .dw-autoplan__issues {

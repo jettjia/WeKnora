@@ -141,7 +141,7 @@ test('capability source and version selection remain separate; static load never
   const calls: unknown[][] = []
   const report: CapabilityReport = { source: 'workspace', domainId: 'domain', items: [], checkedAt: 'now' }
   const { vm } = fixture(t).component(new URL('./CapabilityPanel.vue', import.meta.url), {
-    'vue-i18n': i18n,
+    'vue-i18n': i18n, 'tdesign-vue-next': { MessagePlugin: {} },
     '../api': { getCapabilities: async (...args: unknown[]) => { calls.push(args); return { ...report, source: args[1] } } },
   }, { domainId: 'domain' })
   const panel = vm as any
@@ -205,6 +205,7 @@ test('object readiness shares the static workspace report and local dependency e
 test('capability reasons use translated stable codes, never raw backend text', async t => {
   const { vm } = fixture(t).component(new URL('./CapabilityPanel.vue', import.meta.url), {
     'vue-i18n': { useI18n: () => ({ t: (key: string) => key, te: (key: string) => key === 'kg.c1.reasons.object_read_ready' }) },
+    'tdesign-vue-next': { MessagePlugin: {} },
     '../api': { getCapabilities: async () => ({ source: 'workspace', domainId: 'd', items: [], checkedAt: 'now' }) },
   }, { domainId: 'd' })
   const panel = vm as any

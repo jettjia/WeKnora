@@ -28,7 +28,7 @@ func (e *Engine) SandboxReport(ctx context.Context, tenantID uint64, userID, wor
 	cfg := parseWorldConfig(w.Config)
 	posture := parseWorldPosture(w.Posture)
 	ents, _ := e.sandboxRawEntities(ctx, w)
-	rules, _ := e.ListSimRules(ctx, tenantID, w.DomainID)
+	rules, _ := e.ListSimRules(ctx, tenantID, userID, w.DomainID)
 	ruleNames := map[string]string{}
 	for _, r := range rules {
 		ruleNames[r.ID] = r.Name

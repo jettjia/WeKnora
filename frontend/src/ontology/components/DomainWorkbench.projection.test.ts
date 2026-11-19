@@ -64,28 +64,6 @@ test('missing projection metadata cannot claim sync or prevent workspace loading
   assert.match(h.vm.ttlText, /validationModelOnly/)
 })
 
-test('proposal publishing uses the same safe projection degradation notices', async t => {
-  for (const status of ['synced', 'unsupported', 'degraded'] as const) {
-    await t.test(status, async sub => {
-      const notices: [string, string][] = []
-      const { vm } = fixture(sub).component(new URL('../pages/DomainsPage.vue', import.meta.url), {
-        '../api': {
-          listDomains: async () => [], listProposals: async () => [],
-          publishProposal: async () => ({ version: 'v3', projectionStatus: status, projected: status === 'synced', projectionError: 'SECRET' }),
-        },
-        'vue-i18n': { useI18n: () => ({ t: (key: string) => key }) },
-        'tdesign-vue-next': { MessagePlugin: {
-          success: (text: string) => notices.push(['success', text]),
-          warning: (text: string) => notices.push(['warning', text]),
-        } },
-        '../assistant/state': { setOntologyAssistantContext() {} },
-      })
-      await (vm as { review(p: { id: string }, action: string): Promise<void> }).review({ id: 'proposal' }, 'publish')
-      assert.deepEqual(notices, [[status === 'synced' ? 'success' : 'warning', status === 'synced' ? 'kg.dw.publishOK' : status === 'unsupported' ? 'kg.dw.publishUnsupported' : 'kg.dw.publishDegraded']])
-    })
-  }
-})
-
 test('degraded projection can be retried from the version header', async t => {
   const h = workbench(t, 'degraded')
   await flush()

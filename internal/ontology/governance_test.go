@@ -333,27 +333,6 @@ func TestTTLImport(t *testing.T) {
 	require.True(t, names["订单"])
 }
 
-func TestProposalComments(t *testing.T) {
-	ctx := context.Background()
-	eng, _ := newTestEngine(t)
-	const tenant = uint64(9)
-	const user = "tester"
-	dom, _ := eng.CreateDomain(ctx, tenant, user, &Domain{Name: "评论域", Status: StatusActive})
-	_, err := eng.CreateObject(ctx, tenant, user, &Object{DomainID: dom.ID, Name: "商品"})
-	require.NoError(t, err)
-	p, err := eng.SubmitProposal(ctx, tenant, user, "首个提案")
-	require.NoError(t, err)
-
-	cm, err := eng.AddProposalComment(ctx, tenant, user, p.ID, "属性绑定还没补齐,请先补")
-	require.NoError(t, err)
-	require.Equal(t, "属性绑定还没补齐,请先补", cm.Content)
-	list, err := eng.repo.ListProposalComments(ctx, tenant, p.ID)
-	require.NoError(t, err)
-	require.Len(t, list, 1)
-	_, err = eng.AddProposalComment(ctx, tenant, user, p.ID, "  ")
-	require.Error(t, err)
-}
-
 func TestGraphAndRoleGrant(t *testing.T) {
 	ctx := context.Background()
 	eng, _ := newTestEngine(t)

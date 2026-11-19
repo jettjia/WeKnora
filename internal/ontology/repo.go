@@ -463,6 +463,22 @@ func (r *Repository) GetCQ(ctx context.Context, tenantID uint64, id string) (*Co
 func (r *Repository) CreateCQ(ctx context.Context, c *CompetencyQuestion) error {
 	return r.create(ctx, c)
 }
+
+// FindCQByKey 按 (tenant, domain, question_norm) 取同文问题；没有则返回
+// (nil, nil)。写入侧用它做幂等去重，唯一索引只是并发兜底。
+func (r *Repository) FindCQByKey(ctx context.Context, tenantID uint64, domainID, norm string) (*CompetencyQuestion, error) {
+	var c CompetencyQuestion
+	err := r.db.WithContext(ctx).
+		Where("tenant_id = ? AND domain_id = ? AND question_norm = ?", tenantID, domainID, norm).
+		Order("created_at ASC").First(&c).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
 func (r *Repository) SaveCQ(ctx context.Context, c *CompetencyQuestion) error {
 	return r.db.WithContext(ctx).Save(c).Error
 }
@@ -608,29 +624,6 @@ func (r *Repository) CountBindReferences(ctx context.Context, tenantID uint64, c
 	var attrs []Attribute
 	err := r.db.WithContext(ctx).Where("tenant_id = ? AND bind LIKE ?", tenantID, connName+".%").Find(&attrs).Error
 	return len(attrs), attrs, err
-}
-
-// ---- 提案评审（批次 7）----
-
-func (r *Repository) ListProposals(ctx context.Context, tenantID uint64, status string) ([]Proposal, error) {
-	scopes := []func(*gorm.DB) *gorm.DB{}
-	if status != "" {
-		scopes = append(scopes, func(q *gorm.DB) *gorm.DB { return q.Where("status = ?", status) })
-	}
-	return listT[Proposal](r, ctx, tenantID, "created_at DESC", scopes...)
-}
-
-func (r *Repository) GetProposal(ctx context.Context, tenantID uint64, id string) (*Proposal, error) {
-	var p Proposal
-	if err := firstT(r, ctx, tenantID, id, &p); err != nil {
-		return nil, err
-	}
-	return &p, nil
-}
-
-func (r *Repository) CreateProposal(ctx context.Context, p *Proposal) error { return r.create(ctx, p) }
-func (r *Repository) SaveProposal(ctx context.Context, p *Proposal) error {
-	return r.db.WithContext(ctx).Save(p).Error
 }
 
 // GetConnectionByName resolves a connection by its unique name.

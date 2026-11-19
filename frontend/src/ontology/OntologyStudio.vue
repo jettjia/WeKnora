@@ -9,14 +9,17 @@
                     <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
                 </svg>
             </div>
-            <button v-for="item in navItems" :key="item.key" class="kg-nav__item"
-                :class="{ 'is-active': view === item.key }" @click="activeView = item.key">
-                <span class="kg-nav__icon" v-html="item.icon"></span>
-                <span class="kg-nav__label" v-if="!navCollapsed">{{ t(item.label) }}</span>
-                <t-tooltip v-if="navCollapsed" :content="t(item.label)" placement="right">
-                    <span class="kg-nav__rail-dot"></span>
-                </t-tooltip>
-            </button>
+            <template v-for="item in navItems" :key="item.key">
+                <!-- 实验特性分组线:沙盘/孪生功能保留,只做导航降权(2026-11-19 测评 F5) -->
+                <div v-if="'experimental' in item && item.experimental && !navCollapsed" class="kg-nav__group">{{ t('kg.nav.experimental') }}</div>
+                <button class="kg-nav__item" :class="{ 'is-active': view === item.key }" @click="activeView = item.key">
+                    <span class="kg-nav__icon" v-html="item.icon"></span>
+                    <span class="kg-nav__label" v-if="!navCollapsed">{{ t(item.label) }}<t-tag v-if="'experimental' in item && item.experimental" size="small" variant="light" class="kg-nav__exp">{{ t('kg.nav.experimentalTag') }}</t-tag></span>
+                    <t-tooltip v-if="navCollapsed" :content="t(item.label)" placement="right">
+                        <span class="kg-nav__rail-dot"></span>
+                    </t-tooltip>
+                </button>
+            </template>
             <!-- 全局语义搜索(§5.5 语义召回):跨域找要素,点击直达 -->
             <div v-if="!navCollapsed" class="kg-sem">
                 <t-input v-model="semQuery" size="small" clearable :placeholder="t('kg.inst.semSearch')" @change="onSemInput">
@@ -143,8 +146,8 @@ const navItems = computed(() => {
         { key: 'domains', label: 'kg.nav.domains', icon: ICONS.domains },
         { key: 'connections', label: 'kg.nav.connections', icon: ICONS.connections },
         { key: 'governance', label: 'kg.nav.governance', icon: ICONS.governance },
-        { key: 'sandbox', label: 'kg.nav.sandbox', icon: ICONS.sandbox },
-        { key: 'twin', label: 'kg.nav.twin', icon: ICONS.twin },
+        { key: 'sandbox', label: 'kg.nav.sandbox', icon: ICONS.sandbox, experimental: true },
+        { key: 'twin', label: 'kg.nav.twin', icon: ICONS.twin, experimental: true },
     ] as const
     if (SANDBOX_TWIN_UI_ENABLED && TWIN_UI_ENABLED) return items
     return items.filter((item) => (SANDBOX_TWIN_UI_ENABLED || item.key !== 'sandbox') && (TWIN_UI_ENABLED || item.key !== 'twin'))
@@ -264,6 +267,21 @@ onMounted(async () => {
 
     &__chevron {
         transition: transform 220ms ease;
+        color: var(--td-text-color-secondary);
+    }
+
+    &__group {
+        padding: 10px 14px 4px;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        color: var(--td-text-color-secondary);
+        user-select: none;
+    }
+
+    &__exp {
+        margin-left: 6px;
+        font-size: 10px;
         color: var(--td-text-color-secondary);
     }
 

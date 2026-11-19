@@ -147,6 +147,9 @@ func (e *Engine) CreateWorld(ctx context.Context, tenantID uint64, userID string
 	if err != nil {
 		return nil, ErrNotFound
 	}
+	if err := e.sandboxGate(ctx, tenantID, userID, domainID, GrantViewer); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(name) == "" {
 		name = "沙盘-" + dom.Name + "-" + time.Now().Format("0102-1504")
 	}
@@ -280,11 +283,35 @@ func (e *Engine) getWorld(ctx context.Context, tenantID uint64, id string) (*Sim
 	return w, nil
 }
 
-// ListWorlds 世界列表(含归档)。
-func (e *Engine) ListWorlds(ctx context.Context, tenantID uint64) ([]SimulationWorld, error) {
+// sandboxGate 沙盘世界级域授权：世界携带业务域数据（实体按 mask 渲染），
+// 每个端点都必须过域授权矩阵。此前仅场景应用与报告有校验，其余端点存在
+// 同租户越权旁路（2026-11-19 两轮测评连续点名"沙盘旁路"）。agent 的
+// sim_* 工具直接调引擎方法，因此授权放在引擎层而非 HTTP 层。
+func (e *Engine) sandboxGate(ctx context.Context, tenantID uint64, userID, domainID, role string) error {
+	return e.authorizeActionPrincipal(ctx, tenantID, userID, domainID, role)
+}
+
+// ListWorlds 世界列表(含归档)。只返回用户在其域上至少可查看的世界,
+// 世界名/进度对无授权者不可见。
+func (e *Engine) ListWorlds(ctx context.Context, tenantID uint64, userID string) ([]SimulationWorld, error) {
 	out := []SimulationWorld{}
 	err := e.repo.DB().WithContext(ctx).Where("tenant_id = ?", tenantID).Order("updated_at DESC").Limit(100).Find(&out).Error
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	visible := map[string]bool{}
+	kept := out[:0]
+	for _, w := range out {
+		ok, seen := visible[w.DomainID]
+		if !seen {
+			ok = e.sandboxGate(ctx, tenantID, userID, w.DomainID, GrantViewer) == nil
+			visible[w.DomainID] = ok
+		}
+		if ok {
+			kept = append(kept, w)
+		}
+	}
+	return kept, nil
 }
 
 // SandboxEntityView 实体出参:attrs 按 mask 渲染后的视图。
@@ -298,9 +325,12 @@ type SandboxEntityView struct {
 }
 
 // GetWorldState 世界全景:实体(mask 后)/态势/事件/近 tick 效果/KPI 历史。
-func (e *Engine) GetWorldState(ctx context.Context, tenantID uint64, id string) (map[string]any, error) {
+func (e *Engine) GetWorldState(ctx context.Context, tenantID uint64, userID, id string) (map[string]any, error) {
 	w, err := e.getWorld(ctx, tenantID, id)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.sandboxGate(ctx, tenantID, userID, w.DomainID, GrantViewer); err != nil {
 		return nil, err
 	}
 	cfg := parseWorldConfig(w.Config)
@@ -417,6 +447,9 @@ func (e *Engine) StepWorld(ctx context.Context, tenantID uint64, userID, worldID
 	}
 	w, err := e.getWorld(ctx, tenantID, worldID)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.sandboxGate(ctx, tenantID, userID, w.DomainID, GrantEditor); err != nil {
 		return nil, err
 	}
 	if w.Status != WorldActive {
@@ -629,9 +662,12 @@ type SandboxApplyResult struct {
 }
 
 // PreviewSimAction 模拟预览:不落任何变更,给出 before/after + 条件检查 + 下游 L2 预估。
-func (e *Engine) PreviewSimAction(ctx context.Context, tenantID uint64, worldID, actionID string, params map[string]any, entityKey string) (*SandboxApplyResult, error) {
+func (e *Engine) PreviewSimAction(ctx context.Context, tenantID uint64, userID, worldID, actionID string, params map[string]any, entityKey string) (*SandboxApplyResult, error) {
 	w, err := e.getWorld(ctx, tenantID, worldID)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.sandboxGate(ctx, tenantID, userID, w.DomainID, GrantViewer); err != nil {
 		return nil, err
 	}
 	res, obs, err := e.sandboxComputeAction(ctx, w, actionID, params, entityKey)
@@ -649,6 +685,9 @@ func (e *Engine) PreviewSimAction(ctx context.Context, tenantID uint64, worldID,
 func (e *Engine) ApplySimAction(ctx context.Context, tenantID uint64, userID, worldID, actionID string, params map[string]any, entityKey string) (*SandboxApplyResult, error) {
 	w, err := e.getWorld(ctx, tenantID, worldID)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.sandboxGate(ctx, tenantID, userID, w.DomainID, GrantEditor); err != nil {
 		return nil, err
 	}
 	if w.Status != WorldActive {
@@ -1143,6 +1182,9 @@ func (e *Engine) ScheduleEvent(ctx context.Context, tenantID uint64, userID, wor
 	if err != nil {
 		return nil, err
 	}
+	if err := e.sandboxGate(ctx, tenantID, userID, w.DomainID, GrantEditor); err != nil {
+		return nil, err
+	}
 	if tickDue <= w.Tick {
 		return nil, fmt.Errorf("排期 tick 必须大于当前 tick(%d)", w.Tick)
 	}
@@ -1159,7 +1201,14 @@ func (e *Engine) ScheduleEvent(ctx context.Context, tenantID uint64, userID, wor
 }
 
 // CancelEvent 取消待执行事件。
-func (e *Engine) CancelEvent(ctx context.Context, tenantID uint64, worldID, eventID string) error {
+func (e *Engine) CancelEvent(ctx context.Context, tenantID uint64, userID, worldID, eventID string) error {
+	w, err := e.getWorld(ctx, tenantID, worldID)
+	if err != nil {
+		return err
+	}
+	if err := e.sandboxGate(ctx, tenantID, userID, w.DomainID, GrantEditor); err != nil {
+		return err
+	}
 	return e.repo.DB().WithContext(ctx).Model(&SimulationEvent{}).
 		Where("world_id = ? AND id = ? AND status = ?", worldID, eventID, EventPending).
 		Updates(map[string]any{"status": EventCancelled, "updated_at": time.Now()}).Error
@@ -1180,6 +1229,9 @@ type sandboxSnapshot struct {
 func (e *Engine) SaveCheckpoint(ctx context.Context, tenantID uint64, userID, worldID, name string) (*SimulationCheckpoint, error) {
 	w, err := e.getWorld(ctx, tenantID, worldID)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.sandboxGate(ctx, tenantID, userID, w.DomainID, GrantEditor); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(name) == "" {
@@ -1204,9 +1256,16 @@ func (e *Engine) SaveCheckpoint(ctx context.Context, tenantID uint64, userID, wo
 }
 
 // ListCheckpoints 检查点列表。
-func (e *Engine) ListCheckpoints(ctx context.Context, tenantID uint64, worldID string) ([]SimulationCheckpoint, error) {
+func (e *Engine) ListCheckpoints(ctx context.Context, tenantID uint64, userID, worldID string) ([]SimulationCheckpoint, error) {
+	w, err := e.getWorld(ctx, tenantID, worldID)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.sandboxGate(ctx, tenantID, userID, w.DomainID, GrantViewer); err != nil {
+		return nil, err
+	}
 	out := []SimulationCheckpoint{}
-	err := e.repo.DB().WithContext(ctx).Where("world_id = ?", worldID).Order("tick, created_at").Find(&out).Error
+	err = e.repo.DB().WithContext(ctx).Where("world_id = ?", worldID).Order("tick, created_at").Find(&out).Error
 	return out, err
 }
 
@@ -1214,6 +1273,9 @@ func (e *Engine) ListCheckpoints(ctx context.Context, tenantID uint64, worldID s
 func (e *Engine) RestoreCheckpoint(ctx context.Context, tenantID uint64, userID, worldID, checkpointID string) (*SimulationWorld, error) {
 	w, err := e.getWorld(ctx, tenantID, worldID)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.sandboxGate(ctx, tenantID, userID, w.DomainID, GrantEditor); err != nil {
 		return nil, err
 	}
 	cp := &SimulationCheckpoint{}
@@ -1245,9 +1307,12 @@ func (e *Engine) RestoreCheckpoint(ctx context.Context, tenantID uint64, userID,
 }
 
 // CompareCheckpoints 分支对比:两检查点(或 current)实体级 diff + 态势对比 + KPI 对比。
-func (e *Engine) CompareCheckpoints(ctx context.Context, tenantID uint64, worldID, aID, bID string) (map[string]any, error) {
+func (e *Engine) CompareCheckpoints(ctx context.Context, tenantID uint64, userID, worldID, aID, bID string) (map[string]any, error) {
 	world, err := e.getWorld(ctx, tenantID, worldID)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.sandboxGate(ctx, tenantID, userID, world.DomainID, GrantViewer); err != nil {
 		return nil, err
 	}
 	load := func(id string) (*sandboxSnapshot, string, int64, error) {
@@ -1364,7 +1429,10 @@ func (e *Engine) sandboxKpiValuesAt(ctx context.Context, w *SimulationWorld, tic
 // ---- 规则系统 ----
 
 // ListSimRules 域级规则列表。
-func (e *Engine) ListSimRules(ctx context.Context, tenantID uint64, domainID string) ([]SimulationRule, error) {
+func (e *Engine) ListSimRules(ctx context.Context, tenantID uint64, userID, domainID string) ([]SimulationRule, error) {
+	if err := e.sandboxGate(ctx, tenantID, userID, domainID, GrantViewer); err != nil {
+		return nil, err
+	}
 	out := []SimulationRule{}
 	err := e.repo.DB().WithContext(ctx).Where("tenant_id = ? AND domain_id = ? AND deleted_at IS NULL",
 		tenantID, domainID).Order("priority, created_at").Find(&out).Error
@@ -1375,6 +1443,9 @@ func (e *Engine) ListSimRules(ctx context.Context, tenantID uint64, domainID str
 func (e *Engine) SaveSimRule(ctx context.Context, tenantID uint64, userID string, rule *SimulationRule) (*SimulationRule, error) {
 	if rule.WhenObject == "" || rule.WhenAttr == "" || rule.ThenObject == "" || rule.ThenAttr == "" {
 		return nil, fmt.Errorf("规则的 when/then 对象与属性必填")
+	}
+	if err := e.sandboxGate(ctx, tenantID, userID, rule.DomainID, GrantEditor); err != nil {
+		return nil, err
 	}
 	switch rule.WhenOp {
 	case "lt", "lte", "gt", "gte", "eq", "ne", "notEmpty":
@@ -1416,14 +1487,24 @@ func (e *Engine) SaveSimRule(ctx context.Context, tenantID uint64, userID string
 }
 
 // DeleteSimRule 删除规则(软删)。
-func (e *Engine) DeleteSimRule(ctx context.Context, tenantID uint64, id string) error {
+func (e *Engine) DeleteSimRule(ctx context.Context, tenantID uint64, userID, id string) error {
+	rule := &SimulationRule{}
+	if err := e.repo.DB().WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, id).First(rule).Error; err != nil {
+		return ErrNotFound
+	}
+	if err := e.sandboxGate(ctx, tenantID, userID, rule.DomainID, GrantEditor); err != nil {
+		return err
+	}
 	now := time.Now()
 	return e.repo.DB().WithContext(ctx).Model(&SimulationRule{}).
 		Where("tenant_id = ? AND id = ?", tenantID, id).Update("deleted_at", &now).Error
 }
 
 // SuggestSimRules 从行动条件+已发布关系生成候选规则(人工采纳,不落库)。
-func (e *Engine) SuggestSimRules(ctx context.Context, tenantID uint64, domainID string) ([]SimulationRule, error) {
+func (e *Engine) SuggestSimRules(ctx context.Context, tenantID uint64, userID, domainID string) ([]SimulationRule, error) {
+	if err := e.sandboxGate(ctx, tenantID, userID, domainID, GrantViewer); err != nil {
+		return nil, err
+	}
 	out := []SimulationRule{}
 	acts, _ := e.repo.ListActions(ctx, tenantID, domainID)
 	rels, _ := e.repo.ListRelations(ctx, tenantID, domainID)
@@ -1484,9 +1565,12 @@ func (e *Engine) SuggestSimRules(ctx context.Context, tenantID uint64, domainID 
 // ---- 图谱数据 ----
 
 // SandboxWorldGraph 世界模型图:对象超节点(实体数/违规数)+已发布关系边。
-func (e *Engine) SandboxWorldGraph(ctx context.Context, tenantID uint64, worldID string) (map[string]any, error) {
+func (e *Engine) SandboxWorldGraph(ctx context.Context, tenantID uint64, userID, worldID string) (map[string]any, error) {
 	w, err := e.getWorld(ctx, tenantID, worldID)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.sandboxGate(ctx, tenantID, userID, w.DomainID, GrantViewer); err != nil {
 		return nil, err
 	}
 	ents, _ := e.sandboxRawEntities(ctx, w)
@@ -1540,9 +1624,12 @@ func (e *Engine) SandboxWorldGraph(ctx context.Context, tenantID uint64, worldID
 }
 
 // SandboxPropagationGraph 推演传播因果链:行动/规则节点 → 实体(指定 tick 窗口)。
-func (e *Engine) SandboxPropagationGraph(ctx context.Context, tenantID uint64, worldID string, fromTick, toTick int64) (map[string]any, error) {
+func (e *Engine) SandboxPropagationGraph(ctx context.Context, tenantID uint64, userID, worldID string, fromTick, toTick int64) (map[string]any, error) {
 	w, err := e.getWorld(ctx, tenantID, worldID)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.sandboxGate(ctx, tenantID, userID, w.DomainID, GrantViewer); err != nil {
 		return nil, err
 	}
 	if toTick <= 0 {
@@ -1575,7 +1662,7 @@ func (e *Engine) SandboxPropagationGraph(ctx context.Context, tenantID uint64, w
 		}
 	}
 	ruleNames := map[string]string{}
-	if rules, err := e.ListSimRules(ctx, tenantID, w.DomainID); err == nil {
+	if rules, err := e.ListSimRules(ctx, tenantID, userID, w.DomainID); err == nil {
 		for _, r := range rules {
 			ruleNames[r.ID] = r.Name
 		}
@@ -1627,9 +1714,12 @@ func (e *Engine) SandboxPropagationGraph(ctx context.Context, tenantID uint64, w
 // ---- 世界实体钻取 ----
 
 // SandboxWorldEntities 某对象(或全部)的实体清单(mask 渲染)。
-func (e *Engine) SandboxWorldEntities(ctx context.Context, tenantID uint64, worldID, objectName string) ([]SandboxEntityView, error) {
+func (e *Engine) SandboxWorldEntities(ctx context.Context, tenantID uint64, userID, worldID, objectName string) ([]SandboxEntityView, error) {
 	w, err := e.getWorld(ctx, tenantID, worldID)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.sandboxGate(ctx, tenantID, userID, w.DomainID, GrantViewer); err != nil {
 		return nil, err
 	}
 	rows, err := e.sandboxRawEntities(ctx, w)
@@ -1648,9 +1738,12 @@ func (e *Engine) SandboxWorldEntities(ctx context.Context, tenantID uint64, worl
 // ---- KPI 定义维护 ----
 
 // UpdateWorldKpis 更新 KPI 定义并重算当前 tick。
-func (e *Engine) UpdateWorldKpis(ctx context.Context, tenantID uint64, worldID string, kpis []WorldKpi) (*SimulationWorld, error) {
+func (e *Engine) UpdateWorldKpis(ctx context.Context, tenantID uint64, userID, worldID string, kpis []WorldKpi) (*SimulationWorld, error) {
 	w, err := e.getWorld(ctx, tenantID, worldID)
 	if err != nil {
+		return nil, err
+	}
+	if err := e.sandboxGate(ctx, tenantID, userID, w.DomainID, GrantEditor); err != nil {
 		return nil, err
 	}
 	cfg := parseWorldConfig(w.Config)
@@ -1670,6 +1763,13 @@ func (e *Engine) UpdateWorldKpis(ctx context.Context, tenantID uint64, worldID s
 
 // ArchiveWorld 归档世界(只读保留)。
 func (e *Engine) ArchiveWorld(ctx context.Context, tenantID uint64, userID, worldID string) error {
+	w, err := e.getWorld(ctx, tenantID, worldID)
+	if err != nil {
+		return err
+	}
+	if err := e.sandboxGate(ctx, tenantID, userID, w.DomainID, GrantEditor); err != nil {
+		return err
+	}
 	if err := e.repo.DB().WithContext(ctx).Model(&SimulationWorld{}).
 		Where("tenant_id = ? AND id = ?", tenantID, worldID).
 		Updates(map[string]any{"status": WorldArchived, "updated_at": time.Now()}).Error; err != nil {

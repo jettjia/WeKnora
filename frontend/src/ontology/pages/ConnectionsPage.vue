@@ -35,6 +35,7 @@
                         <i class="cn-dot" :class="dotClass(c)"></i>{{ statusLabel(c.status) }}
                     </t-tag>
                     <t-tag size="small" variant="outline">{{ kindLabel(c.kind) }}</t-tag>
+                    <t-tag size="small" variant="light" :theme="c.kind === 'file' ? 'warning' : 'default'">{{ capLabel(c.kind) }}</t-tag>
                     <t-tag v-if="c.status === 'fail'" size="small" theme="danger" variant="light">{{ t('kg.conn.affectsPush') }}</t-tag>
                 </div>
                 <div class="cn-card__bottom">
@@ -77,6 +78,7 @@
                     </span>
                 </div>
                 <div class="cn-kv"><span class="k">{{ t('kg.ov.dataPlace') }}</span><span class="v">{{ t('kg.conn.placeNote') }}</span></div>
+                <div class="cn-kv"><span class="k">{{ t('kg.conn.capability') }}</span><span class="v"><t-tag size="small" variant="light" :theme="detail.kind === 'file' ? 'warning' : 'default'">{{ capLabel(detail.kind) }}</t-tag></span></div>
 
                 <!-- 认证(API 连接,密钥不回显) -->
                 <template v-if="detail.kind === 'api'">
@@ -89,6 +91,7 @@
                             <t-button size="small" variant="text" @click="startEdit(detail!)">{{ t('kg.conn.updateAuth') }}</t-button>
                         </span>
                     </div>
+                    <p class="cn-note">{{ t('kg.conn.apiShapeHint') }}</p>
                 </template>
 
                 <!-- 知识库:知识入库情况 -->
@@ -434,6 +437,10 @@ const kindIcon = (kind: string) => {
 
 function kindLabel(kind: string) {
     return kind === 'db' ? t('kg.chips.db') : kind === 'api' ? t('kg.chips.api') : kind === 'file' ? t('kg.chips.file') : t('kg.chips.kb')
+}
+// 能力标签:四类源行为差异大(实测 file 源可建模不可问数),开卡前先讲清能干什么。
+function capLabel(kind: string) {
+    return kind === 'db' ? t('kg.conn.capDb') : kind === 'api' ? t('kg.conn.capApi') : kind === 'file' ? t('kg.conn.capFile') : t('kg.conn.capKb')
 }
 function statusLabel(s: string) {
     return s === 'ok' ? t('kg.conn.ok') : s === 'fail' ? t('kg.conn.fail') : s === 'off' ? t('kg.conn.off') : t('kg.conn.unverified')

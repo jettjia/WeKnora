@@ -51,16 +51,17 @@ type AutoDraftRequest struct {
 
 // AutoDraftPlan is the reviewable result. It contains no business data rows.
 type AutoDraftPlan struct {
-	ConnectionID   string              `json:"connectionId"`
-	ConnectionName string              `json:"connectionName"`
-	DomainID       string              `json:"domainId"`
-	DomainName     string              `json:"domainName"`
-	Tables         []string            `json:"tables"`
-	Objects        []AutoDraftObject   `json:"objects"`
-	Relations      []AutoDraftRelation `json:"relations"`
-	Issues         []AutoDraftIssue    `json:"issues"`
-	Counts         AutoDraftCounts     `json:"counts"`
-	PlanHash       string              `json:"planHash"`
+	ConnectionID   string                       `json:"connectionId"`
+	ConnectionName string                       `json:"connectionName"`
+	DomainID       string                       `json:"domainId"`
+	DomainName     string                       `json:"domainName"`
+	Tables         []string                     `json:"tables"`
+	Objects        []AutoDraftObject            `json:"objects"`
+	Relations      []AutoDraftRelation          `json:"relations"`
+	Candidates     []AutoDraftCandidateRelation `json:"candidates"`
+	Issues         []AutoDraftIssue             `json:"issues"`
+	Counts         AutoDraftCounts              `json:"counts"`
+	PlanHash       string                       `json:"planHash"`
 }
 
 // AutoDraftObject is one planned business object.
@@ -109,6 +110,23 @@ type AutoDraftRelation struct {
 	RelationID         string `json:"relationId,omitempty"`
 	ExistingRelationID string `json:"existingRelationId,omitempty"`
 	Action             string `json:"action"`
+}
+
+// AutoDraftCandidateRelation is a name-convention guess (column like
+// `customer_id`) for databases that declare no foreign keys. Candidates are
+// advisory only: they never ride the plan apply and must be accepted
+// explicitly; until then they behave like any non-FK relation (model
+// navigation, no instance fact queries).
+type AutoDraftCandidateRelation struct {
+	SourceTable      string `json:"sourceTable"`
+	SourceColumn     string `json:"sourceColumn"`
+	SourceColumnNote string `json:"sourceColumnNote"`
+	TargetTable      string `json:"targetTable"`
+	TargetColumn     string `json:"targetColumn"`
+	FromObject       string `json:"fromObject"`
+	ToObject         string `json:"toObject"`
+	Cardinality      string `json:"cardinality"`
+	Reason           string `json:"reason,omitempty"`
 }
 
 // AutoDraftIssue explains a skipped item or a review requirement.
@@ -173,6 +191,139 @@ func (e *Engine) ApplyAutoDraft(ctx context.Context, tenantID uint64, userID, do
 	return plan, nil
 }
 
+// AutoDraftCandidateApplyRequest applies user-confirmed candidates. The plan
+// hash must still match a fresh preview: candidates are matched against the
+// recomputed set, never taken verbatim from the client.
+type AutoDraftCandidateApplyRequest struct {
+	ConnectionID string                       `json:"connectionId"`
+	Tables       []string                     `json:"tables,omitempty"`
+	PlanHash     string                       `json:"planHash"`
+	Picks        []AutoDraftCandidateRelation `json:"picks"`
+}
+
+// ApplyAutoDraftCandidates writes only the picked candidates as draft
+// relations (ViaType=inferred: model navigation, no instance fact queries).
+// Editors only; nothing is published.
+func (e *Engine) ApplyAutoDraftCandidates(ctx context.Context, tenantID uint64, userID, domainID string, req AutoDraftCandidateApplyRequest) (int, error) {
+	if err := e.AuthorizeDomainAccess(ctx, tenantID, userID, domainID, GrantEditor); err != nil {
+		return 0, err
+	}
+	if strings.TrimSpace(req.PlanHash) == "" {
+		return 0, invalidInput("请先预览自动草稿，并携带 planHash 采纳候选关系")
+	}
+	if len(req.Picks) == 0 {
+		return 0, invalidInput("请勾选要采纳的候选关系")
+	}
+	plan, domain, conn, err := e.loadAutoDraftPlan(ctx, tenantID, domainID, AutoDraftRequest{
+		ConnectionID: req.ConnectionID, Tables: req.Tables, PlanHash: req.PlanHash,
+	})
+	if err != nil {
+		return 0, err
+	}
+	if plan.PlanHash != strings.TrimSpace(req.PlanHash) {
+		return 0, fmt.Errorf("%w: 连接结构或草稿已变化，请重新预览", ErrAutoDraftStale)
+	}
+	pickable := map[string]*AutoDraftCandidateRelation{}
+	for i := range plan.Candidates {
+		c := &plan.Candidates[i]
+		pickable[c.SourceTable+"\x00"+c.SourceColumn+"\x00"+c.TargetTable+"\x00"+c.TargetColumn] = c
+	}
+	objByTable := map[string]string{}
+	for i := range plan.Objects {
+		if plan.Objects[i].Action != autoDraftActionSkip && plan.Objects[i].ObjectID != "" {
+			objByTable[plan.Objects[i].Table] = plan.Objects[i].ObjectID
+		}
+	}
+	existingRels, err := e.repo.ListRelations(ctx, tenantID, domainID)
+	if err != nil {
+		return 0, err
+	}
+	endpoints := map[string]bool{}
+	usedNames := map[string]bool{}
+	for _, r := range existingRels {
+		usedNames[strings.ToLower(strings.TrimSpace(r.Name))] = true
+		endpoints[r.FromObjectID+"→"+r.ToObjectID] = true
+	}
+	// 命名要落到"已建模属性的中文名"，先把涉及源对象的属性批量取齐。
+	fromIDs := []string{}
+	seenFrom := map[string]bool{}
+	for _, p := range req.Picks {
+		if c, ok := pickable[p.SourceTable+"\x00"+p.SourceColumn+"\x00"+p.TargetTable+"\x00"+p.TargetColumn]; ok {
+			if id := objByTable[c.SourceTable]; id != "" && !seenFrom[id] {
+				seenFrom[id] = true
+				fromIDs = append(fromIDs, id)
+			}
+		}
+	}
+	attrByObject := map[string][]Attribute{}
+	if len(fromIDs) > 0 {
+		attrs, err := e.repo.ListAttributesByObjectIDs(ctx, tenantID, fromIDs)
+		if err != nil {
+			return 0, err
+		}
+		for _, a := range attrs {
+			attrByObject[a.ObjectID] = append(attrByObject[a.ObjectID], a)
+		}
+	}
+	picked := 0
+	created := make([]Relation, 0, len(req.Picks))
+	for _, p := range req.Picks {
+		c, ok := pickable[p.SourceTable+"\x00"+p.SourceColumn+"\x00"+p.TargetTable+"\x00"+p.TargetColumn]
+		if !ok {
+			return 0, invalidInput("候选关系 %s.%s → %s 已不在当前预览中，请重新预览后勾选", p.SourceTable, p.SourceColumn, p.TargetTable)
+		}
+		fromID, toID := objByTable[c.SourceTable], objByTable[c.TargetTable]
+		if fromID == "" || toID == "" {
+			return 0, invalidInput("候选 %s.%s 的端点对象尚未创建，请先应用对象草稿再采纳候选关系", c.SourceTable, c.SourceColumn)
+		}
+		if endpoints[fromID+"→"+toID] {
+			continue
+		}
+		endpoints[fromID+"→"+toID] = true
+		// 业务名优先级（G 批次验收建议）:列注释 → 已建模属性的中文名 → 机器列名。
+		nameBase := c.ToObject
+		nameCol := c.SourceColumn
+		if c.SourceColumnNote != "" {
+			nameBase = fmt.Sprintf("%s（%s）", c.ToObject, truncRunes(c.SourceColumnNote, 24))
+			nameCol = ""
+		} else if propName := attrBindName(attrByObject[fromID], c.SourceColumn); propName != "" {
+			nameBase = fmt.Sprintf("%s（%s）", c.ToObject, truncRunes(propName, 24))
+			nameCol = ""
+		}
+		name := uniqueAutoDraftRelationName(nameBase, nameCol, usedNames)
+		created = append(created, Relation{
+			ID: newID(), TenantID: tenantID, DomainID: domainID, Name: name,
+			FromObjectID: fromID, ToObjectID: toID, Cardinality: "N:1",
+			ViaType: ViaInferred, ViaNote: c.SourceTable + "." + c.SourceColumn + " → " + c.TargetTable + "." + c.TargetColumn + "（命名约定推断，未声明外键）",
+			Description: c.Reason, Status: ObjectDraft, CreatedBy: userID,
+			CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		})
+		picked++
+	}
+	if picked == 0 {
+		return 0, nil
+	}
+	if err := e.repo.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		r := NewRepository(tx)
+		for i := range created {
+			if err := r.CreateRelation(ctx, &created[i]); err != nil {
+				return err
+			}
+		}
+		return r.CreateChange(ctx, &Change{
+			ID: newID(), TenantID: tenantID, DomainID: domainID, Section: "关系", Op: "新建",
+			Description: fmt.Sprintf("采纳 %d 条命名推断候选关系（来自 %s）", picked, conn.Name),
+			Origin:      OriginExtract, Status: ChangePending, CreatedBy: userID, CreatedAt: time.Now(),
+		})
+	}); err != nil {
+		return 0, err
+	}
+	e.audit(ctx, tenantID, userID, "auto_draft.candidates.apply", "domain:"+domain.Name, map[string]any{
+		"connectionId": conn.ID, "planHash": plan.PlanHash, "relations": picked,
+	})
+	return picked, nil
+}
+
 func (e *Engine) loadAutoDraftPlan(ctx context.Context, tenantID uint64, domainID string, req AutoDraftRequest) (*AutoDraftPlan, *Domain, *Connection, error) {
 	domain, err := e.repo.GetDomain(ctx, tenantID, domainID)
 	if err != nil {
@@ -234,10 +385,36 @@ func buildAutoDraftPlan(domain *Domain, conn *Connection, snapshot []SnapshotTab
 	}
 
 	objectByName := map[string]Object{}
+	objectByID := map[string]Object{}
 	for _, o := range existing.objects {
 		objectByName[strings.ToLower(o.Name)] = o
+		objectByID[o.ID] = o
+	}
+	// 按属性 Bind 中段（连接.表.列 的表名）索引存量对象：TTL/Excel 导入的
+	// 对象是中文名（订单/客户），与 pascal(表名) 对不上，只按名字匹配会让
+	// 存量域重复建对象、候选关系无法采纳（评审 P1）。
+	objectByTable := map[string]Object{}
+	for id, attrs := range existing.attrs {
+		o, ok := objectByID[id]
+		if !ok {
+			continue
+		}
+		for _, a := range attrs {
+			parts := strings.Split(strings.TrimSpace(a.Bind), ".")
+			if len(parts) < 2 {
+				continue
+			}
+			tbl := strings.ToLower(strings.TrimSpace(parts[len(parts)-2]))
+			if tbl == "" {
+				continue
+			}
+			if _, taken := objectByTable[tbl]; !taken {
+				objectByTable[tbl] = o
+			}
+		}
 	}
 	usedNames := map[string]bool{}
+	claimedObjects := map[string]bool{} // 一个既有对象只被一张表认领，防同对象绑多表时 plan 内重名
 	for _, t := range selected {
 		name := pascal(t.Name)
 		key := strings.ToLower(name)
@@ -268,12 +445,22 @@ func buildAutoDraftPlan(domain *Domain, conn *Connection, snapshot []SnapshotTab
 			obj.Action = autoDraftActionKeep
 			obj.ObjectID = prev.ID
 			obj.ExistingObjectID = prev.ID
+			obj.Name = prev.Name // 沿用既有名：候选/关系命名随真实对象名（中文域不出 Customers）
+		} else if prev, ok := objectByTable[strings.ToLower(t.Name)]; ok && !claimedObjects[prev.ID] {
+			claimedObjects[prev.ID] = true
+			obj.Action = autoDraftActionKeep
+			obj.ObjectID = prev.ID
+			obj.ExistingObjectID = prev.ID
+			obj.Name = prev.Name
+			plan.Issues = append(plan.Issues, autoDraftIssue(autoDraftWarning, "object_matched_by_bind",
+				fmt.Sprintf("表 %s 已由既有对象「%s」建模（按属性绑定识别），本次仅补差量属性，不会重复建对象", t.Name, prev.Name), t.Name, ""))
 		}
 		obj.Attributes = autoDraftAttributes(conn, t, existing.attrs[obj.ObjectID], &plan.Issues)
 		plan.Objects = append(plan.Objects, obj)
 	}
 
 	plan.Relations = autoDraftRelations(plan, snapshot, selected, existing.relations, &plan.Issues)
+	plan.Candidates = autoDraftCandidateRelations(plan, selected, existing)
 
 	// Validate physical bindings before returning anything. This is metadata
 	// only (resolveDBReadTarget reads the stored snapshot), and it fails the
@@ -607,6 +794,120 @@ func autoDraftJunction(t SnapshotTable, fkCols map[string]bool) bool {
 	return pk > 0
 }
 
+// autoDraftCandidateRelations infers N:1 candidates from `*_id` / `*_key`
+// naming for databases that declare no foreign keys (2026-11-19 专项测评实测
+// 最大缺口：9 个演示连接声明外键全为 0)。只在本批选中的表之间推断；声明
+// 外键列、主键列与已有同端点关系不重复出候选。候选仅是建议——不随 plan
+// 应用写入，必须逐条显式采纳。
+func autoDraftCandidateRelations(plan *AutoDraftPlan, selected []SnapshotTable, existing autoDraftExisting) []AutoDraftCandidateRelation {
+	nameByID := map[string]string{}
+	for _, o := range existing.objects {
+		nameByID[o.ID] = o.Name
+	}
+	endpoints := map[string]bool{}
+	for _, r := range plan.Relations {
+		endpoints[r.FromObject+"→"+r.ToObject] = true
+	}
+	for _, r := range existing.relations {
+		from, to := nameByID[r.FromObjectID], nameByID[r.ToObjectID]
+		if from != "" && to != "" {
+			endpoints[from+"→"+to] = true
+		}
+	}
+	objByTable := map[string]*AutoDraftObject{}
+	for i := range plan.Objects {
+		obj := &plan.Objects[i]
+		objByTable[obj.Table] = obj
+	}
+	var out []AutoDraftCandidateRelation
+	for _, t := range selected {
+		srcObj := objByTable[t.Name]
+		if srcObj == nil || srcObj.Action == autoDraftActionSkip {
+			continue
+		}
+		fkCols := map[string]bool{}
+		for _, fk := range t.ForeignKeys {
+			for _, c := range fk.Columns {
+				fkCols[c] = true
+			}
+		}
+		pkCols := map[string]bool{}
+		for _, c := range t.Columns {
+			if c.PrimaryKey {
+				pkCols[c.Name] = true
+			}
+		}
+		for _, col := range t.Columns {
+			if pkCols[col.Name] || fkCols[col.Name] {
+				continue
+			}
+			base, ok := autoDraftFKNameBase(col.Name)
+			if !ok {
+				continue
+			}
+			dstTable, dstCol, matched := autoDraftMatchTargetTable(base, selected)
+			if !matched {
+				continue
+			}
+			dstObj := objByTable[dstTable]
+			if dstObj == nil || dstObj.Action == autoDraftActionSkip {
+				continue
+			}
+			if endpoints[srcObj.Name+"→"+dstObj.Name] {
+				continue
+			}
+			endpoints[srcObj.Name+"→"+dstObj.Name] = true
+			out = append(out, AutoDraftCandidateRelation{
+				SourceTable:      t.Name, SourceColumn: col.Name, SourceColumnNote: strings.TrimSpace(col.Comment),
+				TargetTable: dstTable, TargetColumn: dstCol,
+				FromObject: srcObj.Name, ToObject: dstObj.Name,
+				Cardinality: "N:1",
+				Reason:      fmt.Sprintf("列 %s 按命名约定指向 %s.%s；库未声明外键，采纳后仅作模型导航", col.Name, dstTable, dstCol),
+			})
+		}
+	}
+	return out
+}
+
+// autoDraftFKNameBase strips a trailing `_id` / `_key` (case-insensitive).
+func autoDraftFKNameBase(column string) (string, bool) {
+	lower := strings.ToLower(column)
+	for _, suffix := range []string{"_id", "_key"} {
+		if len(lower) > len(suffix) && strings.HasSuffix(lower, suffix) {
+			return lower[:len(lower)-len(suffix)], true
+		}
+	}
+	return "", false
+}
+
+// autoDraftMatchTargetTable resolves the base name against selected tables by
+// singular/plural convention (customer→customers, order→orders) and picks the
+// join column: the single primary key, else an `id` column.
+func autoDraftMatchTargetTable(base string, selected []SnapshotTable) (string, string, bool) {
+	for i := range selected {
+		t := &selected[i]
+		name := strings.ToLower(t.Name)
+		if name != base && name != base+"s" && name != base+"es" {
+			continue
+		}
+		var pkCols []string
+		for _, c := range t.Columns {
+			if c.PrimaryKey {
+				pkCols = append(pkCols, c.Name)
+			}
+		}
+		if len(pkCols) == 1 {
+			return t.Name, pkCols[0], true
+		}
+		for _, c := range t.Columns {
+			if strings.ToLower(c.Name) == "id" {
+				return t.Name, c.Name, true
+			}
+		}
+	}
+	return "", "", false
+}
+
 func autoDraftTargetObject(fk dbinspector.ForeignKeySchema, selected []SnapshotTable, objectByKey map[string]*AutoDraftObject) *AutoDraftObject {
 	if fk.RefTable == "" {
 		return nil
@@ -709,6 +1010,28 @@ func autoDraftRelationStem(column string) string {
 	return camel(s)
 }
 
+// attrBindName returns the modeled property's name bound to the physical
+// column (Bind 是「连接.表.列」三段式，取末段比较)——导入模型带中文属性名
+// （如「客户ID」），做关系业务名比机器列名更可读。未命中返回空。
+func attrBindName(attrs []Attribute, column string) string {
+	column = strings.ToLower(strings.TrimSpace(column))
+	if column == "" {
+		return ""
+	}
+	for _, a := range attrs {
+		bind := strings.TrimSpace(a.Bind)
+		if i := strings.LastIndex(bind, "."); i >= 0 {
+			bind = bind[i+1:]
+		}
+		if strings.EqualFold(bind, column) {
+			if name := strings.TrimSpace(a.Name); name != "" {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
 func uniqueAutoDraftRelationName(base, column string, used map[string]bool) string {
 	base = truncRunes(strings.TrimSpace(base), 96)
 	column = truncRunes(strings.TrimSpace(column), 24)
@@ -717,11 +1040,19 @@ func uniqueAutoDraftRelationName(base, column string, used map[string]bool) stri
 	}
 	name := base
 	if used[strings.ToLower(name)] {
-		name = fmt.Sprintf("%s (%s)", base, column)
+		if column == "" {
+			name = fmt.Sprintf("%s（2）", base)
+		} else {
+			name = fmt.Sprintf("%s (%s)", base, column)
+		}
 	}
 	name = truncRunes(name, 128)
 	for i := 2; used[strings.ToLower(name)]; i++ {
-		name = truncRunes(fmt.Sprintf("%s (%s #%d)", base, column, i), 128)
+		if column == "" {
+			name = truncRunes(fmt.Sprintf("%s（%d）", base, i), 128)
+		} else {
+			name = truncRunes(fmt.Sprintf("%s (%s #%d)", base, column, i), 128)
+		}
 	}
 	used[strings.ToLower(name)] = true
 	return name

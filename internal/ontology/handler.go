@@ -1661,90 +1661,7 @@ func (h *Handler) RefreshStructure(c *gin.Context) {
 	h.ok(c, gin.H{"connection": conn, "diff": diff})
 }
 
-// ---- 提案评审 + AI 起草（批次 7）----
-
-func (h *Handler) ListProposals(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	list, err := h.engine.ListProposals(c.Request.Context(), tenantID, c.Query("status"))
-	if err != nil {
-		h.fail(c, err)
-		return
-	}
-	h.ok(c, list)
-}
-
-type ProposalRequest struct {
-	Title string `json:"title"`
-}
-
-func (h *Handler) SubmitProposal(c *gin.Context) {
-	tenantID, userID, ok := h.tenantOf(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	var req ProposalRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-	p, err := h.engine.SubmitProposal(c.Request.Context(), tenantID, userID, req.Title)
-	if err != nil {
-		h.fail(c, err)
-		return
-	}
-	h.ok(c, p)
-}
-
-func (h *Handler) ApproveProposal(c *gin.Context) {
-	tenantID, userID, ok := h.tenantOf(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	p, err := h.engine.ApproveProposal(c.Request.Context(), tenantID, userID, pathID(c))
-	if err != nil {
-		h.fail(c, err)
-		return
-	}
-	h.ok(c, p)
-}
-
-func (h *Handler) RejectProposal(c *gin.Context) {
-	tenantID, userID, ok := h.tenantOf(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	p, err := h.engine.RejectProposal(c.Request.Context(), tenantID, userID, pathID(c))
-	if err != nil {
-		h.fail(c, err)
-		return
-	}
-	h.ok(c, p)
-}
-
-func (h *Handler) PublishProposal(c *gin.Context) {
-	tenantID, userID, ok := h.tenantOf(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	result, err := h.engine.PublishProposal(c.Request.Context(), tenantID, userID, pathID(c))
-	if err != nil {
-		h.fail(c, err)
-		return
-	}
-	if !result.Published {
-		c.JSON(http.StatusUnprocessableEntity, result)
-		return
-	}
-	h.ok(c, result)
-}
+// ---- AI 起草（批次 7）----
 
 type AiDraftRequest struct {
 	ConnectionID string   `json:"connectionId"`
@@ -2091,43 +2008,6 @@ func (h *Handler) ObjectLiveSample(c *gin.Context) {
 		return
 	}
 	h.ok(c, res)
-}
-
-// ListProposalComments lists one proposal's review comments.
-func (h *Handler) ListProposalComments(c *gin.Context) {
-	tenantID, _, ok := h.tenantOf(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	list, err := h.engine.repo.ListProposalComments(c.Request.Context(), tenantID, pathID(c))
-	if err != nil {
-		h.fail(c, err)
-		return
-	}
-	h.ok(c, gin.H{"comments": list})
-}
-
-// AddProposalComment appends a review comment.
-func (h *Handler) AddProposalComment(c *gin.Context) {
-	tenantID, userID, ok := h.tenantOf(c)
-	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
-		return
-	}
-	var req struct {
-		Content string `json:"content"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-	cm, err := h.engine.AddProposalComment(c.Request.Context(), tenantID, userID, pathID(c), req.Content)
-	if err != nil {
-		h.fail(c, err)
-		return
-	}
-	h.ok(c, cm)
 }
 
 // DomainGraphPath handles the drawer's two-point trace (限本域).

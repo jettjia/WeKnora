@@ -25,6 +25,9 @@ func (e *Engine) ApplyHypothesis(ctx context.Context, tenantID uint64, userID, w
 	if err != nil {
 		return nil, err
 	}
+	if err := e.sandboxGate(ctx, tenantID, userID, w.DomainID, GrantEditor); err != nil {
+		return nil, err
+	}
 	if w.Status != WorldActive {
 		return nil, fmt.Errorf("世界已归档,不能注入假设")
 	}

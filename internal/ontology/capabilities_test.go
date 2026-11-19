@@ -134,8 +134,8 @@ func TestDomainCapabilitiesScopeAndZeroSourceCalls(t *testing.T) {
 	require.NoError(t, r.DB().Create(&Metric{ID: "cap-metric", TenantID: publishedTestTenant, ObjectID: o.ID, Name: "计数", Expr: "COUNT(*)"}).Error)
 	require.NoError(t, r.DB().Create(&Relation{ID: "cap-relation", TenantID: publishedTestTenant, DomainID: d.ID, Name: "自关联", FromObjectID: o.ID, ToObjectID: o.ID, ViaType: ViaForeignKey, ViaNote: "cap-source.records.title → cap-source.records.title", Status: ObjectPublished}).Error)
 	spec := CQVerificationSpec{Format: 1, Kind: "object_query", ObjectID: o.ID, Filters: []CQFilter{}, Limit: 5, Assertions: []CQAssertion{{Kind: "non_empty"}}}
-	require.NoError(t, r.DB().Create(&CompetencyQuestion{ID: "cap-cq", TenantID: publishedTestTenant, DomainID: d.ID, Question: "记录存在吗", VerificationSpec: contractTestJSON(t, spec)}).Error)
-	require.NoError(t, r.DB().Create(&CompetencyQuestion{ID: "cap-no-spec", TenantID: publishedTestTenant, DomainID: d.ID, Question: "概念已覆盖", Status: "ok"}).Error)
+	require.NoError(t, r.DB().Create(&CompetencyQuestion{ID: "cap-cq", TenantID: publishedTestTenant, DomainID: d.ID, Question: "记录存在吗", QuestionNorm: cqNormalize("记录存在吗"), VerificationSpec: contractTestJSON(t, spec)}).Error)
+	require.NoError(t, r.DB().Create(&CompetencyQuestion{ID: "cap-no-spec", TenantID: publishedTestTenant, DomainID: d.ID, Question: "概念已覆盖", QuestionNorm: cqNormalize("概念已覆盖"), Status: "ok"}).Error)
 	report, err := e.DomainCapabilities(ctx, publishedTestTenant, "owner", d.ID, "workspace", "")
 	require.NoError(t, err)
 	require.Equal(t, "workspace", report.Source)
@@ -182,7 +182,7 @@ func TestDomainCapabilitiesPublishedDoesNotMixWorkspace(t *testing.T) {
 		st.Questions = []CompetencyQuestion{}
 	}
 	v := publishedTestVersion(t, r, st, "cap-v1")
-	require.NoError(t, r.DB().Create(&CompetencyQuestion{ID: "workspace-only", TenantID: publishedTestTenant, DomainID: d.ID, Question: "new"}).Error)
+	require.NoError(t, r.DB().Create(&CompetencyQuestion{ID: "workspace-only", TenantID: publishedTestTenant, DomainID: d.ID, Question: "new", QuestionNorm: cqNormalize("new")}).Error)
 	report, err := e.DomainCapabilities(ctx, publishedTestTenant, "owner", d.ID, "published", v.ID)
 	require.NoError(t, err)
 	require.Equal(t, v.ID, report.ModelVersionID)

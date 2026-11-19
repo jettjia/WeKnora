@@ -119,11 +119,11 @@ func (t *SimTools) allowedDomainIDs(ctx context.Context, eng *ontology.Engine, t
 // agent that reused an existing world never saw the baseline checkpoint's id,
 // only names like "基线 T0". IDs and "current" pass through untouched; when
 // nothing matches, the original value goes to the engine for its exact error.
-func (t *SimTools) resolveCheckpointID(ctx context.Context, eng *ontology.Engine, tenantID uint64, worldID, idOrName string) string {
+func (t *SimTools) resolveCheckpointID(ctx context.Context, eng *ontology.Engine, tenantID uint64, userID, worldID, idOrName string) string {
 	if idOrName == "" || idOrName == "current" {
 		return idOrName
 	}
-	cps, err := eng.ListCheckpoints(ctx, tenantID, worldID)
+	cps, err := eng.ListCheckpoints(ctx, tenantID, userID, worldID)
 	if err != nil {
 		return idOrName
 	}
@@ -201,7 +201,7 @@ func (t *simTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 
 	switch t.Name() {
 	case ToolSimListWorlds:
-		worlds, err := eng.ListWorlds(ctx, tenantID)
+		worlds, err := eng.ListWorlds(ctx, tenantID, userID)
 		if err != nil {
 			return simFail(err), nil
 		}
@@ -278,7 +278,7 @@ func (t *simTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 		}
 		// 一次性 what-if 世界只保留最新:新建后归档同域里更早的 agent 推演世界,
 		// 避免世界列表被历史推演堆满(用户只关心当前推演;归档只读、可再查)。
-		if worlds, err := eng.ListWorlds(ctx, tenantID); err == nil {
+		if worlds, err := eng.ListWorlds(ctx, tenantID, userID); err == nil {
 			for i := range worlds {
 				old := &worlds[i]
 				if old.ID == world.ID || old.Status != ontology.WorldActive || old.DomainID != world.DomainID {
@@ -303,7 +303,7 @@ func (t *simTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 		if err := json.Unmarshal(args, &input); err != nil {
 			return &types.ToolResult{Success: false, Error: fmt.Sprintf("parse args: %v", err)}, nil
 		}
-		state, err := eng.GetWorldState(ctx, tenantID, input.WorldID)
+		state, err := eng.GetWorldState(ctx, tenantID, userID, input.WorldID)
 		if err != nil {
 			return simFail(err), nil
 		}
@@ -319,7 +319,7 @@ func (t *simTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 			out["kpiHist"] = kh[len(kh)-8:]
 		}
 		if obj := strings.TrimSpace(input.ObjectName); obj != "" {
-			ents, err := eng.SandboxWorldEntities(ctx, tenantID, input.WorldID, obj)
+			ents, err := eng.SandboxWorldEntities(ctx, tenantID, userID, input.WorldID, obj)
 			if err != nil {
 				return simFail(err), nil
 			}
@@ -347,7 +347,7 @@ func (t *simTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 		if err := json.Unmarshal(args, &input); err != nil {
 			return &types.ToolResult{Success: false, Error: fmt.Sprintf("parse args: %v", err)}, nil
 		}
-		res, err := eng.PreviewSimAction(ctx, tenantID, input.WorldID, input.ActionID, input.Params, input.EntityKey)
+		res, err := eng.PreviewSimAction(ctx, tenantID, userID, input.WorldID, input.ActionID, input.Params, input.EntityKey)
 		if err != nil {
 			return simFail(err), nil
 		}
@@ -375,7 +375,7 @@ func (t *simTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 		if err != nil {
 			return simFail(err), nil
 		}
-		state, err := eng.GetWorldState(ctx, tenantID, input.WorldID)
+		state, err := eng.GetWorldState(ctx, tenantID, userID, input.WorldID)
 		if err != nil {
 			return simResult(t.Name(), map[string]any{"world": w, "note": "推进成功,但读取世界态势失败,可用 sim_get_state 重试"}), nil
 		}
@@ -401,9 +401,9 @@ func (t *simTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 		}
 		// Agents that reused an existing world only know checkpoint NAMES
 		// ("基线 T0"), not the ids sim_create_world would have returned.
-		a := t.run.resolveCheckpointID(ctx, eng, tenantID, input.WorldID, strings.TrimSpace(input.A))
-		b = t.run.resolveCheckpointID(ctx, eng, tenantID, input.WorldID, b)
-		res, err := eng.CompareCheckpoints(ctx, tenantID, input.WorldID, a, b)
+		a := t.run.resolveCheckpointID(ctx, eng, tenantID, userID, input.WorldID, strings.TrimSpace(input.A))
+		b = t.run.resolveCheckpointID(ctx, eng, tenantID, userID, input.WorldID, b)
+		res, err := eng.CompareCheckpoints(ctx, tenantID, userID, input.WorldID, a, b)
 		if err != nil {
 			return simFail(err), nil
 		}

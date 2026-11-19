@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1208,9 +1207,34 @@ func (e *Engine) ValidateDomain(ctx context.Context, tenantID uint64, userID, do
 
 // ---- 能力问题 ----
 
+// cqNormReplacer 把全角标点归一到半角、全角空格归一为空格；比较键不需要
+// 保真展示，可以大胆归一。
+var cqNormReplacer = strings.NewReplacer(
+	"，", ",", "？", "?", "！", "!", "：", ":", "；", ";",
+	"（", "(", "）", ")", "、", ",", "　", " ",
+)
+
+// cqNormalize 幂等去重的同文判定：小写 + 全角标点归一 + 去全部空白。
+// 用户手输与 LLM 生成的同义变体（多空格/全角标点）必须落到同一键。
+// 迁移 000030 的回填与这里保持同一规则，两处不要单改一边。
+func cqNormalize(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = cqNormReplacer.Replace(s)
+	return strings.Join(strings.Fields(s), "")
+}
+
 func (e *Engine) CreateCQ(ctx context.Context, tenantID uint64, userID string, c *CompetencyQuestion) (*CompetencyQuestion, error) {
 	if strings.TrimSpace(c.Question) == "" {
 		return nil, invalidInput("能力问题不能为空")
+	}
+	// 同域同文幂等：验收脚本重跑与数据集重导入都会原样重发问题，重复登记
+	// 只会让能力报告的覆盖率失真（实测 44 条仅 11 条唯一），因此返回既有行。
+	c.QuestionNorm = cqNormalize(c.Question)
+	if existing, err := e.repo.FindCQByKey(ctx, tenantID, c.DomainID, c.QuestionNorm); err != nil {
+		return nil, err
+	} else if existing != nil {
+		e.audit(ctx, tenantID, userID, AuditCQCreate, "cq:"+existing.ID, map[string]any{"status": existing.Status, "dedup": true})
+		return existing, nil
 	}
 	if err := e.validateCQSpecSave(ctx, tenantID, userID, c, false); err != nil {
 		return nil, err
@@ -1239,6 +1263,15 @@ func (e *Engine) UpdateCQ(ctx context.Context, tenantID uint64, userID string, c
 	}
 	if c.DomainID != oldCQ.DomainID {
 		return nil, invalidInput("能力问题不能跨域移动")
+	}
+	// 改文本时维持同域同文唯一：改成已有问题直接拒绝，避免绕过创建侧幂等。
+	c.QuestionNorm = cqNormalize(c.Question)
+	if c.QuestionNorm != cqNormalize(oldCQ.Question) {
+		if dup, err := e.repo.FindCQByKey(ctx, tenantID, c.DomainID, c.QuestionNorm); err != nil {
+			return nil, err
+		} else if dup != nil && dup.ID != c.ID {
+			return nil, invalidInput("同域已存在相同问题「%s」(%s)", dup.Question, dup.ID)
+		}
 	}
 	if len(c.VerificationSpec) == 0 {
 		c.VerificationSpec = oldCQ.VerificationSpec
@@ -1636,17 +1669,6 @@ func (e *Engine) Overview(ctx context.Context, tenantID uint64) (*Overview, erro
 				GoTo:  "connections"})
 		}
 	}
-	proposals, _ := e.repo.ListProposals(ctx, tenantID, ProposalProposed)
-	if len(proposals) > 0 {
-		var pre struct {
-			Blockers int `json:"blockers"`
-		}
-		_ = json.Unmarshal(proposals[0].ShaclPreflight, &pre)
-		ov.Pending = append(ov.Pending, PendingRow{Kind: "proposal", Level: "warn",
-			Title: fmt.Sprintf("提案待评审 %d 项", len(proposals)),
-			Sub:   proposals[0].Title + " · SHACL 预检 BLOCKER " + strconv.Itoa(pre.Blockers),
-			GoTo:  "domains"})
-	}
 	gaps, _ := e.KnowledgeGaps(ctx, tenantID)
 	gapHigh := 0
 	for _, g := range gaps {
@@ -1739,12 +1761,6 @@ func auditToRecent(a AuditLog) (RecentRow, bool) {
 		return t
 	}()
 	switch a.Action {
-	case AuditProposalSubmit:
-		return RecentRow{at, "warn", "提交提案评审", audTarget, "待评审"}, true
-	case AuditProposalApprove:
-		return RecentRow{at, "warn", "提案批准", audTarget, "已批准"}, true
-	case AuditProposalPublish:
-		return RecentRow{at, "green", "提案发布生效", audTarget, "已生效"}, true
 	case AuditVersionPublish:
 		return RecentRow{at, "green", "版本发布 " + audTarget, "发布门禁通过 · 已投影引擎", "已生效"}, true
 	case AuditVersionRollback:
@@ -1822,105 +1838,7 @@ func (e *Engine) RecordKGQuery(ctx context.Context, tenantID uint64, userID, too
 		UserID: userID, Action: "kg.query", Target: "tool:" + tool, Detail: types.JSON(raw), CreatedAt: time.Now()})
 }
 
-// ---- 提案评审 + AI 起草（批次 7）----
-
-// SubmitProposal packages the pending draft changes into a reviewable proposal
-// with SHACL preflight (§5.3.2 评审: diff+SHACL 预检+影响面).
-func (e *Engine) SubmitProposal(ctx context.Context, tenantID uint64, userID, title string) (*Proposal, error) {
-	changes, err := e.repo.ListChanges(ctx, tenantID, "", ChangePending)
-	if err != nil {
-		return nil, err
-	}
-	if len(changes) == 0 {
-		return nil, fmt.Errorf("草稿区没有待评审变更")
-	}
-	// 影响面:按 section 汇总
-	impact := map[string]int{}
-	for _, c := range changes {
-		impact[c.Section]++
-	}
-	// SHACL 预检:BLOCKER 数量
-	domains, _ := e.repo.ListDomains(ctx, tenantID)
-	blockers := 0
-	for _, d := range domains {
-		objs, _ := e.repo.ListObjects(ctx, tenantID, d.ID)
-		attrs := map[string][]Attribute{}
-		for _, o := range objs {
-			attrs[o.ID], _ = e.repo.ListAttributes(ctx, tenantID, o.ID)
-		}
-		rels, _ := e.repo.ListRelations(ctx, tenantID, d.ID)
-		blockers += len(ComputeBlockers(objs, attrs, rels))
-	}
-	rawChanges, _ := json.Marshal(changes)
-	rawImpact, _ := json.Marshal(impact)
-	rawBlockers, _ := json.Marshal(map[string]int{"blockers": blockers})
-	p := &Proposal{
-		ID: newID(), TenantID: tenantID, Title: title, Status: ProposalProposed,
-		Changes: types.JSON(rawChanges), Impact: types.JSON(rawImpact),
-		ShaclPreflight: types.JSON(rawBlockers), Source: ProposalSourceManual,
-		SubmittedBy: userID,
-	}
-	if err := e.repo.CreateProposal(ctx, p); err != nil {
-		return nil, err
-	}
-	e.audit(ctx, tenantID, userID, AuditProposalSubmit, "proposal:"+p.ID, map[string]any{"title": title, "changes": len(changes)})
-	return p, nil
-}
-
-func (e *Engine) ListProposals(ctx context.Context, tenantID uint64, status string) ([]Proposal, error) {
-	return e.repo.ListProposals(ctx, tenantID, status)
-}
-
-// ApproveProposal marks a proposal approved; publishing still runs the gate.
-func (e *Engine) ApproveProposal(ctx context.Context, tenantID uint64, userID, id string) (*Proposal, error) {
-	p, err := e.repo.GetProposal(ctx, tenantID, id)
-	if err != nil {
-		return nil, err
-	}
-	p.Status = ProposalApproved
-	p.ReviewedBy = userID
-	if err := e.repo.SaveProposal(ctx, p); err != nil {
-		return nil, err
-	}
-	e.audit(ctx, tenantID, userID, AuditProposalApprove, "proposal:"+p.ID, nil)
-	return p, nil
-}
-
-func (e *Engine) RejectProposal(ctx context.Context, tenantID uint64, userID, id string) (*Proposal, error) {
-	p, err := e.repo.GetProposal(ctx, tenantID, id)
-	if err != nil {
-		return nil, err
-	}
-	p.Status = ProposalRejected
-	p.ReviewedBy = userID
-	if err := e.repo.SaveProposal(ctx, p); err != nil {
-		return nil, err
-	}
-	e.audit(ctx, tenantID, userID, AuditProposalReject, "proposal:"+p.ID, nil)
-	return p, nil
-}
-
-// PublishProposal publishes an approved proposal through the version gate.
-func (e *Engine) PublishProposal(ctx context.Context, tenantID uint64, userID, id string) (*PublishResult, error) {
-	p, err := e.repo.GetProposal(ctx, tenantID, id)
-	if err != nil {
-		return nil, err
-	}
-	if p.Status != ProposalApproved {
-		return nil, fmt.Errorf("提案尚未批准，不能发布")
-	}
-	result, err := e.Publish(ctx, tenantID, userID, "提案发布: "+p.Title)
-	if err != nil {
-		return nil, err
-	}
-	if result.Published {
-		p.Status = ProposalPublished
-		p.ReviewedBy = userID
-		_ = e.repo.SaveProposal(ctx, p)
-		e.audit(ctx, tenantID, userID, AuditProposalPublish, "proposal:"+p.ID, map[string]any{"version": result.Version})
-	}
-	return result, nil
-}
+// ---- AI 起草 ----
 
 // AiDraft 从连接结构快照生成对象/属性草稿（旧版选表直建，兼容保留）。
 // 自动草稿走 AutoDraft：先预览、携带 planHash 应用，仍只落草稿。

@@ -81,8 +81,13 @@
           <span v-else class="text-[10px] text-slate-500">本域未绑定智能体</span>
           <div class="flex items-center gap-1.5 shrink-0">
             <button class="px-2 py-0.5 rounded hover:bg-slate-800 text-slate-400 text-xs transition" @click="draft = ''">清空</button>
-            <button class="px-3 py-1 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-medium text-xs transition"
-              :disabled="!agentId || !draft.trim() || isStreaming" @click="send">发送</button>
+            <!-- 与业务建模助手输入栏同款交互:同一位置状态切换——回复中原位变「停止」,点一下即暂停;停止后按钮回到「发送」,草稿保留 -->
+            <button v-if="isStreaming" title="停止生成"
+              class="px-3 py-1 rounded bg-rose-600/90 hover:bg-rose-500 text-white font-medium text-xs transition"
+              @click="stopChat">■ 停止</button>
+            <button v-else title="发送 · Enter"
+              class="px-3 py-1 rounded bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-medium text-xs transition"
+              :disabled="!agentId || !draft.trim()" @click="send">发送</button>
           </div>
         </div>
       </div>
@@ -158,7 +163,7 @@ const sessionId = ref(localStorage.getItem(sessionKey) || '')
 const msgs = ref<Array<{ role: 'user' | 'assistant' | 'note'; text: string; time: string }>>([])
 const draft = ref('')
 const chatBox = ref<HTMLElement>()
-const { streaming: isStreaming, streamingText, error: chatError, send: sendChat } = useAgentPanelChat()
+const { streaming: isStreaming, streamingText, error: chatError, stopped: chatStopped, send: sendChat, stop: stopChat } = useAgentPanelChat()
 const toolHint = ref('')
 const cqs = ref<Array<{ id: string; question: string; status: string }>>([])
 
@@ -272,7 +277,7 @@ async function runChat(q: string) {
       scrollBottom()
     },
   })
-  msgs.value.push({ role: 'assistant', text: answer || '(未收到回复)', time: now() })
+  msgs.value.push({ role: 'assistant', text: answer || (chatStopped.value ? '(已停止)' : '(未收到回复)'), time: now() })
   streamingText.value = ''
   toolHint.value = ''
   scrollBottom()
