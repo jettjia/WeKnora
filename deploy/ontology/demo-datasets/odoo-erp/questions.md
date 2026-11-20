@@ -53,6 +53,12 @@ WhenAttr 用物理列名）。演示问法：
 沙盘规则可在 业务建模 → 沙盘 → 规则系统 查看/调整；规则 WhenAttr 用物理列名
 （quantity/product_uom_qty/product_qty），实体属性由治理读取采样克隆。
 
+**已知限制（P2 记档）**：世界 KPI 是对克隆实体的**无过滤聚合**——「取消订单」类假设中
+被取消订单的金额仍计入 `sum(amount_untaxed)`，KPI 不动；此时以 sim_compare 的
+实体 diffs（state: sale→cancel）+ kg_query 业务取数对账口径为准。KPI 支持行过滤
+（如只算 state=sale）是产品待办。另：智能体建世界已支持 `sample_per_object`（默认
+20、上限 50，点名实体时用 50）与 `kpis` 定义（容忍模型把数组传成字符串）。
+
 ## 口径与边界（追问素材）
 
 - "销售额和开票金额为什么对不上？" → 口径不同：签单未税（订单行）vs 开票含税（posted 发票），见《销售与开票口径》。

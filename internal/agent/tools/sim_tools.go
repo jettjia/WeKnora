@@ -6,6 +6,7 @@ package tools
 // 沙盘只写仿真克隆表,源库零写入;域围栏沿用智能体的业务域绑定(KgDomains)。
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -263,8 +264,21 @@ func (t *simTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 			}
 			world, note = w, "世界从决策审计分叉而来,基线即决策时点"
 		} else {
-			w, err := eng.CreateWorld(ctx, tenantID, userID, input.DomainID, name,
-				&ontology.WorldConfig{TickMinutes: 30, SamplePerObject: 20, Origin: "agent-sim"})
+			// KPI/样本上限是世界配置的一部分:问题涉及的实体不在默认样本里时,
+			// 调大 sample_per_object;报告需要前后对比的业务数值时定义 kpis。
+			wcfg := &ontology.WorldConfig{TickMinutes: 30, SamplePerObject: 20, Origin: "agent-sim"}
+			if input.SamplePerObject > 0 && input.SamplePerObject <= 50 {
+				wcfg.SamplePerObject = input.SamplePerObject
+			}
+			if len(input.Kpis) > 0 {
+				kpis := make([]ontology.WorldKpi, 0, len(input.Kpis))
+				for _, k := range input.Kpis {
+					kpis = append(kpis, ontology.WorldKpi{Name: k.Name, Object: k.Object,
+						Attr: k.Attr, Agg: k.Agg, Unit: k.Unit, Target: k.Target, Op: k.Op})
+				}
+				wcfg.Kpis = kpis
+			}
+			w, err := eng.CreateWorld(ctx, tenantID, userID, input.DomainID, name, wcfg)
 			if err != nil {
 				return simFail(err), nil
 			}
@@ -429,10 +443,44 @@ type SimWorldInput struct {
 	WorldID string `json:"world_id" jsonschema:"Sandbox world id from sim_create_world or sim_list_worlds"`
 }
 
+type SimWorldKpiInput struct {
+	Name   string  `json:"name" jsonschema:"KPI display name, e.g. 签单金额"`
+	Object string  `json:"object" jsonschema:"Object name the attribute belongs to, e.g. 销售订单"`
+	Attr   string  `json:"attr" jsonschema:"Physical column name on the cloned entity, e.g. amount_untaxed"`
+	Agg    string  `json:"agg" jsonschema:"sum|count|avg"`
+	Unit   string  `json:"unit,omitempty" jsonschema:"Optional unit label, e.g. 元"`
+	Target float64 `json:"target,omitempty" jsonschema:"Optional target value (0 = unset)"`
+	Op     string  `json:"op,omitempty" jsonschema:"gte = higher is better (default) | lte = lower is better"`
+}
+
+// SimKpiList tolerates models that serialize the array as a JSON string
+// ("kpis": "[{...}]") despite the schema: a double-encoded array is unwrapped
+// once instead of failing the whole tool call.
+type SimKpiList []SimWorldKpiInput
+
+func (l *SimKpiList) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && trimmed[0] == '"' {
+		var s string
+		if err := json.Unmarshal(trimmed, &s); err != nil {
+			return err
+		}
+		trimmed = []byte(strings.TrimSpace(s))
+	}
+	var out []SimWorldKpiInput
+	if err := json.Unmarshal(trimmed, &out); err != nil {
+		return err
+	}
+	*l = out
+	return nil
+}
+
 type SimCreateWorldInput struct {
-	DomainID    string `json:"domain_id" jsonschema:"Business domain id to simulate; must be within this agent's bound domains"`
-	Name        string `json:"name,omitempty" jsonschema:"Optional world name; defaults to 问答推演-<timestamp>"`
-	FromAuditID string `json:"from_audit_id,omitempty" jsonschema:"Optional decision-audit id (kg.action) to fork the world from that decision point"`
+	DomainID        string     `json:"domain_id" jsonschema:"Business domain id to simulate; must be within this agent's bound domains"`
+	Name            string     `json:"name,omitempty" jsonschema:"Optional world name; defaults to 问答推演-<timestamp>"`
+	FromAuditID     string     `json:"from_audit_id,omitempty" jsonschema:"Optional decision-audit id (kg.action) to fork the world from that decision point"`
+	SamplePerObject int        `json:"sample_per_object,omitempty" jsonschema:"Optional entities cloned per object (default 20, hard cap 50). Raise to 50 when the questioned entities (a specific order/customer/product) may fall outside the default sample"`
+	Kpis            SimKpiList `json:"kpis,omitempty" jsonschema:"Optional KPI definitions recomputed every tick and surfaced in sim_get_state/sim_compare/sim_report. Define the business numbers the question needs (e.g. 签单金额) so before/after deltas are measurable"`
 }
 
 type SimGetStateInput struct {
@@ -483,6 +531,8 @@ var simCreateWorldTool = BaseTool{
 - Flow: sim_create_world → sim_inject_hypothesis or sim_apply_action (optionally sim_preview_action first) → sim_step_world → sim_compare/sim_get_state → answer in business language.
 - ANSWER CONTRACT: the user only reads your final text, not tool outputs. The final answer MUST contain ① a direct conclusion for the question ② key before/after numbers from sim_compare ③ the causal chain (L1 direct hypothesis/action effects vs L2 rule propagation, naming triggered rules) ④ concrete business recommendations (what to do next: reorder, reschedule production, approve, mitigate…) ⑤ the statement that this is sandbox simulation output with zero writes to the source database. Never reply with a mere narration of tool calls ("我创建了世界/我注入了…").
 - Housekeeping: creating a new sandbox archives your earlier agent what-if worlds in the same domain (they stay read-only); the active list keeps only the latest.
+- sample_per_object: raise to 50 when the user names a specific entity (order/customer/product) — the default sample of 20 may not contain it; if after creation the entity is still missing, SAY SO and ask to proceed without it or answer via kg_query, never substitute a "similar" entity silently.
+- kpis: define the business numbers the question needs (e.g. 签单金额 = sum of 销售订单.amount_untaxed) so sim_compare/sim_report can show before/after deltas; attrs use physical column names on cloned entities.
 - Returns worldId plus baselineCheckpointId: pass that id to sim_compare as "a" to compute the impact of everything you did after creation.`,
 	schema: utils.GenerateSchema[SimCreateWorldInput](),
 }

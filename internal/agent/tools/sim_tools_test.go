@@ -92,3 +92,20 @@ func TestIsAgentSimWorld(t *testing.T) {
 	require.False(t, isAgentSimWorld(nil))
 	require.False(t, isAgentSimWorld(&ontology.SimulationWorld{}), "空配置(旧世界)不算 agent 世界")
 }
+
+func TestSimKpiListToleratesDoubleEncodedArray(t *testing.T) {
+	// 模型有时把数组序列化成字符串再塞进参数:宽容一次解包,不让整个工具调用报废。
+	var plain SimKpiList
+	require.Nil(t, json.Unmarshal([]byte(`[{"name":"签单金额","object":"销售订单","attr":"amount_untaxed","agg":"sum"}]`), &plain))
+	require.Len(t, plain, 1)
+	require.Equal(t, "签单金额", plain[0].Name)
+
+	var wrapped SimKpiList
+	require.Nil(t, json.Unmarshal([]byte(`"[{\"name\":\"签单金额\",\"object\":\"销售订单\",\"attr\":\"amount_untaxed\",\"agg\":\"sum\",\"unit\":\"元\",\"op\":\"gte\"}]"`), &wrapped))
+	require.Len(t, wrapped, 1)
+	require.Equal(t, "amount_untaxed", wrapped[0].Attr)
+	require.Equal(t, "gte", wrapped[0].Op)
+
+	var broken SimKpiList
+	require.NotNil(t, json.Unmarshal([]byte(`"[not json"`), &broken))
+}

@@ -85,6 +85,18 @@
       }
     },
     {
+      "id": "sandbox-what-if",
+      "question": "如果取消 Windy City Retail 那张已确认的销售订单，我们的签单金额会变成多少？请用沙盘真实推演给出前后对比。",
+      "expect": {
+        "tools_required_any": ["sim_create_world"],
+        "tools_required": [],
+        "tools_forbidden": ["kg_query_sql", "cube_sql", "cube_query", "cube_meta"],
+        "answer_numbers": ["2500"],
+        "answer_contains_any": ["73360", "73,360", "70860", "70,860", "75860", "75,860"],
+        "max_seconds": 360
+      }
+    },
+    {
       "id": "contract-fusion",
       "question": "Gemini Furniture 的合同付款账期是什么？这家客户目前的未税签单金额合计是多少？",
       "expect": {
