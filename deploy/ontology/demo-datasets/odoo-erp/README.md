@@ -13,7 +13,7 @@
 |---|---|
 | Odoo Web | http://localhost:8069 （admin / admin） |
 | PG 直连（对账） | 宿主 `127.0.0.1:15432`；容器固定 IP `172.31.50.10:5432` |
-| 数据库/账号 | `odoo` / 只读账号 `weknora_ro`（密码 `weknora_ro_demo`，仅 SELECT） |
+| 数据库/账号 | `odoo` / `weknora_ro`（密码 `weknora_ro_demo`；SELECT 全库 + UPDATE 仅限 sale_order.state 行动写通道） |
 | compose 项目 | `~/ai/bkn/odoo-erp`（独立项目，不碰 WeKnora dev 栈） |
 
 ## 快速开始（三步）
@@ -47,7 +47,14 @@ python3 deploy/ontology/demo-datasets/run_acceptance.py odoo-erp \
    与 psql 直查逐条一致；S7 同一个答案里既有合同引用又有治理数值。
 3. **治理戏份**（G1-G5，见 questions.md 表格）：两个行范围不同的用户同一问题不同答案、
    撤权即拒、掩码列、无授权默认拒绝。
-4. **（可选）沙盘**：问"如果…会怎样"看 sim_* 推演。
+4. **行动（问答即办事）**：问"把草稿订单 S00001 确认了"或「业务建模 → 行动」里对
+   「确认销售订单」做 预览(before/after) → 发起 → 由审批员
+   （weknora-demo-approver@example.com / Demo#APP-2026，申请人不能自审批）在治理审计审批 →
+   Odoo 侧 `select state from sale_order where name='S00001'` 见证 draft→sale。
+   写通道=数据连接凭据，PG 仅授予 sale_order 单表 UPDATE（越权写入在数据库层被拒）。
+5. **词表与 CQ**：业务建模 → 词表看「销售经营术语/客户与合同术语」两本；能力问题 3 条
+   可在 CQ 页签做批量验证。
+6. **（可选）沙盘**：问"如果…会怎样"看 sim_* 推演。
 
 ## 对账基准（2026-11-20 补强后,psql 直查）
 
@@ -69,10 +76,10 @@ python3 deploy/ontology/demo-datasets/run_acceptance.py odoo-erp \
 odoo-erp/
 ├── manifest.json       # 场景定义：postgres 连接 / 8对象 / 7关系 / 5指标 / cube映射+策略 / kb / agent / cqs
 ├── acceptance.json     # 自动验收题集（7 题,tools/executor/数值/顺序断言）
-├── questions.md        # 演示问题集（S1-S7 自动 + G1-G5 治理手工）
-├── prepare_odoo.sh     # 起容器 + 只读账号 + XML-RPC 补强
+├── questions.md        # 演示问题集（S1-S7 自动 + G1-G5 治理 + 行动演示手工）
+├── prepare_odoo.sh     # 起容器 + 最小权限账号 + XML-RPC 补强
 ├── enrich_odoo.py      # Odoo XML-RPC 数据补强（幂等,绝不直改表）
-├── setup_governance.py # （可选）创建两个行范围演示用户并写策略
+├── setup_governance.py # 行范围演示用户/策略 + 行动审批员（申请人不能自审批）
 ├── policies/           # 知识库文档（合同×2 + 统计口径）
 └── README.md
 ```

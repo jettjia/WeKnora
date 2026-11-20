@@ -15,7 +15,7 @@ for i in $(seq 1 30); do
 done
 echo "   Odoo Web 就绪: http://localhost:8069"
 
-echo "== 2/3 建只读账号 weknora_ro (源账号最小权限) =="
+echo "== 2/3 建数据账号 weknora_ro (最小权限:全库 SELECT + 行动写通道仅 sale_order 单表 UPDATE) =="
 docker exec -i odoo-erp-db psql -U odoo -d postgres -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
 BEGIN
@@ -28,8 +28,9 @@ docker exec -i odoo-erp-db psql -U odoo -d odoo -v ON_ERROR_STOP=1 <<'SQL'
 GRANT USAGE ON SCHEMA public TO weknora_ro;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO weknora_ro;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO weknora_ro;
+GRANT UPDATE (state) ON sale_order TO weknora_ro;
 SQL
-echo "   weknora_ro 就绪(仅 SELECT;密码 weknora_ro_demo,演示库专用)"
+echo "   weknora_ro 就绪(SELECT 全库 + UPDATE 仅限 sale_order.state;密码 weknora_ro_demo,演示库专用)"
 
 echo "== 3/3 XML-RPC 数据补强(幂等) =="
 python3 "$SCENARIO_DIR/enrich_odoo.py"

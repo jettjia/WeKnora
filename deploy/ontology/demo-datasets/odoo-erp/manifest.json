@@ -335,5 +335,84 @@
       "answerable": "auto",
       "objects": ["发票", "客户"]
     }
+  ],
+  "vocabularies": [
+    {
+      "name": "销售经营术语",
+      "purpose": "明鸿制造销售/开票/生产口径核心术语，供检索别名救援与口径对齐",
+      "terms": [
+        { "name": "签单金额", "parent": "" },
+        { "name": "开票金额", "parent": "" },
+        { "name": "未税小计", "parent": "签单金额" },
+        { "name": "含税合计", "parent": "开票金额" },
+        { "name": "在产数量", "parent": "" },
+        { "name": "未交付订单", "parent": "" },
+        { "name": "草稿订单", "parent": "" },
+        { "name": "已确认订单", "parent": "" },
+        { "name": "过账", "parent": "开票金额" },
+        { "name": "账期", "parent": "" },
+        { "name": "月结", "parent": "账期" },
+        { "name": "预付定金", "parent": "账期" },
+        { "name": "经营分析", "parent": "" }
+      ]
+    },
+    {
+      "name": "客户与合同术语",
+      "purpose": "客户主数据与合同条款术语，支撑合同问答的检索召回",
+      "terms": [
+        { "name": "客户", "parent": "" },
+        { "name": "甲方", "parent": "客户" },
+        { "name": "销售合同", "parent": "" },
+        { "name": "结算方式", "parent": "" },
+        { "name": "违约金", "parent": "" },
+        { "name": "验收", "parent": "" }
+      ]
+    }
+  ],
+  "riskTypes": [
+    {
+      "name": "订单状态误操作风险",
+      "level": "mid",
+      "triggers": "直接更新销售订单状态（确认/取消）跳过 Odoo 业务流程",
+      "policy": "仅允许对草稿订单操作；单日超过 10 张需业务复核；取消已确认订单必须走 Odoo 原生流程"
+    },
+    {
+      "name": "越权写入风险",
+      "level": "high",
+      "triggers": "行动尝试修改状态以外的字段（金额、客户、折扣）或跨表写入",
+      "policy": "行动绑定仅授权 sale_order 单表 state 列的参数化更新；数据库账号不持有其他写权限，越权写入在数据库层被拒绝"
+    }
+  ],
+  "actions": [
+    {
+      "name": "确认销售订单",
+      "object": "销售订单",
+      "binding": "rules",
+      "risk": "mid",
+      "approvalRequired": true,
+      "riskType": "订单状态误操作风险",
+      "impact": "将销售订单状态从 draft 更新为 sale/cancel；影响签单金额口径与交付计划",
+      "description": "参数化更新销售订单状态（draft→sale 确认 / draft→cancel 取消）。仅限草稿订单；中风险需确认后执行。写通道使用数据连接凭据，数据库侧仅授予 sale_order 单表 UPDATE。",
+      "bindingConfig": {
+        "table": "sale_order",
+        "connectionId": "@self",
+        "where": [
+          { "param": "order_id", "column": "id" }
+        ],
+        "effects": [
+          { "param": "new_state", "column": "state" }
+        ]
+      },
+      "params": [
+        { "name": "order_id", "type": "string", "label": "订单ID", "required": true },
+        {
+          "name": "new_state",
+          "type": "enum",
+          "label": "目标状态",
+          "required": true,
+          "enumValues": ["sale", "cancel"]
+        }
+      ]
+    }
   ]
 }

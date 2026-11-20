@@ -32,6 +32,10 @@ USERS = [
      "label": "用户B(芝加哥公司)", "company": "2"},
 ]
 
+# 行动审批人:申请人(admin)不能自审批,审批人分离是治理特性(见 G6)
+APPROVER = {"username": "治理审批员", "email": "weknora-demo-approver@example.com",
+            "password": "Demo#APP-2026", "label": "审批员"}
+
 
 def ensure_user(spec):
     """幂等建用户:存在即用,密码固定便于演示。"""
@@ -117,8 +121,27 @@ def setup(args):
                                      relation_map, o["name"] == "销售订单行")
             imp.api("PUT", f"/ontology/objects/{o['id']}/cube-policies/{uid}", payload)
         print(f"[2/3] {spec['label']} 全对象行范围策略已写入")
+    ensure_approver(dom["id"])
     print(f"[3/3] 完成。管理员(@current)与两个演示用户的策略并存,互不影响")
     return dom, objs, state
+
+
+def ensure_approver(domain_id):
+    """行动审批人:建用户 → 入租户(contributor,审批路由要求平台 contributor+) → 域 owner 授权。
+    申请人不能自审批(G6 机制),演示审批闭环必须用另一个主体。"""
+    u = ensure_user(APPROVER)
+    uid = u["id"]
+    try:
+        imp.api("POST", f"/tenants/{imp.TENANT_ID}/members",
+                {"email": APPROVER["email"], "role": "viewer"})
+    except (RuntimeError, SystemExit):
+        pass  # 已是成员
+    try:
+        imp.api("PUT", f"/tenants/{imp.TENANT_ID}/members/{uid}", {"role": "contributor"})
+    except (RuntimeError, SystemExit):
+        pass  # 已是 contributor
+    ensure_grant(domain_id, uid, APPROVER["username"])
+    print(f"[2.5/3] 审批员就绪: {APPROVER['email']} (平台 contributor + 域 owner;申请人不能自审批)")
 
 
 def login_as(spec):
