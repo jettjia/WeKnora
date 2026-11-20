@@ -384,6 +384,18 @@ def object_members(object_id):
     return attrs, metrics
 
 
+def cube_scope_rows(filters, attrs, obj_name, what):
+    """对象行域/指标口径的强类型过滤行;引用未知属性直接失败,不静默丢弃。"""
+    rows = []
+    for f in filters or []:
+        aid = attrs.get(f.get("attribute"))
+        if not aid:
+            raise SystemExit(f"Cube {what}引用未知属性: {obj_name}.{f.get('attribute')}")
+        rows.append({"attributeId": aid, "operator": f.get("operator", "equals"),
+                     "values": [str(v) for v in f.get("values", [])]})
+    return rows
+
+
 def upsert_cube(manifest, object_ids, relation_ids):
     """显式 opt-in 的 Cube 映射与读取策略;manifest 无 cube 块时完全跳过。"""
     cube = manifest.get("cube")
@@ -412,6 +424,9 @@ def upsert_cube(manifest, object_ids, relation_ids):
                 row["attributeId"] = aid
             else:
                 row["attributeId"] = ""
+            scope = cube_scope_rows(m.get("filters"), attrs, obj_name, f"指标「{m['metric']}」口径过滤")
+            if scope:
+                row["filters"] = scope
             metric_rows.append(row)
         join_rows = []
         for j in spec.get("joins", []):
@@ -433,6 +448,9 @@ def upsert_cube(manifest, object_ids, relation_ids):
             "metrics": metric_rows,
             "joins": join_rows,
         }
+        where = cube_scope_rows(spec.get("where"), attrs, obj_name, "对象行域")
+        if where:
+            payload["where"] = where
         if not payload["primaryKeyAttributeIds"]:
             raise SystemExit(f"Cube 主键未解析: {obj_name}")
         try:

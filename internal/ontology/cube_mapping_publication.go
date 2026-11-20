@@ -170,12 +170,13 @@ func cubeSourceFromSnapshot(st *elementState, tenantID uint64, mappings []Publis
 			return spec, invalidInput("Cube publication source dialect or binding is unsupported")
 		}
 		obj.DatasourceID, obj.Schema, obj.Table, obj.Dialect = pinned.ConnectionID, pinned.DBReadTarget.Schema, pinned.DBReadTarget.Table, dialects[pinned.ConnectionID]
+		obj.Where = cubeScopeFilters(mapping.Definition.Where)
 		if old, ok := datasources[pinned.ConnectionID]; ok && old != pinned.TargetHash {
 			return spec, invalidInput("Cube datasource fingerprints are inconsistent")
 		}
 		datasources[pinned.ConnectionID] = pinned.TargetHash
 		for _, metric := range mapping.Definition.Metrics {
-			obj.Metrics = append(obj.Metrics, cubemodel.MetricSpec{ID: metric.MetricID, Type: metric.Aggregation, AttributeID: metric.AttributeID})
+			obj.Metrics = append(obj.Metrics, cubemodel.MetricSpec{ID: metric.MetricID, Type: metric.Aggregation, AttributeID: metric.AttributeID, Filters: cubeScopeFilters(metric.Filters)})
 		}
 		for _, join := range mapping.Definition.Joins {
 			obj.Joins = append(obj.Joins, cubemodel.JoinSpec{ID: join.RelationID, ToObjectID: join.ToObjectID, FromAttributeID: join.FromAttributeID, ToAttributeID: join.ToAttributeID, Relationship: join.Relationship})
@@ -194,6 +195,19 @@ func cubeSourceFromSnapshot(st *elementState, tenantID uint64, mappings []Publis
 // no Cube capability clears newer opt-ins, otherwise the next publication could
 // silently recapture capabilities the rolled-back model never had. Read policies
 // and all runtime controls remain live and are deliberately not restored here.
+// cubeScopeFilters converts authoring scope predicates into the typed generator
+// input. Nil stays nil so legacy definitions keep byte-identical artifacts.
+func cubeScopeFilters(filters []CubeScopeFilter) []cubemodel.ScopeFilterSpec {
+	if len(filters) == 0 {
+		return nil
+	}
+	out := make([]cubemodel.ScopeFilterSpec, 0, len(filters))
+	for _, f := range filters {
+		out = append(out, cubemodel.ScopeFilterSpec{AttributeID: f.AttributeID, Operator: f.Operator, Values: append([]string{}, f.Values...)})
+	}
+	return out
+}
+
 func (r *Repository) restoreCubeMappings(ctx context.Context, tenantID uint64, pub *CubePublication) error {
 	if err := r.db.WithContext(ctx).Where("tenant_id = ?", tenantID).Delete(&CubeObjectMapping{}).Error; err != nil {
 		return err

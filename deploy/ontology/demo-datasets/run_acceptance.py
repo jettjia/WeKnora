@@ -352,6 +352,69 @@ def resolve_agent(name):
     return found["id"]
 
 
+def run_direct_checks(spec, manifest):
+    """直连 REST cube-query 的口径断言:不走 agent、不带任何查询过滤,指标返回值
+    必须等于语义层内置口径的期望值——模型「这轮恰好加了 filter」无法再掩盖映射缺口径。"""
+    checks = spec.get("direct_checks") or []
+    if not checks:
+        return []
+    doms = unwrap(api("GET", "/ontology/domains")) or []
+    dom = find_by(doms, "name", (manifest.get("domain") or {}).get("name", ""))
+    if not dom:
+        raise SetupError(f"直连断言找不到域: {manifest.get('domain', {}).get('name')}")
+    dom_id = dom["id"]
+    records = []
+    for check in checks:
+        t0 = time.time()
+        record = {"id": check.get("id", ""), "kind": "direct", "status": "fail", "failures": [],
+                  "object": check.get("object", ""), "metric": check.get("metric", ""),
+                  "expect": check.get("expect"), "elapsed_seconds": 0}
+        try:
+            objects = unwrap(api("GET", f"/ontology/domains/{dom_id}/objects")) or []
+            obj = find_by(objects, "name", record["object"])
+            if not obj:
+                raise ScenarioError(f"直连断言找不到对象: {record['object']}")
+            detail = unwrap(api("GET", f"/ontology/objects/{obj['id']}"))
+            metrics = {m["name"]: m["id"] for m in detail.get("metrics", [])}
+            mid = metrics.get(record["metric"])
+            if not mid:
+                raise ScenarioError(f"直连断言找不到指标: {record['object']}.{record['metric']}")
+            # 关键:不带任何 filters——口径必须由语义层内置,而不是靠查询方补过滤。
+            q = {"kind": "aggregate", "objectId": obj["id"], "metricIds": [mid]}
+            r = unwrap(api("POST", f"/ontology/domains/{dom_id}/cube-query", q))
+            rows = r.get("rows") or []
+            if not rows or not rows[0]:
+                raise ScenarioError(f"直连断言无返回行: {r.get('columns')}")
+            # 聚合行可能是 {member: value} 字典或数组,单指标取首个值。
+            first = rows[0]
+            if isinstance(first, dict):
+                if not first:
+                    raise ScenarioError(f"直连断言返回空行: {r.get('columns')}")
+                actual = next(iter(first.values()))
+            else:
+                actual = first[0] if len(first) == 1 else first[-1]
+            try:
+                actual_f = float(str(actual).replace(",", ""))
+            except ValueError:
+                raise ScenarioError(f"直连断言返回值不可解析: {actual!r}")
+            expect_f = float(record["expect"])
+            record["actual"] = actual_f
+            if abs(actual_f - expect_f) > 0.01:
+                record["failures"] = [f"指标 {record['object']}.{record['metric']} 口径不符: "
+                                      f"期望 {expect_f:.2f}, 直连查询返回 {actual_f:.2f}"]
+            else:
+                record["status"] = "pass"
+        except Exception as e:
+            record["failures"] = [str(e)]
+        record["elapsed_seconds"] = round(time.time() - t0, 2)
+        records.append(record)
+        mark = "PASS" if record["status"] == "pass" else "FAIL"
+        print(f"[{mark}] direct:{record['id']} ({record['elapsed_seconds']}s)")
+        for f in record["failures"]:
+            print(f"  - {f}")
+    return records
+
+
 def run(args):
     global TOKEN
     TOKEN = args.token or os.environ.get("WEKNORA_TOKEN", "")
@@ -381,7 +444,7 @@ def run(args):
             raise SetupError(f"未找到场景 {args.scenario}")
 
     started = time.time()
-    results = []
+    results = run_direct_checks(spec, manifest)
     for scenario in scenarios:
         sid = ""
         record = {"id": scenario.get("id", ""), "question": scenario.get("question", ""),

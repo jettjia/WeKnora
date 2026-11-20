@@ -25,6 +25,8 @@ const (
 	MaxAttributes      = 256
 	MaxMetrics         = 128
 	MaxJoins           = 128
+	MaxScopeFilters    = 8
+	MaxScopeValues     = 32
 	MaxIDBytes         = 128
 	MaxIdentifierBytes = 64 // MySQL; PostgreSQL is limited to 63 bytes below.
 	MaxNameBytes       = 256
@@ -63,6 +65,11 @@ type ObjectSpec struct {
 	PrimaryKeyIDs []string        `json:"primary_key_ids"`
 	Metrics       []MetricSpec    `json:"metrics"`
 	Joins         []JoinSpec      `json:"joins"`
+	// Where is the object's publisher-authored row domain (口径作用域). The
+	// generator compiles it into the cube SQL subquery, so every dimension,
+	// measure and count over this object sees only in-scope rows. It is typed
+	// predicate input, never caller SQL.
+	Where []ScopeFilterSpec `json:"where,omitempty"`
 }
 
 type AttributeSpec struct {
@@ -78,6 +85,19 @@ type MetricSpec struct {
 	// all other aggregates require a number attribute.
 	Type        string `json:"type"`
 	AttributeID string `json:"attribute_id"`
+	// Filters bake the metric's semantic scope (口径) into the measure SQL as a
+	// CASE WHEN predicate, so the returned aggregate is correct even when a
+	// query omits the corresponding filter. Same-object attributes only.
+	Filters []ScopeFilterSpec `json:"filters,omitempty"`
+}
+
+// ScopeFilterSpec is one typed predicate of a publisher-authored scope. Values
+// are bounded literals the generator SQL-escapes; operators come from a fixed
+// whitelist. Never viewer input, never raw SQL.
+type ScopeFilterSpec struct {
+	AttributeID string   `json:"attribute_id"`
+	Operator    string   `json:"operator"` // equals, notEquals, gt, gte, lt, lte
+	Values      []string `json:"values"`
 }
 
 type JoinSpec struct {

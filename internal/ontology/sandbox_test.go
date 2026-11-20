@@ -751,3 +751,33 @@ func TestSandboxWorldAuthorization(t *testing.T) {
 	_, err = f.eng.StepWorld(ctx, 91, "tester", w.ID, 1)
 	require.NoError(t, err)
 }
+
+func TestSandboxKpiFilterOpAliasesAndUnknownRejected(t *testing.T) {
+	// 别名归一:=/==/eq → equals,!=/<>/neq → notEquals,>/>=/</<= 直映射。
+	for op, want := range map[string]string{
+		"=": "equals", "==": "equals", " eq ": "equals", "EQ": "equals",
+		"!=": "notEquals", "<>": "notEquals", "neq": "notEquals",
+		">": "gt", ">=": "gte", "<": "lt", "<=": "lte",
+	} {
+		got, ok := normalizeKpiFilterOp(op)
+		require.True(t, ok, op)
+		require.Equal(t, want, got, op)
+	}
+	_, ok := normalizeKpiFilterOp("contains")
+	require.False(t, ok)
+
+	// 运行时:别名照常生效,未知操作符按不匹配处理(绝不误收行)。
+	attrs := map[string]any{"state": "sale"}
+	colMap := map[string]string{"销售订单.state": "state"}
+	require.True(t, sandboxKpiFilterPass(attrs, colMap, "销售订单", &WorldKpiFilter{Attr: "state", Op: "=", Value: "sale"}))
+	require.True(t, sandboxKpiFilterPass(attrs, colMap, "销售订单", &WorldKpiFilter{Attr: "state", Op: "eq", Value: "SALE"}))
+	require.False(t, sandboxKpiFilterPass(attrs, colMap, "销售订单", &WorldKpiFilter{Attr: "state", Op: "like", Value: "sale"}))
+
+	// 建世界:未知操作符点名拒绝,而不是 KPI 静默清零。
+	f := setupSandbox(t)
+	_, err := f.eng.CreateWorld(context.Background(), 91, "tester", f.dom.ID, "", &WorldConfig{
+		Kpis: []WorldKpi{{Name: "可用量", Object: "库存", Attr: "available_qty", Agg: "sum",
+			Filter: &WorldKpiFilter{Attr: "available_qty", Op: "like", Value: "100"}}},
+	})
+	require.ErrorContains(t, err, "过滤操作符")
+}

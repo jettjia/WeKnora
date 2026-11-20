@@ -603,3 +603,124 @@ func TestUnicodeIdentifiersAcceptedAndQuoted(t *testing.T) {
 		t.Fatal("MySQL identifier longer than the byte limit must be rejected")
 	}
 }
+
+func findMeasureName(t *testing.T, a *Artifact, objectID, metricID string) string {
+	t.Helper()
+	for _, m := range a.Manifest.Models {
+		if m.ObjectID != objectID {
+			continue
+		}
+		for _, measure := range m.Measures {
+			if measure.ID == metricID {
+				return measure.Name
+			}
+		}
+	}
+	t.Fatalf("measure %s/%s missing", objectID, metricID)
+	return ""
+}
+
+func TestScopeBakesObjectWhereAndMetricFiltersIntoModel(t *testing.T) {
+	spec := sample()
+	spec.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "flag", Operator: "equals", Values: []string{"posted"}}}
+	spec.Objects[0].Metrics[1].Filters = []ScopeFilterSpec{{AttributeID: "customer", Operator: "equals", Values: []string{"42"}}}
+	spec.Objects[0].Metrics[0].Filters = []ScopeFilterSpec{{AttributeID: "flag", Operator: "notEquals", Values: []string{"draft", "cancel"}}}
+	artifact := built(t, spec)
+	var orders *ModelMapping
+	for i := range artifact.Manifest.Models {
+		if artifact.Manifest.Models[i].ObjectID == "orders" {
+			orders = &artifact.Manifest.Models[i]
+		}
+	}
+	var doc cubeDocument
+	if err := yaml.Unmarshal(artifact.Files[orders.File], &doc); err != nil {
+		t.Fatal(err)
+	}
+	cube := doc.Cubes[0]
+	if cube.SQLTable != "" {
+		t.Fatalf("scoped cube must not emit sql_table, got %q", cube.SQLTable)
+	}
+	// MySQL dialect: backtick identifiers, SQL-escaped literals.
+	if cube.SQL != "SELECT * FROM `Sales`.`Order` WHERE `Flag` = 'posted'" {
+		t.Fatalf("object where SQL mismatch: %q", cube.SQL)
+	}
+	want := map[string]string{
+		findMeasureName(t, artifact, "orders", "count"): "CASE WHEN {CUBE}.`Flag` NOT IN ('draft', 'cancel') THEN 1 END",
+		findMeasureName(t, artifact, "orders", "total"): "CASE WHEN {CUBE}.`CustomerID` = '42' THEN {CUBE}.`Amount` END",
+	}
+	for _, measure := range cube.Measures {
+		expect, scoped := want[measure.Name]
+		if scoped && measure.SQL != expect {
+			t.Fatalf("measure %s scope mismatch: got %q want %q", measure.Name, measure.SQL, expect)
+		}
+		if !scoped && measure.Type == "count" && measure.SQL != "" {
+			t.Fatalf("unscoped count measure must stay sql-free, got %q", measure.SQL)
+		}
+	}
+}
+
+func TestScopelessArtifactOmitsScopeFieldsAndStaysStable(t *testing.T) {
+	artifact := built(t, sample())
+	canonical, err := artifact.CanonicalManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A scope-less spec must build byte-identically to pre-scope generators, or
+	// every stored publication would fail its integrity check after upgrade.
+	if bytes.Contains(canonical, []byte(`"where"`)) || bytes.Contains(canonical, []byte(`"filters"`)) {
+		t.Fatal("scope fields leaked into scope-less artifact manifest")
+	}
+}
+
+func TestScopeLiteralEscaping(t *testing.T) {
+	if got := escapeSQLLiteral("it's"); got != "'it''s'" {
+		t.Fatalf("SQL literal escaping: %q", got)
+	}
+	// Cube compiles YAML values as f-strings: braces double, backslashes escape.
+	if got := scopeLiteralSQL("{x}"); got != "'{{x}}'" {
+		t.Fatalf("brace escaping: %q", got)
+	}
+	if got := scopeLiteralSQL(`a\b`); got != `'a\\b'` {
+		t.Fatalf("backslash escaping: %q", got)
+	}
+}
+
+func TestValidateRejectsInvalidScopes(t *testing.T) {
+	base := sample()
+	mutations := map[string]func(*SourceSpec){
+		"unknown attribute":  func(s *SourceSpec) { s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "nope", Operator: "equals", Values: []string{"x"}}} },
+		"unknown operator":   func(s *SourceSpec) { s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "flag", Operator: "contains", Values: []string{"x"}}} },
+		"alias operator":     func(s *SourceSpec) { s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "flag", Operator: "=", Values: []string{"x"}}} },
+		"empty values":       func(s *SourceSpec) { s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "flag", Operator: "equals", Values: nil}} },
+		"multi comparison":   func(s *SourceSpec) { s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "flag", Operator: "gt", Values: []string{"1", "2"}}} },
+		"metric bad attr":    func(s *SourceSpec) { s.Objects[0].Metrics[1].Filters = []ScopeFilterSpec{{AttributeID: "nope", Operator: "equals", Values: []string{"x"}}} },
+		"metric bad op":      func(s *SourceSpec) { s.Objects[0].Metrics[1].Filters = []ScopeFilterSpec{{AttributeID: "flag", Operator: "like", Values: []string{"x"}}} },
+		"control character":  func(s *SourceSpec) { s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "flag", Operator: "equals", Values: []string{"a\nb"}}} },
+	}
+	for name, mutate := range mutations {
+		spec := cloneSpec(base)
+		mutate(&spec)
+		if err := Validate(spec); err == nil {
+			t.Fatalf("%s: expected rejection", name)
+		}
+	}
+}
+
+func TestScopeNormalizationIsCanonical(t *testing.T) {
+	spec := sample()
+	spec.Objects[0].Where = []ScopeFilterSpec{
+		{AttributeID: "flag", Operator: "equals", Values: []string{"posted"}},
+		{AttributeID: "amount", Operator: "gt", Values: []string{"1"}},
+	}
+	spec.Objects[0].Metrics[1].Filters = []ScopeFilterSpec{
+		{AttributeID: "customer", Operator: "equals", Values: []string{"2"}},
+		{AttributeID: "customer", Operator: "equals", Values: []string{"1"}},
+	}
+	reverse := cloneSpec(spec)
+	reverse.Objects[0].Where = []ScopeFilterSpec{spec.Objects[0].Where[1], spec.Objects[0].Where[0]}
+	reverse.Objects[0].Metrics[1].Filters = []ScopeFilterSpec{spec.Objects[0].Metrics[1].Filters[1], spec.Objects[0].Metrics[1].Filters[0]}
+	first, second := built(t, spec), built(t, reverse)
+	if !reflect.DeepEqual(first, second) {
+		t.Fatal("scope input ordering changed artifact")
+	}
+}

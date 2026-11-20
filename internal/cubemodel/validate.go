@@ -137,6 +137,35 @@ func exactKeys(given, exact any) error {
 
 func validID(id string) bool { return len(id) <= MaxIDBytes && stableID.MatchString(id) }
 
+// validateScopeFilters enforces the typed scope language: same-object
+// attributes, fixed operator whitelist, bounded non-empty literal values.
+func validateScopeFilters(filters []ScopeFilterSpec, attrs map[string]AttributeSpec) error {
+	for _, f := range filters {
+		if _, ok := attrs[f.AttributeID]; !ok {
+			return fmt.Errorf("scope attribute %q is not part of the object", f.AttributeID)
+		}
+		if len(f.Values) == 0 || len(f.Values) > MaxScopeValues {
+			return fmt.Errorf("scope operator %q requires 1..%d values", f.Operator, MaxScopeValues)
+		}
+		for _, value := range f.Values {
+			if value == "" || len(value) > MaxNameBytes || !utf8.ValidString(value) ||
+				strings.IndexFunc(value, unicode.IsControl) >= 0 {
+				return fmt.Errorf("scope filter value is invalid")
+			}
+		}
+		switch f.Operator {
+		case "equals", "notEquals":
+		case "gt", "gte", "lt", "lte":
+			if len(f.Values) != 1 {
+				return fmt.Errorf("scope operator %q requires exactly one value", f.Operator)
+			}
+		default:
+			return fmt.Errorf("unsupported scope operator %q", f.Operator)
+		}
+	}
+	return nil
+}
+
 // ValidPhysicalIdentifierChars is the shared character rule for a physical
 // schema/table/column name that can be quoted exactly. Generated model SQL is a
 // Cube f-string template and the direct read path interpolates the same names,
@@ -257,6 +286,12 @@ func Validate(spec SourceSpec) error {
 		if len(o.Metrics) > MaxMetrics || len(o.Joins) > MaxJoins {
 			return fmt.Errorf("object %q exceeds metric/join bounds", o.ID)
 		}
+		if len(o.Where) > MaxScopeFilters {
+			return fmt.Errorf("object %q exceeds where scope bounds", o.ID)
+		}
+		if err := validateScopeFilters(o.Where, attrs); err != nil {
+			return fmt.Errorf("object %q where scope is invalid: %w", o.ID, err)
+		}
 		metrics := map[string]bool{}
 		for _, m := range o.Metrics {
 			if !validID(m.ID) || metrics[m.ID] {
@@ -274,6 +309,12 @@ func Validate(spec SourceSpec) error {
 				}
 			default:
 				return fmt.Errorf("unsupported metric type %q", m.Type)
+			}
+			if len(m.Filters) > MaxScopeFilters {
+				return fmt.Errorf("metric %q exceeds scope bounds", m.ID)
+			}
+			if err := validateScopeFilters(m.Filters, attrs); err != nil {
+				return fmt.Errorf("metric %q scope is invalid: %w", m.ID, err)
 			}
 		}
 		objects[o.ID], attributes[o.ID] = o, attrs

@@ -64,6 +64,26 @@ func (e *Engine) sandboxAudit(ctx context.Context, tenantID uint64, userID, acti
 
 // ---- 数值/匹配工具 ----
 
+// normalizeKpiFilterOp 归一 KPI filter 操作符别名(=、==、eq、!= 等写法)。
+// 未知操作符返回 false:建世界时点名拒绝,而不是让 default 分支把 KPI 静默清零。
+func normalizeKpiFilterOp(op string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(op)) {
+	case "equals", "=", "==", "eq":
+		return "equals", true
+	case "notequals", "!=", "<>", "neq", "ne":
+		return "notEquals", true
+	case ">", "gt":
+		return "gt", true
+	case ">=", "gte":
+		return "gte", true
+	case "<", "lt":
+		return "lt", true
+	case "<=", "lte":
+		return "lte", true
+	}
+	return "", false
+}
+
 // sandboxKpiFilterPass KPI 行过滤:attr 支持物理列名(经 colMap)与业务属性名双键;
 // equals/notEquals 字符串大小写不敏感比较,gt/gte/lt/lte 数值比较(任一侧不可数值
 // 或实体缺该属性 → 视为不匹配,避免被过滤的行悄悄混进 KPI)。
@@ -78,11 +98,14 @@ func sandboxKpiFilterPass(attrs map[string]any, colMap map[string]string, object
 	if !ok {
 		return false
 	}
-	op := strings.ToLower(strings.TrimSpace(f.Op))
+	op, known := normalizeKpiFilterOp(f.Op)
+	if !known {
+		return false
+	}
 	want := strings.TrimSpace(f.Value)
 	sv := strings.TrimSpace(fmt.Sprintf("%v", raw))
 	switch op {
-	case "equals", "notequals":
+	case "equals", "notEquals":
 		eq := strings.EqualFold(sv, want)
 		if op == "equals" {
 			return eq
@@ -256,8 +279,13 @@ func (e *Engine) CreateWorld(ctx context.Context, tenantID uint64, userID string
 			if !set[strings.TrimSpace(k.Attr)] {
 				return nil, fmt.Errorf("KPI「%s」的属性「%s」在对象「%s」上不存在(用业务属性名或物理列名)", k.Name, k.Attr, k.Object)
 			}
-			if k.Filter != nil && strings.TrimSpace(k.Filter.Attr) != "" && !set[strings.TrimSpace(k.Filter.Attr)] {
-				return nil, fmt.Errorf("KPI「%s」的过滤属性「%s」在对象「%s」上不存在", k.Name, k.Filter.Attr, k.Object)
+			if k.Filter != nil && strings.TrimSpace(k.Filter.Attr) != "" {
+				if !set[strings.TrimSpace(k.Filter.Attr)] {
+					return nil, fmt.Errorf("KPI「%s」的过滤属性「%s」在对象「%s」上不存在", k.Name, k.Filter.Attr, k.Object)
+				}
+				if _, ok := normalizeKpiFilterOp(k.Filter.Op); !ok {
+					return nil, fmt.Errorf("KPI「%s」的过滤操作符「%s」不支持(可用 equals/notEquals/gt/gte/lt/lte 或 =/!=/>/>=/</<=)", k.Name, k.Filter.Op)
+				}
 			}
 		}
 	}

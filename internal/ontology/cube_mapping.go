@@ -7,6 +7,7 @@ import (
 	"errors"
 	"reflect"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/cubemodel"
@@ -29,15 +30,31 @@ type CubeObjectMapping struct {
 func (CubeObjectMapping) TableName() string { return "ontology_cube_object_mappings" }
 
 type CubeObjectMappingDefinition struct {
-	PrimaryKeyAttributeIDs []string            `json:"primaryKeyAttributeIds"`
-	Metrics                []CubeMetricMapping `json:"metrics"`
-	Joins                  []CubeJoinMapping   `json:"joins"`
+	PrimaryKeyAttributeIDs []string `json:"primaryKeyAttributeIds"`
+	// Where is the object's publisher-authored row domain (口径作用域): rows
+	// outside the scope never reach any dimension, measure or count, whatever a
+	// query asks for. Same-object attributes only, masked attributes excluded.
+	Where   []CubeScopeFilter   `json:"where,omitempty"`
+	Metrics []CubeMetricMapping `json:"metrics"`
+	Joins   []CubeJoinMapping   `json:"joins"`
 }
 
 type CubeMetricMapping struct {
 	MetricID    string `json:"metricId"`
 	Aggregation string `json:"aggregation"`
 	AttributeID string `json:"attributeId"`
+	// Filters bake the metric's semantic scope into the generated measure, so
+	// the aggregate is in-口径 even when a query omits the matching filter.
+	Filters []CubeScopeFilter `json:"filters,omitempty"`
+}
+
+// CubeScopeFilter is one typed predicate of a publisher-authored scope. It is
+// authoring metadata resolved against object attributes; it never carries SQL
+// and is never viewer input.
+type CubeScopeFilter struct {
+	AttributeID string   `json:"attributeId"`
+	Operator    string   `json:"operator"` // equals, notEquals, gt, gte, lt, lte
+	Values      []string `json:"values"`
 }
 
 type CubeJoinMapping struct {
@@ -50,6 +67,8 @@ type CubeJoinMapping struct {
 
 // cubeStrictValue enforces exact field spelling, required fields, non-null
 // values and duplicate rejection throughout these closed, versioned contracts.
+// Fields tagged omitempty stay optional, matching decodeCubeHTTPRequest, so
+// definitions stored before an optional field existed still decode.
 func cubeStrictValue(raw []byte, typ reflect.Type) error {
 	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return invalidInput("Cube contract cannot contain null")
@@ -57,15 +76,25 @@ func cubeStrictValue(raw []byte, typ reflect.Type) error {
 	switch typ.Kind() {
 	case reflect.Struct:
 		keys := make([]string, typ.NumField())
+		optional := make([]bool, typ.NumField())
 		for i := range keys {
-			keys[i] = typ.Field(i).Tag.Get("json")
+			tag := typ.Field(i).Tag.Get("json")
+			keys[i] = strings.Split(tag, ",")[0]
+			optional[i] = strings.Contains(tag, ",omitempty")
 		}
 		fields, err := dbReadContractFields(raw, keys...)
-		if err != nil || len(fields) != len(keys) {
+		if err != nil {
 			return invalidInput("Cube contract fields are invalid")
 		}
 		for i, key := range keys {
-			if err := cubeStrictValue(fields[key], typ.Field(i).Type); err != nil {
+			value, exists := fields[key]
+			if !exists {
+				if optional[i] {
+					continue
+				}
+				return invalidInput("Cube contract fields are invalid")
+			}
+			if err := cubeStrictValue(value, typ.Field(i).Type); err != nil {
 				return err
 			}
 		}
@@ -102,12 +131,31 @@ func (d *CubeObjectMappingDefinition) UnmarshalJSON(raw []byte) error {
 
 func normalizeCubeDefinition(d CubeObjectMappingDefinition) CubeObjectMappingDefinition {
 	d.PrimaryKeyAttributeIDs = append([]string{}, d.PrimaryKeyAttributeIDs...)
+	d.Where = append([]CubeScopeFilter{}, d.Where...)
 	d.Metrics = append([]CubeMetricMapping{}, d.Metrics...)
 	d.Joins = append([]CubeJoinMapping{}, d.Joins...)
 	sort.Strings(d.PrimaryKeyAttributeIDs)
 	sort.Slice(d.Metrics, func(i, j int) bool { return d.Metrics[i].MetricID < d.Metrics[j].MetricID })
 	sort.Slice(d.Joins, func(i, j int) bool { return d.Joins[i].RelationID < d.Joins[j].RelationID })
+	sort.Slice(d.Where, func(i, j int) bool { return cubeScopeFilterLess(d.Where[i], d.Where[j]) })
+	for i := range d.Metrics {
+		filters := append([]CubeScopeFilter{}, d.Metrics[i].Filters...)
+		sort.Slice(filters, func(x, y int) bool { return cubeScopeFilterLess(filters[x], filters[y]) })
+		d.Metrics[i].Filters = filters
+	}
 	return d
+}
+
+func cubeScopeFilterLess(a, b CubeScopeFilter) bool {
+	if a.AttributeID != b.AttributeID {
+		return a.AttributeID < b.AttributeID
+	}
+	if a.Operator != b.Operator {
+		return a.Operator < b.Operator
+	}
+	ra, _ := json.Marshal(a.Values)
+	rb, _ := json.Marshal(b.Values)
+	return string(ra) < string(rb)
 }
 
 func (r *Repository) GetCubeObjectMapping(ctx context.Context, tenantID uint64, objectID string) (*CubeObjectMapping, error) {
@@ -224,6 +272,40 @@ func validateCubeMapping(tenantID uint64, object Object, d CubeObjectMappingDefi
 		}
 		return a, nil
 	}
+	// Scope filters are publisher-authored semantics: same-object attributes,
+	// never masked members, fixed operators, bounded non-empty literals.
+	checkScope := func(filters []CubeScopeFilter, what string) error {
+		if len(filters) > cubemodel.MaxScopeFilters {
+			return invalidInput("Cube %s scope exceeds bounds", what)
+		}
+		for _, f := range filters {
+			a, err := checkAttr(f.AttributeID, object.ID)
+			if err != nil {
+				return err
+			}
+			if a.Mask != "" {
+				return invalidInput("Cube scope cannot filter on a masked attribute")
+			}
+			if len(f.Values) == 0 || len(f.Values) > cubemodel.MaxScopeValues {
+				return invalidInput("Cube scope requires 1..%d values", cubemodel.MaxScopeValues)
+			}
+			for _, value := range f.Values {
+				if value == "" || len(value) > cubemodel.MaxNameBytes {
+					return invalidInput("Cube scope values must be non-empty and bounded")
+				}
+			}
+			switch f.Operator {
+			case "equals", "notEquals":
+			case "gt", "gte", "lt", "lte":
+				if len(f.Values) != 1 {
+					return invalidInput("Cube scope operator %s requires exactly one value", f.Operator)
+				}
+			default:
+				return invalidInput("Cube scope operator is unsupported")
+			}
+		}
+		return nil
+	}
 	pkSeen := map[string]bool{}
 	for _, id := range d.PrimaryKeyAttributeIDs {
 		if pkSeen[id] {
@@ -233,6 +315,9 @@ func validateCubeMapping(tenantID uint64, object Object, d CubeObjectMappingDefi
 		if _, err := checkAttr(id, object.ID); err != nil {
 			return err
 		}
+	}
+	if err := checkScope(d.Where, "object"); err != nil {
+		return err
 	}
 	metricIDs := map[string]bool{}
 	for _, m := range metrics {
@@ -261,6 +346,9 @@ func validateCubeMapping(tenantID uint64, object Object, d CubeObjectMappingDefi
 			}
 		default:
 			return invalidInput("Cube aggregation is unsupported")
+		}
+		if err := checkScope(m.Filters, "metric"); err != nil {
+			return err
 		}
 	}
 	objectIDs := map[string]bool{}

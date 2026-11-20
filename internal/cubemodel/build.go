@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -20,7 +21,10 @@ type cubeDocument struct {
 type cubeModel struct {
 	Name       string          `yaml:"name"`
 	SQLAlias   string          `yaml:"sql_alias"`
-	SQLTable   string          `yaml:"sql_table"`
+	// SQLTable and SQL are alternatives: a plain table reference, or a typed
+	// subquery generated from ObjectSpec.Where (口径作用域).
+	SQLTable   string          `yaml:"sql_table,omitempty"`
+	SQL        string          `yaml:"sql,omitempty"`
 	DataSource string          `yaml:"data_source"`
 	Public     bool            `yaml:"public"`
 	Dimensions []cubeDimension `yaml:"dimensions"`
@@ -90,6 +94,77 @@ func quote(dialect, ident string) string {
 }
 func columnSQL(o ObjectSpec, a AttributeSpec) string { return "{CUBE}." + quote(o.Dialect, a.Column) }
 
+// escapeSQLLiteral quotes a bounded publisher-authored literal; identifiers are
+// validated and never carry quotes, so only literals need this.
+func escapeSQLLiteral(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+}
+
+// Cube compiles YAML values as Python f-strings. Literals inside generated SQL
+// must survive that pass: braces are doubled and backslashes escaped, matching
+// the runtime policy-literal encoding. Placeholders like {CUBE} stay raw.
+func escapeFStringLiteral(value string) string {
+	replace := strings.NewReplacer("\\", "\\\\", "{", "{{", "}", "}}")
+	return replace.Replace(value)
+}
+
+func scopeLiteralSQL(value string) string { return escapeFStringLiteral(escapeSQLLiteral(value)) }
+
+// scopePredicateSQL renders one typed scope filter. Callers validate operators
+// and value counts; unknown attributes are a build error, never a silent drop.
+// cubeColumn selects the reference form: measure expressions live inside the
+// Cube query and must address {CUBE}, while the cube-level subquery selects
+// from the physical table and needs bare quoted columns.
+func scopePredicateSQL(o ObjectSpec, f ScopeFilterSpec, attrs map[string]AttributeSpec, cubeColumn bool) (string, error) {
+	attr, ok := attrs[f.AttributeID]
+	if !ok {
+		return "", fmt.Errorf("scope filter attribute %q is not part of object %q", f.AttributeID, o.ID)
+	}
+	column := quote(o.Dialect, attr.Column)
+	if cubeColumn {
+		column = "{CUBE}." + column
+	}
+	values := make([]string, len(f.Values))
+	for i, value := range f.Values {
+		values[i] = scopeLiteralSQL(value)
+	}
+	switch f.Operator {
+	case "equals":
+		if len(values) == 1 {
+			return column + " = " + values[0], nil
+		}
+		return column + " IN (" + strings.Join(values, ", ") + ")", nil
+	case "notEquals":
+		if len(values) == 1 {
+			return column + " <> " + values[0], nil
+		}
+		return column + " NOT IN (" + strings.Join(values, ", ") + ")", nil
+	case "gt":
+		return column + " > " + values[0], nil
+	case "gte":
+		return column + " >= " + values[0], nil
+	case "lt":
+		return column + " < " + values[0], nil
+	case "lte":
+		return column + " <= " + values[0], nil
+	}
+	return "", fmt.Errorf("scope filter operator %q is unsupported", f.Operator)
+}
+
+// scopeConditionSQL ANDs every typed filter of one scope. Empty input yields no
+// condition; callers only invoke it when at least one filter exists.
+func scopeConditionSQL(o ObjectSpec, filters []ScopeFilterSpec, attrs map[string]AttributeSpec, cubeColumn bool) (string, error) {
+	parts := make([]string, 0, len(filters))
+	for _, f := range filters {
+		part, err := scopePredicateSQL(o, f, attrs, cubeColumn)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, part)
+	}
+	return strings.Join(parts, " AND "), nil
+}
+
 // normalize clones before sorting, never mutating a caller's slices.
 func normalize(spec SourceSpec) SourceSpec {
 	result := SourceSpec{TenantID: spec.TenantID, Datasources: append([]DatasourceSpec{}, spec.Datasources...), Objects: append([]ObjectSpec{}, spec.Objects...)}
@@ -101,11 +176,31 @@ func normalize(spec SourceSpec) SourceSpec {
 		o.PrimaryKeyIDs = append([]string{}, o.PrimaryKeyIDs...)
 		o.Metrics = append([]MetricSpec{}, o.Metrics...)
 		o.Joins = append([]JoinSpec{}, o.Joins...)
+		o.Where = append([]ScopeFilterSpec{}, o.Where...)
 		sort.Slice(o.Attributes, func(i, j int) bool { return o.Attributes[i].ID < o.Attributes[j].ID })
 		sort.Slice(o.Metrics, func(i, j int) bool { return o.Metrics[i].ID < o.Metrics[j].ID })
 		sort.Slice(o.Joins, func(i, j int) bool { return o.Joins[i].ID < o.Joins[j].ID })
+		sortScopeFilters(o.Where)
+		for k := range o.Metrics {
+			o.Metrics[k].Filters = append([]ScopeFilterSpec{}, o.Metrics[k].Filters...)
+			sortScopeFilters(o.Metrics[k].Filters)
+		}
 	}
 	return result
+}
+
+func sortScopeFilters(filters []ScopeFilterSpec) {
+	sort.Slice(filters, func(i, j int) bool {
+		if filters[i].AttributeID != filters[j].AttributeID {
+			return filters[i].AttributeID < filters[j].AttributeID
+		}
+		if filters[i].Operator != filters[j].Operator {
+			return filters[i].Operator < filters[j].Operator
+		}
+		a, _ := json.Marshal(filters[i].Values)
+		b, _ := json.Marshal(filters[j].Values)
+		return string(a) < string(b)
+	})
 }
 
 // Build generates deterministic YAML and a canonical manifest. Stable Cube names
@@ -140,7 +235,7 @@ func Build(spec SourceSpec) (*Artifact, error) {
 		if o.Schema != "" {
 			table = quote(o.Dialect, o.Schema) + "." + table
 		}
-		cube := cubeModel{Name: name, SQLAlias: alias, SQLTable: table, DataSource: datasourceName(o.DatasourceID), Dimensions: []cubeDimension{}}
+		cube := cubeModel{Name: name, SQLAlias: alias, DataSource: datasourceName(o.DatasourceID), Dimensions: []cubeDimension{}}
 		mapping := ModelMapping{ObjectID: o.ID, ModelName: name, SQLAlias: alias, DatasourceID: o.DatasourceID, File: filename,
 			Grain: Grain{Kind: "primary_key", AttributeIDs: append([]string{}, o.PrimaryKeyIDs...)}, Dimensions: []MemberMapping{}, Measures: []MemberMapping{}, Joins: []JoinMapping{}}
 		attrs := map[string]AttributeSpec{}
@@ -157,13 +252,36 @@ func Build(spec SourceSpec) (*Artifact, error) {
 			cube.Dimensions = append(cube.Dimensions, cubeDimension{Name: member, SQL: columnSQL(o, a), Type: a.Type, PrimaryKey: primary[a.ID]})
 			mapping.Dimensions = append(mapping.Dimensions, MemberMapping{ID: a.ID, Name: member, Member: name + "." + member})
 		}
+		// The object's row domain (口径作用域) becomes the cube SQL itself: every
+		// dimension, measure and count only ever sees in-scope rows, and viewer
+		// row-level policy filters AND on top of it unchanged.
+		if len(o.Where) > 0 {
+			condition, err := scopeConditionSQL(o, o.Where, attrs, false)
+			if err != nil {
+				return nil, err
+			}
+			cube.SQL = "SELECT * FROM " + table + " WHERE " + condition
+		} else {
+			cube.SQLTable = table
+		}
 		for _, m := range o.Metrics {
 			member := measureName(o.ID, m.ID)
 			if err := registerName(members, member, "metric:"+m.ID); err != nil {
 				return nil, err
 			}
 			measure := cubeMeasure{Name: member, Type: m.Type}
-			if m.Type != "count" {
+			switch {
+			case len(m.Filters) > 0:
+				condition, err := scopeConditionSQL(o, m.Filters, attrs, true)
+				if err != nil {
+					return nil, err
+				}
+				if m.Type == "count" {
+					measure.SQL = "CASE WHEN " + condition + " THEN 1 END"
+				} else {
+					measure.SQL = "CASE WHEN " + condition + " THEN " + columnSQL(o, attrs[m.AttributeID]) + " END"
+				}
+			case m.Type != "count":
 				measure.SQL = columnSQL(o, attrs[m.AttributeID])
 			}
 			cube.Measures = append(cube.Measures, measure)

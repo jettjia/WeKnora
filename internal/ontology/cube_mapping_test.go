@@ -295,3 +295,43 @@ func TestCubeMappingSQLiteMigration(t *testing.T) {
 		require.False(t, db.Migrator().HasTable(table))
 	}
 }
+
+func TestCubeMappingScopeValidationAndPublication(t *testing.T) {
+	ctx := context.Background()
+	e, r, o, attrs, _ := cubeMappingFixture(t)
+	metric := &Metric{ID: newID(), TenantID: 7, ObjectID: o.ID, Name: "Amount"}
+	require.NoError(t, r.CreateMetric(ctx, metric))
+	valid := cubeDefinition(attrs)
+	valid.Where = []CubeScopeFilter{{AttributeID: attrs[0].ID, Operator: "equals", Values: []string{"out_invoice"}}}
+	valid.Metrics = []CubeMetricMapping{{MetricID: metric.ID, Aggregation: "sum", AttributeID: attrs[1].ID,
+		Filters: []CubeScopeFilter{{AttributeID: attrs[0].ID, Operator: "notEquals", Values: []string{"draft"}}}}}
+	_, err := e.SaveCubeObjectMapping(ctx, 7, "owner", o.ID, valid)
+	require.NoError(t, err)
+	for _, mutate := range []func(*CubeObjectMappingDefinition){
+		func(d *CubeObjectMappingDefinition) { d.Where[0].AttributeID = "unknown-attribute" },
+		func(d *CubeObjectMappingDefinition) { d.Where[0].Operator = "=" },
+		func(d *CubeObjectMappingDefinition) { d.Where[0].Values = nil },
+		func(d *CubeObjectMappingDefinition) { d.Where[0].Operator = "gt"; d.Where[0].Values = []string{"1", "2"} },
+		func(d *CubeObjectMappingDefinition) { d.Metrics[0].Filters[0].AttributeID = "unknown-attribute" },
+		func(d *CubeObjectMappingDefinition) { d.Metrics[0].Filters[0].Operator = "contains" },
+	} {
+		bad := normalizeCubeDefinition(valid)
+		mutate(&bad)
+		_, err := e.SaveCubeObjectMapping(ctx, 7, "owner", o.ID, bad)
+		require.ErrorIs(t, err, ErrInvalid)
+	}
+	// Scopes flow into the typed generator spec and survive snapshot decode.
+	st, err := r.snapshotTenant(ctx, 7)
+	require.NoError(t, err)
+	require.Equal(t, []cubemodel.ScopeFilterSpec{{AttributeID: attrs[0].ID, Operator: "equals", Values: []string{"out_invoice"}}}, st.Cube.Spec.Objects[0].Where)
+	require.Equal(t, []cubemodel.ScopeFilterSpec{{AttributeID: attrs[0].ID, Operator: "notEquals", Values: []string{"draft"}}}, st.Cube.Spec.Objects[0].Metrics[0].Filters)
+	// A legacy definition without scope fields still decodes unchanged.
+	legacy := normalizeCubeDefinition(cubeDefinition(attrs))
+	raw, err := json.Marshal(legacy)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "where")
+	require.NotContains(t, string(raw), "filters")
+	var decoded CubeObjectMappingDefinition
+	require.NoError(t, json.Unmarshal(raw, &decoded))
+	require.Equal(t, legacy, normalizeCubeDefinition(decoded))
+}

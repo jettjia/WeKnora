@@ -1,6 +1,11 @@
 {
   "dataset": "odoo-erp",
   "agent": "明鸿经营分析助手",
+  "direct_checks": [
+    { "id": "invoiced-total", "object": "发票", "metric": "开票金额", "expect": 138700.00 },
+    { "id": "sales-total", "object": "销售订单行", "metric": "销售额", "expect": 75860.50 },
+    { "id": "production-wip", "object": "制造单", "metric": "在产数量", "expect": 4 }
+  ],
   "scenarios": [
     {
       "id": "top5-customers",
