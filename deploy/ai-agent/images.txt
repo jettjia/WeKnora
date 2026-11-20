@@ -1,0 +1,22 @@
+# WeKnora AI-AGENT 部署镜像清单
+# 用法: 被本目录下 sync-images-to-acr.sh / pull-from-acr.sh / save-images-offline.sh 读取
+#       每行一个镜像，# 开头为注释
+#
+# ==== 镜像来源说明 ====
+# jettjia/*        : 开发机构建的定制镜像（含 PDS/数据建模定制）
+# wechatopenai/*   : 官方镜像（docreader 版本与老环境 WEKNORA_VERSION 对齐，
+#                    在老服务器执行 `docker inspect WeKnora-docreader --format '{{.Config.Image}}'` 确认）
+# 其余             : 官方第三方固定版本
+#
+# ==== 核心栈（必选）====
+jettjia/weknora-app:v0.9.0.1
+jettjia/weknora-ui:v0.9.0.1
+wechatopenai/weknora-docreader:latest
+paradedb/paradedb:v0.25.11-pg17
+redis:7.0-alpine
+# ==== 检索引擎（TB 级方案，必选）====
+qdrant/qdrant:v1.16.2
+# ==== 可选模块（按 .env 开关决定）====
+wechatopenai/weknora-sandbox:main-zh
+cubejs/cube:latest
+weknora-ontology/semantica-engine:0.7.0

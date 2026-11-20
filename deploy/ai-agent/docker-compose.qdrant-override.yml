@@ -1,0 +1,24 @@
+#===============================================================
+# AI-AGENT 的检索引擎切换 + 大盘存储 overlay
+# 与官方 docker-compose.yml 合并；所有卷按「同容器内路径覆盖」原则，
+# 精确替换 base 里的命名卷（data-files / postgres-data / qdrant_data / docreader-tmp）
+# 数据全部落 /data 大盘，系统盘只放系统与镜像
+# 注意: app 也只读挂载 docreader-tmp，两处必须指向同一个 bind 目录
+#===============================================================
+services:
+  qdrant:
+    volumes:
+      - /data/weknora/qdrant:/qdrant/storage
+
+  postgres:
+    volumes:
+      - /data/weknora/postgres:/var/lib/postgresql/data
+
+  app:
+    volumes:
+      - /data/weknora/files:/data/files
+      - /data/weknora/tmp:/tmp/docreader:ro
+
+  docreader:
+    volumes:
+      - /data/weknora/tmp:/tmp/docreader
