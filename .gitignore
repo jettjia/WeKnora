@@ -76,3 +76,6 @@ miniprogram/project.private.config.json
 data/duckdb/
 *.backup
 start-server.sh
+
+# 构建产物
+licensetool
