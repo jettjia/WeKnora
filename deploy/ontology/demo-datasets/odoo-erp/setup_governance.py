@@ -142,6 +142,43 @@ def ensure_approver(domain_id):
         pass  # 已是 contributor
     ensure_grant(domain_id, uid, APPROVER["username"])
     print(f"[2.5/3] 审批员就绪: {APPROVER['email']} (平台 contributor + 域 owner;申请人不能自审批)")
+    ensure_sim_rules(domain_id)
+
+
+# 沙盘推演规则:WhenAttr 必须用【物理列名】(世界实体 attrs 以物理列键控)
+SIM_RULES = [
+    {"name": "库存预警: 在手数量低于10通知产品", "enabled": True, "priority": 10,
+     "whenObject": "库存定量", "whenAttr": "quantity", "whenOp": "lt", "whenValue": "10",
+     "thenObject": "产品", "thenAttr": "signal", "thenEffect": "set", "thenValue": "1",
+     "viaRelation": "库存产品", "delayTicks": 1, "cooldownTicks": 5,
+     "note": "库存偏低时对产品打信号位;阈值按业务调整"},
+    {"name": "热销信号: 订单行数量超过20通知产品", "enabled": True, "priority": 20,
+     "whenObject": "销售订单行", "whenAttr": "product_uom_qty", "whenOp": "gt", "whenValue": "20",
+     "thenObject": "产品", "thenAttr": "signal", "thenEffect": "set", "thenValue": "1",
+     "viaRelation": "订单行产品", "delayTicks": 1, "cooldownTicks": 5,
+     "note": "大单行触发产品热销信号"},
+    {"name": "在产监控: 制造单数量超过3通知产品", "enabled": True, "priority": 30,
+     "whenObject": "制造单", "whenAttr": "product_qty", "whenOp": "gt", "whenValue": "3",
+     "thenObject": "产品", "thenAttr": "signal", "thenEffect": "set", "thenValue": "1",
+     "viaRelation": "制造单产品", "delayTicks": 2, "cooldownTicks": 5,
+     "note": "大制造单触发产品产能信号"},
+]
+
+
+def ensure_sim_rules(domain_id):
+    existing = imp.unwrap(imp.api("GET", f"/ontology/domains/{domain_id}/sim-rules")) or []
+    names = {e.get("name") for e in existing}
+    created = 0
+    for r in SIM_RULES:
+        if r["name"] in names:
+            created += 1
+            continue
+        try:
+            imp.unwrap(imp.api("POST", f"/ontology/domains/{domain_id}/sim-rules", r))
+            created += 1
+        except (RuntimeError, SystemExit) as e:
+            print(f"  ⚠ 规则创建失败 {r['name']}: {str(e)[:120]}")
+    print(f"[2.7/3] 沙盘规则就绪: {created}/{len(SIM_RULES)}")
 
 
 def login_as(spec):

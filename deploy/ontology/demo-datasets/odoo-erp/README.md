@@ -54,7 +54,9 @@ python3 deploy/ontology/demo-datasets/run_acceptance.py odoo-erp \
    写通道=数据连接凭据，PG 仅授予 sale_order 单表 UPDATE（越权写入在数据库层被拒）。
 5. **词表与 CQ**：业务建模 → 词表看「销售经营术语/客户与合同术语」两本；能力问题 3 条
    可在 CQ 页签做批量验证。
-6. **（可选）沙盘**：问"如果…会怎样"看 sim_* 推演。
+6. **沙盘推演**：智能体已勾选 9 个 sim_* 工具 + 3 条沙盘规则（setup_governance.py 写入，
+   WhenAttr 用物理列名）。问"如果取消 Windy City Retail 的订单会怎样"应走
+   sim_create_world → inject → step → compare 真实推演，基线口径只用已确认(state=sale)。
 
 ## 对账基准（2026-11-20 补强后,psql 直查）
 

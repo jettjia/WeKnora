@@ -72,6 +72,19 @@
       }
     },
     {
+      "id": "volume-top3",
+      "question": "统计已确认（状态为 sale）销售订单中销量（订单行数量合计）最高的前三个产品，按销量从高到低列出产品名和数量。",
+      "expect": {
+        "tools_required": ["kg_query"],
+        "tools_forbidden": ["kg_query_sql", "cube_sql", "cube_query", "cube_meta"],
+        "query_executor": "cube",
+        "answer_order": ["47", "40", "30"],
+        "answer_numbers": ["47", "40", "30"],
+        "answer_contains_any": ["Acoustic", "声学", "Virtual", "虚拟"],
+        "max_seconds": 240
+      }
+    },
+    {
       "id": "contract-fusion",
       "question": "Gemini Furniture 的合同付款账期是什么？这家客户目前的未税签单金额合计是多少？",
       "expect": {
