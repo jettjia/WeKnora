@@ -22,8 +22,8 @@
 
 | 服务 | 镜像 | 说明 |
 | --- | --- | --- |
-| frontend | jettjia/weknora-ui:v0.9.0.1 | 前端（nginx 反代 app） |
-| app | jettjia/weknora-app:v0.9.0.1 | 后端（含数据建模/本体定制） |
+| frontend | jettjia/weknora-ui:v0.9.0.2 | 前端（nginx 反代 app） |
+| app | jettjia/weknora-app:v0.9.0.2 | 后端（含数据建模/本体定制） |
 | docreader | wechatopenai/weknora-docreader:latest | 文档解析 |
 | postgres | paradedb/paradedb:v0.25.11-pg17 | 元数据+FTS |
 | redis | redis:7.0-alpine | 队列/流 |
@@ -61,8 +61,8 @@ PDS 云盘 ──同步──→ GlusterFS 共享卷(192.168.161.111:/gv0) ─�
 
 | 镜像                                    | 用途                        | 来源                    |
 | --------------------------------------- | --------------------------- | ----------------------- |
-| jettjia/weknora-app:v0.9.0.1            | 后端（含 PDS/数据建模定制） | 开发机构建              |
-| jettjia/weknora-ui:v0.9.0.1             | 前端                        | 开发机构建              |
+| jettjia/weknora-app:v0.9.0.2            | 后端（含 PDS/数据建模定制） | 开发机构建              |
+| jettjia/weknora-ui:v0.9.0.2             | 前端                        | 开发机构建              |
 | wechatopenai/weknora-docreader:latest   | 文档解析（知识库硬依赖）    | 官方，tag 与老环境对齐* |
 | paradedb/paradedb:v0.25.11-pg17         | postgres（向量/FTS）        | 官方                    |
 | redis:7.0-alpine                        | 队列/流                     | 官方                    |
@@ -83,8 +83,8 @@ cd /home/jett/ai/bkn/WeKnora
 make build-images-app WITH_ANYDOC=1     # 后端
 make build-images-docreader             # 解析器
 make build-images-frontend              # 前端
-docker tag wechatopenai/weknora-app:latest jettjia/weknora-app:v0.9.0.1
-docker tag wechatopenai/weknora-ui:latest  jettjia/weknora-ui:v0.9.0.1
+docker tag wechatopenai/weknora-app:latest jettjia/weknora-app:v0.9.0.2
+docker tag wechatopenai/weknora-ui:latest  jettjia/weknora-ui:v0.9.0.2
 # 本体模块附带的服务（docker-compose.ontology.yml 会启动，build-only 镜像必须预构建，
 # 否则服务器上 compose 现场构建还要拉 python:3.12-slim 基础镜像，无外网会挂）
 docker build -t weknora-ontology/mock-logistics-api:latest deploy/ontology/mock-logistics-api
@@ -108,8 +108,8 @@ docker tag  wechatopenai/weknora-sandbox:main wechatopenai/weknora-sandbox:main-
 docker pull cubejs/cube:v1.8.18   # docker-compose.cube.yml pin 的是 v1.8.18，拉 latest 会 tag 对不上
 
 # 逐个打 tag + 推送（10 个镜像）
-docker tag jettjia/weknora-app:v0.9.0.1            $REGISTRY/$NAMESPACE/jettjia/weknora-app:v0.9.0.1
-docker tag jettjia/weknora-ui:v0.9.0.1             $REGISTRY/$NAMESPACE/jettjia/weknora-ui:v0.9.0.1
+docker tag jettjia/weknora-app:v0.9.0.2            $REGISTRY/$NAMESPACE/jettjia/weknora-app:v0.9.0.1
+docker tag jettjia/weknora-ui:v0.9.0.2             $REGISTRY/$NAMESPACE/jettjia/weknora-ui:v0.9.0.1
 docker tag wechatopenai/weknora-docreader:latest   $REGISTRY/$NAMESPACE/wechatopenai/weknora-docreader:latest
 docker tag paradedb/paradedb:v0.25.11-pg17         $REGISTRY/$NAMESPACE/paradedb/paradedb:v0.25.11-pg17
 docker tag redis:7.0-alpine                        $REGISTRY/$NAMESPACE/redis:7.0-alpine
@@ -119,8 +119,8 @@ docker tag cubejs/cube:v1.8.18                     $REGISTRY/$NAMESPACE/cubejs/c
 docker tag weknora-ontology/semantica-engine:0.7.0 $REGISTRY/$NAMESPACE/weknora-ontology/semantica-engine:0.7.0
 docker tag weknora-ontology/mock-logistics-api:latest $REGISTRY/$NAMESPACE/weknora-ontology/mock-logistics-api:latest
 
-docker push $REGISTRY/$NAMESPACE/jettjia/weknora-app:v0.9.0.1
-docker push $REGISTRY/$NAMESPACE/jettjia/weknora-ui:v0.9.0.1
+docker push $REGISTRY/$NAMESPACE/jettjia/weknora-app:v0.9.0.2
+docker push $REGISTRY/$NAMESPACE/jettjia/weknora-ui:v0.9.0.2
 docker push $REGISTRY/$NAMESPACE/wechatopenai/weknora-docreader:latest
 docker push $REGISTRY/$NAMESPACE/paradedb/paradedb:v0.25.11-pg17
 docker push $REGISTRY/$NAMESPACE/redis:7.0-alpine
@@ -137,10 +137,10 @@ REGISTRY=rafay-acr-registry.cn-shanghai.cr.aliyuncs.com
 NAMESPACE=centurylt
 docker login $REGISTRY
 
-docker pull $REGISTRY/$NAMESPACE/jettjia/weknora-app:v0.9.0.1
-docker tag  $REGISTRY/$NAMESPACE/jettjia/weknora-app:v0.9.0.1 jettjia/weknora-app:v0.9.0.1
-docker pull $REGISTRY/$NAMESPACE/jettjia/weknora-ui:v0.9.0.1
-docker tag  $REGISTRY/$NAMESPACE/jettjia/weknora-ui:v0.9.0.1 jettjia/weknora-ui:v0.9.0.1
+docker pull $REGISTRY/$NAMESPACE/jettjia/weknora-app:v0.9.0.2
+docker tag  $REGISTRY/$NAMESPACE/jettjia/weknora-app:v0.9.0.2 jettjia/weknora-app:v0.9.0.1
+docker pull $REGISTRY/$NAMESPACE/jettjia/weknora-ui:v0.9.0.2
+docker tag  $REGISTRY/$NAMESPACE/jettjia/weknora-ui:v0.9.0.2 jettjia/weknora-ui:v0.9.0.1
 docker pull $REGISTRY/$NAMESPACE/wechatopenai/weknora-docreader:latest
 docker tag  $REGISTRY/$NAMESPACE/wechatopenai/weknora-docreader:latest wechatopenai/weknora-docreader:latest
 docker pull $REGISTRY/$NAMESPACE/paradedb/paradedb:v0.25.11-pg17
@@ -166,8 +166,8 @@ docker tag  $REGISTRY/$NAMESPACE/weknora-ontology/mock-logistics-api:latest wekn
 ```bash
 # ===== 开发机（确认本地已集齐全部镜像）=====
 docker save \
-  jettjia/weknora-app:v0.9.0.1 \
-  jettjia/weknora-ui:v0.9.0.1 \
+  jettjia/weknora-app:v0.9.0.2 \
+  jettjia/weknora-ui:v0.9.0.2 \
   wechatopenai/weknora-docreader:latest \
   paradedb/paradedb:v0.25.11-pg17 \
   redis:7.0-alpine \
