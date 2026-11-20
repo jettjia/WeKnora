@@ -519,7 +519,16 @@ func (h *Handler) GetObject(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
-	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
+	// :id is the OBJECT id, not a domain id — resolve the object first so the
+	// per-domain grant is checked against the object's own domain. Passing the
+	// object id here made every non-admin viewer read 403 (the domain grant
+	// table is keyed by domain id, so the lookup never matched).
+	object, err := h.engine.repo.GetObject(c.Request.Context(), tenantID, pathID(c))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	if !h.requireDomainViewer(c, tenantID, userID, object.DomainID) {
 		return
 	}
 	detail, err := h.engine.ObjectDetailByID(c.Request.Context(), tenantID, pathID(c))
