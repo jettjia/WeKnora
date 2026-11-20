@@ -332,6 +332,23 @@ docker compose up -d app        # 再次重启：该账号自动升超管 + 注�
 # 验证：该账号登录后可见系统管理；登录页不再有"创建账户"按钮
 ```
 
+**授权码（License Gate，私有化必做）**——没有有效授权码时系统整体锁死
+（登录、全部 API、后台任务全被拦截；数据完整保留，导入授权后原样恢复）。
+授权码绑定客户机器的 machine-id，授权时间包含在签名码内（客户改不了）：
+
+```bash
+# ① 客户机上取机器指纹
+cat /etc/machine-id
+# ② 交付方在自己机器上签发（私钥离线保管；时间写进签名码）
+LICENSE_SIGNING_PRIVATE_KEY=<签发私钥> go run ./cmd/licensetool issue \
+  --customer 客户A --machine-id <①的值> --days 365
+# ③ 客户 .env 里取消注释并贴入授权码：WEKNORA_LICENSE=<授权码>
+docker compose up -d app        # 重启后系统解锁
+# 续期：交付方签发新码 → 未锁死时在「系统设置→授权管理」直接导入（即时生效）；
+#       已锁死时重复 ③（改 .env 重启，永远走得通）
+# 授权状态：浏览器 http://<AI-AGENT>/license-locked；管理页「系统设置→授权管理」
+```
+
 ## 7. TB 级语料导入
 
 1. **先 100GB 试点**，实测：解析速率（页/分·副本）、索引膨胀比、embedding 吞吐，

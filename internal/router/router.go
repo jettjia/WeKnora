@@ -35,6 +35,8 @@ type RouterParams struct {
 	dig.In
 
 	Config                       *config.Config
+	LicenseService               interfaces.LicenseService
+	LicenseHandler               *handler.LicenseHandler
 	FileService                  interfaces.FileService
 	UserService                  interfaces.UserService
 	KBService                    interfaces.KnowledgeBaseService
@@ -159,6 +161,11 @@ func NewRouter(params RouterParams) *gin.Engine {
 	r.Use(middleware.Recovery())
 	r.Use(middleware.ErrorHandler())
 
+	// 授权门禁：未持有有效授权时拦截所有请求（白名单：/health、/license/status）。
+	// 置于一切业务路由（含预鉴权面）之前——锁死语义 = 全站不可达。
+	r.Use(middleware.LicenseGate(params.LicenseService))
+	RegisterLicensePublicRoutes(r, params.LicenseHandler)
+
 	// 健康检查（不需要认证）
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(200, gin.H{"status": "ok"})
@@ -277,6 +284,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		v1.Use(rbacGuards.apiKeyAuthorizer.Middleware())
 
 		RegisterAuthRoutes(v1, params.AuthHandler, rbacGuards)
+		RegisterLicenseAdminRoutes(v1, params.LicenseHandler, rbacGuards)
 		RegisterTenantRoutes(v1, params.TenantHandler, params.TenantMemberHandler, params.TenantInvitationHandler, params.AuditLogHandler, rbacGuards)
 		RegisterMyInvitationRoutes(v1, params.TenantInvitationHandler)
 		RegisterKnowledgeBaseRoutes(v1, params.KBHandler, rbacGuards)

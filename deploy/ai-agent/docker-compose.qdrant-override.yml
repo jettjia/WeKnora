@@ -15,6 +15,8 @@ services:
     volumes:
       - /nfs/weknora/files:/data/files
       - /nfs/weknora/tmp:/tmp/docreader:ro
+      # 授权门禁机器指纹：绑定宿主机 machine-id（授权码与机器一一对应）
+      - /etc/machine-id:/etc/machine-id:ro
 
   frontend:
     image: jettjia/weknora-ui:v0.9.0.1

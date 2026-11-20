@@ -56,6 +56,10 @@ const (
 	// message text. HTTP semantics are identical to a bad request.
 	ErrImportPrerequisiteMissing ErrorCode = 2400
 
+	// License gate errors (3000-3099).
+	// 专属代码让前端能把"授权锁死"与普通 403 区分开（跳转锁屏而非报错弹窗）。
+	ErrLicenseRequired ErrorCode = 3000
+
 	// Add more error codes here
 )
 
@@ -117,6 +121,16 @@ func NewUnauthorizedError(message string) *AppError {
 		Code:     ErrUnauthorized,
 		Message:  message,
 		HTTPCode: http.StatusUnauthorized,
+	}
+}
+
+// NewLicenseRequiredError 创建授权门禁专用 403：前端按 Code 跳转锁屏，
+// 而不是按普通 403 弹错误提示。
+func NewLicenseRequiredError(message string) *AppError {
+	return &AppError{
+		Code:     ErrLicenseRequired,
+		Message:  message,
+		HTTPCode: http.StatusForbidden,
 	}
 }
 

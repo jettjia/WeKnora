@@ -50,6 +50,7 @@ type AsynqTaskParams struct {
 	MemoryService        interfaces.MemoryService
 	DeadLetterRepo       interfaces.TaskDeadLetterRepository
 	SpanTracker          service.SpanTracker
+	LicenseService       interfaces.LicenseService
 }
 
 // defaultRedisOpTimeout is the previous hard-coded read timeout. The 100ms
@@ -245,6 +246,10 @@ func RunAsynqServer(params AsynqTaskParams) *asynq.ServeMux {
 	// "processing" until housekeeping cron caught it minutes later — the
 	// UI signal users actually see.
 	knowledgeFailer := newDeadLetterKnowledgeFailer(params.KnowledgeService, params.SpanTracker)
+	// 授权任务闸置于最外层：未授权时任务整体推迟（报错重试，长期未导入进死信）
+	if params.LicenseService != nil {
+		mux.Use(asynqLicenseGate(params.LicenseService))
+	}
 	mux.Use(asynqdl.MiddlewareWithCallback(params.DeadLetterRepo, knowledgeFailer))
 	mux.Use(asynqdl.RecoverMiddleware())
 

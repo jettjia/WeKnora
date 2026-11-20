@@ -52,6 +52,14 @@ func runStartupBootstrap(c *dig.Container) {
 		logger.Warnf(ctx, "[bootstrap] failed to resolve TenantAPIKeyService: %v", err)
 	}
 
+	// License gate bootstrap: 幂等导入 WEKNORA_LICENSE 环境变量（迁移已在
+	// 容器构建期完成，此处 DB 可用）。无环境变量则从 DB 恢复内存态。
+	if err := c.Invoke(func(licenseSvc interfaces.LicenseService) {
+		licenseSvc.EnsureEnvImport(ctx)
+	}); err != nil {
+		logger.Warnf(ctx, "[bootstrap] failed to resolve LicenseService: %v", err)
+	}
+
 	email := strings.TrimSpace(os.Getenv(bootstrapEnvVar))
 	if email == "" {
 		return

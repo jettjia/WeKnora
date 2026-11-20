@@ -3,6 +3,7 @@ import { defineComponent } from 'vue'
 import type { RouteLocationNormalized } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useDeploymentCapabilitiesStore } from '@/stores/deploymentCapabilities'
+import { useLicenseStore } from '@/stores/license'
 import { useSettingsStore } from '@/stores/settings'
 import { autoSetup, userInfoFromApi } from '@/api/auth'
 import type { DeploymentCapabilityKey } from '@/config/deploymentCapabilities'
@@ -76,6 +77,13 @@ const router = createRouter({
       name: "workspaceOnboarding",
       component: () => import("../views/auth/WorkspaceOnboarding.vue"),
       meta: { requiresAuth: true, requiresInit: false, requiresTenant: false }
+    },
+    {
+      // 授权锁屏：未授权/过期时所有路由被 beforeEach 重定向到这里
+      path: "/license-locked",
+      name: "licenseLocked",
+      component: () => import("../views/license/LicenseLocked.vue"),
+      meta: { requiresAuth: false, requiresInit: false }
     },
     {
       path: "/join",
@@ -309,6 +317,15 @@ router.beforeEach(async (to, from, next) => {
   // 如果这里先按“未登录”拦截到 /login，会导致回调结果没有机会落盘。
   if (hasPendingOIDCCallback()) {
     next()
+    return
+  }
+
+  // 授权门禁：未授权/过期时所有路由重定向到锁屏（/license-locked 自身放行）。
+  // 后端授权门禁兜底 403（code 3000），此处是前端体验层。
+  const licenseStore = useLicenseStore()
+  await licenseStore.ensureLoaded()
+  if (licenseStore.locked && to.path !== '/license-locked') {
+    next('/license-locked')
     return
   }
 

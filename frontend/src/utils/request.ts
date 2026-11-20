@@ -5,6 +5,7 @@ import i18n from '@/i18n'
 import { getApiBaseUrl } from './api-base';
 import { isSkillBundleUploadUrl } from './uploadLimit';
 import { isTimeoutError, uploadTimeoutMs } from './requestTimeouts';
+import { LICENSE_REQUIRED_ERROR_CODE } from '@/api/license/types';
 import {
   forceReloginRedirect,
   isEmbedPage,
@@ -115,7 +116,14 @@ instance.interceptors.request.use(
 // must surface to the page (e.g. expired token), not trigger the
 // refresh-then-redirect-to-login flow (issue #1617). '/auth/register' already
 // covers '/auth/register-by-invite' via substring match.
-const PUBLIC_AUTH_PATHS = ['/auth/auto-setup', '/auth/login', '/auth/register', '/auth/oidc/', '/auth/invitations/lookup', '/api/v1/embed/'];
+const PUBLIC_AUTH_PATHS = ['/auth/auto-setup', '/auth/login', '/auth/register', '/auth/oidc/', '/auth/invitations/lookup', '/api/v1/embed/', '/api/v1/license/status'];
+
+// 跳转授权锁屏（幂等：已在锁屏页则不动）。
+function licenseLockedRedirect(): void {
+  if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/license-locked')) {
+    window.location.href = '/license-locked';
+  }
+}
 
 function isPublicAuthRequest(url?: string): boolean {
   if (!url) return false;
@@ -173,6 +181,17 @@ instance.interceptors.response.use(
         ? (typeof data?.error === 'string' ? data.error : (data?.error?.message || data?.message))
         : data;
       return Promise.reject(withHttpStatus({ status, message: msg || t('error.invalidCredentials') }, status));
+    }
+
+    // 授权门禁：后端 403 + 专属 code（3000）= 系统锁死，跳转锁屏。
+    // 置于 401 refresh 逻辑之前——锁死状态下刷新会话毫无意义。
+    if (error.response.status === 403 && error.response.data?.error?.code === LICENSE_REQUIRED_ERROR_CODE) {
+      licenseLockedRedirect();
+      return Promise.reject(withHttpStatus({
+        status: 403,
+        message: error.response.data?.error?.message || t('license.subtitle'),
+        success: false,
+      }, 403));
     }
 
     // 如果是401错误且不是刷新token的请求，尝试刷新token
