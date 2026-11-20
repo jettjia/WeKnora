@@ -1,0 +1,88 @@
+{
+  "dataset": "odoo-erp",
+  "agent": "明鸿经营分析助手",
+  "scenarios": [
+    {
+      "id": "top5-customers",
+      "question": "统计全部已确认（状态为 sale）销售订单，按客户列出未税签单金额最高的前五名客户和对应金额。",
+      "expect": {
+        "tools_required": ["kg_search", "kg_query"],
+        "tools_forbidden": ["kg_query_sql", "cube_sql", "cube_query", "cube_meta"],
+        "query_executor": "cube",
+        "answer_order": ["Gemini Furniture", "23963", "Great Lakes Supply", "16000"],
+        "answer_numbers": ["23963.00", "16000.00", "10000.00", "7200.00"],
+        "answer_contains_any": ["Camden Hardware", "Harbor View Furnishings"],
+        "max_seconds": 240
+      }
+    },
+    {
+      "id": "customer-drilldown",
+      "question": "Harbor View Furnishings 这家客户有几张已确认（状态为 sale）的销售订单？未税签单金额合计是多少？",
+      "expect": {
+        "tools_required": ["kg_query"],
+        "tools_forbidden": ["kg_query_sql", "cube_sql", "cube_query", "cube_meta"],
+        "query_executor": "cube",
+        "answer_numbers": ["2", "10000.00"],
+        "max_seconds": 240
+      }
+    },
+    {
+      "id": "production-wip",
+      "question": "目前在产（状态为 confirmed）的制造单有几张？在产数量合计是多少？",
+      "expect": {
+        "tools_required": ["kg_query"],
+        "tools_forbidden": ["kg_query_sql", "cube_sql", "cube_query", "cube_meta"],
+        "query_executor": "cube",
+        "answer_numbers": ["2", "4"],
+        "max_seconds": 240
+      }
+    },
+    {
+      "id": "invoiced-total",
+      "question": "已确认（状态为 posted）的客户发票（单据类型 out_invoice）的含税开票总额是多少？和签单金额口径有何区别？",
+      "expect": {
+        "tools_required": ["kg_query"],
+        "tools_forbidden": ["kg_query_sql", "cube_sql", "cube_query", "cube_meta"],
+        "query_executor": "cube",
+        "answer_numbers": ["138700.00"],
+        "answer_contains_any": ["未税", "含税", "口径"],
+        "max_seconds": 240
+      }
+    },
+    {
+      "id": "chicago-scope",
+      "question": "订单公司ID为 2（Chicago 公司）的已确认销售订单，未税签单金额合计是多少？",
+      "expect": {
+        "tools_required": ["kg_query"],
+        "tools_forbidden": ["kg_query_sql", "cube_sql", "cube_query", "cube_meta"],
+        "query_executor": "cube",
+        "answer_numbers": ["21000.00"],
+        "max_seconds": 240
+      }
+    },
+    {
+      "id": "september-boundary",
+      "question": "下单时间在 2026-09-01 到 2026-09-30 之间的已确认销售订单，未税签单金额合计是多少？",
+      "expect": {
+        "tools_required": ["kg_query"],
+        "tools_forbidden": ["kg_query_sql", "cube_sql", "cube_query", "cube_meta"],
+        "query_executor": "cube",
+        "answer_numbers": ["3000.00"],
+        "max_seconds": 240
+      }
+    },
+    {
+      "id": "contract-fusion",
+      "question": "Gemini Furniture 的合同付款账期是什么？这家客户目前的未税签单金额合计是多少？",
+      "expect": {
+        "tools_required": ["kg_query"],
+        "tools_required_any": ["search_knowledge"],
+        "tools_forbidden": ["kg_query_sql", "cube_sql", "cube_query", "cube_meta"],
+        "query_executor": "cube",
+        "answer_contains_any": ["60", "月结", "60 天", "60天"],
+        "answer_numbers": ["23963.00"],
+        "max_seconds": 300
+      }
+    }
+  ]
+}

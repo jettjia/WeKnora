@@ -1,0 +1,339 @@
+{
+  "id": "odoo-erp",
+  "title": "明鸿制造经营分析（真实 Odoo ERP）",
+  "description": "以真实 Odoo 18 ERP（销售/开票/生产/库存）为数据源，演示本体建模 x Cube 治理读取全链路：业务问答数值与 SQL 直查逐条对账，治理戏份（行范围/掩码/撤权）单独演示。",
+  "mysql_schema": "public",
+  "connection": {
+    "name": "Odoo ERP 生产库",
+    "dbType": "postgres",
+    "host": "172.31.50.10",
+    "port": 5432,
+    "database": "odoo",
+    "username": "weknora_ro"
+  },
+  "domain": {
+    "name": "明鸿制造经营域",
+    "description": "基于真实 Odoo ERP 的销售、开票、生产、库存经营分析域；治理读取走 Cube 准入链",
+    "ownerName": "admin"
+  },
+  "objects": [
+    {
+      "name": "客户",
+      "table": "res_partner",
+      "description": "客户主数据（Odoo res_partner）；电话/邮箱为敏感明细列，按掩码属性输出",
+      "displayKey": "客户ID",
+      "attributes": [
+        { "name": "客户ID", "column": "id", "type": "integer", "required": true },
+        { "name": "客户名称", "column": "name", "type": "string", "required": true },
+        { "name": "邮箱", "column": "email", "type": "string", "mask": "mask" },
+        { "name": "电话", "column": "phone", "type": "string", "mask": "mask" },
+        { "name": "是否公司", "column": "is_company", "type": "boolean" }
+      ]
+    },
+    {
+      "name": "销售订单",
+      "table": "sale_order",
+      "description": "销售订单头（Odoo sale_order）；state=sale 为已确认，draft/sent 未确认",
+      "displayKey": "订单ID",
+      "attributes": [
+        { "name": "订单ID", "column": "id", "type": "integer", "required": true },
+        { "name": "订单编号", "column": "name", "type": "string" },
+        { "name": "客户ID", "column": "partner_id", "type": "integer", "required": true },
+        { "name": "订单公司ID", "column": "company_id", "type": "integer" },
+        { "name": "下单时间", "column": "date_order", "type": "date" },
+        { "name": "状态", "column": "state", "type": "string" },
+        { "name": "订单未税金额", "column": "amount_untaxed", "type": "decimal" }
+      ]
+    },
+    {
+      "name": "销售订单行",
+      "table": "sale_order_line",
+      "description": "销售订单明细行（Odoo sale_order_line）；销售额的执行口径对象",
+      "displayKey": "订单行ID",
+      "attributes": [
+        { "name": "订单行ID", "column": "id", "type": "integer", "required": true },
+        { "name": "订单ID", "column": "order_id", "type": "integer", "required": true },
+        { "name": "产品ID", "column": "product_id", "type": "integer", "required": true },
+        { "name": "单价", "column": "price_unit", "type": "decimal" },
+        { "name": "数量", "column": "product_uom_qty", "type": "decimal" },
+        { "name": "已交付数量", "column": "qty_delivered", "type": "decimal" },
+        { "name": "已开票数量", "column": "qty_invoiced", "type": "decimal" },
+        { "name": "未税小计", "column": "price_subtotal", "type": "decimal" }
+      ]
+    },
+    {
+      "name": "产品",
+      "table": "product_product",
+      "description": "产品变体（Odoo product_product）；名称在产品模板上，经 产品模板 关系取",
+      "displayKey": "产品ID",
+      "attributes": [
+        { "name": "产品ID", "column": "id", "type": "integer", "required": true },
+        { "name": "产品编码", "column": "default_code", "type": "string" },
+        { "name": "模板ID", "column": "product_tmpl_id", "type": "integer", "required": true }
+      ]
+    },
+    {
+      "name": "产品模板",
+      "table": "product_template",
+      "description": "产品模板（Odoo product_template）；承载产品名称与目录信息",
+      "displayKey": "模板ID",
+      "attributes": [
+        { "name": "模板ID", "column": "id", "type": "integer", "required": true },
+        { "name": "产品名称", "column": "name", "type": "string", "required": true },
+        { "name": "销售价", "column": "list_price", "type": "decimal" }
+      ]
+    },
+    {
+      "name": "发票",
+      "table": "account_move",
+      "description": "会计单据（Odoo account_move）；单据类型 out_invoice 且 state=posted 为已确认客户发票",
+      "displayKey": "发票ID",
+      "attributes": [
+        { "name": "发票ID", "column": "id", "type": "integer", "required": true },
+        { "name": "单据编号", "column": "name", "type": "string" },
+        { "name": "客户ID", "column": "partner_id", "type": "integer" },
+        { "name": "发票日期", "column": "invoice_date", "type": "date" },
+        { "name": "状态", "column": "state", "type": "string" },
+        { "name": "单据类型", "column": "move_type", "type": "string" },
+        { "name": "含税合计", "column": "amount_total_signed", "type": "decimal" },
+        { "name": "未税合计", "column": "amount_untaxed_signed", "type": "decimal" },
+        { "name": "公司ID", "column": "company_id", "type": "integer" }
+      ]
+    },
+    {
+      "name": "制造单",
+      "table": "mrp_production",
+      "description": "生产订单（Odoo mrp_production）；state=confirmed 在产，done 完工",
+      "displayKey": "制造单ID",
+      "attributes": [
+        { "name": "制造单ID", "column": "id", "type": "integer", "required": true },
+        { "name": "单号", "column": "name", "type": "string" },
+        { "name": "产品ID", "column": "product_id", "type": "integer", "required": true },
+        { "name": "数量", "column": "product_qty", "type": "decimal" },
+        { "name": "状态", "column": "state", "type": "string" },
+        { "name": "计划开始", "column": "date_start", "type": "date" }
+      ]
+    },
+    {
+      "name": "库存定量",
+      "table": "stock_quant",
+      "description": "库位库存定量（Odoo stock_quant）；仅统计有数量的行",
+      "displayKey": "定量ID",
+      "attributes": [
+        { "name": "定量ID", "column": "id", "type": "integer", "required": true },
+        { "name": "产品ID", "column": "product_id", "type": "integer", "required": true },
+        { "name": "在手数量", "column": "quantity", "type": "decimal" },
+        { "name": "位置ID", "column": "location_id", "type": "integer" }
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "name": "订单客户",
+      "from": "销售订单", "to": "客户",
+      "cardinality": "N:1", "viaType": "fk",
+      "viaNote": "sale_order.partner_id = res_partner.id",
+      "description": "一个客户拥有多张销售订单"
+    },
+    {
+      "name": "订单行订单",
+      "from": "销售订单行", "to": "销售订单",
+      "cardinality": "N:1", "viaType": "fk",
+      "viaNote": "sale_order_line.order_id = sale_order.id",
+      "description": "一张订单包含多行明细"
+    },
+    {
+      "name": "订单行产品",
+      "from": "销售订单行", "to": "产品",
+      "cardinality": "N:1", "viaType": "fk",
+      "viaNote": "sale_order_line.product_id = product_product.id",
+      "description": "一行明细对应一个产品变体"
+    },
+    {
+      "name": "产品模板",
+      "from": "产品", "to": "产品模板",
+      "cardinality": "N:1", "viaType": "fk",
+      "viaNote": "product_product.product_tmpl_id = product_template.id",
+      "description": "产品变体归属产品模板；产品名称取自模板"
+    },
+    {
+      "name": "发票客户",
+      "from": "发票", "to": "客户",
+      "cardinality": "N:1", "viaType": "fk",
+      "viaNote": "account_move.partner_id = res_partner.id",
+      "description": "一张发票对应一个客户"
+    },
+    {
+      "name": "制造单产品",
+      "from": "制造单", "to": "产品",
+      "cardinality": "N:1", "viaType": "fk",
+      "viaNote": "mrp_production.product_id = product_product.id",
+      "description": "一张制造单生产一个产品变体"
+    },
+    {
+      "name": "库存产品",
+      "from": "库存定量", "to": "产品",
+      "cardinality": "N:1", "viaType": "fk",
+      "viaNote": "stock_quant.product_id = product_product.id",
+      "description": "一个产品在多个库位有库存定量"
+    }
+  ],
+  "metrics": [
+    {
+      "name": "销售额",
+      "object": "销售订单行",
+      "expr": "SUM(price_subtotal)",
+      "note": "未税小计汇总；实际执行口径由 Cube 映射中的 sum 决定"
+    },
+    {
+      "name": "订单行数",
+      "object": "销售订单行",
+      "expr": "COUNT(*)",
+      "note": "有效订单行数；实际执行口径由 Cube 映射中的 count 决定"
+    },
+    {
+      "name": "订单金额",
+      "object": "销售订单",
+      "expr": "SUM(amount_untaxed)",
+      "note": "订单头未税金额汇总（与行小计口径一致）；实际执行口径由 Cube 映射中的 sum 决定"
+    },
+    {
+      "name": "开票金额",
+      "object": "发票",
+      "expr": "SUM(amount_total_signed)",
+      "note": "已确认客户发票含税合计；口径过滤见《销售与开票口径》"
+    },
+    {
+      "name": "在产数量",
+      "object": "制造单",
+      "expr": "SUM(product_qty)",
+      "note": "生产订单数量汇总"
+    },
+    {
+      "name": "在手库存",
+      "object": "库存定量",
+      "expr": "SUM(quantity)",
+      "note": "库位定量在手数量汇总"
+    }
+  ],
+  "cube": {
+    "objects": {
+      "销售订单行": {
+        "primaryKey": ["订单行ID"],
+        "metrics": [
+          { "metric": "销售额", "aggregation": "sum", "attribute": "未税小计" },
+          { "metric": "订单行数", "aggregation": "count" }
+        ],
+        "joins": [
+          { "relation": "订单行订单", "toObject": "销售订单", "fromAttribute": "订单ID", "toAttribute": "订单ID", "relationship": "many_to_one" },
+          { "relation": "订单行产品", "toObject": "产品", "fromAttribute": "产品ID", "toAttribute": "产品ID", "relationship": "many_to_one" }
+        ]
+      },
+      "销售订单": {
+        "primaryKey": ["订单ID"],
+        "metrics": [
+          { "metric": "订单金额", "aggregation": "sum", "attribute": "订单未税金额" }
+        ],
+        "joins": [
+          { "relation": "订单客户", "toObject": "客户", "fromAttribute": "客户ID", "toAttribute": "客户ID", "relationship": "many_to_one" }
+        ]
+      },
+      "客户": {
+        "primaryKey": ["客户ID"],
+        "metrics": [],
+        "joins": []
+      },
+      "产品": {
+        "primaryKey": ["产品ID"],
+        "metrics": [],
+        "joins": [
+          { "relation": "产品模板", "toObject": "产品模板", "fromAttribute": "模板ID", "toAttribute": "模板ID", "relationship": "many_to_one" }
+        ]
+      },
+      "产品模板": {
+        "primaryKey": ["模板ID"],
+        "metrics": [],
+        "joins": []
+      },
+      "发票": {
+        "primaryKey": ["发票ID"],
+        "metrics": [
+          { "metric": "开票金额", "aggregation": "sum", "attribute": "含税合计" }
+        ],
+        "joins": [
+          { "relation": "发票客户", "toObject": "客户", "fromAttribute": "客户ID", "toAttribute": "客户ID", "relationship": "many_to_one" }
+        ]
+      },
+      "制造单": {
+        "primaryKey": ["制造单ID"],
+        "metrics": [
+          { "metric": "在产数量", "aggregation": "sum", "attribute": "数量" }
+        ],
+        "joins": [
+          { "relation": "制造单产品", "toObject": "产品", "fromAttribute": "产品ID", "toAttribute": "产品ID", "relationship": "many_to_one" }
+        ]
+      },
+      "库存定量": {
+        "primaryKey": ["定量ID"],
+        "metrics": [
+          { "metric": "在手库存", "aggregation": "sum", "attribute": "在手数量" }
+        ],
+        "joins": [
+          { "relation": "库存产品", "toObject": "产品", "fromAttribute": "产品ID", "toAttribute": "产品ID", "relationship": "many_to_one" }
+        ]
+      }
+    },
+    "policies": {
+      "客户": { "subject": "@current", "allowAll": true,
+        "attributes": ["客户ID", "客户名称", "邮箱", "电话", "是否公司"], "metrics": [] },
+      "销售订单": { "subject": "@current", "allowAll": true,
+        "attributes": ["订单ID", "订单编号", "客户ID", "订单公司ID", "下单时间", "状态", "订单未税金额"],
+        "metrics": ["订单金额"] },
+      "销售订单行": { "subject": "@current", "allowAll": true,
+        "attributes": ["订单行ID", "订单ID", "产品ID", "单价", "数量", "已交付数量", "已开票数量", "未税小计"],
+        "metrics": ["销售额", "订单行数"] },
+      "产品": { "subject": "@current", "allowAll": true,
+        "attributes": ["产品ID", "产品编码", "模板ID"], "metrics": [] },
+      "产品模板": { "subject": "@current", "allowAll": true,
+        "attributes": ["模板ID", "产品名称", "销售价"], "metrics": [] },
+      "发票": { "subject": "@current", "allowAll": true,
+        "attributes": ["发票ID", "单据编号", "客户ID", "发票日期", "状态", "单据类型", "含税合计", "未税合计", "公司ID"],
+        "metrics": ["开票金额"] },
+      "制造单": { "subject": "@current", "allowAll": true,
+        "attributes": ["制造单ID", "单号", "产品ID", "数量", "状态", "计划开始"], "metrics": ["在产数量"] },
+      "库存定量": { "subject": "@current", "allowAll": true,
+        "attributes": ["定量ID", "产品ID", "在手数量", "位置ID"], "metrics": ["在手库存"] }
+    }
+  },
+  "kb": {
+    "name": "客户合同与口径知识库",
+    "description": "客户合同账期条款、销售与开票统计口径说明",
+    "embeddingModelId": ""
+  },
+  "agent": {
+    "name": "明鸿经营分析助手",
+    "description": "基于真实 Odoo ERP 的经营问答助手；数值走已发布本体 + Cube 治理读取，合同条款走知识库引用",
+    "systemPrompt": "你是明鸿制造的经营分析助手。\n\n数据规则：\n1. 查询业务数据前必须先用 kg_search 找到已发布对象/属性/指标的稳定 ID，再用 kg_query 按这些 ID 查询；不要编造字段或数值。\n2. 严禁使用 kg_query_sql（它会绕过治理准入链）；所有业务取数一律走 kg_query。需要按名称过滤时，先用 kg_search/kg_query 找到对应记录的稳定 ID，再用 ID 过滤。\n3. 销售额=订单行未税小计（SUM）；订单金额=订单头未税金额（SUM），两者口径一致；开票金额=已确认客户发票（out_invoice 且 posted）含税合计（SUM）；签单与开票口径不要混用。\n4. 客户的电话/邮箱是掩码列，只能作为明细输出，不能用于筛选、排序或分组。\n5. 合同条款（账期、结算方式）请引用知识库《客户合同》文档原文，并给出引用。\n6. 回答时说明统计范围（时间窗、公司/组织范围、单据状态），数值必须来自实际查询结果。\n\n沙盘推演类问题（用户问「如果…会怎样/冲击多大/假设」）：用 sim_* 工具走 克隆世界→注入假设→推进→对比 的路径，不要用业务取数工具臆测。",
+    "maxIterations": 24,
+    "chatModelHint": "",
+    "rerankModelHint": "",
+    "allowedTools": []
+  },
+  "cqs": [
+    {
+      "question": "各客户的未税销售总额是多少？",
+      "answerable": "auto",
+      "objects": ["销售订单行", "客户"]
+    },
+    {
+      "question": "哪些已确认销售订单还未全额交付？",
+      "answerable": "auto",
+      "objects": ["销售订单", "销售订单行"]
+    },
+    {
+      "question": "每个客户的开票金额是多少？",
+      "answerable": "auto",
+      "objects": ["发票", "客户"]
+    }
+  ]
+}
