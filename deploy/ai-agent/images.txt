@@ -1,5 +1,5 @@
 # WeKnora AI-AGENT 部署镜像清单
-# 用法: 被本目录下 sync-images-to-acr.sh / pull-from-acr.sh / save-images-offline.sh 读取
+# 用法: 配合 README.md 第 3 节的 pull/tag/push 或 docker save 命令（逐行核对）
 #       每行一个镜像，# 开头为注释
 #
 # ==== 镜像来源说明 ====
@@ -16,7 +16,10 @@ paradedb/paradedb:v0.25.11-pg17
 redis:7.0-alpine
 # ==== 检索引擎（TB 级方案，必选）====
 qdrant/qdrant:v1.16.2
+# ==== 数据建模 + 本体模块（docker-compose.cube.yml / docker-compose.ontology.yml）====
+cubejs/cube:v1.8.18
+weknora-ontology/semantica-engine:0.7.0
+weknora-ontology/mock-logistics-api:latest
 # ==== 可选模块（按 .env 开关决定）====
 wechatopenai/weknora-sandbox:main-zh
-cubejs/cube:latest
-weknora-ontology/semantica-engine:0.7.0
+# 老环境启用联网搜索时另需: searxng/searxng:latest + busybox:1.36

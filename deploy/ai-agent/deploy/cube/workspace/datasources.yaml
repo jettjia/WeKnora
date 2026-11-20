@@ -1,0 +1,4 @@
+# Cube 数据源连接配置（app 容器在「数据连接」里配置时自动写入本文件）。
+# 部署包内为空骨架；服务器上首次在 UI 配置数据连接后会生成实际条目。
+# 字段: id/title/type/host/port/database/user/password
+datasources: []

@@ -1,0 +1,79 @@
+# 数据建模模块: Cube (语义层) 附加编排
+#
+# 用法 (在 WeKnora 根目录):
+#   docker compose -f docker-compose.yml -f docker-compose.cube.yml up -d
+#
+# 联动 .env (app 容器经 env_file 自动读取, 无需在此重复):
+#   CUBE_ENABLE=true
+#   CUBE_API_URL=http://cube:4000/cubejs-api/v1
+#   CUBEJS_API_SECRET=<随机串, cube 与 app 必须一致>
+#   CUBE_MODEL_DIR=/cube-workspace/model
+#   CUBE_DATASOURCES_FILE=/cube-workspace/datasources.yaml
+#
+# 安全: 禁用 dev/刷新任务, 所有数据请求验证 JWT; 不映射宿主机端口。
+# 业务库账号建议只读; deploy/cube/workspace/ 内含连接凭据 (已 gitignore),
+# 注意宿主机目录权限收窄。
+
+services:
+  cube:
+    # Release pin only: production acceptance additionally requires a verified
+    # registry digest for this exact release/platform (see deploy/cube/README.md).
+    image: cubejs/cube:v1.8.18
+    container_name: WeKnora-cube
+    environment:
+      CUBEJS_DEV_MODE: "false"
+      CUBEJS_TELEMETRY: "false"
+      CUBEJS_REFRESH_WORKER: "false"
+      CUBEJS_PRE_AGGREGATIONS_BUILDER: "false"
+      # 单进程内存队列/缓存: 本 overlay 不部署 Cube Store。默认值会要求
+      # CUBEJS_CUBESTORE_HOST/PORT 并让每次查询报错 (无 Store 的部署本就如此)。
+      CUBEJS_CACHE_AND_QUEUE_DRIVER: ${CUBEJS_CACHE_AND_QUEUE_DRIVER:-memory}
+      CUBEJS_API_SECRET: ${CUBEJS_API_SECRET:?CUBEJS_API_SECRET is required}
+      # 只用于 legacy 内部 default 编译调用; 必须精确匹配已有连接 ID。
+      CUBE_DEFAULT_DATASOURCE: ${CUBE_DEFAULT_DATASOURCE:-}
+      # 单容器双模式: 同一 Cube 同时服务语义模型 (legacy workspace) 与本体受控
+      # 执行 (governed admission)。按 token 形状分流, 两种 token 互不降级;
+      # 未开此开关时保持严格二选一 (向后兼容)。
+      CUBE_ONTOLOGY_HYBRID: ${CUBE_ONTOLOGY_HYBRID:-false}
+      # 设置后启用 governed 准入; hybrid 模式下与 legacy 共存。
+      CUBE_ONTOLOGY_ADMISSION_URL: ${CUBE_ONTOLOGY_ADMISSION_URL:-}
+      CUBE_ONTOLOGY_ADMISSION_KEY: ${CUBE_ONTOLOGY_ADMISSION_KEY:-}
+      # hybrid 模式下 governed 分支的验签密钥; 未设时回退到 CUBEJS_API_SECRET。
+      # 用它可以让 ontology 保留自己的 ONTOLOGY_CUBE_API_SECRET, 不必与语义模型统一。
+      CUBE_ONTOLOGY_JWT_SECRET: ${CUBE_ONTOLOGY_JWT_SECRET:-}
+      # cube.js 从这里读连接配置 (app 容器写入同一宿主机目录)
+      CUBE_DATASOURCES_FILE: /cube-workspace/datasources.yaml
+      # hybrid 模式下 legacy 分支的模型目录
+      CUBE_MODEL_DIR: /cube/conf/model
+    # driverFactory 需要从容器内访问宿主机上的业务库 (如本地模拟 ERP 13306)
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # 宿主直跑后端 (make dev-app) 时经 127.0.0.1:4000 访问; 仅绑定回环, 不对外暴露。
+    # 纯容器部署可删掉这两行, app 走容器网络 cube:4000。
+    ports:
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - ./deploy/cube/cube.js:/cube/conf/cube.js:ro
+      - ./deploy/cube/runtime.js:/cube/conf/runtime.js:ro
+      - ./deploy/cube/runtime-ontology.js:/cube/conf/runtime-ontology.js:ro
+      - ./deploy/cube/runtime-hybrid.js:/cube/conf/runtime-hybrid.js:ro
+      - ./deploy/cube/workspace:/cube-workspace:ro
+      - ./deploy/cube/workspace/model:/cube/conf/model:ro
+      - cube-store:/cube/conf/.cubestore
+    networks:
+      - WeKnora-network
+    restart: unless-stopped
+
+  app:
+    volumes:
+      - ./deploy/cube/workspace:/cube-workspace
+    # dbinspector 测试连接/表结构探测需从 app 容器直连业务库
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - cube
+    networks:
+      - WeKnora-network
+
+volumes:
+  cube-store:

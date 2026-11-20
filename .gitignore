@@ -3,6 +3,10 @@
 # 但不忽略特定隐藏文件和目录
 !.env.example
 !.gitignore
+# 部署模板（仅 CHANGE_ME 占位，无真实密钥；真实 .env/.env.local/.env.docker 仍被忽略）
+!deploy/ai-agent/.env.ai-agent
+!deploy/ai-agent/.env.local.ai-agent
+!deploy/ai-agent/.env.docker.ai-agent
 !.github/
 
 # 敏感文件

@@ -1,24 +1,33 @@
 #===============================================================
-# AI-AGENT 的检索引擎切换 + 大盘存储 overlay
+# AI-AGENT 的检索引擎切换 + 共享存储 overlay
 # 与官方 docker-compose.yml 合并；所有卷按「同容器内路径覆盖」原则，
 # 精确替换 base 里的命名卷（data-files / postgres-data / qdrant_data / docreader-tmp）
-# 数据全部落 /data 大盘，系统盘只放系统与镜像
+# 数据全部落集群共享卷：AI-AGENT 把 192.168.161.111:/gv0 挂在 /nfs（与 LLM-MGMT 同名同路径）
+# 系统盘只放系统与镜像
 # 注意: app 也只读挂载 docreader-tmp，两处必须指向同一个 bind 目录
 #===============================================================
 services:
-  qdrant:
+  # ---- 镜像 pin：与 images.txt / ACR 拉取清单严格一致，服务器只 pull 不 build ----
+  # （base compose 的 image 带 build: 段，本地无镜像时 compose 会转去源码构建，
+  #   无外网服务器会直接失败；显式 pin 后 compose 只认现成镜像）
+  app:
+    image: jettjia/weknora-app:v0.9.0.1
     volumes:
-      - /data/weknora/qdrant:/qdrant/storage
+      - /nfs/weknora/files:/data/files
+      - /nfs/weknora/tmp:/tmp/docreader:ro
+
+  frontend:
+    image: jettjia/weknora-ui:v0.9.0.1
+
+  docreader:
+    image: wechatopenai/weknora-docreader:latest
+    volumes:
+      - /nfs/weknora/tmp:/tmp/docreader
 
   postgres:
     volumes:
-      - /data/weknora/postgres:/var/lib/postgresql/data
+      - /nfs/weknora/postgres:/var/lib/postgresql/data
 
-  app:
+  qdrant:
     volumes:
-      - /data/weknora/files:/data/files
-      - /data/weknora/tmp:/tmp/docreader:ro
-
-  docreader:
-    volumes:
-      - /data/weknora/tmp:/tmp/docreader
+      - /nfs/weknora/qdrant:/qdrant/storage
