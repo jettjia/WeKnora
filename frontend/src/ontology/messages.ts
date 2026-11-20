@@ -230,7 +230,12 @@ const zhCN = {
       importTitle: '导入词表', importLabel: '每行一个受控概念(支持从 CSV / Turtle 粘贴)', importTip: '导入后进入草稿;引用该词表的 SHACL in 约束自动跟随', importEmpty: '请粘贴至少一行概念', termAdded: '受控概念已添加(草稿)', termDeleted: '受控概念已删除', imported: '已导入 {n} 个受控概念(草稿)',
     },
     shape: { regen: '从本体重新生成', ttl: '查看 SHACL 原文', validate: '全量校验', target: '目标概念', n: '约束数', vio: '违规数', qualityTier: '校验档位', conforms: '通过', notConforms: '未通过', srcEngine: '引擎级校验', srcBuiltin: '内置降级校验' },
-    cq: { create: '登记能力问题', pri: '优先级', cat: '分类', ok: '概念覆盖估计', part: '部分覆盖', no: '未覆盖', trace: '追溯元素' },
+    cq: { create: '登记能力问题', pri: '优先级', cat: '分类', ok: '概念覆盖估计', part: '部分覆盖', no: '未覆盖', trace: '追溯元素',
+      genBtn: '批量生成验证',
+      genReport: '本轮生成 {total} 条：通过质量门 {ok} · 阴性判废 {bad} · 数据不符 {mismatch} · 其他 {err} · 阴性捕获率 {rate}%',
+      genRemaining: '还有 {n} 条未生成，可继续点击',
+      genDone: '已为 {ok} 条能力问题生成并通过验证规格',
+      genFailed: '验证规格生成失败：请确认已发布模型与可用对话模型' },
     c1: {
       reasonUnknown: '该原因码暂无本地化说明，请按代码与上下文复核；可用「探测」补充真实证据。',
       reasons: {
@@ -740,7 +745,12 @@ const enUS: typeof zhCN = {
       importTitle: 'Import vocabulary', importLabel: 'One concept per line (paste from CSV / Turtle)', importTip: 'Imports land in the draft area; SHACL in constraints referencing this vocabulary follow automatically', importEmpty: 'Paste at least one concept', termAdded: 'Controlled concept added (draft)', termDeleted: 'Controlled concept deleted', imported: 'Imported {n} controlled concepts (draft)',
     },
     shape: { regen: 'Regenerate from ontology', ttl: 'View SHACL source', validate: 'Validate all', target: 'Target class', n: 'Constraints', vio: 'Violations', qualityTier: 'Quality tier', conforms: 'Conforms', notConforms: 'Not conforming', srcEngine: 'Engine-grade validation', srcBuiltin: 'Built-in fallback validation' },
-    cq: { create: 'Add competency question', pri: 'Priority', cat: 'Category', ok: 'Estimated concept coverage', part: 'Partial coverage', no: 'Not covered', trace: 'Traced elements' },
+    cq: { create: 'Add competency question', pri: 'Priority', cat: 'Category', ok: 'Estimated concept coverage', part: 'Partial coverage', no: 'Not covered', trace: 'Traced elements',
+      genBtn: 'Batch-generate verifications',
+      genReport: 'Generated {total}: passed gate {ok} · discarded by negative control {bad} · data mismatch {mismatch} · other {err} · negative-capture rate {rate}%',
+      genRemaining: '{n} remaining — click again to continue',
+      genDone: '{ok} competency questions now have gate-passed verification specs',
+      genFailed: 'Verification spec generation failed: check a published model and an available chat model' },
     c1: {
       reasonUnknown: 'No localized explanation exists for this reason code. Review the code in context; use Probe to add real evidence.',
       reasons: {

@@ -57,6 +57,27 @@ func (h *Handler) ProbeDomainCapabilities(c *gin.Context) {
 	h.ok(c, gin.H{"report": result, "probed": probed})
 }
 
+// GenerateCQVerifications POST /domains/:id/cqs/verification/generate
+// 批量为未配验证的 CQ 生成规格并过质量门（正向真实数据 + 阴性对照）。
+// 编辑者门禁在引擎内（cqAuthorizeEditor + UpdateCQ 双层）。
+func (h *Handler) GenerateCQVerifications(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req struct {
+		CQIDs []string `json:"cqIds"`
+	}
+	_ = c.ShouldBindJSON(&req)
+	report, err := h.engine.GenerateCQVerifications(c.Request.Context(), tenantID, userID, pathID(c), req.CQIDs)
+	if err != nil {
+		h.failCQValidation(c, err)
+		return
+	}
+	h.ok(c, report)
+}
+
 func (h *Handler) VerifyCQ(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {

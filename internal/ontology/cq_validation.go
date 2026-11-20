@@ -68,19 +68,38 @@ func (e *Engine) VerifyCQ(ctx context.Context, tenantID uint64, userID, cqID str
 		run.ErrorCode = "not_configured"
 		return e.finishCQVerification(ctx, run, userID, started)
 	}
+	if err := e.runCQValidationCore(ctx, tenantID, userID, view, workspace, spec, run, true); err != nil {
+		return nil, err
+	}
+	// 源取消后 run 仍要落库（source_error 是证据）：用不受取消影响的
+	// 有界元数据上下文收尾。
+	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer finishCancel()
+	return e.finishCQVerification(finishCtx, run, userID, started)
+}
+
+// runCQValidationCore 执行"受限读取 + 断言评估"的共享核心，原地修改 run
+//（Status/SampleRows/Checks/ErrorCode/DependencyHash）。VerifyCQ 用
+// checkFreshness=true 走完整的运行中一致性检查（发布 spec + 运行期间工作区
+// 未变）；M1 批量生成器用 false 做"生成期自检"（刚生成的 spec 还没进发布
+// 快照，stale 检查按定义不适用）。调用方负责 run 的创建、spec 解析与
+// finishCQVerification 落库。除 capabilityObjectDependencies/授权类硬错误
+// 外，其余失败都体现在 run.Status 上并正常落库。
+func (e *Engine) runCQValidationCore(ctx context.Context, tenantID uint64, userID string, view *PublishedReadView, workspace *CompetencyQuestion, spec *CQVerificationSpec, run *CQValidationRun, checkFreshness bool) error {
+	domainID := workspace.DomainID
 	run.ObjectID, run.SampleLimit = spec.ObjectID, spec.Limit
-	if err := validateCQVerificationSpec(spec, q.DomainID, view.state.Objects, view.state.Attributes); err != nil {
+	if err := validateCQVerificationSpec(spec, domainID, view.state.Objects, view.state.Attributes); err != nil {
 		run.ErrorCode = "invalid_references"
-		return e.finishCQVerification(ctx, run, userID, started)
+		return nil
 	}
 	obj, ok := view.objects[spec.ObjectID]
-	if !ok || obj.DomainID != q.DomainID {
+	if !ok || obj.DomainID != domainID {
 		run.ErrorCode = "invalid_references"
-		return e.finishCQVerification(ctx, run, userID, started)
+		return nil
 	}
 	dep, readiness, err := e.capabilityObjectDependencies(ctx, tenantID, userID, view, &obj)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	run.DependencyHash = dep
 	if readiness.Readiness != "ready" {
@@ -89,17 +108,17 @@ func (e *Engine) VerifyCQ(ctx context.Context, tenantID uint64, userID, cqID str
 			run.Status = "unsupported"
 		}
 		run.ErrorCode = readiness.Code
-		return e.finishCQVerification(ctx, run, userID, started)
+		return nil
 	}
 	attrs, err := e.cqValidationAttributes(ctx, tenantID, view, obj.ID)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	// Revalidate against stricter current masks before even forming source filters.
-	if err := validateCQVerificationSpec(spec, q.DomainID, []Object{obj}, attrs); err != nil {
+	if err := validateCQVerificationSpec(spec, domainID, []Object{obj}, attrs); err != nil {
 		run.Status = "blocked"
 		run.ErrorCode = "current_security_policy"
-		return e.finishCQVerification(ctx, run, userID, started)
+		return nil
 	}
 	attrByID := make(map[string]Attribute, len(attrs))
 	for _, a := range attrs {
@@ -111,35 +130,39 @@ func (e *Engine) VerifyCQ(ctx context.Context, tenantID uint64, userID, cqID str
 		if old, exists := filters[col]; exists && old != f.Value {
 			run.Status = "blocked"
 			run.ErrorCode = "conflicting_filters"
-			return e.finishCQVerification(ctx, run, userID, started)
+			return nil
 		}
 		filters[col] = f.Value
 	}
 	workspaceHash, _ := cqSpecHash(workspace.VerificationSpec)
 	queryCtx, cancel := context.WithTimeout(ctx, cqVerificationTimeout)
-	result, queryErr := e.QueryPublishedView(queryCtx, tenantID, userID, view, obj.ID, filters, spec.Limit, []string{q.DomainID})
+	result, queryErr := e.QueryPublishedView(queryCtx, tenantID, userID, view, obj.ID, filters, spec.Limit, []string{domainID})
 	timeoutErr := queryCtx.Err()
 	cancel()
 	// Use a bounded metadata-only finalization context after source cancellation.
 	finalCtx, finalCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer finalCancel()
-	if err := e.authorizeActionPrincipal(finalCtx, tenantID, userID, q.DomainID, GrantEditor); err != nil {
-		return nil, err
+	if checkFreshness {
+		if err := e.authorizeActionPrincipal(finalCtx, tenantID, userID, domainID, GrantEditor); err != nil {
+			return err
+		}
+		latest, err := e.repo.latestVersionMetadata(finalCtx, tenantID)
+		if err != nil {
+			return err
+		}
+		currentCQ, err := e.repo.GetCQ(finalCtx, tenantID, run.CQID)
+		if err != nil {
+			return ErrNotFound
+		}
+		currentWorkspaceHash, hashErr := cqSpecHash(currentCQ.VerificationSpec)
+		currentDep, currentReadiness, depErr := e.capabilityObjectDependencies(finalCtx, tenantID, userID, view, &obj)
+		if latest == nil || latest.ID != view.VersionID() || hashErr != nil || currentWorkspaceHash != workspaceHash || currentCQ.Question != workspace.Question || currentCQ.DomainID != workspace.DomainID || depErr != nil || currentDep != dep || currentReadiness.Readiness != "ready" {
+			run.Status = "stale"
+			run.ErrorCode = "dependencies_changed"
+			return nil
+		}
 	}
-	latest, err := e.repo.latestVersionMetadata(finalCtx, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	currentCQ, err := e.repo.GetCQ(finalCtx, tenantID, cqID)
-	if err != nil {
-		return nil, ErrNotFound
-	}
-	currentWorkspaceHash, hashErr := cqSpecHash(currentCQ.VerificationSpec)
-	currentDep, currentReadiness, depErr := e.capabilityObjectDependencies(finalCtx, tenantID, userID, view, &obj)
-	if latest == nil || latest.ID != view.VersionID() || hashErr != nil || currentWorkspaceHash != workspaceHash || currentCQ.Question != workspace.Question || currentCQ.DomainID != workspace.DomainID || depErr != nil || currentDep != dep || currentReadiness.Readiness != "ready" {
-		run.Status = "stale"
-		run.ErrorCode = "dependencies_changed"
-	} else if queryErr != nil || timeoutErr != nil || result == nil {
+	if queryErr != nil || timeoutErr != nil || result == nil {
 		run.Status = "source_error"
 		run.ErrorCode = "source_unavailable"
 		if errors.Is(timeoutErr, context.DeadlineExceeded) || errors.Is(queryErr, context.DeadlineExceeded) {
@@ -147,33 +170,33 @@ func (e *Engine) VerifyCQ(ctx context.Context, tenantID uint64, userID, cqID str
 		} else if errors.Is(timeoutErr, context.Canceled) || errors.Is(queryErr, context.Canceled) {
 			run.ErrorCode = "source_cancelled"
 		}
-	} else {
-		run.Status = "passed"
-		run.SampleRows = len(result.Rows)
-		columns := map[string]bool{}
-		for _, col := range result.Columns {
-			columns[col] = true
-		}
-		checks := make([]CQCheck, 0, len(spec.Assertions))
-		for _, a := range spec.Assertions {
-			check := CQCheck{Kind: a.Kind, AttributeID: a.AttributeID, Code: "satisfied"}
-			switch a.Kind {
-			case "non_empty":
-				check.Passed = run.SampleRows > 0
-			case "column_present":
-				check.Passed = columns[bindColumnOf(attrByID[a.AttributeID].Bind)]
-			case "sample_min_rows":
-				check.Passed = run.SampleRows >= a.Minimum
-			}
-			if !check.Passed {
-				check.Code = "assertion_not_met"
-				run.Status = "assertion_failed"
-			}
-			checks = append(checks, check)
-		}
-		run.Checks, _ = json.Marshal(checks)
+		return nil
 	}
-	return e.finishCQVerification(finalCtx, run, userID, started)
+	run.Status = "passed"
+	run.SampleRows = len(result.Rows)
+	columns := map[string]bool{}
+	for _, col := range result.Columns {
+		columns[col] = true
+	}
+	checks := make([]CQCheck, 0, len(spec.Assertions))
+	for _, a := range spec.Assertions {
+		check := CQCheck{Kind: a.Kind, AttributeID: a.AttributeID, Code: "satisfied"}
+		switch a.Kind {
+		case "non_empty":
+			check.Passed = run.SampleRows > 0
+		case "column_present":
+			check.Passed = columns[bindColumnOf(attrByID[a.AttributeID].Bind)]
+		case "sample_min_rows":
+			check.Passed = run.SampleRows >= a.Minimum
+		}
+		if !check.Passed {
+			check.Code = "assertion_not_met"
+			run.Status = "assertion_failed"
+		}
+		checks = append(checks, check)
+	}
+	run.Checks, _ = json.Marshal(checks)
+	return nil
 }
 
 func (e *Engine) finishCQVerification(ctx context.Context, run *CQValidationRun, userID string, started time.Time) (*CQValidationRun, error) {

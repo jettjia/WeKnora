@@ -569,6 +569,27 @@ export interface CQ {
   verificationSpec?: CQVerificationSpec | null
 }
 
+// M1 验证规格批量生成（质量门：正向真实数据 + 阴性对照，双过判废）。
+export interface CQGenerationOutcome {
+  cqId: string
+  question: string
+  outcome: 'verified' | 'invalid_spec' | 'negative_control_failed' | 'data_mismatch' | 'source_error' | 'generator_error'
+  reason?: string
+}
+export interface CQGenerationReport {
+  total: number
+  verified: number
+  rejectedSpec: number
+  doublePass: number
+  dataMismatch: number
+  sourceError: number
+  generatorError: number
+  captureRate: number
+  outcomes: CQGenerationOutcome[]
+}
+export const generateCQVerifications = (domainId: string, cqIds?: string[]) =>
+  post<CQGenerationReport>(`${BASE}/domains/${domainId}/cqs/verification/generate`, { cqIds })
+
 export const listCQs = (domainId: string) => get<CQ[]>(`${BASE}/domains/${domainId}/cqs`)
 export const createCQ = (b: Partial<CQ>) => post<CQ>(`${BASE}/cqs`, b)
 export const updateCQ = (id: string, b: Partial<CQ>) => put<CQ>(`${BASE}/cqs/${id}`, b)

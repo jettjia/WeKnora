@@ -233,6 +233,8 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/domains/:id/capabilities/probe", contributor, h.ProbeDomainCapabilities)
 	og.POST("/cqs/:id/verify", contributor, h.VerifyCQ)
 	og.GET("/cqs/:id/validation-runs", h.ListCQValidationRuns)
+	// M1 验证规格批量生成:引擎内 cqAuthorizeEditor 门禁,contributor 只是外层。
+	og.POST("/domains/:id/cqs/verification/generate", contributor, h.GenerateCQVerifications)
 	og.POST("/cqs", contributor, h.CreateCQ)
 	og.PUT("/cqs/:id", contributor, h.UpdateCQ)
 	og.DELETE("/cqs/:id", contributor, h.DeleteCQ)

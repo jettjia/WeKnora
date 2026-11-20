@@ -317,10 +317,17 @@
                 <div class="dw-panel">
                     <div class="dw-panel__hd">
                         <div class="dw-panel__title">{{ t('kg.dw.cqs') }} <span class="dw-pill">{{ cqs.length }}</span></div>
+                        <t-button v-if="canEdit" size="small" variant="outline" :loading="cqGenBusy" @click="generateVerifications">{{ t('kg.cq.genBtn') }}</t-button>
                         <t-button v-if="canEdit" size="small" theme="primary" @click="openCQ()">＋ {{ t('kg.cq.create') }}</t-button>
                     </div>
                     <div class="dw-panel__bd">
                         <p class="dw-hint">{{ t('kg.dw.cqHint') }}</p>
+                        <t-alert v-if="cqGenReport" :theme="cqGenReport.verified > 0 ? 'success' : 'warning'" class="dw-cqgen__report">
+                            <template #message>
+                                {{ t('kg.cq.genReport', { total: cqGenReport.total, ok: cqGenReport.verified, bad: cqGenReport.doublePass, mismatch: cqGenReport.dataMismatch, err: cqGenReport.generatorError + cqGenReport.sourceError + cqGenReport.rejectedSpec, rate: Math.round(cqGenReport.captureRate * 100) }) }}
+                                <span v-if="cqGenRemaining > 0"> · {{ t('kg.cq.genRemaining', { n: cqGenRemaining }) }}</span>
+                            </template>
+                        </t-alert>
                         <div v-for="c in cqs" :key="c.id" class="dw-cq">
                             <span><t-tag size="small" :theme="cqTheme(c.status)" :title="t('kg.c1.coverage')">{{ cqLabel(c.status) }}</t-tag></span>
                             <CQEvidence :cq="c" :can-edit="canEdit" :readiness="cqReadiness(c.id)" :refresh-key="capabilityRefresh" @verified="refreshCapabilities" />
@@ -2214,6 +2221,30 @@ async function saveCQ() {
 async function removeCQ(c: CQ) {
     await api.deleteCQ(c.id)
     await reload()
+}
+
+// ---- M1 验证规格批量生成:每批 ≤12 条(端点串行跑 LLM+正反验证),循环点到没有未配置为止 ----
+const cqGenBusy = ref(false)
+const cqGenReport = ref<api.CQGenerationReport | null>(null)
+const cqGenRemaining = ref(0)
+async function generateVerifications() {
+    if (cqGenBusy.value || !canEdit.value) return
+    cqGenBusy.value = true
+    try {
+        for (let i = 0; i < 10; i++) {
+            const report = await api.generateCQVerifications(props.domainId)
+            cqGenReport.value = report
+            await reload()
+            cqGenRemaining.value = cqs.value.filter((c) => !c.verificationSpec).length
+            if (report.total < 12 || cqGenRemaining.value === 0) break
+        }
+        const r = cqGenReport.value
+        if (r && r.verified > 0) MessagePlugin.success(t('kg.cq.genDone', { ok: r.verified }))
+    } catch {
+        MessagePlugin.error(t('kg.cq.genFailed'))
+    } finally {
+        cqGenBusy.value = false
+    }
 }
 
 // ---- 能力问题语义追溯建议(§5.5) ----

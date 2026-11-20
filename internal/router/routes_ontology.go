@@ -36,8 +36,13 @@ func RegisterOntologyCubeAdmission(r *gin.Engine) {
 }
 
 // RegisterOntologyRoutes mounts /api/v1/ontology/* when ONTOLOGY_ENABLE is set.
-func RegisterOntologyRoutes(v1 *gin.RouterGroup, db *gorm.DB, g *rbacGuards, twinRunExecutor types.TwinRunExecutor) {
+func RegisterOntologyRoutes(v1 *gin.RouterGroup, db *gorm.DB, g *rbacGuards, twinRunExecutor types.TwinRunExecutor, specGenerator ontology.CQSpecGenerator) {
 	if err := ontology.Register(v1, db, g.Viewer(), g.Contributor(), g.Admin(), twinRunExecutor); err != nil {
 		logger.Errorf(context.Background(), "[ontology] module disabled due to error: %v", err)
+		return
+	}
+	// M1：CQ 验证规格批量生成的 LLM seam；nil = 端点提示未配置生成模型。
+	if eng := ontology.Default(); eng != nil && specGenerator != nil {
+		eng.SetCQSpecGenerator(specGenerator)
 	}
 }

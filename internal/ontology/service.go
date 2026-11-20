@@ -46,6 +46,9 @@ type Engine struct {
 	// communitySummarizer 可选 LLM 社区摘要器(GraphRAG spike,community.go)。
 	// nil = 只用内置抽取式摘要,社区仍可被关键词检索命中。
 	communitySummarizer CommunitySummarizer
+	// cqSpecGenerator 可选 LLM 验证规格生成器(M1,cq_generation.go)。
+	// nil = 批量生成端点报"未配置生成模型";人工编辑规格不受影响。
+	cqSpecGenerator CQSpecGenerator
 	// 投影降级自愈(见 projection_retry_auto.go):每租户同一时刻最多一个
 	// 退避重试循环。map 懒初始化,测试手工构造的 Engine 不受影响。
 	projectionRetryMu     sync.Mutex

@@ -99,6 +99,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/models/embedding"
 	"github.com/Tencent/WeKnora/internal/models/limiter" // register built-in vendors
 	"github.com/Tencent/WeKnora/internal/models/utils/ollama"
+	"github.com/Tencent/WeKnora/internal/ontology"
 	"github.com/Tencent/WeKnora/internal/router"
 	"github.com/Tencent/WeKnora/internal/sandbox"
 	"github.com/Tencent/WeKnora/internal/sandbox/admission"
@@ -435,6 +436,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// never imports the application layer.
 	must(container.Provide(service.NewTwinAgentRunner))
 	must(container.Provide(func(r *service.TwinAgentRunner) types.TwinRunExecutor { return r }))
+
+	// OntologySpecGenerator implements the ontology module's CQSpecGenerator
+	// seam (M1): one-shot LLM completion over the tenant's chat models.
+	must(container.Provide(service.NewOntologySpecGenerator))
+	must(container.Provide(func(g *service.OntologySpecGenerator) ontology.CQSpecGenerator { return g }))
 
 	// WorkspaceCheckpointer commits the sandbox /workspace after each agent
 	// turn so session fork can roll a forked sandbox back to a given message.

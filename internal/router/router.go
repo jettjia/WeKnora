@@ -22,6 +22,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/mcpserver"
 	"github.com/Tencent/WeKnora/internal/middleware"
+	"github.com/Tencent/WeKnora/internal/ontology"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -108,6 +109,9 @@ type RouterParams struct {
 	// TwinRunExecutor runs AI twin generation without a browser. Optional:
 	// when nil the ontology module keeps only the SSE-driven path.
 	TwinRunExecutor types.TwinRunExecutor
+	// SpecGenerator 为 CQ 批量生成验证规格的 LLM seam（M1）。Optional:
+	// nil 时批量生成端点提示未配置生成模型，人工编辑不受影响。
+	SpecGenerator ontology.CQSpecGenerator
 }
 
 // NewRouter 创建新的路由
@@ -333,7 +337,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterWebSearchProviderRoutes(v1, params.WebSearchProviderHandler, params.WebSearchCredentialsHandler, rbacGuards)
 		RegisterVectorStoreRoutes(v1, params.VectorStoreHandler, rbacGuards)
 		RegisterStorageBackendRoutes(v1, params.StorageBackendHandler, rbacGuards)
-		RegisterOntologyRoutes(v1, params.DB, rbacGuards, params.TwinRunExecutor)
+		RegisterOntologyRoutes(v1, params.DB, rbacGuards, params.TwinRunExecutor, params.SpecGenerator)
 		RegisterCustomAgentRoutes(v1, params.CustomAgentHandler, rbacGuards)
 		RegisterUserFavoriteRoutes(v1, params.UserFavoriteHandler, rbacGuards)
 		RegisterSkillRoutes(v1, params.SkillHandler, rbacGuards)
