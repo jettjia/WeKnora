@@ -684,6 +684,18 @@ type WorldKpi struct {
 	Unit   string  `json:"unit"`
 	Target float64 `json:"target"` // 目标值(0=未设)
 	Op     string  `json:"op"`     // lte 越低越好 | gte 越高越好(默认)
+	// Filter 可选:聚合前按克隆实体的某属性先行过滤(如 状态 equals sale)。
+	// 没有它,"取消订单"类假设中状态变化的实体仍计入 sum,KPI 恒定不动。
+	// Attr 支持业务属性名或物理列名(与 KPI 主属性的双键兼容一致)。
+	Filter *WorldKpiFilter `json:"filter,omitempty"`
+}
+
+// WorldKpiFilter KPI 行过滤:equals/notEquals 做字符串比较(大小写不敏感),
+// gt/gte/lt/lte 做数值比较(任一侧不可数值则视为不匹配)。
+type WorldKpiFilter struct {
+	Attr  string `json:"attr"`
+	Op    string `json:"op"`   // equals|notEquals|gt|gte|lt|lte
+	Value string `json:"value"`
 }
 
 // WorldPosture 态势(世界状态卡 + 风险 TOP)。

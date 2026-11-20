@@ -91,6 +91,7 @@
         "tools_required_any": ["sim_create_world"],
         "tools_required": [],
         "tools_forbidden": ["kg_query_sql", "cube_sql", "cube_query", "cube_meta"],
+        "tool_text_contains": ["73360.5"],
         "answer_numbers": ["2500"],
         "answer_contains_any": ["73360", "73,360", "70860", "70,860", "75860", "75,860"],
         "max_seconds": 360

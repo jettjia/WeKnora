@@ -267,14 +267,22 @@ func (t *simTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 			// KPI/样本上限是世界配置的一部分:问题涉及的实体不在默认样本里时,
 			// 调大 sample_per_object;报告需要前后对比的业务数值时定义 kpis。
 			wcfg := &ontology.WorldConfig{TickMinutes: 30, SamplePerObject: 20, Origin: "agent-sim"}
-			if input.SamplePerObject > 0 && input.SamplePerObject <= 50 {
+			switch {
+			case input.SamplePerObject > 50:
+				// 超上限不静默回落:夹到 50,并在世界备注里说明
+				wcfg.SamplePerObject = 50
+			case input.SamplePerObject > 0:
 				wcfg.SamplePerObject = input.SamplePerObject
 			}
 			if len(input.Kpis) > 0 {
 				kpis := make([]ontology.WorldKpi, 0, len(input.Kpis))
 				for _, k := range input.Kpis {
-					kpis = append(kpis, ontology.WorldKpi{Name: k.Name, Object: k.Object,
-						Attr: k.Attr, Agg: k.Agg, Unit: k.Unit, Target: k.Target, Op: k.Op})
+					wk := ontology.WorldKpi{Name: k.Name, Object: k.Object,
+						Attr: k.Attr, Agg: k.Agg, Unit: k.Unit, Target: k.Target, Op: k.Op}
+					if k.Filter != nil {
+						wk.Filter = &ontology.WorldKpiFilter{Attr: k.Filter.Attr, Op: k.Filter.Op, Value: k.Filter.Value}
+					}
+					kpis = append(kpis, wk)
 				}
 				wcfg.Kpis = kpis
 			}
@@ -443,14 +451,21 @@ type SimWorldInput struct {
 	WorldID string `json:"world_id" jsonschema:"Sandbox world id from sim_create_world or sim_list_worlds"`
 }
 
+type SimWorldKpiFilterInput struct {
+	Attr  string `json:"attr" jsonschema:"Attribute to filter rows by (business name or physical column), e.g. 状态 or state"`
+	Op    string `json:"op" jsonschema:"equals|notEquals|gt|gte|lt|lte"`
+	Value string `json:"value" jsonschema:"Literal value, e.g. sale"`
+}
+
 type SimWorldKpiInput struct {
-	Name   string  `json:"name" jsonschema:"KPI display name, e.g. 签单金额"`
-	Object string  `json:"object" jsonschema:"Object name the attribute belongs to, e.g. 销售订单"`
-	Attr   string  `json:"attr" jsonschema:"Physical column name on the cloned entity, e.g. amount_untaxed"`
-	Agg    string  `json:"agg" jsonschema:"sum|count|avg"`
-	Unit   string  `json:"unit,omitempty" jsonschema:"Optional unit label, e.g. 元"`
-	Target float64 `json:"target,omitempty" jsonschema:"Optional target value (0 = unset)"`
-	Op     string  `json:"op,omitempty" jsonschema:"gte = higher is better (default) | lte = lower is better"`
+	Name   string                 `json:"name" jsonschema:"KPI display name, e.g. 签单金额"`
+	Object string                 `json:"object" jsonschema:"Object name the attribute belongs to, e.g. 销售订单"`
+	Attr   string                 `json:"attr" jsonschema:"Physical column name on the cloned entity, e.g. amount_untaxed"`
+	Agg    string                 `json:"agg" jsonschema:"sum|count|avg"`
+	Unit   string                 `json:"unit,omitempty" jsonschema:"Optional unit label, e.g. 元"`
+	Target float64                `json:"target,omitempty" jsonschema:"Optional target value (0 = unset)"`
+	Op     string                 `json:"op,omitempty" jsonschema:"gte = higher is better (default) | lte = lower is better"`
+	Filter *SimWorldKpiFilterInput `json:"filter,omitempty" jsonschema:"Optional row filter applied BEFORE aggregation, e.g. {attr: 状态, op: equals, value: sale} so cancel/void rows stop counting into the KPI"`
 }
 
 // SimKpiList tolerates models that serialize the array as a JSON string
@@ -532,7 +547,7 @@ var simCreateWorldTool = BaseTool{
 - ANSWER CONTRACT: the user only reads your final text, not tool outputs. The final answer MUST contain ① a direct conclusion for the question ② key before/after numbers from sim_compare ③ the causal chain (L1 direct hypothesis/action effects vs L2 rule propagation, naming triggered rules) ④ concrete business recommendations (what to do next: reorder, reschedule production, approve, mitigate…) ⑤ the statement that this is sandbox simulation output with zero writes to the source database. Never reply with a mere narration of tool calls ("我创建了世界/我注入了…").
 - Housekeeping: creating a new sandbox archives your earlier agent what-if worlds in the same domain (they stay read-only); the active list keeps only the latest.
 - sample_per_object: raise to 50 when the user names a specific entity (order/customer/product) — the default sample of 20 may not contain it; if after creation the entity is still missing, SAY SO and ask to proceed without it or answer via kg_query, never substitute a "similar" entity silently.
-- kpis: define the business numbers the question needs (e.g. 签单金额 = sum of 销售订单.amount_untaxed) so sim_compare/sim_report can show before/after deltas; attrs use physical column names on cloned entities.
+- kpis: define the business numbers the question needs (e.g. 签单金额 = sum of 销售订单.amount_untaxed) so sim_compare/sim_report can show before/after deltas; attrs use physical column names on cloned entities. For cancel/void-type hypotheses ALWAYS add a filter so changed-state rows leave the KPI (e.g. {attr: 状态, op: equals, value: sale}); unknown object/attr names are rejected at world creation.
 - Returns worldId plus baselineCheckpointId: pass that id to sim_compare as "a" to compute the impact of everything you did after creation.`,
 	schema: utils.GenerateSchema[SimCreateWorldInput](),
 }

@@ -41,8 +41,11 @@ func parseWorldConfig(raw types.JSON) WorldConfig {
 	if len(raw) > 0 {
 		_ = json.Unmarshal(raw, &cfg)
 	}
-	if cfg.SamplePerObject <= 0 || cfg.SamplePerObject > sandboxMaxSample {
+	if cfg.SamplePerObject <= 0 {
 		cfg.SamplePerObject = sandboxDefaultSample
+	} else if cfg.SamplePerObject > sandboxMaxSample {
+		// 超上限夹到上限,不静默回落默认值(调用方明确要大样本时,给到能给的更大样本)
+		cfg.SamplePerObject = sandboxMaxSample
 	}
 	if cfg.TickMinutes <= 0 {
 		cfg.TickMinutes = sandboxTickMinutes
@@ -60,6 +63,51 @@ func (e *Engine) sandboxAudit(ctx context.Context, tenantID uint64, userID, acti
 }
 
 // ---- 数值/匹配工具 ----
+
+// sandboxKpiFilterPass KPI 行过滤:attr 支持物理列名(经 colMap)与业务属性名双键;
+// equals/notEquals 字符串大小写不敏感比较,gt/gte/lt/lte 数值比较(任一侧不可数值
+// 或实体缺该属性 → 视为不匹配,避免被过滤的行悄悄混进 KPI)。
+func sandboxKpiFilterPass(attrs map[string]any, colMap map[string]string, object string, f *WorldKpiFilter) bool {
+	if f == nil || strings.TrimSpace(f.Attr) == "" {
+		return true
+	}
+	raw, ok := attrs[colMap[object+"."+f.Attr]]
+	if !ok {
+		raw, ok = attrs[f.Attr]
+	}
+	if !ok {
+		return false
+	}
+	op := strings.ToLower(strings.TrimSpace(f.Op))
+	want := strings.TrimSpace(f.Value)
+	sv := strings.TrimSpace(fmt.Sprintf("%v", raw))
+	switch op {
+	case "equals", "notequals":
+		eq := strings.EqualFold(sv, want)
+		if op == "equals" {
+			return eq
+		}
+		return !eq
+	case "gt", "gte", "lt", "lte":
+		fv, ok1 := toFloat(raw)
+		tv, err2 := strconv.ParseFloat(want, 64)
+		if !ok1 || err2 != nil {
+			return false
+		}
+		switch op {
+		case "gt":
+			return fv > tv
+		case "gte":
+			return fv >= tv
+		case "lt":
+			return fv < tv
+		default:
+			return fv <= tv
+		}
+	default:
+		return false
+	}
+}
 
 func toFloat(v any) (float64, bool) {
 	switch x := v.(type) {
@@ -168,6 +216,8 @@ func (e *Engine) CreateWorld(ctx context.Context, tenantID uint64, userID string
 
 	objs, _ := e.repo.ListObjects(ctx, tenantID, domainID)
 	cloneTargets := []Object{}
+	// KPI 校验索引:对象名 → {业务属性名, 物理列名} 全集
+	kpiAttrSets := map[string]map[string]bool{}
 	for _, o := range objs {
 		if o.Status != ObjectPublished {
 			continue
@@ -179,9 +229,37 @@ func (e *Engine) CreateWorld(ctx context.Context, tenantID uint64, userID string
 				break
 			}
 		}
+		set := kpiAttrSets[o.Name]
+		if set == nil {
+			set = map[string]bool{}
+			kpiAttrSets[o.Name] = set
+		}
+		for _, a := range attrs {
+			if n := strings.TrimSpace(a.Name); n != "" {
+				set[n] = true
+			}
+			if c := physicalColumnOf(a.Bind); c != "" {
+				set[c] = true
+			}
+		}
 	}
 	if len(cloneTargets) == 0 {
 		return nil, fmt.Errorf("域内没有已发布且绑定物理字段的对象,无法构建世界")
+	}
+	// KPI 定义点名校验:对象/属性写错时拒绝建世界,而不是静默聚合出 0。
+	if cfg != nil {
+		for _, k := range cfg.Kpis {
+			set, ok := kpiAttrSets[strings.TrimSpace(k.Object)]
+			if !ok {
+				return nil, fmt.Errorf("KPI「%s」的对象「%s」不存在或未发布", k.Name, k.Object)
+			}
+			if !set[strings.TrimSpace(k.Attr)] {
+				return nil, fmt.Errorf("KPI「%s」的属性「%s」在对象「%s」上不存在(用业务属性名或物理列名)", k.Name, k.Attr, k.Object)
+			}
+			if k.Filter != nil && strings.TrimSpace(k.Filter.Attr) != "" && !set[strings.TrimSpace(k.Filter.Attr)] {
+				return nil, fmt.Errorf("KPI「%s」的过滤属性「%s」在对象「%s」上不存在", k.Name, k.Filter.Attr, k.Object)
+			}
+		}
 	}
 
 	w := &SimulationWorld{
@@ -949,6 +1027,15 @@ func (e *Engine) sandboxObjectDegree(ctx context.Context, tenantID uint64, domai
 }
 
 // sandboxAttrColMap 业务属性名 → 物理列名(按域对象属性表;克隆 attrs 键=物理列)。
+// physicalColumnOf 从三段式绑定 "connection.table.column" 取物理列名;非三段返回空。
+func physicalColumnOf(bind string) string {
+	parts := strings.Split(strings.TrimSpace(bind), ".")
+	if len(parts) == 3 {
+		return parts[2]
+	}
+	return ""
+}
+
 func (e *Engine) sandboxAttrColMap(ctx context.Context, w *SimulationWorld) map[string]string {
 	colMap := map[string]string{}
 	objs, _ := e.repo.ListObjects(ctx, w.TenantID, w.DomainID)
@@ -1056,6 +1143,9 @@ func (e *Engine) sandboxRecompute(ctx context.Context, w *SimulationWorld) {
 				}
 				attrs := map[string]any{}
 				_ = json.Unmarshal(ent.Attrs, &attrs)
+				if !sandboxKpiFilterPass(attrs, colMap, k.Object, k.Filter) {
+					continue
+				}
 				cnt++
 				// 双键兼容:生产克隆键=物理列名,测试/直查克隆键=业务属性名
 				if f, ok := toFloat(attrs[col]); ok {
