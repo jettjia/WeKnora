@@ -70,6 +70,7 @@ docker pull redis:7.0-alpine
 docker pull qdrant/qdrant:v1.16.2
 docker pull wechatopenai/weknora-docreader:latest
 docker pull wechatopenai/weknora-sandbox:main
+docker tag  wechatopenai/weknora-sandbox:main wechatopenai/weknora-sandbox:main-zh   # 国内源定制版命名,漏了这行 tag 会报 no such image
 docker pull cubejs/cube:latest
 
 # 逐个打 tag + 推送（9 个镜像）
@@ -104,7 +105,22 @@ docker pull $REGISTRY/$NAMESPACE/jettjia/weknora-app:v0.9.0.1
 docker tag  $REGISTRY/$NAMESPACE/jettjia/weknora-app:v0.9.0.1 jettjia/weknora-app:v0.9.0.1
 docker pull $REGISTRY/$NAMESPACE/jettjia/weknora-ui:v0.9.0.1
 docker tag  $REGISTRY/$NAMESPACE/jettjia/weknora-ui:v0.9.0.1 jettjia/weknora-ui:v0.9.0.1
-# ……其余镜像同样两行（pull + tag），模式一致，共 9 个
+docker pull $REGISTRY/$NAMESPACE/wechatopenai/weknora-docreader:latest
+docker tag  $REGISTRY/$NAMESPACE/wechatopenai/weknora-docreader:latest wechatopenai/weknora-docreader:latest
+docker pull $REGISTRY/$NAMESPACE/paradedb/paradedb:v0.25.11-pg17
+docker tag  $REGISTRY/$NAMESPACE/paradedb/paradedb:v0.25.11-pg17 paradedb/paradedb:v0.25.11-pg17
+docker pull $REGISTRY/$NAMESPACE/redis:7.0-alpine
+docker tag  $REGISTRY/$NAMESPACE/redis:7.0-alpine redis:7.0-alpine
+docker pull $REGISTRY/$NAMESPACE/qdrant/qdrant:v1.16.2
+docker tag  $REGISTRY/$NAMESPACE/qdrant/qdrant:v1.16.2 qdrant/qdrant:v1.16.2
+docker pull $REGISTRY/$NAMESPACE/wechatopenai/weknora-sandbox:main-zh
+docker tag  $REGISTRY/$NAMESPACE/wechatopenai/weknora-sandbox:main-zh wechatopenai/weknora-sandbox:main-zh
+docker pull $REGISTRY/$NAMESPACE/cubejs/cube:latest
+docker tag  $REGISTRY/$NAMESPACE/cubejs/cube:latest cubejs/cube:latest
+docker pull $REGISTRY/$NAMESPACE/weknora-ontology/semantica-engine:0.7.0
+docker tag  $REGISTRY/$NAMESPACE/weknora-ontology/semantica-engine:0.7.0 weknora-ontology/semantica-engine:0.7.0
+
+# 核对：docker images 应看到 9 个原始名镜像（3.3 节末尾有核对清单）
 ```
 
 ### 3.3 路线 B：离线 tar（AI-AGENT 完全无外网时）
