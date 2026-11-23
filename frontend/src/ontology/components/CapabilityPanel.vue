@@ -17,8 +17,8 @@
             <p v-if="source === 'workspace'" class="dw-hint capability-warning">{{ t('kg.c1.workspaceWarning') }}</p>
             <!-- 建模完整度五维 + 待办问题由父组件经此插槽并入（一个面板一个口径） -->
             <slot name="health" />
-            <p v-if="loading" aria-live="polite">{{ t('kg.c1.loading') }}</p>
-            <p v-else-if="failed" role="alert">{{ t('kg.c1.unavailable') }}</p>
+            <!-- 加载占位文案去掉:概览页里裸文本"正在读取元数据…"晾住观感差,加载完自然渲染;失败仍有下方告警 -->
+            <p v-if="failed" role="alert">{{ t('kg.c1.unavailable') }}</p>
             <template v-else-if="report">
                 <p class="dw-hint">{{ t('kg.c1.source') }}: {{ t('kg.c1.' + report.source) }} · {{ report.modelVersion || '—' }} · {{ report.checkedAt }}</p>
                 <div v-for="item in items" :key="item.kind + ':' + item.id" class="capability-item">
