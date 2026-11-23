@@ -92,3 +92,24 @@ func ReconcileCountSQL(o ObjectSpec) (string, error) {
 func ObjectHasRowsSQL(o ObjectSpec) string {
 	return "SELECT COUNT(*) AS reconcile_value FROM (SELECT 1 FROM " + quotedTable(o) + " LIMIT 1) s"
 }
+
+// WhereProbeSQL answers "does the CANDIDATE row domain hold any row right now"
+// with one bounded query (R7 验收修订): publish-time gates must judge the where
+// being published, not a profile computed under a previous where — stale
+// hit_rows both missed empty intersections (two valid values, empty AND) and
+// hard-blocked correct wheres after a bad publish. Empty where → error: the
+// probe exists only for objects that declare a row domain.
+func WhereProbeSQL(o ObjectSpec) (string, error) {
+	if len(o.Where) == 0 {
+		return "", fmt.Errorf("where probe: object %q declares no row domain", o.ID)
+	}
+	attrs := map[string]AttributeSpec{}
+	for _, a := range o.Attributes {
+		attrs[a.ID] = a
+	}
+	condition, err := scopeConditionSQL(o, o.Where, attrs, false)
+	if err != nil {
+		return "", fmt.Errorf("where probe: %w", err)
+	}
+	return "SELECT COUNT(*) AS reconcile_value FROM (SELECT 1 FROM " + quotedTable(o) + " WHERE " + condition + " LIMIT 1) s", nil
+}

@@ -254,6 +254,7 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/versions/:id/cube-verify", contributor, h.VerifyCubePublication)
 	og.GET("/versions/:id/cube-status", h.CubePublicationStatus)
 	og.GET("/metric-baselines", h.GetMetricBaselines)
+	og.POST("/profiles/refresh", contributor, h.RefreshSemanticProfiles)
 	// 数据连接（读 viewer；写 contributor；删除 admin）
 	og.GET("/connections", h.ListConnections)
 	og.GET("/connections/for-picker", h.ConnectionsForPicker)

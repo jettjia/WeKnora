@@ -494,6 +494,9 @@ func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog
 			logger.Warnf(ctx, "[ontology] publish change-scope diff unavailable, gating all objects: %v", diffErr)
 		}
 		findings := e.computeSemanticFindings(ctx, tenantID, snap, changedObjects)
+		// G2a 实时探测(R7 修订):变更对象的候选 where 对源库做有界 EXISTS,
+		// 空交集硬拦 —— 旧画像 hit_rows 不再参与该判定。
+		findings.Blockers = append(findings.Blockers, e.probeChangedWhereDomains(ctx, tenantID, snap, changedObjects)...)
 		persistedAcks, ackErr := r.ListWarningAcks(ctx, tenantID, ackHash)
 		if ackErr != nil {
 			logger.Warnf(ctx, "[ontology] publish persisted acks unavailable: %v", ackErr)

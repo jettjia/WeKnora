@@ -123,7 +123,7 @@ GROUP BY "col" ORDER BY c DESC LIMIT 33;
 
 | 闸 | 条件 | 动作 | 内容 |
 |---|---|---|---|
-| G2a 行域恒空 | where 声明且 `hit_rows=0`（采样>0、新鲜、无截断歧义） | **硬拦** | `行域恒空：where 命中 0/采样 N 行` |
+| G2a 行域恒空 | where 声明且发布期实时探测（`WhereProbeSQL` 有界 EXISTS）为 0 行（R7 修订：判定候选 where 本身，不依赖画像 hit_rows；源不可达降级不拦） | **硬拦** | `行域恒空（实时探测）：候选 where 与源数据交集为 0 行` |
 | G2b scope 值域 | scope/where 的 `values` 存在值 ∉ 画像 distinct 集合；`distinct_in_sample ≤ 32`（未截断时集合完整可信）；仅 string 列 | **硬拦**（同前置） | `值 'sela' 不在 状态 列实际取值 {draft,sale,cancel} 中` |
 | G3a 口径未声明 | 对象含聚合度量，且存在被 join 引用的低基数 string 列（distinct≤32）未被任何 where/scope 引用 | **强制确认（v4，替代软提示）** | BindingWarnings 列出取值分布；**发布请求必须携带 `acknowledgedWarnings`** 才能通过（见下） |
 | G3b 命中率披露 | 对象声明了 where：命中率与声明外 top 取值写入 BindingWarnings | **随 G3a 一并强制确认** | `行域命中率 37%；声明外取值 out_refund(21%)…` |
@@ -189,6 +189,27 @@ GROUP BY "col" ORDER BY c DESC LIMIT 33;
 | R4 | 同快照连续发布 | 不重复索要 ack（`ontology_warning_acks` 命中） |
 | R5 | 断网模拟画像失败 | `ontology_profile_runs.status=error` + 发布时 G2c 警告（不再静默） |
 | R6 | 口径作用域聚合为 0（如 where 值过滤空集）而表有行 | 基线 `status=zero_scope_suspect`，对账仍可比、不阻塞 |
+
+#### 4.6.2 R7 复测修订（2026-11-23 验收方补充用例，已实施）
+
+> **R7 击穿与卡死（验收方实测）**：`where=[单据类型=out_invoice, 状态=draft]` 两值各自
+> 合法（G2b 放行）但交集为空 → 旧实现放行（G2a 拿上一版画像的 hit_rows 判定，判的不是
+> 候选 where）；坏发布后画像按恒空 where 重算，恢复正确 where 反被「行域恒空」永久拦死
+> （ack 救不了 blocker），只能改库。**修订**：G2a 改为发布期实时探测——对变更集内声明了
+> 行域的对象，用候选 where 对源库做一次有界 EXISTS（`cubemodel.WhereProbeSQL`），0 行硬拦；
+> 探测失败（源不可达）降级不拦。旧画像 hit_rows 不再参与行域判定。重画像入口
+> `POST /ontology/profiles/refresh`（body `{"objectIds":[…]}` 缺省=全部映射对象，异步，
+> 结果看 `ontology_profile_runs`）杜绝"只能改库"的运维陷阱。
+> **G2c 触发条件写死**：仅对**本次变更范围内**的评估对象生效——仅删画像而规格未变的发布
+> 不触发（复测方实测 200 与此一致）；规格变更 + 无新鲜画像才警告。豁免：`ontology_profile_runs`
+> 该对象 `status=skipped`（非 DB 源等画像永不可用者）。
+
+| # | 操作 | 期望 |
+|---|---|---|
+| A12 | 合法值 + 空交集（where=[out_invoice, 状态=draft] 且源无此组合）→ publish | 422 G2a「行域恒空（实时探测）」，ack 无效（机械错不接受确认） |
+| A13 | 被 A12 拦后恢复正确 where → publish | 200（无旧画像反判，不卡死） |
+| A14 | 仅删画像、规格不变 → publish | 200 无 G2c（触发条件=变更范围内）；规格变更 + 删画像 → 422 G2c |
+| A15 | `POST /ontology/profiles/refresh`（全量/指定对象） | 受理并异步重建，`ontology_profile_runs` 出现新记录；画像未启用时明确报错 |
 
 ### 4.7 P0 改动面
 

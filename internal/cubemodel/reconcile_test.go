@@ -80,3 +80,20 @@ func TestReconcileSQLRejectsInvalidSpecs(t *testing.T) {
 		t.Fatal("unknown where attribute must error")
 	}
 }
+
+func TestWhereProbeSQL(t *testing.T) {
+	o := sample().Objects[0]
+	o.Where = []ScopeFilterSpec{{AttributeID: "flag", Operator: "equals", Values: []string{"out_invoice"}}}
+	got, err := WhereProbeSQL(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 有界:内层 LIMIT 1;判定对象是候选 where 本身(裸列,非 Cube 引用)。
+	want := "SELECT COUNT(*) AS reconcile_value FROM (SELECT 1 FROM `Sales`.`Order` WHERE `Flag` = 'out_invoice' LIMIT 1) s"
+	if got != want {
+		t.Fatalf("probe mismatch:\n got %s\nwant %s", got, want)
+	}
+	if _, err := WhereProbeSQL(sample().Objects[0]); err == nil {
+		t.Fatal("probe without a row domain must error")
+	}
+}

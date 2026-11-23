@@ -508,6 +508,30 @@ func (e *Engine) RequestSemanticProfiles(tenantID uint64, objectIDs []string) {
 	}
 }
 
+// RequestProfileRefresh is the on-demand re-profiling entry (A15 验收修订):
+// the operator escape hatch so a stale/failed/stuck profile never requires SQL
+// surgery. Empty objectIDs = every cube-mapped object of the tenant.
+func (e *Engine) RequestProfileRefresh(ctx context.Context, tenantID uint64, objectIDs []string) (int, error) {
+	if !loadSemanticProfileConfig().Enabled {
+		return 0, invalidInput("语义画像未启用（ONTOLOGY_SEM_PROFILE）")
+	}
+	if e.profileJobs == nil {
+		return 0, invalidInput("语义画像调度未运行")
+	}
+	if len(objectIDs) == 0 {
+		mappings, err := e.repo.ListCubeObjectMappings(ctx, tenantID, "")
+		if err != nil {
+			return 0, err
+		}
+		objectIDs = make([]string, 0, len(mappings))
+		for _, m := range mappings {
+			objectIDs = append(objectIDs, m.ObjectID)
+		}
+	}
+	e.RequestSemanticProfiles(tenantID, objectIDs)
+	return len(objectIDs), nil
+}
+
 func (e *Engine) profileAllTenants(ctx context.Context) {
 	var tenantIDs []uint64
 	if err := e.repo.DB().WithContext(ctx).Model(&Object{}).

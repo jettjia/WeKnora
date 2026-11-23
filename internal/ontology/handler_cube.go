@@ -117,6 +117,35 @@ func (h *Handler) GetMetricBaselines(c *gin.Context) {
 	h.ok(c, gin.H{"versionId": view.versionID, "baselines": rows})
 }
 
+// RefreshSemanticProfiles schedules re-profiling on demand (A15): body
+// {"objectIds":[...]} targets specific objects; empty body covers every mapped
+// object of the tenant. Asynchronous by contract — poll ontology_profile_runs
+// for per-object outcomes.
+func (h *Handler) RefreshSemanticProfiles(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var body struct {
+		ObjectIDs []string `json:"objectIds,omitempty"`
+	}
+	if c.Request.Body != nil && c.Request.ContentLength > 0 {
+		raw, err := io.ReadAll(io.LimitReader(c.Request.Body, 4*1024))
+		if err != nil || json.Unmarshal(raw, &body) != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+			return
+		}
+	}
+	scheduled, err := h.engine.RequestProfileRefresh(c.Request.Context(), tenantID, body.ObjectIDs)
+	if err != nil {
+		logger.Warnf(c.Request.Context(), "[ontology] profile refresh rejected: %v", err)
+		h.failCube(c, err)
+		return
+	}
+	h.ok(c, gin.H{"scheduled": scheduled, "mode": "async"})
+}
+
 // Mapping definitions are authoring metadata, not a viewer read API.
 func (h *Handler) GetCubeObjectMapping(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)

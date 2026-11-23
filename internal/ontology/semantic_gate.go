@@ -96,11 +96,9 @@ func (e *Engine) computeSemanticFindings(ctx context.Context, tenantID uint64, s
 				findings.merge(checkScopeValues(spec, f.AttributeID, f.Values, profiles, specAttr, attrName))
 			}
 		}
-		for _, f := range spec.Where {
-			if blocker := checkWhereEmpty(spec, f, profiles, specAttr, attrName); blocker != nil {
-				findings.Blockers = append(findings.Blockers, *blocker)
-			}
-		}
+		// G2a 行域恒空改由发布期实时探测承担(probeChangedWhereDomains):
+		// 旧画像 hit_rows 是上一版 where 的产物,拿来校验新 where 既漏掉
+		// 「合法值空交集」(R7)又会反向卡死正确映射。
 		if len(spec.Metrics) == 0 {
 			continue
 		}
@@ -162,26 +160,8 @@ func (f *semanticFindings) merge(blocker *Blocker) {
 	}
 }
 
-// checkWhereEmpty 硬拦:声明了 where 的对象,画像采样>0 且命中 0(行域恒空)。
-func checkWhereEmpty(spec cubemodel.ObjectSpec, f cubemodel.ScopeFilterSpec, profiles map[string]ColumnProfile, specAttr map[string]cubemodel.AttributeSpec, attrName map[string]string) *Blocker {
-	profile, ok := profiles[f.AttributeID]
-	if !ok {
-		// 该属性无画像:用同对象任意画像(行域对全对象生效,命中率一致)。
-		for _, p := range profiles {
-			profile = p
-			ok = true
-			break
-		}
-	}
-	if !ok || profile.SampleRows == 0 || profile.HitRows > 0 {
-		return nil
-	}
-	return &Blocker{
-		Section: "cube", Name: spec.Name, GoTo: "objects", ID: spec.ID,
-		Reason: fmt.Sprintf("行域恒空：where 命中 0/采样 %d 行（属性「%s」），请检查取值拼写或列语义",
-			profile.SampleRows, attrNameOr(f.AttributeID, specAttr, attrName)),
-	}
-}
+// checkWhereEmpty 已删除(R7 修订):画像 hit_rows 反映的是「画像时刻的 where」,
+// 发布时校验候选 where 必须实时探测 —— 见 probeChangedWhereDomains。
 
 // checkScopeValues 硬拦:scope/where 声明的值不在列的实际取值集合中。仅在画像
 // 完整(未截断)时判定;截断集合不完整,可能漏掉罕见真实取值,不硬拦。
@@ -260,6 +240,72 @@ func hitRateWarning(spec cubemodel.ObjectSpec, profiles map[string]ColumnProfile
 		Text: fmt.Sprintf("对象「%s」行域命中率 %d%%（%d/%d，属性「%s」）；声明外取值 %s 已按口径排除",
 			spec.Name, hit*100/sample, hit, sample, attr, strings.Join(parts, ", ")),
 	}
+}
+
+// probeChangedWhereDomains G2a(R7 修订):对本次发布变更集内声明了行域的对象,
+// 用候选 where 对源库做一次有界 EXISTS 探测 —— 「值都在值域里但交集为空」和
+// 「坏发布后旧画像反向卡死正确 where」都由此堵死:判定对象是正在发布的 where
+// 本身,不是上一版 where 算出来的画像。探测失败(源不可达等)降级不拦:连接故障
+// 由基线预步与画像台账暴露,门禁只对"确定的事实"硬拦。
+func (e *Engine) probeChangedWhereDomains(ctx context.Context, tenantID uint64, snap *elementState, scope map[string]bool) []Blocker {
+	blockers := []Blocker{}
+	if !semanticGateEnabled() || snap == nil || snap.Cube == nil {
+		return blockers
+	}
+	cfg := loadSemanticProfileConfig()
+	attrByID := map[string]Attribute{}
+	for _, a := range snap.Attributes {
+		attrByID[a.ID] = a
+	}
+	open := e.dbReadOpen
+	if open == nil {
+		open = e.openDBRead
+	}
+	for _, spec := range snap.Cube.Spec.Objects {
+		if scope != nil && !scope[spec.ID] || len(spec.Where) == 0 {
+			continue
+		}
+		connName := ""
+		for _, a := range spec.Attributes {
+			if attr, ok := attrByID[a.ID]; ok && attr.Bind != "" {
+				if parts := strings.SplitN(attr.Bind, ".", 3); len(parts) == 3 {
+					connName = parts[0]
+					break
+				}
+			}
+		}
+		if connName == "" {
+			continue
+		}
+		conn, err := e.repo.GetConnectionByName(ctx, tenantID, connName)
+		if err != nil || conn == nil || conn.Kind != ConnKindDB {
+			continue
+		}
+		db, cleanup, err := open(ctx, conn)
+		if err != nil {
+			continue // 源不可达:降级,不在此拦
+		}
+		probe, err := cubemodel.WhereProbeSQL(spec)
+		if err != nil {
+			cleanup()
+			continue
+		}
+		pctx, pcancel := context.WithTimeout(ctx, cfg.Timeout)
+		var row struct{ ReconcileValue *string }
+		qerr := db.WithContext(pctx).Raw(probe).Scan(&row).Error
+		pcancel()
+		cleanup()
+		if qerr != nil || row.ReconcileValue == nil {
+			continue // 探测失败同样是"不知道",不是"恒空"
+		}
+		if n, ok := reconcileFloat(*row.ReconcileValue); ok && n == 0 {
+			blockers = append(blockers, Blocker{
+				Section: "cube", Name: spec.Name, GoTo: "objects", ID: spec.ID,
+				Reason: "行域恒空（实时探测）：候选 where 与源数据交集为 0 行，发布后任何聚合都不会命中；请检查取值组合或列语义",
+			})
+		}
+	}
+	return blockers
 }
 
 // ---- 确认校验 ----
