@@ -377,3 +377,29 @@ dbt manifest 导入（models→对象草稿、metrics→度量契约草稿、exp
 | ⚑4 排序 | 维持：三闸拦 I1/I2/I3，Binding 一条不拦（评审同意） |
 | 事实分歧 B6 | **评审 agent 正确**：metadata 已含 RowScope（cube_query.go:60），v4 基线与计划 schema 已对齐 |
 | 事实分歧 B9 | **v3 命令正确**，评审 agent 查错路径：包在 `internal/ontology/dbinspector`；v4 已标全路径（B9） |
+
+---
+
+## 13. 试点冻结与验收单（2026-11-23 拍板:停止改,开始生产）
+
+**分档判定**（验收方,以证据为准）:T0 内部演示/受控 POC ✅ 已足够;T1 单客户试点(只读、
+单域、有值守)补 3 件卫生工作后可启动;T2 对外交付/过安全评审的差距是**交付工程**
+(组授权、SSO、容量/并发验证、RTO/RPO 演练、runbook),不加产品分,没有就签不了合同。
+
+**已完成的 T1 卫生包**:
+| # | 项 | 落点 |
+|---|---|---|
+| 1 | 出站 TLS 默认校验(安全默认倒正,自签源显式 opt-out) | `insecureTLS` + `ONTOLOGY_ALLOW_INSECURE_TLS` |
+| 2 | 备份/恢复脚本 + 实弹演练(恢复到一次性库:50 对象/81 版本/338 画像完整) | `deploy/ontology/ops/{backup,restore}.sh` |
+| 3 | 聚合健康端点(public healthz)+ 可 cron 检查脚本 | `/api/v1/ontology/healthz` + `ops/check.sh` |
+| 债 | 行动运行保留(终态超期清,非终态不动) + 投影自愈测试窗 5s→20s | `StartRetentionWorker` + 测试 |
+
+**冻结规则**:功能冻结(P2-③ 派生/effectivePolicy、P3 core/dbt/semantic_health 一律挂起,
+等试点反馈;N:1 多源、策略代数、OWL 推理维持 §8 不做);只修试点暴露的 bug。
+
+**试点验收单**(写死,4 周后对账):
+- 20 道真实业务问题 ≥ 18 对(答案以客户源库为准,不接受"模型说得通");
+- 5 个治理场景全过:双角色行域、掩码、403 越权、禁止自批、空口径 422;
+- P95 查询延迟 ≤ 60s(含治理链路);
+- 运行卫生:每日备份成功、check.sh 告警为零误报、恢复演练一次通过;
+- 期间只记录不排新功能;通过 = "生产可用"成立,不通过 = 用失败清单决定下一步。

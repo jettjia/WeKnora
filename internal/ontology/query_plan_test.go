@@ -285,3 +285,22 @@ func TestDeleteExpiredActionRuns(t *testing.T) {
 	}
 	require.True(t, statuses[RunPending] && statuses[RunExecuting] && statuses[RunSuccess])
 }
+
+// T1 卫生 #3:聚合健康——sqlite 引擎下 postgres 可探、cube/engine 未配置记 disabled。
+func TestHealthReport(t *testing.T) {
+	e, _ := newTestEngine(t)
+	// 环境无关:本机 shell 可能导出 ONTOLOGY_ENGINE_URL(指向真实容器),
+	// 单测固定为未配置,只验证探针骨架。
+	e.cfg.EngineURL = ""
+	e.cube = nil
+	report := e.HealthReport(context.Background())
+	t.Logf("health dependencies: %+v", report.Dependencies)
+	require.Equal(t, "ok", report.Status)
+	byName := map[string]DependencyHealth{}
+	for _, dep := range report.Dependencies {
+		byName[dep.Name] = dep
+	}
+	require.Equal(t, "ok", byName["postgres"].Status)
+	require.Equal(t, "disabled", byName["cube"].Status)
+	require.Equal(t, "disabled", byName["engine"].Status)
+}

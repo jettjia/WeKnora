@@ -384,6 +384,34 @@ curl -X PATCH http://localhost:6333/collections/weknora_embeddings \
 0 4 * * * /opt/weknora-ops/clean_lock_files.sh --all --delete >> /var/log/wk-clean.log 2>&1
 ```
 
+## 8.1 试点备份与恢复（deploy/ontology/ops/，T1 卫生）
+
+纯链接哲学:源业务数据留在客户系统,平台备份只覆盖自身状态——主库(模型/发布/审计/运行)、
+`.env`(含授权码)、两个命名卷(发布投影/redis)。脚本:`deploy/ontology/ops/backup.sh` /
+`restore.sh`。
+
+```bash
+# 每日 2 点全量备份,保留 14 份(RPO ≤ 24h;cron 替换 §8 里裸 pg_dump 一行)
+0 2 * * * cd /opt/weknora/deploy/ai-agent && ./../ontology/ops/backup.sh ./backups >> /var/log/weknora-backup.log 2>&1
+
+# 恢复演练(试点验收必做一次,对演练环境):先停应用 → 恢复 → 三查
+./restore.sh backups/weknora-db-XXXX.sql.gz --yes
+# 三查:登录可用 / 发布版本号与备份时一致 / cube-query 返回与语义测试一致
+```
+
+注意:restore 用 psql 默认容错(转储里扩展 schema 报 already exists 是 ParadeDB 模板库噪音),
+脚本内置自检——`ontology_versions` 为 0 会显式失败,防静默半恢复。
+
+## 8.2 试点监控（deploy/ontology/ops/check.sh,可 cron）
+
+```bash
+# 每 5 分钟检查一次;失败写日志并置非零退出(接现有告警通道或直接看日志)
+*/5 * * * * /opt/weknora/deploy/ontology/ops/check.sh >> /var/log/weknora-check.log 2>&1
+```
+
+判定线:`/api/v1/ontology/healthz`(public 聚合探针:postgres/cube/引擎;redis 属平台层
+由容器健康检查覆盖)返回 degraded、平台 /health 非 200、磁盘使用率 ≥ 90%。
+
 ## 9. 已知坑（实战沉淀）
 
 | 坑                         | 症状                                   | 预防                                           |

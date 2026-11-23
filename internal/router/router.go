@@ -171,6 +171,17 @@ func NewRouter(params RouterParams) *gin.Engine {
 		c.JSON(200, gin.H{"status": "ok"})
 	})
 
+	// 语义模块聚合健康(T1 卫生 #3,public):载荷只有依赖状态,不携带业务/物理细节。
+	// 必须注册在全局 Auth(r.Use @235)之前;引擎运行时惰性解析,模块禁用时报 disabled。
+	// 位于 LicenseGate 之后:未授权状态下随全站一起锁死(fail-closed 语义)。
+	r.GET("/api/v1/ontology/healthz", func(c *gin.Context) {
+		if ontEngine := ontology.Default(); ontEngine != nil {
+			c.JSON(200, ontEngine.HealthReport(c.Request.Context()))
+			return
+		}
+		c.JSON(200, gin.H{"status": "disabled"})
+	})
+
 	// Swagger API 文档（仅在非生产环境下启用）
 	// 通过 GIN_MODE 环境变量判断：release 模式下禁用 Swagger
 	if gin.Mode() != gin.ReleaseMode {

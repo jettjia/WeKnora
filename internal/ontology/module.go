@@ -157,6 +157,8 @@ func Register(v1 *gin.RouterGroup, db *gorm.DB, viewer, contributor, admin gin.H
 }
 
 func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin gin.HandlerFunc) {
+	// 聚合健康端点(T1 卫生)挂根路由/router.go(免 token);此处 v1 组带全局鉴权,
+	// 挂这里会 401。本文件不再注册。
 	og := g.Group("/ontology")
 	og.Use(viewer)
 	// 模块信息/健康（读）
