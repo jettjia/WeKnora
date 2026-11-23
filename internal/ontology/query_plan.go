@@ -3,9 +3,9 @@ package ontology
 import (
 	"context"
 	"crypto/sha256"
-	"errors"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -251,24 +251,35 @@ func (e *Engine) recordQueryPlan(ctx context.Context, tenantID uint64, artifactI
 
 // ---- GC(与画像/基线同款模块内 worker 惯例;asynq 任务名留档 ontology:plan:gc) ----
 
-// StartQueryPlanGC expires stored plans on a daily tick. TTL is hours, default
-// 30 days per §5.1.
-func (e *Engine) StartQueryPlanGC(ctx context.Context) {
-	ttl := time.Duration(envInt("ONTOLOGY_QUERY_PLAN_TTL_HOURS", 24*30)) * time.Hour
+// StartRetentionWorker is the daily retention sweep (P1 §5.1 + 工程债①):
+// query plans by last_seen TTL, terminal action runs by created_at TTL. Both
+// TTLs are hours-configurable; defaults keep 30 days.
+func (e *Engine) StartRetentionWorker(ctx context.Context) {
+	planTTL := time.Duration(envInt("ONTOLOGY_QUERY_PLAN_TTL_HOURS", 24*30)) * time.Hour
+	runTTL := time.Duration(envInt("ONTOLOGY_ACTION_RUN_TTL_HOURS", 24*30)) * time.Hour
 	go func() {
 		ticker := time.NewTicker(24 * time.Hour)
 		defer ticker.Stop()
+		sweep := func() {
+			if n, err := e.repo.DeleteExpiredQueryPlans(ctx, time.Now().Add(-planTTL)); err != nil {
+				logger.Warnf(ctx, "[ontology] query plan gc failed: %v", err)
+			} else if n > 0 {
+				logger.Infof(ctx, "[ontology] query plan gc removed %d rows", n)
+			}
+			if n, err := e.repo.DeleteExpiredActionRuns(ctx, time.Now().Add(-runTTL)); err != nil {
+				logger.Warnf(ctx, "[ontology] action run gc failed: %v", err)
+			} else if n > 0 {
+				logger.Infof(ctx, "[ontology] action run gc removed %d terminal rows", n)
+			}
+		}
+		// 启动即清一次:演示/试点环境的存量脏数据不等 24h。
+		sweep()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				n, err := e.repo.DeleteExpiredQueryPlans(ctx, time.Now().Add(-ttl))
-				if err != nil {
-					logger.Warnf(ctx, "[ontology] query plan gc failed: %v", err)
-				} else if n > 0 {
-					logger.Infof(ctx, "[ontology] query plan gc removed %d rows", n)
-				}
+				sweep()
 			}
 		}
 	}()
@@ -389,4 +400,16 @@ func specAttrOf(spec *cubemodel.ObjectSpec, attributeID string) (cubemodel.Attri
 		}
 	}
 	return cubemodel.AttributeSpec{}, false
+}
+
+// ---- 行动运行保留(工程债①:演示前脏数据) ----
+
+// DeleteExpiredActionRuns sweeps TERMINAL action runs older than the cutoff.
+// Non-terminal runs (pending/approved/executing) are never swept by age alone:
+// an un-approved or in-flight action record is a governance fact, not garbage.
+func (r *Repository) DeleteExpiredActionRuns(ctx context.Context, cutoff time.Time) (int64, error) {
+	res := r.db.WithContext(ctx).
+		Where("created_at < ? AND status IN ?", cutoff, []string{RunRejected, RunSuccess, RunFailed, RunUnknown}).
+		Delete(&ActionRun{})
+	return res.RowsAffected, res.Error
 }

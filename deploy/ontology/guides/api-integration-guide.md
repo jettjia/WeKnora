@@ -10,7 +10,7 @@ WeKnora 业务建模对外的集成面:JWT / API Key 两种身份,统一挂在 `
 | `ONTOLOGY_ENGINE_URL` | semantica 引擎地址(如 `http://weknora-semantica-engine:8000`),内网可达即可,**不需要对外发布端口** |
 | `ONTOLOGY_SECRET_KEY` | 数据连接凭据的 AES-GCM 加密密钥(32 字节)。**只放环境变量/secret,不进代码库** |
 | `ONTOLOGY_ENFORCE_DOMAIN_GRANTS` | 默认 `true`。`kg_*` 工具与源库下推按**提问者本人**的域授权裁剪;智能体绑定域只是能力范围,不等于人的权限。旧演示环境可设 `false` 回退 |
-| `ONTOLOGY_STRICT_TLS` | 生产置 `true` 强制校验引擎证书 |
+| `ONTOLOGY_ALLOW_INSECURE_TLS` | 默认校验出站 TLS 证书;仅内网自签源置 `true`(T1 卫生修订:安全默认已倒正) |
 
 引擎离线时 CRUD/发布/审计不受影响(降级运行);SHACL 投影、语义搜索、图谱探索返回降级提示。集成方应把 `GET /api/v1/ontology/health` 的 `mode` 字段(`engine`/`degraded`)当作可用性信号。
 

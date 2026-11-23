@@ -48,15 +48,17 @@ func TestProjectionAutoRetryRecoversWhenEngineReturns(t *testing.T) {
 		return true
 	}, 2*time.Second, 5*time.Millisecond)
 
+	// 窗口 20s(工程债②):5s 窗在整包回归的高负载下会假红(实测 6.16s 超窗),
+	// 误导判断;轮询本身 10ms,窗口只放大容忍上限,快路径不变。
 	require.Eventually(t, func() bool {
 		st, err := e.ProjectionStatus(ctx, 7)
 		return err == nil && st != nil && st.Status == "synced"
-	}, 5*time.Second, 10*time.Millisecond, "自愈循环应把投影跟到 synced")
+	}, 20*time.Second, 10*time.Millisecond, "自愈循环应把投影跟到 synced")
 
 	// 审计写在状态确认之后落库,同样以轮询等待自愈循环收尾。
 	require.Eventually(t, func() bool {
 		return auditActionExists(t, e, AuditProjectionAutoRecovered)
-	}, 5*time.Second, 10*time.Millisecond, "恢复成功应留 projection.auto_recovered 审计")
+	}, 20*time.Second, 10*time.Millisecond, "恢复成功应留 projection.auto_recovered 审计")
 }
 
 // 引擎持续不可用:3 次退避重试全部失败后停止,状态保持 degraded 可见,

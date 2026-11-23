@@ -254,3 +254,34 @@ func TestSemanticPlanIDNormalizesOrder(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, idA, idE)
 }
+
+// 工程债①:行动运行保留——终态超期清理,非终态(pending/approved/executing)
+// 无论多旧都不动,新的终态也不动。
+func TestDeleteExpiredActionRuns(t *testing.T) {
+	_, r := newTestEngine(t)
+	ctx := context.Background()
+	stale := time.Now().Add(-48 * time.Hour)
+	fresh := time.Now()
+	runs := []ActionRun{
+		{ID: newID(), TenantID: 91, Status: RunSuccess, CreatedAt: stale, UpdatedAt: stale},
+		{ID: newID(), TenantID: 91, Status: RunFailed, CreatedAt: stale, UpdatedAt: stale},
+		{ID: newID(), TenantID: 91, Status: RunRejected, CreatedAt: stale, UpdatedAt: stale},
+		{ID: newID(), TenantID: 91, Status: RunPending, CreatedAt: stale, UpdatedAt: stale},
+		{ID: newID(), TenantID: 91, Status: RunExecuting, CreatedAt: stale, UpdatedAt: stale},
+		{ID: newID(), TenantID: 91, Status: RunSuccess, CreatedAt: fresh, UpdatedAt: fresh},
+	}
+	for i := range runs {
+		require.NoError(t, r.CreateRun(ctx, &runs[i]))
+	}
+	removed, err := r.DeleteExpiredActionRuns(ctx, time.Now().Add(-24*time.Hour))
+	require.NoError(t, err)
+	require.EqualValues(t, 3, removed, "只清三个终态超期运行")
+	left := []ActionRun{}
+	require.NoError(t, r.DB().Where("tenant_id = ?", 91).Order("created_at").Find(&left).Error)
+	require.Len(t, left, 3)
+	statuses := map[string]bool{}
+	for _, run := range left {
+		statuses[run.Status] = true
+	}
+	require.True(t, statuses[RunPending] && statuses[RunExecuting] && statuses[RunSuccess])
+}

@@ -24,19 +24,19 @@ import (
 
 // PublishedActionSummary is kg_list_actions' per-action entry.
 type PublishedActionSummary struct {
-	ID           string            `json:"id"`
-	Name         string            `json:"name"`
-	DomainName   string            `json:"domainName"`
-	TargetObject string            `json:"targetObject"`
-	Binding      string            `json:"binding"`
-	Description  string            `json:"description"`
-	Params       []ActionParamView `json:"params"`
-	Conditions   []ActionCondition `json:"conditions"`
-	ApprovalHint string            `json:"approvalHint"`
-	Impact       string            `json:"impact"` // 影响声明(open_bkn impact contract)
-	Executable           bool   `json:"executable"`
-	ExecutionBlockReason string `json:"executionBlockReason,omitempty"`
-	ApprovalRequired     bool   `json:"approvalRequired"`
+	ID                   string            `json:"id"`
+	Name                 string            `json:"name"`
+	DomainName           string            `json:"domainName"`
+	TargetObject         string            `json:"targetObject"`
+	Binding              string            `json:"binding"`
+	Description          string            `json:"description"`
+	Params               []ActionParamView `json:"params"`
+	Conditions           []ActionCondition `json:"conditions"`
+	ApprovalHint         string            `json:"approvalHint"`
+	Impact               string            `json:"impact"` // 影响声明(open_bkn impact contract)
+	Executable           bool              `json:"executable"`
+	ExecutionBlockReason string            `json:"executionBlockReason,omitempty"`
+	ApprovalRequired     bool              `json:"approvalRequired"`
 }
 
 // ActionParamView flattens a params-schema entry for tool output.
@@ -95,7 +95,7 @@ func (e *Engine) ListPublishedActions(ctx context.Context, tenantID uint64, doma
 				ID: a.ID, Name: a.Name, DomainName: domName[a.DomainID],
 				TargetObject: objName[a.TargetObjectID], Binding: a.Binding,
 				Description: a.Description, Impact: ComposeActionImpact(&a),
-				ApprovalRequired: a.ApprovalRequired || a.Risk == RiskHigh,
+				ApprovalRequired:     a.ApprovalRequired || a.Risk == RiskHigh,
 				ExecutionBlockReason: "工作区定义列表不提供发布执行能力，请使用发布行动列表；执行时仍需实时契约校验",
 			}
 			if len(a.ParamsSchema) > 0 {
@@ -133,23 +133,23 @@ func (e *Engine) ListPublishedActions(ctx context.Context, tenantID uint64, doma
 
 // RunActionResult is kg_run_action's outcome.
 type RunActionResult struct {
-	OK          bool   `json:"ok"`
-	ActionName  string `json:"actionName"`
-	Detail      string `json:"detail"`
-	HTTPStatus  int    `json:"httpStatus,omitempty"`
-	LatencyMS   int64  `json:"latencyMs,omitempty"`
-	Response    string `json:"response,omitempty"`
-	Pending     bool   `json:"pending,omitempty"`     // true = 已提交审批,未执行
-	Noop        bool   `json:"noop,omitempty"`        // true = 行已命中但目标状态已满足,未产生变更
-	RunID       string `json:"runId,omitempty"`       // 审批单号(pending 时返回)
-	ApproveHint string `json:"approveHint,omitempty"` // 审批说明(谁批/在哪批/冻结入参)
-	Impact      string `json:"impact,omitempty"`      // 影响声明:批准后将发生什么
+	OK             bool   `json:"ok"`
+	ActionName     string `json:"actionName"`
+	Detail         string `json:"detail"`
+	HTTPStatus     int    `json:"httpStatus,omitempty"`
+	LatencyMS      int64  `json:"latencyMs,omitempty"`
+	Response       string `json:"response,omitempty"`
+	Pending        bool   `json:"pending,omitempty"`     // true = 已提交审批,未执行
+	Noop           bool   `json:"noop,omitempty"`        // true = 行已命中但目标状态已满足,未产生变更
+	RunID          string `json:"runId,omitempty"`       // 审批单号(pending 时返回)
+	ApproveHint    string `json:"approveHint,omitempty"` // 审批说明(谁批/在哪批/冻结入参)
+	Impact         string `json:"impact,omitempty"`      // 影响声明:批准后将发生什么
 	ModelVersionID string `json:"modelVersionId,omitempty"`
-	ModelVersion string `json:"modelVersion,omitempty"`
-	ContractHash string `json:"contractHash,omitempty"`
-	Status string `json:"status,omitempty"`
-	Outcome string `json:"outcome,omitempty"`
-	Retryable bool `json:"retryable"`
+	ModelVersion   string `json:"modelVersion,omitempty"`
+	ContractHash   string `json:"contractHash,omitempty"`
+	Status         string `json:"status,omitempty"`
+	Outcome        string `json:"outcome,omitempty"`
+	Retryable      bool   `json:"retryable"`
 }
 
 // execActionByBinding 是行动执行的唯一入口:api / mcp / rules 全部分发到这里。
@@ -391,10 +391,12 @@ func (e *Engine) missingURLParams(ctx context.Context, tenantID uint64, a *Actio
 	return missing
 }
 
-// insecureTLS 内网自签容忍(行动 api/mcp 绑定与连接探测一致)。
+// insecureTLS 出站 TLS 策略(T1 卫生修订):默认校验证书 + TLS1.2;
+// 内网自签源必须显式 opt-out(ONTOLOGY_ALLOW_INSECURE_TLS=true)——
+// 旧行为"默认跳过校验、STRICT 才校验"把安全默认倒置了。
 func insecureTLS() *tls.Config {
-	if os.Getenv("ONTOLOGY_STRICT_TLS") == "true" {
-		return &tls.Config{InsecureSkipVerify: false, MinVersion: tls.VersionTLS12}
+	if os.Getenv("ONTOLOGY_ALLOW_INSECURE_TLS") == "true" {
+		return &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}
 	}
-	return &tls.Config{InsecureSkipVerify: true}
+	return &tls.Config{InsecureSkipVerify: false, MinVersion: tls.VersionTLS12}
 }
