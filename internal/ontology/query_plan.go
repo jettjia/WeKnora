@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/cubemodel"
@@ -77,16 +78,107 @@ type QueryPlan struct {
 
 func (QueryPlan) TableName() string { return "ontology_query_plans" }
 
-// SemanticPlanID hashes the canonical form. Sorting is not needed for slices
-// the caller controls (order is part of the declaration); ObjectWhere and
-// measure scope come from the published spec whose order is canonical.
+// SemanticPlanID hashes the canonical form (P2-1 验收修订): conjunctions are
+// order-insensitive semantics, so filters/measures/groupBy/objectWhere/rowScope
+// are canonical-sorted before hashing — [A=1,B=2] and [B=2,A=1] are ONE plan,
+// not two. Without this, plan reuse/dedup/replay keys diverge on equivalent
+// requests, and effectivePolicy (P2) would inherit the instability.
 func SemanticPlanID(plan SemanticPlan) (string, error) {
-	raw, err := json.Marshal(plan)
+	raw, err := json.Marshal(canonicalSemanticPlan(plan))
 	if err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])[:16], nil
+}
+
+// canonicalSemanticPlan returns a sorted deep copy; the receiver is untouched.
+func canonicalSemanticPlan(plan SemanticPlan) SemanticPlan {
+	out := plan
+	out.Measures = sortMeasures(plan.Measures)
+	out.Filters = sortPlanFilters(plan.Filters)
+	out.GroupByIDs = sortedCopy(plan.GroupByIDs)
+	out.ObjectWhere = sortScopeFilters(plan.ObjectWhere)
+	out.RowScope = sortRowScopes(plan.RowScope)
+	return out
+}
+
+func sortedCopy(in []string) []string {
+	if len(in) == 0 {
+		return in
+	}
+	out := append([]string{}, in...)
+	sort.Strings(out)
+	return out
+}
+
+func sortMeasures(in []SemanticPlanMeasure) []SemanticPlanMeasure {
+	out := append([]SemanticPlanMeasure{}, in...)
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	for i := range out {
+		out[i].Filters = sortScopeFilters(out[i].Filters)
+	}
+	return out
+}
+
+func sortPlanFilters(in []SemanticPlanFilter) []SemanticPlanFilter {
+	out := append([]SemanticPlanFilter{}, in...)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].AttributeID != out[j].AttributeID {
+			return out[i].AttributeID < out[j].AttributeID
+		}
+		if out[i].Operator != out[j].Operator {
+			return out[i].Operator < out[j].Operator
+		}
+		return strings.Join(out[i].Values, "\x00") < strings.Join(out[j].Values, "\x00")
+	})
+	for i := range out {
+		out[i].Values = sortedCopy(out[i].Values)
+	}
+	return out
+}
+
+func sortScopeFilters(in []cubemodel.ScopeFilterSpec) []cubemodel.ScopeFilterSpec {
+	out := append([]cubemodel.ScopeFilterSpec{}, in...)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].AttributeID != out[j].AttributeID {
+			return out[i].AttributeID < out[j].AttributeID
+		}
+		if out[i].Operator != out[j].Operator {
+			return out[i].Operator < out[j].Operator
+		}
+		return strings.Join(out[i].Values, "\x00") < strings.Join(out[j].Values, "\x00")
+	})
+	for i := range out {
+		out[i].Values = sortedCopy(out[i].Values)
+	}
+	return out
+}
+
+func sortRowScopes(in []SemanticPlanRowScope) []SemanticPlanRowScope {
+	out := append([]SemanticPlanRowScope{}, in...)
+	sort.Slice(out, func(i, j int) bool { return out[i].ObjectID < out[j].ObjectID })
+	for i := range out {
+		out[i].Filters = sortRowFilters(out[i].Filters)
+	}
+	return out
+}
+
+func sortRowFilters(in []CubeRowFilter) []CubeRowFilter {
+	out := append([]CubeRowFilter{}, in...)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].AttributeID != out[j].AttributeID {
+			return out[i].AttributeID < out[j].AttributeID
+		}
+		if out[i].Operator != out[j].Operator {
+			return out[i].Operator < out[j].Operator
+		}
+		return strings.Join(out[i].Values, "\x00") < strings.Join(out[j].Values, "\x00")
+	})
+	for i := range out {
+		out[i].Values = sortedCopy(out[i].Values)
+	}
+	return out
 }
 
 // buildSemanticPlan freezes the declaration of one governed query against a
@@ -144,7 +236,8 @@ func buildSemanticPlan(view *PublishedReadView, business CubeBusinessQuery, mate
 // recordQueryPlan best-effort persists the plan row; a failed write must never
 // fail the query it describes.
 func (e *Engine) recordQueryPlan(ctx context.Context, tenantID uint64, artifactID string, plan SemanticPlan, planID string) {
-	raw, err := json.Marshal(plan)
+	// 落库 canonical 形态:与 planId 的哈希输入同源,等价请求的存储内容也归一。
+	raw, err := json.Marshal(canonicalSemanticPlan(plan))
 	if err != nil {
 		return
 	}

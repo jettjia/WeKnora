@@ -213,3 +213,44 @@ func mustMarshal(v any) []byte {
 	}
 	return raw
 }
+
+// P2-1(验收方发现):planId 必须归一 filter/measures 顺序——AND 连接词顺序无关,
+// [A=1,B=2] 与 [B=2,A=1] 是同一个计划,不是两个。
+func TestSemanticPlanIDNormalizesOrder(t *testing.T) {
+	view := planTestView()
+	base := CubeBusinessQuery{Kind: "aggregate", ObjectID: "obj-am", MetricIDs: []string{"m-inv"},
+		Filters: []CubeQueryFilter{
+			{AttributeID: "a-mt", Operator: "equals", Values: []string{"out_invoice"}},
+			{AttributeID: "a-am", Operator: "gt", Values: []string{"10"}},
+		}}
+	swapped := CubeBusinessQuery{Kind: "aggregate", ObjectID: "obj-am", MetricIDs: []string{"m-inv"},
+		Filters: []CubeQueryFilter{
+			{AttributeID: "a-am", Operator: "gt", Values: []string{"10"}},
+			{AttributeID: "a-mt", Operator: "equals", Values: []string{"out_invoice"}},
+		}}
+	idA, err := SemanticPlanID(buildSemanticPlan(view, base, &cubeMaterial{}, nil))
+	require.NoError(t, err)
+	idB, err := SemanticPlanID(buildSemanticPlan(view, swapped, &cubeMaterial{}, nil))
+	require.NoError(t, err)
+	require.Equal(t, idA, idB, "等价请求必须归一到同一 planId")
+
+	// 度量顺序同样归一。
+	multi := CubeBusinessQuery{Kind: "aggregate", ObjectID: "obj-am", MetricIDs: []string{"m-inv", "m-x"}}
+	multiSwapped := CubeBusinessQuery{Kind: "aggregate", ObjectID: "obj-am", MetricIDs: []string{"m-x", "m-inv"}}
+	view2 := planTestView()
+	spec := view2.state.Cube.Spec.Objects[0]
+	spec.Metrics = append(spec.Metrics, cubemodel.MetricSpec{ID: "m-x", Type: "count"})
+	view2.state.Cube.Spec.Objects[0] = spec
+	idC, err := SemanticPlanID(buildSemanticPlan(view2, multi, &cubeMaterial{}, nil))
+	require.NoError(t, err)
+	idD, err := SemanticPlanID(buildSemanticPlan(view2, multiSwapped, &cubeMaterial{}, nil))
+	require.NoError(t, err)
+	require.Equal(t, idC, idD)
+
+	// 归一只影响键:语义差异仍分叉(filter 值不同)。
+	different := base
+	different.Filters[1].Values = []string{"11"}
+	idE, err := SemanticPlanID(buildSemanticPlan(view, different, &cubeMaterial{}, nil))
+	require.NoError(t, err)
+	require.NotEqual(t, idA, idE)
+}

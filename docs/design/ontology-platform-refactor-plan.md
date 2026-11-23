@@ -210,7 +210,8 @@ GROUP BY "col" ORDER BY c DESC LIMIT 33;
 | A13 | 被 A12 拦后恢复正确 where → publish | 200（无旧画像反判，不卡死） |
 | A14 | 仅删画像、规格不变 → publish | 200 无 G2c（触发条件=变更范围内）；规格变更 + 删画像 → 422 G2c |
 | A15 | `POST /ontology/profiles/refresh`（全量/指定对象） | 受理并异步重建，`ontology_profile_runs` 出现新记录；画像未启用时明确报错 |
-| A16 | 指标级 filter 空交集（R8：开票金额.filters=in_refund 而 where=out_invoice，两值各自合法）→ publish | 422 G2a-s，理由含「候选口径交集为 0 行」；ack 无效 |
+| A16 | 指标级 filter 空交集（R8：开票金额.filters=in_refund 而 where=out_invoice，两值各自合法）→ publish | 422 G2a-s，理由含「候选口径交集为 0 行」；ack 无效。注：该类 422 是纯机械 blocker，**不含警告指纹**——「ack 无效」为构造性成立（端到端不存在 ack 路径），与设计一致 |
+| A17 | 同一查询以不同 filter 顺序发起（[A,B] vs [B,A]） | metadata.planId 相同（P2-1 修订：canonical sort 归一，AND 顺序无关） |
 
 ### 4.7 P0 改动面
 
@@ -263,6 +264,15 @@ value   := literal | user.company_ids | [(6,0,ids)]
 - dry_run 报告维度：`{total:187, translatable:N, needs_review:187-N, byModel:[…], **byGroup:[…]**, samples:[…]}`（B19 复核数字）。
 
 **安全性红线（v4）**：派生行域**宁可过严不可过松**——只投影「AND 语义可完整表达」的规则；任何 OR/组歧义 → needs_review。逐组 dry_run 通过前，派生策略不生成。
+
+### 6.1.1 P2 随行项（2026-11-23 验收方建议，随 P2 交付）
+
+| # | 项 | 处理 |
+|---|---|---|
+| P2-1 | planId 不归一 filter 顺序 | **先修**（已实施）：SemanticPlanID 哈希前对 filters/measures/groupByIds/objectWhere/rowScope 做 canonical sort，验收 A17 |
+| P2-2 | 发布 diff 缺「影响面」 | SemanticChange 增 consumers[]（引用该度量的 CQ/agent 工具/看板），随 §5.2 实现面一起补 |
+| P3-1 | 回执/重放须存 (versionId, planId) | planId 只在版本内稳定是对的；凡持久化计划引用的场景（重放、diff、审计）一律带 modelVersionId 成组键 |
+| P3-2 | plans TTL 与审计寿命不匹配 | 过期计划读取返回 **410 plan_expired** + tombstone（保留 planId+过期事实），不用 404 |
 
 ### 6.2 派生物信任模型（不变）
 
