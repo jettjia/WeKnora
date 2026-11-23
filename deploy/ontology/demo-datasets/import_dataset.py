@@ -498,7 +498,10 @@ def upsert_vocab(manifest, domain_id):
                     raise SystemExit(f"词表 {spec['name']}: 术语 {t['name']} 的父级 {parent} 不存在")
             seen.add(t.get("name"))
         vs = unwrap(api("GET", f"/ontology/domains/{domain_id}/vocabularies")) or []
-        v = find_by(vs, "name", spec["name"])
+        # 列表项是 {vocabulary, terms} 包装结构(与工作台消费一致),name 在嵌套层——
+        # 在包装层 find_by("name") 永远空串,导致幂等失效、每跑一遍新建一本(实测 8 份重复)
+        v = next((x.get("vocabulary") for x in vs
+                  if str((x.get("vocabulary") or {}).get("name", "")) == spec["name"]), None)
         if not v:
             v = unwrap(api("POST", "/ontology/vocabularies",
                            {"domainId": domain_id, "name": spec["name"], "purpose": spec.get("purpose", ""),
