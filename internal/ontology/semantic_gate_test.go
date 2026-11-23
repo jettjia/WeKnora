@@ -122,8 +122,10 @@ func TestSemanticGateBlocksEmptyWhereLive(t *testing.T) {
 	}
 	boundSnap.Attributes = attrs
 	blockers := e.probeChangedWhereDomains(context.Background(), 91, boundSnap, nil)
-	require.Len(t, blockers, 1)
+	// R8 起行域与指标口径分别探:该规格下行域与指标口径双双恒空 → 两条 blocker。
+	require.Len(t, blockers, 2)
 	require.Contains(t, blockers[0].Reason, "行域恒空（实时探测）")
+	require.Contains(t, blockers[1].Reason, "候选口径交集为 0 行")
 
 	// 正确 where(有行) → 不拦。
 	okSpec := gateTestSpec()
@@ -304,4 +306,67 @@ func TestRequestProfileRefresh(t *testing.T) {
 	t.Setenv("ONTOLOGY_SEM_PROFILE", "false")
 	_, err = e.RequestProfileRefresh(context.Background(), 91, nil)
 	require.Error(t, err)
+}
+
+// R8:指标级 filter 纳入实时探测——每个值都合法(G2b 放行)但 where∧filters
+// 交集为空 → 硬拦;合法组合不拦;无对象 where 的纯指标过滤也探。
+func TestSemanticGateBlocksEmptyMetricScope(t *testing.T) {
+	e, r := newTestEngine(t)
+	t.Setenv("ONTOLOGY_SEM_GATE", "true")
+	gateTestProfiles(t, r, nil)
+
+	src, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "r8.db")), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, src.Exec("CREATE TABLE account_move (move_type TEXT, state TEXT, amount REAL)").Error)
+	for i := 0; i < 8; i++ {
+		require.NoError(t, src.Exec("INSERT INTO account_move VALUES ('out_invoice','posted',100)").Error)
+	}
+	require.NoError(t, src.Exec("INSERT INTO account_move VALUES ('in_refund','posted',50)").Error)
+	e.dbReadOpen = func(context.Context, *Connection) (*gorm.DB, func(), error) {
+		return src, func() {}, nil
+	}
+	require.NoError(t, r.CreateConnection(context.Background(), &Connection{
+		ID: newID(), TenantID: 91, Name: "probeconn", Kind: ConnKindDB, DBType: "postgres", Status: ConnOK,
+	}))
+
+	mkSnap := func(where []cubemodel.ScopeFilterSpec, filters []cubemodel.ScopeFilterSpec) *elementState {
+		spec := gateTestSpec()
+		spec.Where = where
+		spec.Metrics = []cubemodel.MetricSpec{{
+			ID: "m-inv", Type: "sum", AttributeID: "a-am", Filters: filters,
+		}}
+		snap := gateTestSnap(spec)
+		attrs := gateTestAttrs()
+		for i := range attrs {
+			attrs[i].Bind = "probeconn.demo.account_move." + strings.ToLower(attrs[i].ID)
+		}
+		snap.Attributes = attrs
+		snap.Metrics = []Metric{{ID: "m-inv", Name: "开票金额"}}
+		return snap
+	}
+
+	// A16:where=out_invoice,指标 filter=in_refund —— 两值各自合法,交集恒空。
+	bad := mkSnap(
+		[]cubemodel.ScopeFilterSpec{{AttributeID: "a-mt", Operator: "equals", Values: []string{"out_invoice"}}},
+		[]cubemodel.ScopeFilterSpec{{AttributeID: "a-mt", Operator: "equals", Values: []string{"in_refund"}}},
+	)
+	blockers := e.probeChangedWhereDomains(context.Background(), 91, bad, nil)
+	require.Len(t, blockers, 1)
+	require.Contains(t, blockers[0].Reason, "候选口径交集为 0 行")
+	require.Contains(t, blockers[0].Reason, "开票金额")
+
+	// 合法组合(posted∩out_invoice 有行) → 不拦。
+	ok := mkSnap(
+		[]cubemodel.ScopeFilterSpec{{AttributeID: "a-mt", Operator: "equals", Values: []string{"out_invoice"}}},
+		[]cubemodel.ScopeFilterSpec{{AttributeID: "a-st", Operator: "equals", Values: []string{"posted"}}},
+	)
+	require.Empty(t, e.probeChangedWhereDomains(context.Background(), 91, ok, nil))
+
+	// 无对象 where 的纯指标过滤,恒空照样拦。
+	filterOnly := mkSnap(nil,
+		[]cubemodel.ScopeFilterSpec{{AttributeID: "a-mt", Operator: "equals", Values: []string{"no_such"}}})
+	// no_such 不在值域,G2b 会拦;探针层也判空——这里只验证探针语义。
+	blockersOnly := e.probeChangedWhereDomains(context.Background(), 91, filterOnly, nil)
+	require.NotEmpty(t, blockersOnly)
+	require.Contains(t, blockersOnly[0].Reason, "候选口径交集为 0 行")
 }

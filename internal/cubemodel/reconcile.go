@@ -113,3 +113,26 @@ func WhereProbeSQL(o ObjectSpec) (string, error) {
 	}
 	return "SELECT COUNT(*) AS reconcile_value FROM (SELECT 1 FROM " + quotedTable(o) + " WHERE " + condition + " LIMIT 1) s", nil
 }
+
+// MetricScopeProbeSQL probes "object where ∧ metric filters" (R8 修订): metric-
+// level scope participates in the same publish-time emptiness judgment as the
+// object row domain — each value may be perfectly legal on its own (G2b passes)
+// while the conjunction never matches a row. A metric without object where
+// probes its filters alone.
+func MetricScopeProbeSQL(o ObjectSpec, m MetricSpec) (string, error) {
+	filters := make([]ScopeFilterSpec, 0, len(o.Where)+len(m.Filters))
+	filters = append(filters, o.Where...)
+	filters = append(filters, m.Filters...)
+	if len(filters) == 0 {
+		return "", fmt.Errorf("scope probe: object %q metric %q declares no scope", o.ID, m.ID)
+	}
+	attrs := map[string]AttributeSpec{}
+	for _, a := range o.Attributes {
+		attrs[a.ID] = a
+	}
+	condition, err := scopeConditionSQL(o, filters, attrs, false)
+	if err != nil {
+		return "", fmt.Errorf("scope probe: %w", err)
+	}
+	return "SELECT COUNT(*) AS reconcile_value FROM (SELECT 1 FROM " + quotedTable(o) + " WHERE " + condition + " LIMIT 1) s", nil
+}

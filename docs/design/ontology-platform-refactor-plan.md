@@ -124,6 +124,8 @@ GROUP BY "col" ORDER BY c DESC LIMIT 33;
 | 闸 | 条件 | 动作 | 内容 |
 |---|---|---|---|
 | G2a 行域恒空 | where 声明且发布期实时探测（`WhereProbeSQL` 有界 EXISTS）为 0 行（R7 修订：判定候选 where 本身，不依赖画像 hit_rows；源不可达降级不拦） | **硬拦** | `行域恒空（实时探测）：候选 where 与源数据交集为 0 行` |
+| G2a-s 指标口径恒空 | 指标 filters 声明且发布期实时探测（`MetricScopeProbeSQL` = 行域∧指标过滤）为 0 行（R8 修订：每个带过滤的度量各探一次；纯指标过滤、无对象 where 也探；源不可达降级不拦） | **硬拦** | `候选口径交集为 0 行（实时探测）：指标「X」的行域∧指标过滤与源数据无交集` |
+| G2c 画像覆盖 | **仅本次变更范围内**的评估对象无新鲜画像（从未画像 / 画像失败 / 过期或全列跳过）→ 具名警告（A14 已证明：仅删画像、规格不变 → 不触发）；豁免：`ontology_profile_runs` 该对象 `status=skipped`（非 DB 源等画像永不可用者） | 强制确认 | `对象「X」无新鲜数据画像（…），值域/行域/命中率闸对其降级` |
 | G2b scope 值域 | scope/where 的 `values` 存在值 ∉ 画像 distinct 集合；`distinct_in_sample ≤ 32`（未截断时集合完整可信）；仅 string 列 | **硬拦**（同前置） | `值 'sela' 不在 状态 列实际取值 {draft,sale,cancel} 中` |
 | G3a 口径未声明 | 对象含聚合度量，且存在被 join 引用的低基数 string 列（distinct≤32）未被任何 where/scope 引用 | **强制确认（v4，替代软提示）** | BindingWarnings 列出取值分布；**发布请求必须携带 `acknowledgedWarnings`** 才能通过（见下） |
 | G3b 命中率披露 | 对象声明了 where：命中率与声明外 top 取值写入 BindingWarnings | **随 G3a 一并强制确认** | `行域命中率 37%；声明外取值 out_refund(21%)…` |
@@ -200,9 +202,7 @@ GROUP BY "col" ORDER BY c DESC LIMIT 33;
 > 探测失败（源不可达）降级不拦。旧画像 hit_rows 不再参与行域判定。重画像入口
 > `POST /ontology/profiles/refresh`（body `{"objectIds":[…]}` 缺省=全部映射对象，异步，
 > 结果看 `ontology_profile_runs`）杜绝"只能改库"的运维陷阱。
-> **G2c 触发条件写死**：仅对**本次变更范围内**的评估对象生效——仅删画像而规格未变的发布
-> 不触发（复测方实测 200 与此一致）；规格变更 + 无新鲜画像才警告。豁免：`ontology_profile_runs`
-> 该对象 `status=skipped`（非 DB 源等画像永不可用者）。
+> **G2c 触发条件写死**：已提进 §4.2 门禁表（A14 证明「仅缺画像、规格不变」不拦）。
 
 | # | 操作 | 期望 |
 |---|---|---|
@@ -210,6 +210,7 @@ GROUP BY "col" ORDER BY c DESC LIMIT 33;
 | A13 | 被 A12 拦后恢复正确 where → publish | 200（无旧画像反判，不卡死） |
 | A14 | 仅删画像、规格不变 → publish | 200 无 G2c（触发条件=变更范围内）；规格变更 + 删画像 → 422 G2c |
 | A15 | `POST /ontology/profiles/refresh`（全量/指定对象） | 受理并异步重建，`ontology_profile_runs` 出现新记录；画像未启用时明确报错 |
+| A16 | 指标级 filter 空交集（R8：开票金额.filters=in_refund 而 where=out_invoice，两值各自合法）→ publish | 422 G2a-s，理由含「候选口径交集为 0 行」；ack 无效 |
 
 ### 4.7 P0 改动面
 

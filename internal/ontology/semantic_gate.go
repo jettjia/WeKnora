@@ -12,6 +12,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/cubemodel"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
+	"gorm.io/gorm"
 )
 
 // P0-G2/G3 发布语义门禁(工程计划 v4 §4.2)。三类机械可判的事实:
@@ -242,11 +243,12 @@ func hitRateWarning(spec cubemodel.ObjectSpec, profiles map[string]ColumnProfile
 	}
 }
 
-// probeChangedWhereDomains G2a(R7 修订):对本次发布变更集内声明了行域的对象,
-// 用候选 where 对源库做一次有界 EXISTS 探测 —— 「值都在值域里但交集为空」和
-// 「坏发布后旧画像反向卡死正确 where」都由此堵死:判定对象是正在发布的 where
-// 本身,不是上一版 where 算出来的画像。探测失败(源不可达等)降级不拦:连接故障
-// 由基线预步与画像台账暴露,门禁只对"确定的事实"硬拦。
+// probeChangedWhereDomains G2a(R7 修订 + R8 扩展):对本次发布变更集内的对象,
+// 用候选口径对源库做有界 EXISTS 探测 —— 对象行域(where)与每个带过滤指标的
+// 完整口径(where∧filters)各探一次。「值都在值域里但交集为空」(R7 对象级、
+// R8 指标级)和「坏发布后旧画像反向卡死正确 where」都由此堵死:判定对象是
+// 正在发布的口径本身,不是上一版口径算出来的画像。探测失败(源不可达等)
+// 降级不拦:连接故障由基线预步与画像台账暴露,门禁只对"确定的事实"硬拦。
 func (e *Engine) probeChangedWhereDomains(ctx context.Context, tenantID uint64, snap *elementState, scope map[string]bool) []Blocker {
 	blockers := []Blocker{}
 	if !semanticGateEnabled() || snap == nil || snap.Cube == nil {
@@ -257,12 +259,32 @@ func (e *Engine) probeChangedWhereDomains(ctx context.Context, tenantID uint64, 
 	for _, a := range snap.Attributes {
 		attrByID[a.ID] = a
 	}
+	metricName := map[string]string{}
+	for _, m := range snap.Metrics {
+		metricName[m.ID] = m.Name
+	}
 	open := e.dbReadOpen
 	if open == nil {
 		open = e.openDBRead
 	}
+	probeZero := func(db *gorm.DB, probe string) (bool, bool) {
+		// 返回 (恒空, 探测成功);失败 = "不知道",不是"恒空"。
+		pctx, pcancel := context.WithTimeout(ctx, cfg.Timeout)
+		defer pcancel()
+		var row struct{ ReconcileValue *string }
+		if err := db.WithContext(pctx).Raw(probe).Scan(&row).Error; err != nil || row.ReconcileValue == nil {
+			return false, false
+		}
+		if n, ok := reconcileFloat(*row.ReconcileValue); ok {
+			return n == 0, true
+		}
+		return false, false
+	}
 	for _, spec := range snap.Cube.Spec.Objects {
-		if scope != nil && !scope[spec.ID] || len(spec.Where) == 0 {
+		if scope != nil && !scope[spec.ID] {
+			continue
+		}
+		if len(spec.Where) == 0 && !specHasScopedMetrics(spec) {
 			continue
 		}
 		connName := ""
@@ -285,27 +307,52 @@ func (e *Engine) probeChangedWhereDomains(ctx context.Context, tenantID uint64, 
 		if err != nil {
 			continue // 源不可达:降级,不在此拦
 		}
-		probe, err := cubemodel.WhereProbeSQL(spec)
-		if err != nil {
-			cleanup()
-			continue
+		// R7:对象行域探测。
+		if len(spec.Where) > 0 {
+			if probe, err := cubemodel.WhereProbeSQL(spec); err == nil {
+				if empty, decided := probeZero(db, probe); decided && empty {
+					blockers = append(blockers, Blocker{
+						Section: "cube", Name: spec.Name, GoTo: "objects", ID: spec.ID,
+						Reason: "行域恒空（实时探测）：候选 where 与源数据交集为 0 行，发布后任何聚合都不会命中；请检查取值组合或列语义",
+					})
+				}
+			}
 		}
-		pctx, pcancel := context.WithTimeout(ctx, cfg.Timeout)
-		var row struct{ ReconcileValue *string }
-		qerr := db.WithContext(pctx).Raw(probe).Scan(&row).Error
-		pcancel()
+		// R8:指标级口径(where∧filters)逐度量探测。
+		for _, m := range spec.Metrics {
+			if len(m.Filters) == 0 {
+				continue
+			}
+			probe, err := cubemodel.MetricScopeProbeSQL(spec, m)
+			if err != nil {
+				continue
+			}
+			if empty, decided := probeZero(db, probe); decided && empty {
+				name := metricName[m.ID]
+				if name == "" {
+					name = m.ID
+				}
+				blockers = append(blockers, Blocker{
+					Section: "cube", Name: spec.Name, GoTo: "objects", ID: spec.ID,
+					Reason: fmt.Sprintf("候选口径交集为 0 行（实时探测）：指标「%s」的行域∧指标过滤与源数据无交集，发布后该指标聚合永不命中；请检查取值组合或列语义", name),
+				})
+			}
+		}
 		cleanup()
-		if qerr != nil || row.ReconcileValue == nil {
-			continue // 探测失败同样是"不知道",不是"恒空"
-		}
-		if n, ok := reconcileFloat(*row.ReconcileValue); ok && n == 0 {
-			blockers = append(blockers, Blocker{
-				Section: "cube", Name: spec.Name, GoTo: "objects", ID: spec.ID,
-				Reason: "行域恒空（实时探测）：候选 where 与源数据交集为 0 行，发布后任何聚合都不会命中；请检查取值组合或列语义",
-			})
-		}
 	}
 	return blockers
+}
+
+// specHasScopedMetrics reports whether any metric declares its own filters —
+// such metrics join the publish-time emptiness probe even on objects without
+// an object-level where (R8).
+func specHasScopedMetrics(spec cubemodel.ObjectSpec) bool {
+	for _, m := range spec.Metrics {
+		if len(m.Filters) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- 确认校验 ----
