@@ -171,6 +171,34 @@ func (h *Handler) GetQueryPlan(c *gin.Context) {
 		"artifactId": row.ArtifactID, "plan": row.Plan, "explanation": explanation})
 }
 
+// DryRunPolicyDerivation quantifies how many of a source's ir_rule rows are
+// mechanically translatable under the 宁严勿松 grammar (P2 §6.1 / C1). Admin-only:
+// the report names source-internal groups and rule bodies.
+func (h *Handler) DryRunPolicyDerivation(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var body struct {
+		ConnectionID string `json:"connectionId"`
+	}
+	if c.Request.Body != nil && c.Request.ContentLength > 0 {
+		raw, err := io.ReadAll(io.LimitReader(c.Request.Body, 4*1024))
+		if err != nil || json.Unmarshal(raw, &body) != nil || body.ConnectionID == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+			return
+		}
+	}
+	report, err := h.engine.DryRunPolicyDerivation(c.Request.Context(), tenantID, body.ConnectionID)
+	if err != nil {
+		logger.Warnf(c.Request.Context(), "[ontology] policy dry-run failed: %v", err)
+		h.failCube(c, err)
+		return
+	}
+	h.ok(c, report)
+}
+
 // Mapping definitions are authoring metadata, not a viewer read API.
 func (h *Handler) GetCubeObjectMapping(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)

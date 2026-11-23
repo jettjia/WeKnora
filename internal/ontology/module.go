@@ -258,6 +258,7 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.GET("/metric-baselines", h.GetMetricBaselines)
 	og.GET("/plans/:planId", h.GetQueryPlan)
 	og.POST("/profiles/refresh", contributor, h.RefreshSemanticProfiles)
+	og.POST("/policy-derivation/dry-run", admin, h.DryRunPolicyDerivation)
 	// 数据连接（读 viewer；写 contributor；删除 admin）
 	og.GET("/connections", h.ListConnections)
 	og.GET("/connections/for-picker", h.ConnectionsForPicker)
