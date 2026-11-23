@@ -137,8 +137,13 @@ func TestSemanticMetricsCLI(t *testing.T) {
 		}
 		for _, metric := range detail.Metrics {
 			baseline, ok := baselineByID[metric.ID]
-			if !ok || baseline.Status != "ok" || baseline.Value == nil {
+			// zero_scope_suspect(口径作用域聚合为 0 而表有行)仍参与数值对账——
+			// 值本身是声明口径的机械直译;可疑标记是给人工复核的,不是对账豁免。
+			if !ok || (baseline.Status != "ok" && baseline.Status != "zero_scope_suspect") || baseline.Value == nil {
 				continue
+			}
+			if baseline.Status == "zero_scope_suspect" {
+				t.Logf("[G6a] ⚠ %s.%s 基线=%v 且 status=zero_scope_suspect(口径作用域聚合为空而物理表有行,需人工确认口径)", object.Name, metric.Name, *baseline.Value)
 			}
 			var queryResult struct {
 				Rows []map[string]any `json:"rows"`

@@ -161,17 +161,34 @@ GROUP BY "col" ORDER BY c DESC LIMIT 33;
 
 ### 4.6 P0 验收（机器可判）
 
+> **2026-11-23 外部验收修订（B1–B4，已实施）**：
+> - **B1**：画像预算按**对象**计（旧按画像行计曾把 47 个映射对象饿到只剩 9 个且完全静默）；新增 `ontology_profile_runs` 对象级台账（status/reason 永不静默）；变更对象无新鲜画像 → **G2c 具名警告**（非 DB 源豁免）。
+> - **B2**：语义 findings 只算**本次变更范围**（与上一发布版本逐对象规格 diff，首次发布=全部）；确认按 **(snapshotHash, fingerprint)** 持久化（`ontology_warning_acks`）——同快照重复发布不重复索要，事实轮换后确认自然失效。
+> - **B4**：口径作用域聚合为 0/NULL 而物理表有行 → 基线标 **`zero_scope_suspect`**（交人复核，不静默 ok；对账数值仍可比）。
+> - G3a/G3b 流程语义勘误：强制确认一律 **422 → 携 acknowledgedWarnings → 200**，不存在"直接 200 + 警告"路径。
+
 | # | 操作 | 期望 |
 |---|---|---|
 | A1 | 发票 where values 改 `["sela"]`，PUT mapping + publish（画像新鲜且未截断时） | 422，G2b，Reason 含 `sela` |
-| A2 | 同 A1 但该列画像 `truncated=true` | **降级为 BindingWarnings，发布成功**（v4：不许拿不完整采样硬拦） |
-| A3 | 把某对象 where 改恒空 | 422，G2a |
-| A4 | 删除发票对象 where 后 publish | 第一次 422（`section="warnings"`，G3a 未确认）；带 `acknowledgedWarnings=[指纹]` 重发 → 200，审计含确认者与指纹 |
+| A2 | 同 A1 但该列画像 `truncated=true` | **降级，发布成功**（v4：不许拿不完整采样硬拦）；且 G2c 覆盖警告可见 |
+| A3 | 把某对象 where 改恒空 | 422，G2a；对象无画像时降级放行，但 G2c 警告显式化（B1 前=静默放行，已修） |
+| A4 | 删除发票对象 where 后 publish | 第一次 422（`section="warnings"`，G3a 未确认）；带 `acknowledgedWarnings=[指纹]` 重发 → 200，审计含确认者与指纹；**同快照再次发布不再索要（ack 持久化，B2）** |
 | A5 | `go test -tags=semantic`：故意改错销售额 scope → 重跑 | G6a FAIL 且指名度量；恢复后全绿 |
 | A6 | G6c：声明 `delta=-2500` 的推演用例，将注入改为无影响操作 → 重跑 | FAIL 且输出期望/实际 delta |
 | A7 | kg_query 构造 0 行查询 | 工具文本含 `⚠ 聚合未命中` |
 | A8 | 发布后异步校验：篡改基线值 → 触发 `ontology:baseline:verify` | artifact 变 `degraded` + 审计事件 |
 | A9 | 全部 `ONTOLOGY_SEM_*=off` 重跑既有测试套件 | 与基线 8e72f9d02 行为一致 |
+
+#### 4.6.1 B1/B2 落地复测清单（2026-11-23 验收方提出，实现后执行）
+
+| # | 操作 | 期望 |
+|---|---|---|
+| R1 | 发布后检查画像覆盖 | `ontology_profile_runs` 覆盖全部已映射对象；明鸿域 8 对象全有画像（G2c 警告消失） |
+| R2 | 重跑 A1（不带 ack） | 422 且 Reason 含 `sela` |
+| R3 | 重跑 A2/恒空（不带 ack） | 422 G2a |
+| R4 | 同快照连续发布 | 不重复索要 ack（`ontology_warning_acks` 命中） |
+| R5 | 断网模拟画像失败 | `ontology_profile_runs.status=error` + 发布时 G2c 警告（不再静默） |
+| R6 | 口径作用域聚合为 0（如 where 值过滤空集）而表有行 | 基线 `status=zero_scope_suspect`，对账仍可比、不阻塞 |
 
 ### 4.7 P0 改动面
 

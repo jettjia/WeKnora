@@ -84,3 +84,11 @@ func ReconcileCountSQL(o ObjectSpec) (string, error) {
 	}
 	return "SELECT COUNT(*) AS reconcile_value FROM (" + inner + ") s", nil
 }
+
+// ObjectHasRowsSQL answers "does the physical table hold any row at all" with a
+// bounded exact probe (LIMIT 1 inside the count). EstimateRowsSQL is a planner
+// estimate and can be stale/zero on fresh tables; the zero-scope suspicion check
+// (P0-B4) needs a hard fact, not a hint.
+func ObjectHasRowsSQL(o ObjectSpec) string {
+	return "SELECT COUNT(*) AS reconcile_value FROM (SELECT 1 FROM " + quotedTable(o) + " LIMIT 1) s"
+}

@@ -1,12 +1,14 @@
 package ontology
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/cubemodel"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"gorm.io/gorm"
@@ -126,6 +128,58 @@ func sanitizeVersionSnapshot(raw types.JSON) (types.JSON, error) {
 	}
 	out, err := json.Marshal(fields)
 	return types.JSON(out), err
+}
+
+// changedObjectSpecs diffs the current snapshot's cube specs against the latest
+// published version: objects that are new or whose spec bytes changed. Returns
+// (nil, nil) when there is no previous version (first publish = scope all) —
+// callers treat nil as "evaluate everything".
+func changedObjectSpecs(ctx context.Context, r *Repository, tenantID uint64, snap *elementState) (map[string]bool, error) {
+	prevRaw, err := r.latestVersionSnapshot(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if len(prevRaw) == 0 {
+		return nil, nil
+	}
+	var prev struct {
+		Cube *struct {
+			Spec struct {
+				Objects []cubemodel.ObjectSpec `json:"objects"`
+			} `json:"spec"`
+		} `json:"cubeCapability"`
+	}
+	if err := json.Unmarshal(prevRaw, &prev); err != nil {
+		return nil, err
+	}
+	changed := map[string]bool{}
+	if snap.Cube == nil {
+		return changed, nil
+	}
+	for _, spec := range snap.Cube.Spec.Objects {
+		current, err := json.Marshal(spec)
+		if err != nil {
+			return nil, err
+		}
+		unchanged := false
+		if prev.Cube != nil {
+			for _, old := range prev.Cube.Spec.Objects {
+				if old.ID != spec.ID {
+					continue
+				}
+				previous, err := json.Marshal(old)
+				if err != nil {
+					return nil, err
+				}
+				unchanged = bytes.Equal(current, previous)
+				break
+			}
+		}
+		if !unchanged {
+			changed[spec.ID] = true
+		}
+	}
+	return changed, nil
 }
 
 func decodeRollbackSnapshot(raw types.JSON, tenantID uint64) (*elementState, error) {
@@ -382,6 +436,7 @@ func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog
 	var intent *ProjectionState
 	var changeCount int
 	var profileTargets []string
+	var ackKey string // P0-B2:发布前工作区内容哈希,闭包内赋值,提交后落确认
 	// P0-G4 预步:发布期度量基线(直连真值,平台身份)。基线计算失败=绑定失效
 	// =硬拦,先于版本事务;版本提交后落库,发布后异步走治理链路复查。
 	// 快照失败不在此拦(事务内的正式快照会拦),只是跳过基线。
@@ -410,6 +465,18 @@ func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog
 		if err != nil {
 			return err
 		}
+		// P0-B2 ack 键:发布前(publishDrafts 归一化之前)的工作区内容哈希——
+		// 同一工作区状态重复发布得到同一键;版本 ContentHash 仍取归一化后的
+		// 快照哈希(下方 publishDrafts 之后),两者语义不同,不可混用。
+		ackRaw, err := json.Marshal(snap)
+		if err != nil {
+			return err
+		}
+		ackHash, err := snapshotContentHash(ackRaw)
+		if err != nil {
+			return err
+		}
+		ackKey = ackHash
 		result.BindingWarnings = publishedBindingWarnings(snap)
 		attrs := make(map[string][]Attribute)
 		for _, a := range snap.Attributes {
@@ -419,9 +486,19 @@ func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog
 		if len(result.Blockers) > 0 {
 			return nil
 		}
-		// P0 语义门禁:画像驱动的机械闸 + 强制确认警告。
-		findings := e.computeSemanticFindings(ctx, tenantID, snap)
-		applyAcknowledgedWarnings(result, findings, acknowledged)
+		// P0-B2 变更范围:只对相对上一发布版本的变更对象评估语义门禁;
+		// 首次发布(无上一版)评估全部。确认按 (snapshotHash, fingerprint) 持久化,
+		// 同快照重复发布不再重复索要(A10)。
+		changedObjects, diffErr := changedObjectSpecs(ctx, r, tenantID, snap)
+		if diffErr != nil {
+			logger.Warnf(ctx, "[ontology] publish change-scope diff unavailable, gating all objects: %v", diffErr)
+		}
+		findings := e.computeSemanticFindings(ctx, tenantID, snap, changedObjects)
+		persistedAcks, ackErr := r.ListWarningAcks(ctx, tenantID, ackHash)
+		if ackErr != nil {
+			logger.Warnf(ctx, "[ontology] publish persisted acks unavailable: %v", ackErr)
+		}
+		applyAcknowledgedWarnings(result, findings, append(append([]string{}, acknowledged...), persistedAcks...))
 		if len(result.Blockers) > 0 {
 			return nil
 		}
@@ -433,6 +510,7 @@ func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog
 		if err := r.publishDrafts(ctx, tenantID, snap); err != nil {
 			return err
 		}
+		// 版本快照 = 归一化后的状态(publishDrafts 就地 normalize 后再序列化)。
 		raw, err := json.Marshal(snap)
 		if err != nil {
 			return err
@@ -466,6 +544,12 @@ func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog
 		return result, nil
 	}
 	result.Version, result.Hash, result.Published = version.Version, version.ContentHash, true
+	// P0-B2:本次请求携带的确认指纹按发布前工作区哈希落库,同快照重发布不再重复索要。
+	if len(acknowledged) > 0 {
+		if ackErr := e.repo.RecordWarningAcks(ctx, tenantID, ackKey, userID, acknowledged); ackErr != nil {
+			logger.Warnf(ctx, "[ontology] warning acks persist failed: %v", ackErr)
+		}
+	}
 	// 基线落库(版本已提交;失败仅告警,异步校验兜底)。
 	if len(baselines) > 0 {
 		e.persistMetricBaselines(ctx, tenantID, version.ID, baselines)

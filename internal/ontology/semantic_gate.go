@@ -44,7 +44,9 @@ func (w semanticWarning) display() string { return w.Fingerprint + " " + w.Text 
 
 // computeSemanticFindings evaluates the publish-time semantic gates against the
 // freshest available profiles. Gate off or no profiles → no findings (degrade).
-func (e *Engine) computeSemanticFindings(ctx context.Context, tenantID uint64, snap *elementState) semanticFindings {
+// scope 限制评估范围(P0-B2 验收修订):只算本次发布相对上一版本的变更对象——
+// 全租户聚合曾让「改明鸿域」被 24 条无关警告挡住。nil = 全部(首次发布/回退路径)。
+func (e *Engine) computeSemanticFindings(ctx context.Context, tenantID uint64, snap *elementState, scope map[string]bool) semanticFindings {
 	findings := semanticFindings{}
 	if !semanticGateEnabled() || snap == nil || snap.Cube == nil {
 		return findings
@@ -55,13 +57,28 @@ func (e *Engine) computeSemanticFindings(ctx context.Context, tenantID uint64, s
 		logger.Warnf(ctx, "[ontology] semantic gate: profiles unavailable, degraded: %v", err)
 		return findings
 	}
+	runsByObject, err := e.repo.ListProfileRuns(ctx, tenantID)
+	if err != nil {
+		runsByObject = nil // 台账不可用只影响 G2c 的原因措辞,不阻断
+	}
 	attrName := map[string]string{}
 	for _, a := range snap.Attributes {
 		attrName[a.ID] = a.Name
 	}
 	for _, spec := range snap.Cube.Spec.Objects {
+		if scope != nil && !scope[spec.ID] {
+			continue
+		}
 		profiles := profilesByObject[spec.ID]
 		if len(profiles) == 0 {
+			// G2c 画像覆盖(P0-B1):变更对象无新鲜画像 → 具名警告,降级透明化。
+			// 非DB源等画像永不可用的对象(run=skipped)豁免——警告只留给「本可画像
+			// 却没画像」:从未画像(饿死/调度未跑)、画像失败、画像过期。
+			if run, hasRun := runsByObject[spec.ID]; hasRun {
+				e.warnProfileCoverage(&findings, spec, &run)
+			} else {
+				e.warnProfileCoverage(&findings, spec, nil)
+			}
 			continue
 		}
 		specAttr := map[string]cubemodel.AttributeSpec{}
@@ -113,6 +130,30 @@ func (f *semanticFindings) warn(w semanticWarning) {
 		return
 	}
 	f.Warnings = append(f.Warnings, w)
+}
+
+// warnProfileCoverage emits the G2c named warning for a changed object without
+// fresh profiles. The fingerprint encodes the coverage state (none/error/stale),
+// not the wording: while the state persists the ack persists with it; once
+// profiles arrive the warning disappears on its own.
+func (e *Engine) warnProfileCoverage(findings *semanticFindings, spec cubemodel.ObjectSpec, run *ProfileRun) {
+	state := "none"
+	hint := "从未画像（画像调度未覆盖或预算未轮到）"
+	if run != nil {
+		switch run.Status {
+		case "skipped":
+			return // non_db_source 等:画像对其永不适用,不算覆盖缺口
+		case "error":
+			state, hint = "error", "画像执行失败（"+run.Reason+"）"
+		default:
+			state, hint = "stale", "画像已过期（超过新鲜窗口）或全部列被跳过"
+		}
+	}
+	findings.warn(semanticWarning{
+		Fingerprint: semanticWarningFingerprint("g2c", spec.ID, state),
+		Text: fmt.Sprintf("对象「%s」无新鲜数据画像（%s），值域/行域/命中率闸对其降级；请等待画像调度覆盖后重发布，或确认放行",
+			spec.Name, hint),
+	})
 }
 
 func (f *semanticFindings) merge(blocker *Blocker) {

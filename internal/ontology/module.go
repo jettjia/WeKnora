@@ -39,7 +39,7 @@ func ModuleModels() []any {
 		&TwinScene{}, &TwinSceneVersion{}, &TwinGenerationRun{},
 		&TwinSceneReview{}, &TwinScenePermission{}, &TwinSceneSchedule{}, &TwinSceneShare{},
 		&OntologyCommunitySummary{},
-		&ColumnProfile{}, &MetricBaseline{},
+		&ColumnProfile{}, &MetricBaseline{}, &ProfileRun{}, &WarningAck{},
 	}
 }
 

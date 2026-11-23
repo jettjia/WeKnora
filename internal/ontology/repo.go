@@ -560,6 +560,21 @@ func (r *Repository) latestVersionMetadata(ctx context.Context, tenantID uint64)
 	return &v, nil
 }
 
+// latestVersionSnapshot returns the raw snapshot bytes of the newest version,
+// for publish-time per-object change detection (P0-B2 变更范围)。
+func (r *Repository) latestVersionSnapshot(ctx context.Context, tenantID uint64) ([]byte, error) {
+	var v Version
+	err := r.db.WithContext(ctx).Select("snapshot").Where("tenant_id = ?", tenantID).
+		Order("published_at DESC, created_at DESC, id DESC").First(&v).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return []byte(v.Snapshot), nil
+}
+
 func (r *Repository) GetVersion(ctx context.Context, tenantID uint64, id string) (*Version, error) {
 	var v Version
 	if err := firstT(r, ctx, tenantID, id, &v); err != nil {

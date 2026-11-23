@@ -3,6 +3,7 @@ package ontology
 import (
 	"context"
 	"encoding/json"
+	"sort"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/cubemodel"
@@ -43,7 +44,7 @@ type ColumnProfile struct {
 func (ColumnProfile) TableName() string { return "ontology_column_profiles" }
 
 // MetricBaseline is the publish-time direct-read truth of one metric's declared
-// 口径 (P0-G4). status: ok | skipped | error | mismatch.
+// 口径 (P0-G4). status: ok | skipped | error | mismatch | zero_scope_suspect.
 type MetricBaseline struct {
 	TenantID   uint64     `gorm:"primaryKey;autoIncrement:false" json:"tenantId"`
 	MetricID   string     `gorm:"primaryKey;type:varchar(36)" json:"metricId"`
@@ -51,7 +52,7 @@ type MetricBaseline struct {
 	Value      *float64   `json:"value"`
 	RowCount   int64      `json:"rowCount"`
 	ComputedAt time.Time  `json:"computedAt"`
-	Status     string     `gorm:"type:varchar(16)" json:"status"`
+	Status     string     `gorm:"type:varchar(32)" json:"status"`
 	Error      string     `json:"error,omitempty"`
 	Meta       types.JSON `json:"meta,omitempty"`
 }
@@ -88,10 +89,29 @@ func loadSemanticProfileConfig() semanticProfileConfig {
 
 // ---- 画像执行 ----
 
-// ProfileObjects profiles the given published cube-mapped objects. Each
-// attribute costs at most two bounded reads (length probe for string columns +
-// the single-scan GROUP BY); failures are per-attribute, never fatal. Returns
-// the number of profile rows written.
+// ProfileRun is the per-object ledger of the latest profiling attempt
+// (P0-B1 验收修订): starvation, failures and non-DB sources are recorded, never
+// silent. status: ok | error | skipped.
+type ProfileRun struct {
+	TenantID    uint64    `gorm:"primaryKey;autoIncrement:false" json:"tenantId"`
+	ObjectID    string    `gorm:"primaryKey;type:varchar(36)" json:"objectId"`
+	Status      string    `gorm:"type:varchar(16)" json:"status"`
+	Reason      string    `gorm:"type:varchar(64)" json:"reason,omitempty"` // non_db_source | not_published | budget_exhausted | ...
+	AttrTotal   int       `json:"attrTotal"`
+	AttrOk      int       `json:"attrOk"`
+	AttrErr     int       `json:"attrErr"`
+	AttrSkipped int       `json:"attrSkipped"`
+	ProfiledAt  time.Time `json:"profiledAt"`
+	Error       string    `gorm:"type:varchar(512)" json:"error,omitempty"`
+}
+
+func (ProfileRun) TableName() string { return "ontology_profile_runs" }
+
+// ProfileObjects profiles the given published cube-mapped objects. The batch
+// budget counts OBJECTS, not profile rows (P0-B1: 按行计费曾把 47 个对象饿到只剩
+// 9 个且完全静默). Each attribute costs at most two bounded reads; failures are
+// per-attribute, never fatal. Every attempted object gets a ProfileRun ledger
+// row — coverage gaps must be visible, not implied.
 func (e *Engine) ProfileObjects(ctx context.Context, tenantID uint64, objectIDs []string) (int, error) {
 	cfg := loadSemanticProfileConfig()
 	if !cfg.Enabled || len(objectIDs) == 0 {
@@ -108,36 +128,82 @@ func (e *Engine) ProfileObjects(ctx context.Context, tenantID uint64, objectIDs 
 	}
 	budget := cfg.Batch
 	written := 0
+	now := time.Now().UTC()
 	for _, objectID := range objectIDs {
 		if budget <= 0 {
-			break
+			e.recordProfileRun(ctx, tenantID, ProfileRun{ObjectID: objectID, Status: "skipped",
+				Reason: "budget_exhausted", ProfiledAt: now})
+			continue
 		}
 		spec, ok := specs[objectID]
 		if !ok {
+			e.recordProfileRun(ctx, tenantID, ProfileRun{ObjectID: objectID, Status: "skipped",
+				Reason: "not_published", ProfiledAt: now})
 			continue
 		}
 		attrs, err := e.publishedQueryAttributes(ctx, tenantID, view, objectID)
 		if err != nil {
+			e.recordProfileRun(ctx, tenantID, ProfileRun{ObjectID: objectID, Status: "error",
+				Reason: "attributes_unavailable", Error: err.Error(), ProfiledAt: now})
+			logger.Warnf(ctx, "[ontology] profile object=%s attributes unavailable: %v", objectID, err)
 			continue
 		}
 		resolved, err := e.publishedQueryConnection(ctx, tenantID, view, attrs)
-		if err != nil || resolved == nil || resolved.Connection == nil || resolved.Connection.Kind != ConnKindDB {
+		if err != nil || resolved == nil || resolved.Connection == nil {
+			e.recordProfileRun(ctx, tenantID, ProfileRun{ObjectID: objectID, Status: "error",
+				Reason: "connection_unresolved", ProfiledAt: now})
 			continue
 		}
+		if resolved.Connection.Kind != ConnKindDB {
+			// API/文件/知识库对象没有可下推的物理表:记录在案,画像对其永不适用。
+			e.recordProfileRun(ctx, tenantID, ProfileRun{ObjectID: objectID, Status: "skipped",
+				Reason: "non_db_source", AttrTotal: len(attrs), ProfiledAt: now})
+			continue
+		}
+		budget--
 		profiles, err := e.profileObjectAttributes(ctx, cfg, spec, resolved, attrs)
 		if err != nil {
+			e.recordProfileRun(ctx, tenantID, ProfileRun{ObjectID: objectID, Status: "error",
+				Reason: "profile_failed", AttrTotal: len(attrs), Error: err.Error(), ProfiledAt: now})
+			logger.Warnf(ctx, "[ontology] profile object=%s failed: %v", objectID, err)
 			continue
 		}
-		if len(profiles) == 0 {
-			continue
+		run := ProfileRun{ObjectID: objectID, Status: "ok", AttrTotal: len(profiles), ProfiledAt: now}
+		for _, p := range profiles {
+			switch p.Status {
+			case "ok":
+				run.AttrOk++
+			case "error":
+				run.AttrErr++
+			default:
+				run.AttrSkipped++
+			}
+		}
+		if run.AttrErr > 0 {
+			run.Status = "error"
+			run.Reason = "partial_attribute_errors"
+		}
+		if run.AttrOk == 0 && run.AttrErr == 0 {
+			run.Status, run.Reason = "skipped", "no_profiled_columns"
 		}
 		if err := e.repo.UpsertColumnProfiles(ctx, tenantID, profiles); err != nil {
-			continue
+			run.Status, run.Reason, run.Error = "error", "persist_failed", err.Error()
+			logger.Warnf(ctx, "[ontology] profile object=%s persist failed: %v", objectID, err)
+		} else {
+			written += len(profiles)
 		}
-		budget -= len(profiles)
-		written += len(profiles)
+		e.recordProfileRun(ctx, tenantID, run)
 	}
 	return written, nil
+}
+
+// recordProfileRun upserts the per-object ledger; a failed ledger write must
+// never break profiling itself, only log.
+func (e *Engine) recordProfileRun(ctx context.Context, tenantID uint64, run ProfileRun) {
+	run.TenantID = tenantID
+	if err := e.repo.UpsertProfileRun(ctx, run); err != nil {
+		logger.Warnf(ctx, "[ontology] profile run ledger object=%s persist failed: %v", run.ObjectID, err)
+	}
 }
 
 // profileObjectAttributes profiles every bound attribute of one object against
@@ -346,6 +412,28 @@ func (r *Repository) ListMetricBaselines(ctx context.Context, tenantID uint64, v
 	return rows, err
 }
 
+// UpsertProfileRun keeps the latest per-object profiling attempt.
+func (r *Repository) UpsertProfileRun(ctx context.Context, run ProfileRun) error {
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "tenant_id"}, {Name: "object_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"status", "reason", "attr_total", "attr_ok",
+			"attr_err", "attr_skipped", "profiled_at", "error"}),
+	}).Create(&run).Error
+}
+
+// ListProfileRuns returns the per-object ledger keyed by objectID.
+func (r *Repository) ListProfileRuns(ctx context.Context, tenantID uint64) (map[string]ProfileRun, error) {
+	rows := []ProfileRun{}
+	if err := r.db.WithContext(ctx).Where("tenant_id = ?", tenantID).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]ProfileRun, len(rows))
+	for _, row := range rows {
+		out[row.ObjectID] = row
+	}
+	return out, nil
+}
+
 // FreshProfiles returns ok-status profiles whose profiled_at is within maxAge,
 // keyed objectID → attributeID → profile. Gates consume this and nothing else:
 // stale or missing profiles degrade, they never hard-block.
@@ -435,6 +523,19 @@ func (e *Engine) profileAllTenants(ctx context.Context) {
 		for _, m := range mappings {
 			objectIDs = append(objectIDs, m.ObjectID)
 		}
+		// 防饿(P0-B1):预算前的对象按「最久没画像证据」排序——从未画像的排最前,
+		// 后到的域不再被固定顺序饿死。
+		runs, _ := e.repo.ListProfileRuns(ctx, tenantID)
+		lastSeen := func(id string) time.Time { return time.Time{} }
+		if runs != nil {
+			lastSeen = func(id string) time.Time {
+				if run, ok := runs[id]; ok {
+					return run.ProfiledAt
+				}
+				return time.Time{}
+			}
+		}
+		sort.Slice(objectIDs, func(i, j int) bool { return lastSeen(objectIDs[i]).Before(lastSeen(objectIDs[j])) })
 		pctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		if _, err := e.ProfileObjects(pctx, tenantID, objectIDs); err != nil {
 			logger.Errorf(ctx, "[ontology] profile pass tenant=%d failed: %v", tenantID, err)

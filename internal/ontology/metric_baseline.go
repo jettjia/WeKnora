@@ -9,6 +9,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/cubemodel"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
+	"gorm.io/gorm"
 	"strings"
 )
 
@@ -100,6 +101,26 @@ func (e *Engine) computeMetricBaselines(ctx context.Context, tenantID uint64, sn
 					value = &parsed
 				}
 			}
+			// P0-B4 zero_scope_suspect:口径带了作用域(where/filters),聚合结果
+			// 为 0/NULL 而物理表有行——最可能是口径把行全滤掉了(如值拼写错),
+			// 也可能是合法空态;标「可疑」交人复核,绝不静默当 ok。
+			scoped := len(spec.Where) > 0 || len(m.Filters) > 0
+			if scoped && (value == nil || *value == 0) {
+				if objectHasRows(ctx, db, spec, timeout) {
+					zero := 0.0
+					baseline.Value = &zero
+					baseline.Status = "zero_scope_suspect"
+					baseline.Error = "口径作用域聚合为 0/空,但物理表有行——请人工确认是合法空态还是口径错误"
+					baseline.Meta = types.JSON(`{"zero_scope":true}`)
+					out = append(out, baseline)
+					continue
+				}
+				if value == nil {
+					// 表本身无行:空聚合是事实,0 即真值。
+					zero := 0.0
+					value = &zero
+				}
+			}
 			if value == nil {
 				baseline.Status, baseline.Error = "error", fmt.Sprintf("基线值不可解析: %q", derefString(row.ReconcileValue))
 				out = append(out, baseline)
@@ -188,6 +209,24 @@ func (e *Engine) VerifyMetricBaselines(ctx context.Context, tenantID uint64, ver
 
 // reconcileFloat parses a numeric aggregate delivered as a string (database/sql
 // normalizes DECIMAL []uint8, float8 and COUNT int64 all to *string here).
+// objectHasRows runs the bounded physical-table probe behind zero_scope_suspect.
+// A failed probe invents no suspicion: on error it reports false and the status
+// stays as otherwise computed.
+func objectHasRows(ctx context.Context, db *gorm.DB, spec cubemodel.ObjectSpec, timeout time.Duration) bool {
+	probe := cubemodel.ObjectHasRowsSQL(spec)
+	if probe == "" {
+		return false
+	}
+	hctx, hcancel := context.WithTimeout(ctx, timeout)
+	defer hcancel()
+	var row struct{ ReconcileValue *string }
+	if err := db.WithContext(hctx).Raw(probe).Scan(&row).Error; err != nil || row.ReconcileValue == nil {
+		return false
+	}
+	n, ok := reconcileFloat(*row.ReconcileValue)
+	return ok && n > 0
+}
+
 func reconcileFloat(v string) (float64, bool) {
 	var f float64
 	if _, err := fmt.Sscanf(strings.TrimSpace(v), "%g", &f); err == nil {
