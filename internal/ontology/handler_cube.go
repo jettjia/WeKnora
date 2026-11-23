@@ -146,6 +146,31 @@ func (h *Handler) RefreshSemanticProfiles(c *gin.Context) {
 	h.ok(c, gin.H{"scheduled": scheduled, "mode": "async"})
 }
 
+// GetQueryPlan returns one stored declaration-layer plan (P1 §5.1) with the
+// three-layer explanation: 声明口径(the plan itself)→ 物理 member(resolution
+// against the current published view, best-effort)→ 行域来源(object where +
+// caller's row-level policies). Tenant-isolated by the primary key.
+func (h *Handler) GetQueryPlan(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	ctx := c.Request.Context()
+	row, err := h.engine.repo.GetQueryPlan(ctx, tenantID, c.Param("planId"))
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "plan_not_found"})
+			return
+		}
+		h.failCube(c, err)
+		return
+	}
+	explanation := h.engine.explainQueryPlan(ctx, tenantID, row)
+	h.ok(c, gin.H{"planId": row.PlanID, "createdAt": row.CreatedAt, "lastSeenAt": row.LastSeenAt,
+		"artifactId": row.ArtifactID, "plan": row.Plan, "explanation": explanation})
+}
+
 // Mapping definitions are authoring metadata, not a viewer read API.
 func (h *Handler) GetCubeObjectMapping(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)

@@ -39,7 +39,7 @@ func ModuleModels() []any {
 		&TwinScene{}, &TwinSceneVersion{}, &TwinGenerationRun{},
 		&TwinSceneReview{}, &TwinScenePermission{}, &TwinSceneSchedule{}, &TwinSceneShare{},
 		&OntologyCommunitySummary{},
-		&ColumnProfile{}, &MetricBaseline{}, &ProfileRun{}, &WarningAck{},
+		&ColumnProfile{}, &MetricBaseline{}, &ProfileRun{}, &WarningAck{}, &QueryPlan{},
 	}
 }
 
@@ -121,6 +121,8 @@ func Register(v1 *gin.RouterGroup, db *gorm.DB, viewer, contributor, admin gin.H
 	eng.StartSemanticProfileScheduler(context.Background())
 	// 基线异步校验 worker(ONTOLOGY_SEM_BASELINE=on 时启动)。
 	eng.StartSemanticBaselineWorker(context.Background())
+	// 查询计划 GC worker(P1 §5.1,30 天 TTL 每日清理)。
+	eng.StartQueryPlanGC(context.Background())
 
 	// 启动重投影:引擎重启会清空内嵌图;路由起来后自动补推一次(best-effort)。
 	go func() {
@@ -254,6 +256,7 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/versions/:id/cube-verify", contributor, h.VerifyCubePublication)
 	og.GET("/versions/:id/cube-status", h.CubePublicationStatus)
 	og.GET("/metric-baselines", h.GetMetricBaselines)
+	og.GET("/plans/:planId", h.GetQueryPlan)
 	og.POST("/profiles/refresh", contributor, h.RefreshSemanticProfiles)
 	// 数据连接（读 viewer；写 contributor；删除 admin）
 	og.GET("/connections", h.ListConnections)

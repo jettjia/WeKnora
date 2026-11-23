@@ -134,13 +134,39 @@ func sanitizeVersionSnapshot(raw types.JSON) (types.JSON, error) {
 // published version: objects that are new or whose spec bytes changed. Returns
 // (nil, nil) when there is no previous version (first publish = scope all) —
 // callers treat nil as "evaluate everything".
-func changedObjectSpecs(ctx context.Context, r *Repository, tenantID uint64, snap *elementState) (map[string]bool, error) {
+// publishSemanticDiff diffs the current snapshot's cube specs against the
+// latest published version (P1 §5.2): returns (变更对象集 for P0 门禁范围,
+// 分类 diff, error)。nil changed = 首次发布/无上一版(门禁评估全部);nil diff
+// 表示没有 cube 能力可比对。Before/After 是受影响片段的 canonical JSON,
+// scope/where 变更必出现在 Changed。
+func publishSemanticDiff(ctx context.Context, r *Repository, tenantID uint64, snap *elementState) (map[string]bool, *PublishDiff, error) {
 	prevRaw, err := r.latestVersionSnapshot(ctx, tenantID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	if snap.Cube == nil {
+		return map[string]bool{}, nil, nil
+	}
+	metricName := map[string]string{}
+	for _, m := range snap.Metrics {
+		metricName[m.ID] = m.Name
+	}
+	attrName := map[string]string{}
+	for _, a := range snap.Attributes {
+		attrName[a.ID] = a.Name
+	}
+	diff := &PublishDiff{}
+	changed := map[string]bool{}
 	if len(prevRaw) == 0 {
-		return nil, nil
+		// 首次发布:全部对象记 Added,门禁评估全部(changed 留 nil)。
+		for _, spec := range snap.Cube.Spec.Objects {
+			raw, err := json.Marshal(spec)
+			if err != nil {
+				return nil, nil, err
+			}
+			diff.Added = append(diff.Added, SemanticChange{Kind: "object", ID: spec.ID, Name: spec.Name, After: raw})
+		}
+		return nil, diff, nil
 	}
 	var prev struct {
 		Cube *struct {
@@ -150,36 +176,203 @@ func changedObjectSpecs(ctx context.Context, r *Repository, tenantID uint64, sna
 		} `json:"cubeCapability"`
 	}
 	if err := json.Unmarshal(prevRaw, &prev); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	changed := map[string]bool{}
-	if snap.Cube == nil {
-		return changed, nil
+	prevByID := map[string]cubemodel.ObjectSpec{}
+	if prev.Cube != nil {
+		for _, old := range prev.Cube.Spec.Objects {
+			prevByID[old.ID] = old
+		}
 	}
 	for _, spec := range snap.Cube.Spec.Objects {
-		current, err := json.Marshal(spec)
+		current, err := json.Marshal(normalizeSpecEmpties(spec))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		unchanged := false
-		if prev.Cube != nil {
-			for _, old := range prev.Cube.Spec.Objects {
-				if old.ID != spec.ID {
-					continue
-				}
+		old, existed := prevByID[spec.ID]
+		if !existed {
+			changed[spec.ID] = true
+			diff.Added = append(diff.Added, SemanticChange{Kind: "object", ID: spec.ID, Name: spec.Name, After: current})
+			continue
+		}
+		previous, err := json.Marshal(normalizeSpecEmpties(old))
+		if err != nil {
+			return nil, nil, err
+		}
+		if bytes.Equal(current, previous) {
+			continue
+		}
+		changed[spec.ID] = true
+		diff.Changed = append(diff.Changed, classifySpecChange(old, spec, metricName, attrName, previous, current)...)
+	}
+	if prev.Cube != nil {
+		for _, old := range prev.Cube.Spec.Objects {
+			if _, still := specByID(snap, old.ID); !still {
 				previous, err := json.Marshal(old)
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
-				unchanged = bytes.Equal(current, previous)
-				break
+				diff.Removed = append(diff.Removed, SemanticChange{Kind: "object", ID: old.ID, Name: old.Name, Before: previous})
 			}
 		}
-		if !unchanged {
-			changed[spec.ID] = true
+	}
+	return changed, diff, nil
+}
+
+func specByID(snap *elementState, id string) (*cubemodel.ObjectSpec, bool) {
+	if snap == nil || snap.Cube == nil {
+		return nil, false
+	}
+	for i := range snap.Cube.Spec.Objects {
+		if snap.Cube.Spec.Objects[i].ID == id {
+			return &snap.Cube.Spec.Objects[i], true
 		}
 	}
-	return changed, nil
+	return nil, false
+}
+
+// classifySpecChange reads the object-level delta into reviewer-facing entries:
+// where/filters 变更 = scope(必须出现在 Changed),度量增删/换聚合 = metric,
+// 属性增删/换列 = attribute,其余(joins/主键等)回落 object 整体。
+func classifySpecChange(old, new cubemodel.ObjectSpec, metricName, attrName map[string]string, previous, current []byte) []SemanticChange {
+	changes := []SemanticChange{}
+	if !scopeFiltersEqual(old.Where, new.Where) {
+		changes = append(changes, SemanticChange{Kind: "scope", ID: new.ID, Name: new.Name,
+			Before: canonicalJSON(old.Where), After: canonicalJSON(new.Where)})
+	}
+	oldMetrics := map[string]cubemodel.MetricSpec{}
+	for _, m := range old.Metrics {
+		oldMetrics[m.ID] = m
+	}
+	for _, m := range new.Metrics {
+		om, existed := oldMetrics[m.ID]
+		if !existed {
+			changes = append(changes, SemanticChange{Kind: "metric", ID: m.ID, Name: metricDisplayName(m.ID, metricName), After: canonicalJSON(m)})
+			continue
+		}
+		if !scopeFiltersEqual(om.Filters, m.Filters) {
+			changes = append(changes, SemanticChange{Kind: "scope", ID: m.ID, Name: metricDisplayName(m.ID, metricName),
+				Before: canonicalJSON(om.Filters), After: canonicalJSON(m.Filters)})
+		}
+		om.Filters, m.Filters = nil, nil
+		if ob, nb := canonicalJSON(om), canonicalJSON(m); !bytes.Equal(ob, nb) {
+			changes = append(changes, SemanticChange{Kind: "metric", ID: m.ID, Name: metricDisplayName(m.ID, metricName), Before: ob, After: nb})
+		}
+	}
+	for _, m := range old.Metrics {
+		if _, still := newMetricByID(new, m.ID); !still {
+			changes = append(changes, SemanticChange{Kind: "metric", ID: m.ID, Name: metricDisplayName(m.ID, metricName), Before: canonicalJSON(m)})
+		}
+	}
+	oldAttrs := map[string]cubemodel.AttributeSpec{}
+	for _, a := range old.Attributes {
+		oldAttrs[a.ID] = a
+	}
+	for _, a := range new.Attributes {
+		oa, existed := oldAttrs[a.ID]
+		if !existed {
+			changes = append(changes, SemanticChange{Kind: "attribute", ID: a.ID, Name: attrDisplayName(a.ID, attrName), After: canonicalJSON(a)})
+			continue
+		}
+		if ob, nb := canonicalJSON(oa), canonicalJSON(a); !bytes.Equal(ob, nb) {
+			changes = append(changes, SemanticChange{Kind: "attribute", ID: a.ID, Name: attrDisplayName(a.ID, attrName), Before: ob, After: nb})
+		}
+	}
+	for _, a := range old.Attributes {
+		if _, still := newAttrByID(new, a.ID); !still {
+			changes = append(changes, SemanticChange{Kind: "attribute", ID: a.ID, Name: attrDisplayName(a.ID, attrName), Before: canonicalJSON(a)})
+		}
+	}
+	// 剩余差异(joins/主键/其他字段):整对象条目兜底,保证 Changed 不漏。
+	recomputed := canonicalJSON(stripScopeAndLists(new))
+	oldStripped := canonicalJSON(stripScopeAndLists(old))
+	if !bytes.Equal(oldStripped, recomputed) {
+		changes = append(changes, SemanticChange{Kind: "object", ID: new.ID, Name: new.Name, Before: previous, After: current})
+	}
+	return changes
+}
+
+func metricDisplayName(id string, names map[string]string) string {
+	if n := names[id]; n != "" {
+		return n
+	}
+	return id
+}
+
+func attrDisplayName(id string, names map[string]string) string {
+	if n := names[id]; n != "" {
+		return n
+	}
+	return id
+}
+
+func newMetricByID(spec cubemodel.ObjectSpec, id string) (cubemodel.MetricSpec, bool) {
+	for _, m := range spec.Metrics {
+		if m.ID == id {
+			return m, true
+		}
+	}
+	return cubemodel.MetricSpec{}, false
+}
+
+func newAttrByID(spec cubemodel.ObjectSpec, id string) (cubemodel.AttributeSpec, bool) {
+	for _, a := range spec.Attributes {
+		if a.ID == id {
+			return a, true
+		}
+	}
+	return cubemodel.AttributeSpec{}, false
+}
+
+func scopeFiltersEqual(a, b []cubemodel.ScopeFilterSpec) bool {
+	if len(a) == 0 && len(b) == 0 {
+		return true // nil 与空切片同义:normalizeCubeDefinition 会把 nil 变 []
+	}
+	return bytes.Equal(canonicalJSON(a), canonicalJSON(b))
+}
+
+// normalizeSpecEmpties makes nil and empty slices identical before the byte
+// compare: authoring paths legitimately produce either, and the diff must not
+// invent changes for that.
+func normalizeSpecEmpties(spec cubemodel.ObjectSpec) cubemodel.ObjectSpec {
+	if len(spec.Where) == 0 {
+		spec.Where = nil
+	}
+	if len(spec.Attributes) == 0 {
+		spec.Attributes = nil
+	}
+	if len(spec.Metrics) == 0 {
+		spec.Metrics = nil
+	}
+	if len(spec.Joins) == 0 {
+		spec.Joins = nil
+	}
+	if len(spec.PrimaryKeyIDs) == 0 {
+		spec.PrimaryKeyIDs = nil
+	}
+	for i := range spec.Metrics {
+		if len(spec.Metrics[i].Filters) == 0 {
+			spec.Metrics[i].Filters = nil
+		}
+	}
+	return spec
+}
+
+func canonicalJSON(v any) json.RawMessage {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+// stripScopeAndLists zeroes the fragments classifySpecChange already reported,
+// so the object-level fallback only fires for genuinely unclassified deltas.
+func stripScopeAndLists(spec cubemodel.ObjectSpec) cubemodel.ObjectSpec {
+	spec.Where = nil
+	spec.Metrics = nil
+	spec.Attributes = nil
+	return spec
 }
 
 func decodeRollbackSnapshot(raw types.JSON, tenantID uint64) (*elementState, error) {
@@ -486,13 +679,14 @@ func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog
 		if len(result.Blockers) > 0 {
 			return nil
 		}
-		// P0-B2 变更范围:只对相对上一发布版本的变更对象评估语义门禁;
-		// 首次发布(无上一版)评估全部。确认按 (snapshotHash, fingerprint) 持久化,
-		// 同快照重复发布不再重复索要(A10)。
-		changedObjects, diffErr := changedObjectSpecs(ctx, r, tenantID, snap)
+		// P0-B2 变更范围 + P1 §5.2 发布 diff:只对相对上一发布版本的变更对象
+		// 评估语义门禁;首次发布(无上一版)评估全部。确认按 (snapshotHash,
+		// fingerprint) 持久化,同快照重复发布不再重复索要(A10)。
+		changedObjects, diff, diffErr := publishSemanticDiff(ctx, r, tenantID, snap)
 		if diffErr != nil {
 			logger.Warnf(ctx, "[ontology] publish change-scope diff unavailable, gating all objects: %v", diffErr)
 		}
+		result.Diff = diff
 		findings := e.computeSemanticFindings(ctx, tenantID, snap, changedObjects)
 		// G2a 实时探测(R7 修订):变更对象的候选 where 对源库做有界 EXISTS,
 		// 空交集硬拦 —— 旧画像 hit_rows 不再参与该判定。

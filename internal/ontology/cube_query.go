@@ -63,6 +63,11 @@ type CubeQueryMetadata struct {
 	// (no_rows / all_out_of_scope, matched=false) so a zero can never silently
 	// masquerade as a business fact.
 	Aggregation *AggregationMatchInfo `json:"aggregation,omitempty"`
+	// PlanID identifies the declaration-layer plan (P1 §5.1): canonical hash of
+	// the semantic plan — same query on the same model version always yields the
+	// same id (B1), a republish does not change it (B2). Fetchable via
+	// GET /ontology/plans/:planId for the three-layer explanation.
+	PlanID string `json:"planId,omitempty"`
 }
 
 // AggregationMatchInfo carries the silent-zero verdict of one aggregate.
@@ -72,14 +77,14 @@ type AggregationMatchInfo struct {
 }
 
 type cubeQueryPlan struct {
-	query    cubeclient.GovernedQuery
+	query cubeclient.GovernedQuery
 	// business 上下文(business kind/object):无静默零判定需要知道这是聚合还是明细。
 	businessKind   string
 	businessObject string
-	columns  []string
-	outputs  map[string]string
-	fields   []QueryField
-	involved map[string]bool
+	columns        []string
+	outputs        map[string]string
+	fields         []QueryField
+	involved       map[string]bool
 	// masked maps an output column (attribute ID) to its live mask; every
 	// returned cell in that column is rendered with maskValue.
 	masked map[string]string
@@ -310,6 +315,13 @@ func (e *Engine) executeCubeBusinessQuery(ctx context.Context, tenantID uint64, 
 		coverage = "partial"
 	}
 	meta := &CubeQueryMetadata{Executor: "cube", ArtifactID: before.Artifact.ID, ModelVersionID: view.versionID, Coverage: coverage, ReturnedRows: len(rows), Truncated: truncated, ObservedAt: time.Now().UTC()}
+	// P1 §5.1:声明层计划。执行成功才落档;pre/post material 相等已在上文强制,
+	// 用 before 计算与执行所见一致。
+	semanticPlan := buildSemanticPlan(view, business, before, plan.involved)
+	if planID, planErr := SemanticPlanID(semanticPlan); planErr == nil {
+		meta.PlanID = planID
+		e.recordQueryPlan(ctx, tenantID, before.Artifact.ID, semanticPlan, planID)
+	}
 	if plan.businessKind == "aggregate" && len(plan.query.Measures) > 0 {
 		measureIDs := map[string]bool{}
 		for _, member := range plan.query.Measures {
@@ -631,7 +643,7 @@ func cubeJoinPathError(view *PublishedReadView, material *cubeMaterial, b CubeBu
 	return problem(&QueryProblem{
 		Class: ProblemShape, Code: "relation_path_required",
 		Message: fmt.Sprintf("本次查询同时引用了 %s 的属性，但未提供 relationIds：跨对象取数必须显式声明已发布的连接路径，请先用 kg_catalog(domainId, includeRelations=true) 查该域的关系 ID 后放入 relationIds，或把查询拆成按对象分别查询", strings.Join(names, "、")),
-		Remedy: []string{"用 kg_catalog(domainId=…, includeRelations=true) 获取关系ID", "把关系ID放入 relationIds，或拆成按对象分别查询"},
+		Remedy:  []string{"用 kg_catalog(domainId=…, includeRelations=true) 获取关系ID", "把关系ID放入 relationIds，或拆成按对象分别查询"},
 	})
 }
 
@@ -903,8 +915,8 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 	fail := func() (*cubeQueryPlan, error) {
 		return nil, problem(&QueryProblem{
 			Class: ProblemAuthorization, Code: "object_not_readable",
-			Message: cubeOpaqueRefusal,
-			Remedy:  []string{"用 kg_catalog 确认当前身份可读的对象与字段", "如确需该对象，向域管理员申请读取策略"},
+			Message:  cubeOpaqueRefusal,
+			Remedy:   []string{"用 kg_catalog 确认当前身份可读的对象与字段", "如确需该对象，向域管理员申请读取策略"},
 			Terminal: true,
 		})
 	}

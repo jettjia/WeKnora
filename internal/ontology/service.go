@@ -1433,6 +1433,29 @@ type PublishResult struct {
 	ProjectionStatus string    `json:"projectionStatus,omitempty"`
 	ProjectionError  string    `json:"projectionError,omitempty"`
 	Generation       int64     `json:"generation,omitempty"`
+	// Diff 汇总本次发布相对上一发布版本的语义变更(P1 §5.2):scope/where 变更
+	// 必出现在 Changed;P0 门禁始终跑在 diff 后的新规格上。
+	Diff *PublishDiff `json:"diff,omitempty"`
+}
+
+// PublishDiff classifies what a publish changed relative to the previous
+// published version. First publish fills Added only.
+type PublishDiff struct {
+	Added   []SemanticChange `json:"added,omitempty"`
+	Removed []SemanticChange `json:"removed,omitempty"`
+	Changed []SemanticChange `json:"changed,omitempty"`
+}
+
+// SemanticChange is one classified change. Kind: object|attribute|metric|scope
+// (policy 预留给 P2)。Before/After are the canonical JSON of the affected spec
+// fragment (object where / metric spec / attribute spec), not the whole object,
+// so reviewers read the delta directly.
+type SemanticChange struct {
+	Kind   string          `json:"kind"`
+	ID     string          `json:"id"`
+	Name   string          `json:"name,omitempty"`
+	Before json.RawMessage `json:"before,omitempty"`
+	After  json.RawMessage `json:"after,omitempty"`
 }
 
 // projectTenantTTL renders all domains into one Turtle document.
@@ -1551,7 +1574,7 @@ type Overview struct {
 type OverviewProjection struct {
 	Status              string `json:"status"`
 	ErrorCode           string `json:"errorCode,omitempty"`
-	Version             string `json:"version,omitempty"`           // 最新发布版本名
+	Version             string `json:"version,omitempty"` // 最新发布版本名
 	Generation          int64  `json:"generation"`
 	ConfirmedVersion    string `json:"confirmedVersion,omitempty"` // 引擎已确认版本名
 	ConfirmedGeneration int64  `json:"confirmedGeneration"`
