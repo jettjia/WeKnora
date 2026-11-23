@@ -1493,6 +1493,9 @@ func (h *Handler) RetryProjection(c *gin.Context) {
 
 type PublishRequest struct {
 	Changelog string `json:"changelog"`
+	// AcknowledgedWarnings 携带已确认语义警告的指纹(P0-G3 强制确认),
+	// 确认者与指纹写审计。
+	AcknowledgedWarnings []string `json:"acknowledgedWarnings,omitempty"`
 }
 
 func (h *Handler) Publish(c *gin.Context) {
@@ -1503,7 +1506,7 @@ func (h *Handler) Publish(c *gin.Context) {
 	}
 	var req PublishRequest
 	_ = c.ShouldBindJSON(&req)
-	result, err := h.engine.Publish(c.Request.Context(), tenantID, userID, req.Changelog)
+	result, err := h.engine.Publish(c.Request.Context(), tenantID, userID, req.Changelog, req.AcknowledgedWarnings...)
 	if err != nil {
 		h.fail(c, err)
 		return

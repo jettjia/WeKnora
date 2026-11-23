@@ -1,0 +1,86 @@
+package cubemodel
+
+import (
+	"fmt"
+	"strings"
+)
+
+// ReconcileSQL renders a metric's declared 口径 as one plain-SQL statement over
+// the physical table:
+//
+//	SELECT <agg>(CASE WHEN <scope> THEN <col> END) FROM (SELECT * FROM <table> WHERE <objectWhere>) s
+//
+// It reuses the same typed scope predicates as the generated Cube model but
+// with bare columns (cubeColumn=false): the baseline must measure the
+// *declaration*, not the Cube runtime, so publish-time reconciliation can
+// compare a direct read against the governed read later. Callers are expected
+// to have validated the spec (Build/Validate); unknown attributes and unknown
+// operators are errors, never silent drops.
+func ReconcileSQL(o ObjectSpec, m MetricSpec) (string, error) {
+	attrs := map[string]AttributeSpec{}
+	for _, a := range o.Attributes {
+		attrs[a.ID] = a
+	}
+	agg := strings.ToUpper(m.Type)
+	inner := "SELECT * FROM " + quotedTable(o)
+	if len(o.Where) > 0 {
+		condition, err := scopeConditionSQL(o, o.Where, attrs, false)
+		if err != nil {
+			return "", fmt.Errorf("reconcile where: %w", err)
+		}
+		inner += " WHERE " + condition
+	}
+	switch m.Type {
+	case "count":
+		if len(m.Filters) > 0 {
+			condition, err := scopeConditionSQL(o, m.Filters, attrs, false)
+			if err != nil {
+				return "", fmt.Errorf("reconcile scope: %w", err)
+			}
+			return "SELECT COUNT(CASE WHEN " + condition + " THEN 1 END) AS reconcile_value FROM (" + inner + ") s", nil
+		}
+		return "SELECT COUNT(*) AS reconcile_value FROM (" + inner + ") s", nil
+	case "sum", "avg", "min", "max":
+		attr, ok := attrs[m.AttributeID]
+		if !ok {
+			return "", fmt.Errorf("reconcile metric %q: attribute %q is not part of object %q", m.ID, m.AttributeID, o.ID)
+		}
+		column := quote(o.Dialect, attr.Column)
+		if len(m.Filters) > 0 {
+			condition, err := scopeConditionSQL(o, m.Filters, attrs, false)
+			if err != nil {
+				return "", fmt.Errorf("reconcile scope: %w", err)
+			}
+			column = "CASE WHEN " + condition + " THEN " + column + " END"
+		}
+		return "SELECT " + agg + "(" + column + ") AS reconcile_value FROM (" + inner + ") s", nil
+	}
+	return "", fmt.Errorf("reconcile metric %q: unsupported aggregation %q", m.ID, m.Type)
+}
+
+func quotedTable(o ObjectSpec) string {
+	table := quote(o.Dialect, o.Table)
+	if o.Schema != "" {
+		table = quote(o.Dialect, o.Schema) + "." + table
+	}
+	return table
+}
+
+// ReconcileCountSQL renders the row count over the object's declared row domain
+// (before per-metric scope): the baseline pairs every aggregate with the row
+// count it was computed from.
+func ReconcileCountSQL(o ObjectSpec) (string, error) {
+	inner := "SELECT * FROM " + quotedTable(o)
+	if len(o.Where) > 0 {
+		attrs := map[string]AttributeSpec{}
+		for _, a := range o.Attributes {
+			attrs[a.ID] = a
+		}
+		condition, err := scopeConditionSQL(o, o.Where, attrs, false)
+		if err != nil {
+			return "", fmt.Errorf("reconcile where: %w", err)
+		}
+		inner += " WHERE " + condition
+	}
+	return "SELECT COUNT(*) AS reconcile_value FROM (" + inner + ") s", nil
+}

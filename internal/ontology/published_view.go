@@ -58,6 +58,15 @@ func (v *PublishedReadView) objectName(objectID string) string {
 	return objectID
 }
 
+// objectByID resolves a published object of this view (baseline verify path).
+func (v *PublishedReadView) objectByID(objectID string) (Object, bool) {
+	if v == nil {
+		return Object{}, false
+	}
+	object, ok := v.objects[objectID]
+	return object, ok
+}
+
 // attrsObjectID recovers the owning object from a published attribute slice, so
 // a message raised deep in binding resolution can still name the object.
 func attrsObjectID(attrs []Attribute) string {

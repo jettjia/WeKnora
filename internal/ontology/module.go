@@ -39,6 +39,7 @@ func ModuleModels() []any {
 		&TwinScene{}, &TwinSceneVersion{}, &TwinGenerationRun{},
 		&TwinSceneReview{}, &TwinScenePermission{}, &TwinSceneSchedule{}, &TwinSceneShare{},
 		&OntologyCommunitySummary{},
+		&ColumnProfile{}, &MetricBaseline{},
 	}
 }
 
@@ -115,6 +116,11 @@ func Register(v1 *gin.RouterGroup, db *gorm.DB, viewer, contributor, admin gin.H
 	// 场景数据刷新 worker:按 cron 周期检查已发布场景的数据指纹。
 	// 仅随模块注册启动;测试与 handler 不会启动后台循环。
 	eng.StartTwinScheduler(context.Background())
+
+	// 语义画像 worker(ONTOLOGY_SEM_PROFILE=on 时启动):发布唤醒 + 每日全量。
+	eng.StartSemanticProfileScheduler(context.Background())
+	// 基线异步校验 worker(ONTOLOGY_SEM_BASELINE=on 时启动)。
+	eng.StartSemanticBaselineWorker(context.Background())
 
 	// 启动重投影:引擎重启会清空内嵌图;路由起来后自动补推一次(best-effort)。
 	go func() {
@@ -247,6 +253,7 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/versions/:id/rollback", admin, h.Rollback)
 	og.POST("/versions/:id/cube-verify", contributor, h.VerifyCubePublication)
 	og.GET("/versions/:id/cube-status", h.CubePublicationStatus)
+	og.GET("/metric-baselines", h.GetMetricBaselines)
 	// 数据连接（读 viewer；写 contributor；删除 admin）
 	og.GET("/connections", h.ListConnections)
 	og.GET("/connections/for-picker", h.ConnectionsForPicker)

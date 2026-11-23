@@ -58,10 +58,24 @@ type CubeQueryMetadata struct {
 	// RowScope is present when a row-level policy narrowed the result; on an
 	// empty result it explains that the empty page may be scope, not absence.
 	RowScope *CubeRowScopeInfo `json:"rowScope,omitempty"`
+	// Aggregation is present on aggregate queries (P0-G5 无静默零): it
+	// distinguishes "0 是事实" (zero_value, matched=true) from "0 是没匹配上"
+	// (no_rows / all_out_of_scope, matched=false) so a zero can never silently
+	// masquerade as a business fact.
+	Aggregation *AggregationMatchInfo `json:"aggregation,omitempty"`
+}
+
+// AggregationMatchInfo carries the silent-zero verdict of one aggregate.
+type AggregationMatchInfo struct {
+	Matched bool   `json:"matched"`
+	Reason  string `json:"reason"` // no_rows | all_out_of_scope | zero_value
 }
 
 type cubeQueryPlan struct {
 	query    cubeclient.GovernedQuery
+	// business 上下文(business kind/object):无静默零判定需要知道这是聚合还是明细。
+	businessKind   string
+	businessObject string
 	columns  []string
 	outputs  map[string]string
 	fields   []QueryField
@@ -296,6 +310,20 @@ func (e *Engine) executeCubeBusinessQuery(ctx context.Context, tenantID uint64, 
 		coverage = "partial"
 	}
 	meta := &CubeQueryMetadata{Executor: "cube", ArtifactID: before.Artifact.ID, ModelVersionID: view.versionID, Coverage: coverage, ReturnedRows: len(rows), Truncated: truncated, ObservedAt: time.Now().UTC()}
+	if plan.businessKind == "aggregate" && len(plan.query.Measures) > 0 {
+		measureIDs := map[string]bool{}
+		for _, member := range plan.query.Measures {
+			if id, ok := plan.outputs[member]; ok {
+				if legacyOutputs != nil {
+					if mapped, mappedOK := legacyOutputs[id]; mappedOK {
+						id = mapped
+					}
+				}
+				measureIDs[id] = true
+			}
+		}
+		meta.Aggregation = aggregationMatchInfo(measureIDs, rows)
+	}
 	if rowScope := cubeRowScopeInfo(before, plan.involved); rowScope.Applied {
 		// An empty result under a row-level policy must not read as "no such
 		// data": the model would otherwise retry with different words. Name the
@@ -306,6 +334,83 @@ func (e *Engine) executeCubeBusinessQuery(ctx context.Context, tenantID uint64, 
 		meta.RowScope = rowScope
 	}
 	return &QueryResult{Columns: columns, Rows: rows, Fields: plan.fields, Source: "cube", Elapsed: time.Since(start).String(), Metadata: meta}, nil
+}
+
+// aggregationMatchInfo implements P0-G5 无静默零 for aggregate queries.
+// SQL 语义即判定:rows==0(分组聚合无组)或全局聚合返回唯一 NULL 测度 →
+// 口径内未命中任何业务行(matched=false);单行全 0 测度 → zero_value
+// (0 是事实,如 +100/-100 求和)。Gated by ONTOLOGY_SEM_NO_SILENT_ZERO.
+func aggregationMatchInfo(measureIDs map[string]bool, rows []map[string]any) *AggregationMatchInfo {
+	if !envBool("ONTOLOGY_SEM_NO_SILENT_ZERO", false) {
+		return nil
+	}
+	if len(rows) == 0 {
+		return &AggregationMatchInfo{Matched: false, Reason: "no_rows"}
+	}
+	if len(rows) != 1 {
+		// 分组聚合的每一行是一个组:零值组是事实,不判静默零。
+		return nil
+	}
+	sawMeasure, allZero, allNull := false, true, true
+	for id, value := range rows[0] {
+		if !measureIDs[id] {
+			continue
+		}
+		switch n := value.(type) {
+		case float64:
+			sawMeasure = true
+			if n != 0 {
+				allZero = false
+			}
+			allNull = false
+		case int64:
+			sawMeasure = true
+			if n != 0 {
+				allZero = false
+			}
+			allNull = false
+		case int:
+			sawMeasure = true
+			if n != 0 {
+				allZero = false
+			}
+			allNull = false
+		case nil:
+			// SUM over empty input = NULL:口径内未命中;测度单元格存在。
+			sawMeasure = true
+		default:
+			sawMeasure = true
+			allZero = false
+			allNull = false
+		}
+	}
+	if !sawMeasure {
+		return nil
+	}
+	if allNull {
+		return &AggregationMatchInfo{Matched: false, Reason: "no_rows"}
+	}
+	if allZero {
+		return &AggregationMatchInfo{Matched: true, Reason: "zero_value"}
+	}
+	return nil
+}
+
+// profileHintsOutOfScope reports whether fresh profiles show the object's row
+// domain matched nothing (hit_rows==0 on a sampled column) — the strongest
+// available hint that zeros mean "nothing in scope", not "zero is the fact".
+func (e *Engine) profileHintsOutOfScope(ctx context.Context, tenantID uint64, objectID string) bool {
+	cfg := loadSemanticProfileConfig()
+	profiles, err := e.repo.FreshProfiles(ctx, tenantID, cfg.MaxAge)
+	if err != nil {
+		return false
+	}
+	for _, profile := range profiles[objectID] {
+		if profile.SampleRows > 0 && profile.HitRows == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // CubeRowScopeInfo tells the caller which row-level policy narrowed the result.
@@ -822,7 +927,8 @@ func buildCubeQuery(view *PublishedReadView, material *cubeMaterial, b CubeBusin
 	if limit == 0 || limit > 100 {
 		limit = 100
 	}
-	plan := &cubeQueryPlan{query: cubeclient.GovernedQuery{Ungrouped: b.Kind == "detail", Limit: limit, Offset: b.Offset}, outputs: map[string]string{}, involved: map[string]bool{b.ObjectID: true}, masked: map[string]string{}}
+	plan := &cubeQueryPlan{query: cubeclient.GovernedQuery{Ungrouped: b.Kind == "detail", Limit: limit, Offset: b.Offset},
+		businessKind: b.Kind, businessObject: b.ObjectID, outputs: map[string]string{}, involved: map[string]bool{b.ObjectID: true}, masked: map[string]string{}}
 	root, ok := view.objects[b.ObjectID]
 	if !ok || root.Status != ObjectPublished || !allowed[root.DomainID] || material.Models[b.ObjectID] == nil {
 		return fail()

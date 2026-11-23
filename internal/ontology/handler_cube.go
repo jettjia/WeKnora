@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/gin-gonic/gin"
 )
 
@@ -90,6 +91,30 @@ func (h *Handler) failCube(c *gin.Context, err error) {
 		status, code = http.StatusBadRequest, "invalid_cube_request"
 	}
 	c.JSON(status, gin.H{"error": code})
+}
+
+// GetMetricBaselines exposes the publish-time direct-read baselines of the
+// current (or given) version for semantic tests and auditors. Values are the
+// declared 口径's platform-side truth; mismatches are flagged in status.
+func (h *Handler) GetMetricBaselines(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	view, err := h.engine.LoadPublishedReadView(c.Request.Context(), tenantID, c.Query("versionId"))
+	if err != nil {
+		logger.Errorf(c.Request.Context(), "[ontology] metric-baselines: load view failed: %v", err)
+		h.failCube(c, err)
+		return
+	}
+	rows, err := h.engine.repo.ListMetricBaselines(c.Request.Context(), tenantID, view.versionID)
+	if err != nil {
+		logger.Errorf(c.Request.Context(), "[ontology] metric-baselines: list failed: %v", err)
+		h.failCube(c, err)
+		return
+	}
+	h.ok(c, gin.H{"versionId": view.versionID, "baselines": rows})
 }
 
 // Mapping definitions are authoring metadata, not a viewer read API.

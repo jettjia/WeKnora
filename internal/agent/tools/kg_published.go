@@ -237,6 +237,16 @@ func (t *kgPublishedTool) Execute(ctx context.Context, args json.RawMessage) (*t
 		if result != nil {
 			audit["summary"], audit["object"], audit["rows"] = "kind="+input.Kind, input.ObjectID, len(result.Rows)
 			audit["source"], audit["metadata"] = result.Source, result.Metadata
+			// P0-G5 无静默零:聚合未命中时工具文本必须显式说话,0 不能冒充业务事实。
+			if result.Metadata != nil && result.Metadata.Aggregation != nil && !result.Metadata.Aggregation.Matched {
+				warning := "⚠ 聚合未命中任何业务行（原因:" + result.Metadata.Aggregation.Reason +
+					"）。返回的 0 不是业务事实,请检查过滤条件或向用户说明口径,不要直接把 0 当作答案。"
+				if payloadMap, ok := payload.(map[string]any); ok {
+					payloadMap["aggregationWarning"] = warning
+				}
+				audit["aggregation"] = result.Metadata.Aggregation
+				audit["aggregationWarning"] = warning
+			}
 		}
 	case ToolKgQuerySQL:
 		var input KgQuerySQLInput

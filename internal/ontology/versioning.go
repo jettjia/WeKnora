@@ -374,11 +374,27 @@ func retainCurrentActionSecret(target, current Action) (types.JSON, error) {
 
 // Publish snapshots the post-publish state. All local state changes commit
 // together; the rebuildable engine projection happens only after the commit.
-func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog string) (*PublishResult, error) {
+// Publish 走完整发布门禁;acknowledged 携带已确认语义警告的指纹(P0-G3 强制
+// 确认),确认者与指纹进审计。
+func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog string, acknowledged ...string) (*PublishResult, error) {
 	result := &PublishResult{}
 	var version *Version
 	var intent *ProjectionState
 	var changeCount int
+	var profileTargets []string
+	// P0-G4 预步:发布期度量基线(直连真值,平台身份)。基线计算失败=绑定失效
+	// =硬拦,先于版本事务;版本提交后落库,发布后异步走治理链路复查。
+	// 快照失败不在此拦(事务内的正式快照会拦),只是跳过基线。
+	var baselines []MetricBaseline
+	var baselineBlockers []Blocker
+	if snap0, snapErr := e.repo.snapshotTenant(ctx, tenantID); snapErr == nil {
+		baselines, baselineBlockers = e.computeMetricBaselines(ctx, tenantID, snap0)
+	}
+	if len(baselineBlockers) > 0 {
+		result.Blockers = append(result.Blockers, baselineBlockers...)
+		e.audit(ctx, tenantID, userID, AuditPublishBlocked, "version", map[string]any{"blockers": len(result.Blockers), "stage": "baseline"})
+		return result, nil
+	}
 	err := e.repo.versionTransaction(ctx, func(r *Repository) error {
 		changes, err := r.ListChanges(ctx, tenantID, "", ChangePending)
 		if err != nil {
@@ -402,6 +418,17 @@ func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog
 		result.Blockers = ComputeBlockers(snap.Objects, attrs, snap.Relations)
 		if len(result.Blockers) > 0 {
 			return nil
+		}
+		// P0 语义门禁:画像驱动的机械闸 + 强制确认警告。
+		findings := e.computeSemanticFindings(ctx, tenantID, snap)
+		applyAcknowledgedWarnings(result, findings, acknowledged)
+		if len(result.Blockers) > 0 {
+			return nil
+		}
+		if snap.Cube != nil {
+			for _, spec := range snap.Cube.Spec.Objects {
+				profileTargets = append(profileTargets, spec.ID)
+			}
 		}
 		if err := r.publishDrafts(ctx, tenantID, snap); err != nil {
 			return err
@@ -439,6 +466,10 @@ func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog
 		return result, nil
 	}
 	result.Version, result.Hash, result.Published = version.Version, version.ContentHash, true
+	// 基线落库(版本已提交;失败仅告警,异步校验兜底)。
+	if len(baselines) > 0 {
+		e.persistMetricBaselines(ctx, tenantID, version.ID, baselines)
+	}
 	state, syncErr := e.syncProjection(ctx, intent)
 	if syncErr != nil {
 		logger.Warnf(ctx, "[ontology] published projection confirmation unavailable")
@@ -453,6 +484,17 @@ func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog
 	result.Generation = intent.Generation
 	e.audit(ctx, tenantID, userID, AuditVersionPublish, "version:"+version.Version,
 		map[string]any{"hash": version.ContentHash, "changes": changeCount, "projected": result.ProjectOK})
+	if len(acknowledged) > 0 {
+		// 具名确认进审计:谁放行了哪些口径警告。
+		e.audit(ctx, tenantID, userID, "publish.warning.acknowledged", "version:"+version.Version,
+			map[string]any{"acknowledged": acknowledged})
+	}
+	// 发布成功:为本次发布涉及的绑定请求画像刷新(异步,发布路径零外部 IO)。
+	if len(profileTargets) > 0 {
+		e.RequestSemanticProfiles(tenantID, profileTargets)
+	}
+	// 发布成功:请求度量基线异步校验(P0-G4 第二半)。
+	e.RequestBaselineVerify(tenantID, version.ID, userID)
 	// 社区摘要(GraphRAG spike):发布后 best-effort 构建(这里是写上下文,
 	// 满足"发布读路径零写入"纪律;抽取式纯 CPU,失败只记日志、检索侧自然降级)。
 	e.buildCommunitiesBestEffort(ctx, tenantID, version.ID)

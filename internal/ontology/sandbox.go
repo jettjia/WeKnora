@@ -1162,6 +1162,7 @@ func (e *Engine) sandboxRecompute(ctx context.Context, w *SimulationWorld) {
 		// 业务属性名 → 物理列名映射(克隆 attrs 键=物理列,如 温度→temperature)
 		colMap := e.sandboxAttrColMap(ctx, w)
 		values := map[string]any{}
+		var kpiNotes []string
 		for _, k := range cfg.Kpis {
 			col := colMap[k.Object+"."+k.Attr]
 			var sum, cnt, num float64
@@ -1196,11 +1197,28 @@ func (e *Engine) sandboxRecompute(ctx context.Context, w *SimulationWorld) {
 			default:
 				values[k.Name] = sum
 			}
+			// P0-G5 无静默零:KPI 定义了对象/属性但克隆实体全被过滤 → 静默 0
+			// 会污染推演结论,在态势摘要里点名,而不是让 0 冒充事实。
+			if k.Filter != nil && strings.TrimSpace(k.Filter.Attr) != "" && cnt == 0 && len(ents) > 0 {
+				kpiNotes = append(kpiNotes, fmt.Sprintf("KPI「%s」过滤后未命中任何实体,值 0 不是事实", k.Name))
+			}
 		}
 		vJ, _ := json.Marshal(values)
 		e.repo.DB().WithContext(ctx).Create(&SimulationKpiHist{ID: newID(), TenantID: w.TenantID,
 			WorldID: w.ID, Tick: w.Tick, Values: types.JSON(vJ)})
 		e.sandboxPruneKpiHist(ctx, w.ID)
+		// 态势摘要点名静默零(在态势已落库后补写,避免重排主流程)。
+		if len(kpiNotes) > 0 {
+			var posture WorldPosture
+			if json.Unmarshal(w.Posture, &posture) == nil {
+				posture.Summary = strings.TrimSpace(posture.Summary + "；" + strings.Join(kpiNotes, "；"))
+				if pJ2, err := json.Marshal(posture); err == nil {
+					e.repo.DB().WithContext(ctx).Model(&SimulationWorld{}).Where("id = ?", w.ID).
+						Update("posture", types.JSON(pJ2))
+					w.Posture = types.JSON(pJ2)
+				}
+			}
+		}
 	}
 }
 

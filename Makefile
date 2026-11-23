@@ -414,3 +414,8 @@ dev-engine:
 dev-engine-stop:
 	- docker rm -f weknora-semantica-engine-dev
 
+
+# P0-G6 平台级语义测试:治理链路聚合 vs 发布期直连基线(需 dev 栈 + ONTOLOGY_SEM_BASELINE=on)
+# 用法: make verify-metrics DOMAIN=明鸿制造经营域 USER=admin@x PASS=xxx
+verify-metrics:
+	go test -tags=semantic ./internal/ontology/ -run TestSemanticMetricsCLI -count=1 -v

@@ -688,14 +688,30 @@ func TestScopeLiteralEscaping(t *testing.T) {
 func TestValidateRejectsInvalidScopes(t *testing.T) {
 	base := sample()
 	mutations := map[string]func(*SourceSpec){
-		"unknown attribute":  func(s *SourceSpec) { s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "nope", Operator: "equals", Values: []string{"x"}}} },
-		"unknown operator":   func(s *SourceSpec) { s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "flag", Operator: "contains", Values: []string{"x"}}} },
-		"alias operator":     func(s *SourceSpec) { s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "flag", Operator: "=", Values: []string{"x"}}} },
-		"empty values":       func(s *SourceSpec) { s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "flag", Operator: "equals", Values: nil}} },
-		"multi comparison":   func(s *SourceSpec) { s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "flag", Operator: "gt", Values: []string{"1", "2"}}} },
-		"metric bad attr":    func(s *SourceSpec) { s.Objects[0].Metrics[1].Filters = []ScopeFilterSpec{{AttributeID: "nope", Operator: "equals", Values: []string{"x"}}} },
-		"metric bad op":      func(s *SourceSpec) { s.Objects[0].Metrics[1].Filters = []ScopeFilterSpec{{AttributeID: "flag", Operator: "like", Values: []string{"x"}}} },
-		"control character":  func(s *SourceSpec) { s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "flag", Operator: "equals", Values: []string{"a\nb"}}} },
+		"unknown attribute": func(s *SourceSpec) {
+			s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "nope", Operator: "equals", Values: []string{"x"}}}
+		},
+		"unknown operator": func(s *SourceSpec) {
+			s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "flag", Operator: "contains", Values: []string{"x"}}}
+		},
+		"alias operator": func(s *SourceSpec) {
+			s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "flag", Operator: "=", Values: []string{"x"}}}
+		},
+		"empty values": func(s *SourceSpec) {
+			s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "flag", Operator: "equals", Values: nil}}
+		},
+		"multi comparison": func(s *SourceSpec) {
+			s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "flag", Operator: "gt", Values: []string{"1", "2"}}}
+		},
+		"metric bad attr": func(s *SourceSpec) {
+			s.Objects[0].Metrics[1].Filters = []ScopeFilterSpec{{AttributeID: "nope", Operator: "equals", Values: []string{"x"}}}
+		},
+		"metric bad op": func(s *SourceSpec) {
+			s.Objects[0].Metrics[1].Filters = []ScopeFilterSpec{{AttributeID: "flag", Operator: "like", Values: []string{"x"}}}
+		},
+		"control character": func(s *SourceSpec) {
+			s.Objects[0].Where = []ScopeFilterSpec{{AttributeID: "flag", Operator: "equals", Values: []string{"a\nb"}}}
+		},
 	}
 	for name, mutate := range mutations {
 		spec := cloneSpec(base)

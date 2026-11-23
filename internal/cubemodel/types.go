@@ -33,10 +33,10 @@ const (
 	// MaxPrimaryKeyAttributes bounds a compound key. Cube ANDs every primary_key
 	// dimension, and the generated join SQL stays single-column.
 	MaxPrimaryKeyAttributes = 8
-	MaxSourceBytes     = 8 << 20
-	MaxManifestBytes   = 16 << 20
-	MaxModelBytes      = 2 << 20
-	MaxArtifactBytes   = 32 << 20
+	MaxSourceBytes          = 8 << 20
+	MaxManifestBytes        = 16 << 20
+	MaxModelBytes           = 2 << 20
+	MaxArtifactBytes        = 32 << 20
 )
 
 // SourceSpec contains no credentials. Datasource target hashes must be computed

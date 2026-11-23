@@ -1,0 +1,313 @@
+package ontology
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/Tencent/WeKnora/internal/cubemodel"
+	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
+)
+
+// P0-G2/G3 发布语义门禁(工程计划 v4 §4.2)。三类机械可判的事实:
+//   G2a 行域恒空(硬拦)、G2b scope 值域越界(硬拦,仅当画像新鲜且未截断——
+//   截断集合不完整,罕见真实取值会被误拦)、G3a 口径未声明 + G3b 命中率披露
+//   (强制确认:发布请求必须携带 acknowledgedWarnings 指纹,确认者进审计)。
+//   「该不该写口径」不可机械判定,所以硬拦只拦机械错,意图由具名确认承担。
+//   一切消费 FreshProfiles:陈旧/缺失画像降级,永不硬拦。
+
+type semanticWarning struct {
+	Fingerprint string
+	Text        string
+}
+
+type semanticFindings struct {
+	Blockers []Blocker
+	Warnings []semanticWarning
+}
+
+func semanticGateEnabled() bool { return envBool("ONTOLOGY_SEM_GATE", false) }
+
+// semanticWarningFingerprint derives a stable id from the structured fact, not
+// the wording: copy changes must not invalidate acknowledgements (v4 ⚑1).
+func semanticWarningFingerprint(kind string, parts ...string) string {
+	sum := sha256.Sum256([]byte(kind + "|" + strings.Join(parts, "|")))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+func (w semanticWarning) display() string { return w.Fingerprint + " " + w.Text }
+
+// computeSemanticFindings evaluates the publish-time semantic gates against the
+// freshest available profiles. Gate off or no profiles → no findings (degrade).
+func (e *Engine) computeSemanticFindings(ctx context.Context, tenantID uint64, snap *elementState) semanticFindings {
+	findings := semanticFindings{}
+	if !semanticGateEnabled() || snap == nil || snap.Cube == nil {
+		return findings
+	}
+	cfg := loadSemanticProfileConfig()
+	profilesByObject, err := e.repo.FreshProfiles(ctx, tenantID, cfg.MaxAge)
+	if err != nil {
+		logger.Warnf(ctx, "[ontology] semantic gate: profiles unavailable, degraded: %v", err)
+		return findings
+	}
+	attrName := map[string]string{}
+	for _, a := range snap.Attributes {
+		attrName[a.ID] = a.Name
+	}
+	for _, spec := range snap.Cube.Spec.Objects {
+		profiles := profilesByObject[spec.ID]
+		if len(profiles) == 0 {
+			continue
+		}
+		specAttr := map[string]cubemodel.AttributeSpec{}
+		for _, a := range spec.Attributes {
+			specAttr[a.ID] = a
+		}
+		referenced := map[string]bool{}
+		for _, f := range spec.Where {
+			referenced[f.AttributeID] = true
+			findings.merge(checkScopeValues(spec, f.AttributeID, f.Values, profiles, specAttr, attrName))
+		}
+		for _, m := range spec.Metrics {
+			for _, f := range m.Filters {
+				referenced[f.AttributeID] = true
+				findings.merge(checkScopeValues(spec, f.AttributeID, f.Values, profiles, specAttr, attrName))
+			}
+		}
+		for _, f := range spec.Where {
+			if blocker := checkWhereEmpty(spec, f, profiles, specAttr, attrName); blocker != nil {
+				findings.Blockers = append(findings.Blockers, *blocker)
+			}
+		}
+		if len(spec.Metrics) == 0 {
+			continue
+		}
+		// G3a:带聚合度量的对象,存在未被任何 where/scope 引用的低基数 string 列。
+		for attrID, profile := range profiles {
+			if referenced[attrID] || profile.Truncated || profile.DistinctInSample > cubemodel.ProfileTopValues {
+				continue
+			}
+			if cubeAttributeType(specAttr[attrID].Type) != "string" {
+				continue
+			}
+			findings.warn(semanticWarning{
+				Fingerprint: semanticWarningFingerprint("g3a", spec.ID, attrID, profileValuesKey(profile)),
+				Text: fmt.Sprintf("对象「%s」的列「%s」有 %d 个实际取值 {%s}，聚合将包含全部取值；如需口径请声明对象行域(where)或指标过滤(filters)",
+					spec.Name, attrNameOr(attrID, specAttr, attrName), profile.DistinctInSample, profileTopKey(profile)),
+			})
+		}
+		if len(spec.Where) > 0 {
+			findings.warn(hitRateWarning(spec, profiles, specAttr, attrName))
+		}
+	}
+	return findings
+}
+
+func (f *semanticFindings) warn(w semanticWarning) {
+	if w.Text == "" {
+		return
+	}
+	f.Warnings = append(f.Warnings, w)
+}
+
+func (f *semanticFindings) merge(blocker *Blocker) {
+	if blocker != nil {
+		f.Blockers = append(f.Blockers, *blocker)
+	}
+}
+
+// checkWhereEmpty 硬拦:声明了 where 的对象,画像采样>0 且命中 0(行域恒空)。
+func checkWhereEmpty(spec cubemodel.ObjectSpec, f cubemodel.ScopeFilterSpec, profiles map[string]ColumnProfile, specAttr map[string]cubemodel.AttributeSpec, attrName map[string]string) *Blocker {
+	profile, ok := profiles[f.AttributeID]
+	if !ok {
+		// 该属性无画像:用同对象任意画像(行域对全对象生效,命中率一致)。
+		for _, p := range profiles {
+			profile = p
+			ok = true
+			break
+		}
+	}
+	if !ok || profile.SampleRows == 0 || profile.HitRows > 0 {
+		return nil
+	}
+	return &Blocker{
+		Section: "cube", Name: spec.Name, GoTo: "objects", ID: spec.ID,
+		Reason: fmt.Sprintf("行域恒空：where 命中 0/采样 %d 行（属性「%s」），请检查取值拼写或列语义",
+			profile.SampleRows, attrNameOr(f.AttributeID, specAttr, attrName)),
+	}
+}
+
+// checkScopeValues 硬拦:scope/where 声明的值不在列的实际取值集合中。仅在画像
+// 完整(未截断)时判定;截断集合不完整,可能漏掉罕见真实取值,不硬拦。
+func checkScopeValues(spec cubemodel.ObjectSpec, attributeID string, values []string, profiles map[string]ColumnProfile, specAttr map[string]cubemodel.AttributeSpec, attrName map[string]string) *Blocker {
+	profile, ok := profiles[attributeID]
+	if !ok || profile.Truncated || profile.DistinctInSample > cubemodel.ProfileTopValues {
+		return nil
+	}
+	actual := map[string]bool{}
+	for _, row := range decodeTopValues(profile.TopValues) {
+		if row.Value != cubemodel.ProfileNullValue {
+			actual[row.Value] = true
+		}
+	}
+	missing := []string{}
+	for _, v := range values {
+		if !actual[v] {
+			missing = append(missing, v)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return &Blocker{
+		Section: "cube", Name: spec.Name, GoTo: "objects", ID: spec.ID,
+		Reason: fmt.Sprintf("scope 值域越界：取值 [%s] 不在列「%s」的实际取值 {%s} 中",
+			strings.Join(missing, ", "), attrNameOr(attributeID, specAttr, attrName), strings.Join(sortedKeys(actual), ", ")),
+	}
+}
+
+// hitRateWarning G3b:命中率与声明外取值披露(随 G3a 走强制确认)。
+func hitRateWarning(spec cubemodel.ObjectSpec, profiles map[string]ColumnProfile, specAttr map[string]cubemodel.AttributeSpec, attrName map[string]string) semanticWarning {
+	whereValues := map[string]bool{}
+	for _, f := range spec.Where {
+		for _, v := range f.Values {
+			whereValues[v] = true
+		}
+	}
+	var refProfile *ColumnProfile
+	for _, f := range spec.Where {
+		if p, ok := profiles[f.AttributeID]; ok {
+			refProfile = &p
+			break
+		}
+	}
+	if refProfile == nil {
+		for _, p := range profiles {
+			p := p
+			refProfile = &p
+			break
+		}
+	}
+	if refProfile == nil || refProfile.SampleRows == 0 {
+		return semanticWarning{}
+	}
+	sample, hit := refProfile.SampleRows, refProfile.HitRows
+	outs := map[string]int64{}
+	for _, row := range decodeTopValues(refProfile.TopValues) {
+		if row.Value != cubemodel.ProfileNullValue && !whereValues[row.Value] {
+			outs[row.Value] = row.Count
+		}
+	}
+	if len(outs) == 0 {
+		return semanticWarning{}
+	}
+	parts := make([]string, 0, len(outs))
+	for _, key := range sortedCountKeys(outs) {
+		parts = append(parts, fmt.Sprintf("%s(%d%%)", key, outs[key]*100/sample))
+	}
+	attr := ""
+	if len(spec.Where) > 0 {
+		attr = attrNameOr(spec.Where[0].AttributeID, specAttr, attrName)
+	}
+	return semanticWarning{
+		Fingerprint: semanticWarningFingerprint("g3b", spec.ID, fmt.Sprint(hit), fmt.Sprint(sample), profileValuesKey(*refProfile)),
+		Text: fmt.Sprintf("对象「%s」行域命中率 %d%%（%d/%d，属性「%s」）；声明外取值 %s 已按口径排除",
+			spec.Name, hit*100/sample, hit, sample, attr, strings.Join(parts, ", ")),
+	}
+}
+
+// ---- 确认校验 ----
+
+// unacknowledgedWarnings returns warnings whose fingerprints the publish
+// request did not carry.
+func unacknowledgedWarnings(warnings []semanticWarning, acknowledged []string) []semanticWarning {
+	acked := map[string]bool{}
+	for _, a := range acknowledged {
+		acked[strings.TrimSpace(a)] = true
+	}
+	out := []semanticWarning{}
+	for _, w := range warnings {
+		if !acked[w.Fingerprint] {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// applyAcknowledgedWarnings merges semantic findings into a PublishResult: hard
+// blockers pass through as-is; warnings become BindingWarnings entries and an
+// ack-gate blocker stops the publish until the request carries their
+// fingerprints. Blocking before warning-display keeps the caller on one code
+// path: 422 with everything it needs to acknowledge.
+func applyAcknowledgedWarnings(result *PublishResult, findings semanticFindings, acknowledged []string) {
+	if len(findings.Blockers) > 0 {
+		result.Blockers = append(result.Blockers, findings.Blockers...)
+		return
+	}
+	if len(findings.Warnings) == 0 {
+		return
+	}
+	for _, w := range findings.Warnings {
+		result.BindingWarnings = append(result.BindingWarnings, w.display())
+	}
+	if unacked := unacknowledgedWarnings(findings.Warnings, acknowledged); len(unacked) > 0 {
+		texts := make([]string, 0, len(unacked))
+		for _, w := range unacked {
+			texts = append(texts, w.display())
+		}
+		result.Blockers = append(result.Blockers, Blocker{
+			Section: "warnings", Name: "语义口径警告待确认", GoTo: "objects",
+			Reason: "存在未确认的口径警告，重新发布时在 acknowledgedWarnings 中携带以下指纹: " + strings.Join(texts, "；"),
+		})
+	}
+}
+
+// ---- 小工具 ----
+
+func decodeTopValues(raw types.JSON) []profileValue {
+	out := []profileValue{}
+	_ = json.Unmarshal(raw, &out)
+	return out
+}
+
+func profileTopKey(profile ColumnProfile) string {
+	values := make([]string, 0, cubemodel.ProfileTopValues)
+	for _, row := range decodeTopValues(profile.TopValues) {
+		values = append(values, row.Value)
+	}
+	return strings.Join(values, ",")
+}
+
+func profileValuesKey(profile ColumnProfile) string {
+	return fmt.Sprint(profile.SampleRows, "/", profile.HitRows, "/", profile.DistinctInSample, "/", profileTopKey(profile))
+}
+
+func attrNameOr(attributeID string, specAttr map[string]cubemodel.AttributeSpec, attrName map[string]string) string {
+	if name := attrName[attributeID]; name != "" {
+		return name
+	}
+	return attributeID
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func sortedCountKeys(m map[string]int64) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Slice(out, func(i, j int) bool { return m[out[i]] > m[out[j]] })
+	return out
+}

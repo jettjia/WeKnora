@@ -19,8 +19,8 @@ type cubeDocument struct {
 	Cubes []cubeModel `yaml:"cubes"`
 }
 type cubeModel struct {
-	Name       string          `yaml:"name"`
-	SQLAlias   string          `yaml:"sql_alias"`
+	Name     string `yaml:"name"`
+	SQLAlias string `yaml:"sql_alias"`
 	// SQLTable and SQL are alternatives: a plain table reference, or a typed
 	// subquery generated from ObjectSpec.Where (口径作用域).
 	SQLTable   string          `yaml:"sql_table,omitempty"`
