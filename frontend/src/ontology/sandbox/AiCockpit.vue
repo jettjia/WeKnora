@@ -80,7 +80,8 @@
           <span v-if="agentName" class="text-[10px] text-slate-500 truncate min-w-0" :title="agentName">推演指挥 · {{ agentName }}</span>
           <span v-else class="text-[10px] text-slate-500">本域未绑定智能体</span>
           <div class="flex items-center gap-1.5 shrink-0">
-            <button class="px-2 py-0.5 rounded hover:bg-slate-800 text-slate-400 text-xs transition" @click="draft = ''">清空</button>
+            <button class="px-2 py-0.5 rounded hover:bg-slate-800 text-slate-400 text-xs transition disabled:opacity-40"
+              :disabled="isStreaming || clearing" title="清空推演对话(连同服务端会话历史)" @click="clearChat">清空</button>
             <!-- 与业务建模助手输入栏同款交互:同一位置状态切换——回复中原位变「停止」,点一下即暂停;停止后按钮回到「发送」,草稿保留 -->
             <button v-if="isStreaming" title="停止生成"
               class="px-3 py-1 rounded bg-rose-600/90 hover:bg-rose-500 text-white font-medium text-xs transition"
@@ -141,6 +142,7 @@ import { ChevronRight } from 'lucide-vue-next'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { createSessions } from '@/api/chat'
 import { listAgents } from '@/api/agent'
+import { clearSession } from '@/components/sessionMutations'
 import { listCQs } from '../api'
 import { useAgentPanelChat } from '../agent-panel-chat'
 import {
@@ -259,6 +261,26 @@ async function send() {
 }
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send() }
+}
+// 清空 = 面板消息 + 服务端会话历史一起清(下一问不带旧推演上下文),与主对话页
+// 会话「清空」同款交互;推演进行中禁用(先 ■ 停止 再清)。
+const clearing = ref(false)
+async function clearChat() {
+  if (clearing.value || isStreaming.value) return
+  clearing.value = true
+  try {
+    if (sessionId.value) await clearSession(sessionId.value)
+    draft.value = ''
+    msgs.value = []
+    chatError.value = ''
+    streamingText.value = ''
+    simConclusion.value = null
+    MessagePlugin.success('推演对话已清空')
+  } catch (e: any) {
+    MessagePlugin.error(`清空失败:${e?.message || '会话历史清理未成功'}`)
+  } finally {
+    clearing.value = false
+  }
 }
 async function runChat(q: string) {
   const sid = await ensureSession()
