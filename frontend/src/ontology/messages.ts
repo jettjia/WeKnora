@@ -141,6 +141,7 @@ const zhCN = {
       srcManual: '来源：人工建模 · origin=manual', srcExtract: '来源：AI 起草 · origin=extract',
     },
     hl: {
+      title: '健康分',
       tip: '工作区建模完整度与概念覆盖估计；非定期引擎评估、执行成功率或实际验证证据。空维度不计满分。',
       issues: '待办问题（issues）', fix: '去处理',
       foot: '评估维度：完备性（缺类/缺属性）· 关系完备性 · 能力问题概念覆盖估计· 命名规范 · 约束覆盖（SHACL 存在性，未做实例校验）',
@@ -656,6 +657,7 @@ const enUS: typeof zhCN = {
       srcManual: 'Source: manual modeling · origin=manual', srcExtract: 'Source: AI draft · origin=extract',
     },
     hl: {
+      title: 'Health score',
       tip: 'Workspace model completeness and estimated concept coverage only; not periodic engine evaluation, execution success or observed verification evidence. Empty dimensions are not perfect scores.',
       issues: 'Pending issues', fix: 'Fix',
       foot: 'Dimensions: completeness (missing classes/attributes) · relation completeness · CQ coverage · naming · shape coverage (SHACL presence only; instance validation not run)',

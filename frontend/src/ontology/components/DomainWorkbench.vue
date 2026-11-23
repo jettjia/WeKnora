@@ -84,9 +84,12 @@
                         <p v-else class="dw-hint">{{ t('kg.dw.giEmpty') }}</p>
                     </div>
                 </div>
-                <CapabilityPanel :domain-id="domainId" :versions="versions" :refresh-key="capabilityRefresh" @locate="locateCapability">
-                    <template #health>
-                        <!-- 健康分五维 + 待办问题（原独立抽屉并入,2026-11-19 测评 F2） -->
+                <!-- 健康分五维 + 待办问题（原独立抽屉并入,2026-11-19 测评 F2;能力报告明细不上概览页,2026-11-23） -->
+                <div class="dw-panel">
+                    <div class="dw-panel__hd">
+                        <div class="dw-panel__title">{{ t('kg.hl.title') }}</div>
+                    </div>
+                    <div class="dw-panel__bd">
                         <p class="dw-hint">{{ t('kg.hl.tip') }}</p>
                         <div v-for="d in healthDims" :key="d.key" class="dw-hbar">
                             <span class="dw-hbar__label">{{ d.label }}</span>
@@ -101,8 +104,8 @@
                         </div>
                         <p v-if="!healthIssues.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
                         <p class="dw-hint" style="margin-top: 12px">{{ t('kg.hl.foot') }}</p>
-                    </template>
-                </CapabilityPanel>
+                    </div>
+                </div>
                 <div class="dw-cols2">
                     <div class="dw-panel">
                         <div class="dw-panel__hd">
@@ -1078,7 +1081,6 @@ import PermissionMatrix from './PermissionMatrix.vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import ObjectWorkbench from './ObjectWorkbench.vue'
-import CapabilityPanel from './CapabilityPanel.vue'
 import CQEvidence from './CQEvidence.vue'
 import CQSpecEditor from './CQSpecEditor.vue'
 import { verificationSpecError } from '../cqVerification'
@@ -1388,13 +1390,6 @@ async function refreshCapabilities() {
 }
 function cqReadiness(id: string) {
     return workspaceCapabilities.value?.items.find(i => i.kind === 'cq' && i.id === id)?.readiness
-}
-function locateCapability(item: api.CapabilityItem) {
-    if (item.kind === 'cq') { tab.value = 'cqs'; return }
-    const objectId = item.objectId || (item.kind === 'object' ? item.id : '')
-    if (objectId) { tab.value = 'objects'; wbObjectId.value = objectId; return }
-    if (item.kind === 'relation') tab.value = 'relations'
-    else if (item.kind === 'action') tab.value = 'actions'
 }
 const grantVisible = ref(false)
 const grantForm = reactive({ subjectType: 'user', subjectId: '', subjectName: '', role: 'viewer' })
