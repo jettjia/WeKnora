@@ -619,6 +619,10 @@ services:
     container_name: WeKnora-redis
     command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
     restart: always
+    volumes:
+      # 具名卷持久化：镜像自带 VOLUME /data，不显式挂载时会落匿名卷——
+      # 异常断电后 AOF 损坏时既难定位也难修复（2026-11 实际事故）。
+      - redis-data:/data
     networks:
       - WeKnora-network
 
@@ -1102,6 +1106,7 @@ networks:
 
 volumes:
   postgres-data:
+  redis-data:
   data-files:
   docreader-tmp:
   minio_data:
