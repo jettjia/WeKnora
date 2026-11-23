@@ -394,13 +394,21 @@ curl -X PATCH http://localhost:6333/collections/weknora_embeddings \
 # 每日 2 点全量备份,保留 14 份(RPO ≤ 24h;cron 替换 §8 里裸 pg_dump 一行)
 0 2 * * * cd /opt/weknora/deploy/ai-agent && ./../ontology/ops/backup.sh ./backups >> /var/log/weknora-backup.log 2>&1
 
-# 恢复演练(试点验收必做一次,对演练环境):先停应用 → 恢复 → 三查
+# 恢复演练(试点验收必做一次,对演练环境):脚本自动停应用 → 恢复 → 三查
 ./restore.sh backups/weknora-db-XXXX.sql.gz --yes
+# 应用已由运维手动停止/容器名非常规时,显式确认后才继续:
+./restore.sh backups/weknora-db-XXXX.sql.gz --yes --skip-app-stop
 # 三查:登录可用 / 发布版本号与备份时一致 / cube-query 返回与语义测试一致
 ```
 
-注意:restore 用 psql 默认容错(转储里扩展 schema 报 already exists 是 ParadeDB 模板库噪音),
-脚本内置自检——`ontology_versions` 为 0 会显式失败,防静默半恢复。
+注意:
+- **卷名自动发现**:compose 卷实际名带项目前缀,脚本按"环境变量覆盖(ONTOLOGY_PUBLISHED_VOLUME /
+  REDIS_VOLUME)> 精确名 > compose label > 名字模式(同族前缀优选)"解析;任何未命中都会 WARN
+  并在结尾汇总"未备份"清单——看到 WARN 必须处理,否则该卷恢复时只能靠重投影重建。
+- **权限**:备份目录 700、文件 600(含 `.env` 副本,内有密钥/授权码);读取/恢复走 docker(root)。
+- restore 按 compose label(service=app)停运行中的应用;没有运行容器时区分"存在但已停止"
+  (放行)与"完全找不到"(拒绝,需 --skip-app-stop 显式确认)。restore 用 psql 默认容错(扩展
+  schema 报 already exists 是 ParadeDB 模板库噪音),内置自检——`ontology_versions` 为 0 显式失败。
 
 ## 8.2 试点监控（deploy/ontology/ops/check.sh,可 cron）
 

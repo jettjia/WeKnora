@@ -77,5 +77,8 @@ data/duckdb/
 *.backup
 start-server.sh
 
+# 试点备份产物(ops/backup.sh 默认目录;内含 .env 副本,严禁入库)
+deploy/ai-agent/backups/
+
 # 构建产物
 licensetool
