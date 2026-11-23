@@ -388,11 +388,12 @@ curl -X PATCH http://localhost:6333/collections/weknora_embeddings \
 
 纯链接哲学:源业务数据留在客户系统,平台备份只覆盖自身状态——主库(模型/发布/审计/运行)、
 `.env`(含授权码)、两个命名卷(发布投影/redis)。脚本:`deploy/ontology/ops/backup.sh` /
-`restore.sh`。
+`restore.sh`;**现场运维手册(巡检/故障处置/恢复/发布/升级)见 `deploy/ontology/ops/runbook.md`**。
 
 ```bash
-# 每日 2 点全量备份,保留 14 份(RPO ≤ 24h;cron 替换 §8 里裸 pg_dump 一行)
-0 2 * * * cd /opt/weknora/deploy/ai-agent && ./../ontology/ops/backup.sh ./backups >> /var/log/weknora-backup.log 2>&1
+# 每小时全量备份,保留 48 份(RPO ≤ 1h;单次实测 4s/14MB,日增约 700MB;
+# cron 替换 §8 里裸 pg_dump 一行)
+0 * * * * cd /opt/weknora/deploy/ai-agent && KEEP_BACKUPS=48 ./../ontology/ops/backup.sh ./backups >> /var/log/weknora-backup.log 2>&1
 
 # 恢复演练(试点验收必做一次,对演练环境):脚本自动停应用 → 恢复 → 三查
 ./restore.sh backups/weknora-db-XXXX.sql.gz --yes
