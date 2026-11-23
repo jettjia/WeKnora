@@ -21,12 +21,20 @@ ASSUME_YES=0
 SKIP_APP_STOP=0
 while [ $# -gt 0 ]; do
     case "$1" in
-        --volumes) shift; VOLUME_DUMPS=("$@"); break ;;
-        --yes) ASSUME_YES=1 ;;
-        --skip-app-stop) SKIP_APP_STOP=1 ;;
-        *) DB_DUMP="$1" ;;
+        --volumes)
+            shift
+            # 只收集路径参数,遇下一个 -- 开头的旗标即止;本分支已自行消费到下一
+            # 旗标处,不能再落到统一 shift(否则 --yes 会被重复 shift 吞掉,
+            # 实测:bash -x 定位,--yes 静默丢失导致交互分支)
+            while [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; do
+                VOLUME_DUMPS+=("$1")
+                shift
+            done
+            ;;
+        --yes) ASSUME_YES=1; shift ;;
+        --skip-app-stop) SKIP_APP_STOP=1; shift ;;
+        *) DB_DUMP="$1"; shift ;;
     esac
-    shift
 done
 [ -n "$DB_DUMP" ] && [ -f "$DB_DUMP" ] || { echo "用法: $0 <weknora-db-*.sql.gz> [--volumes <tgz>...] [--yes] [--skip-app-stop]"; exit 1; }
 

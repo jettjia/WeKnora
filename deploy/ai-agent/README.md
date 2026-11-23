@@ -405,7 +405,8 @@ curl -X PATCH http://localhost:6333/collections/weknora_embeddings \
 - **卷名自动发现**:compose 卷实际名带项目前缀,脚本按"环境变量覆盖(ONTOLOGY_PUBLISHED_VOLUME /
   REDIS_VOLUME)> 精确名 > compose label > 名字模式(同族前缀优选)"解析;任何未命中都会 WARN
   并在结尾汇总"未备份"清单——看到 WARN 必须处理,否则该卷恢复时只能靠重投影重建。
-- **权限**:备份目录 700、文件 600(含 `.env` 副本,内有密钥/授权码);读取/恢复走 docker(root)。
+- **权限**:备份目录 700、文件 600(含 `.env` 副本,内有密钥/授权码;属主 = 执行脚本的用户,
+  宿主侧可直接读取/校验/离机传输);卷 tar 写盘后自带全量 `tar tzf` 自检,失败删档报错。
 - restore 按 compose label(service=app)停运行中的应用;没有运行容器时区分"存在但已停止"
   (放行)与"完全找不到"(拒绝,需 --skip-app-stop 显式确认)。restore 用 psql 默认容错(扩展
   schema 报 already exists 是 ParadeDB 模板库噪音),内置自检——`ontology_versions` 为 0 显式失败。

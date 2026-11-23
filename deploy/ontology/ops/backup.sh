@@ -21,7 +21,8 @@
 # 定时示例(试点 RPO ≤ 24h):
 #   0 2 * * * cd /opt/weknora/deploy/ai-agent && ./backup.sh >> /var/log/weknora-backup.log 2>&1
 #
-# 安全(P2-3):备份含 .env 副本(密钥/授权码),umask 077,目录 700、文件 600。
+# 安全(P2-3/P2-4):备份含 .env 副本(密钥/授权码),umask 077,目录 700、文件 600,
+# 属主 = 执行脚本的用户(否则宿主侧 rsync/scp 离机备份、完整性校验都读不了)。
 set -euo pipefail
 umask 077
 
@@ -31,6 +32,8 @@ POSTGRES_CONTAINER="${POSTGRES_CONTAINER:-WeKnora-postgres}"
 POSTGRES_DB="${POSTGRES_DB:-WeKnora}"
 POSTGRES_USER="${POSTGRES_USER:-postgres}"
 KEEP_BACKUPS="${KEEP_BACKUPS:-14}"
+BACKUP_UID=$(id -u)
+BACKUP_GID=$(id -g)
 
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
@@ -117,10 +120,15 @@ backup_volume() { # $1=实际卷名(可空) $2=日志别名
         return
     fi
     log "volume $alias($vol) → ${vol}-$STAMP.tgz"
-    # tar 以容器内 root 执行(卷内文件属主多样,root 才读得全),落盘文件在宿主机上
-    # 属主为 root——宿主用户无权 chmod,必须在容器内立刻收紧到 600(P2-3 实测教训)。
+    # tar 以容器内 root 执行(卷内文件属主多样,root 才读得全);落盘后立刻在容器内
+    # chown 给执行脚本的用户 + chmod 600——root 属主的 600 文件会阻塞宿主侧离机备份
+    # (rsync/scp)与完整性校验(P2-4 实测教训)。写后做全量 tar tzf 自检,失败删档报错。
     docker run --rm -v "$vol":/data -v "$(cd "$BACKUP_DIR" && pwd)":/backup alpine \
-        sh -c "tar czf '/backup/${vol}-$STAMP.tgz' -C /data . && chmod 600 '/backup/${vol}-$STAMP.tgz'"
+        sh -c "tar czf '/backup/${vol}-$STAMP.tgz' -C /data . \
+            && chown '$BACKUP_UID:$BACKUP_GID' '/backup/${vol}-$STAMP.tgz' \
+            && chmod 600 '/backup/${vol}-$STAMP.tgz' \
+            && tar tzf '/backup/${vol}-$STAMP.tgz' > /dev/null \
+            || { rm -f '/backup/${vol}-$STAMP.tgz'; exit 1; }"
     ls -1t "$BACKUP_DIR/${vol}-"*.tgz 2>/dev/null | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f || true
 }
 
