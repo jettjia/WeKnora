@@ -109,6 +109,35 @@ func TestStructureDriftSweepRecordsFailedInspections(t *testing.T) {
 	require.Empty(t, rows[0].SnapshotHash)
 }
 
+func TestAttachAffectedBindingsUsesStableOntologyIDs(t *testing.T) {
+	e, r := newTestEngine(t)
+	ctx := context.Background()
+	objects := []Object{
+		{ID: "object-orders", TenantID: 7, DomainID: "domain", Name: "订单"},
+		{ID: "object-customer", TenantID: 7, DomainID: "domain", Name: "客户"},
+	}
+	attrs := []Attribute{
+		{ID: "attr-removed", TenantID: 7, ObjectID: "object-orders", Name: "旧字段", Bind: "source.orders.legacy"},
+		{ID: "attr-type", TenantID: 7, ObjectID: "object-orders", Name: "金额", Bind: "source.orders.amount"},
+		{ID: "attr-unaffected", TenantID: 7, ObjectID: "object-customer", Name: "名称", Bind: "source.customers.name"},
+	}
+	require.NoError(t, r.db.Create(&objects).Error)
+	require.NoError(t, r.db.Create(&attrs).Error)
+	old, err := json.Marshal([]SnapshotTable{{Schema: "app", Name: "orders", Columns: []dbinspector.ColumnSchema{
+		{Name: "legacy", DataType: "text"}, {Name: "amount", DataType: "integer"},
+	}}, {Schema: "app", Name: "customers", Columns: []dbinspector.ColumnSchema{{Name: "name", DataType: "text"}}}})
+	require.NoError(t, err)
+	conn := &Connection{Name: "source", StructureSnapshot: types.JSON(old)}
+	diff := diffStructure(conn, []SnapshotTable{{Schema: "app", Name: "orders", Columns: []dbinspector.ColumnSchema{{Name: "amount", DataType: "decimal"}}},
+		{Schema: "app", Name: "customers", Columns: []dbinspector.ColumnSchema{{Name: "name", DataType: "text"}}}})
+	require.NoError(t, e.attachAffectedBindings(ctx, 7, conn, diff))
+	require.Len(t, diff.AffectedBindings, 2)
+	require.Equal(t, "attr-removed", diff.AffectedBindings[0].AttributeID)
+	require.Equal(t, "column_removed", diff.AffectedBindings[0].Reason)
+	require.Equal(t, "attr-type", diff.AffectedBindings[1].AttributeID)
+	require.Equal(t, "column_type_changed", diff.AffectedBindings[1].Reason)
+}
+
 func TestCapabilityStructureIgnoresDescriptiveMetadata(t *testing.T) {
 	base := []SnapshotTable{{
 		Schema: "demo", Name: "orders",

@@ -751,8 +751,19 @@ export interface StructureDiff {
   added: string[]
   removed: string[]
   changed: string[]
+  addedColumns?: string[]
+  removedColumns?: string[]
+  affectedBindings?: StructureAffectedBinding[]
   needsFix: boolean
   summary: string
+}
+
+export interface StructureAffectedBinding {
+  attributeId: string
+  attributeName: string
+  objectId: string
+  objectName: string
+  reason: 'table_removed' | 'column_removed' | 'column_type_changed'
 }
 
 export const listConnections = () => get<Connection[]>(`${BASE}/connections`)

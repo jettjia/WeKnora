@@ -129,6 +129,12 @@
                     </div>
                     <p v-if="diffSummary" class="cn-diff">✓ {{ diffSummary }}</p>
                     <p v-if="diffNeedsFix" class="cn-stale cn-stale--inline">⚠ {{ t('kg.conn.staleCheck') }}</p>
+                    <div v-if="structureChecks[0]?.diff?.affectedBindings?.length" class="cn-reftags">
+                        <span class="cn-muted">{{ t('kg.conn.affectedBindings', { n: structureChecks[0].diff.affectedBindings.length }) }}</span>
+                        <t-tag v-for="binding in structureChecks[0].diff.affectedBindings" :key="binding.attributeId" size="small" theme="warning" variant="light">
+                            {{ binding.objectName }}.{{ binding.attributeName }}
+                        </t-tag>
+                    </div>
                     <h4 class="cn-sectitle">{{ t('kg.conn.checkHistory') }}</h4>
                     <div v-if="structureChecks.length" class="cn-check-history">
                         <div v-for="check in structureChecks" :key="check.id" class="cn-check-history__row">

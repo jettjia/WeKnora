@@ -76,18 +76,27 @@ type SnapshotTable struct {
 
 // StructureDiff is the "重新读取结构" conclusion (§5.2 交互契约): 平台只提示，绝不代改。
 type StructureDiff struct {
-	Total          int      `json:"total"`
-	Added          []string `json:"added"`
-	Removed        []string `json:"removed"`
-	Changed        []string `json:"changed"` // "customer.remark 类型 varchar(255)→varchar(500)" 风格
-	AddedColumns   []string `json:"addedColumns,omitempty"`
-	RemovedColumns []string `json:"removedColumns,omitempty"`
-	NeedsFix       bool     `json:"needsFix"`
-	Summary        string   `json:"summary"`
+	Total            int                        `json:"total"`
+	Added            []string                   `json:"added"`
+	Removed          []string                   `json:"removed"`
+	Changed          []string                   `json:"changed"` // "customer.remark 类型 varchar(255)→varchar(500)" 风格
+	AddedColumns     []string                   `json:"addedColumns,omitempty"`
+	RemovedColumns   []string                   `json:"removedColumns,omitempty"`
+	AffectedBindings []StructureAffectedBinding `json:"affectedBindings,omitempty"`
+	NeedsFix         bool                       `json:"needsFix"`
+	Summary          string                     `json:"summary"`
 	// Withheld lists tables the source exposes but the saved snapshot selection
 	// excludes. Without it a modeler sees "table_missing" at publish time and has
 	// no way to learn the connection can actually read the table.
 	Withheld []string `json:"withheld,omitempty"`
+}
+
+type StructureAffectedBinding struct {
+	AttributeID   string `json:"attributeId"`
+	AttributeName string `json:"attributeName"`
+	ObjectID      string `json:"objectId"`
+	ObjectName    string `json:"objectName"`
+	Reason        string `json:"reason"`
 }
 
 // connectionConfig materializes the decrypted runtime config for dbinspector.
@@ -383,6 +392,11 @@ func (e *Engine) RefreshStructureOptions(ctx context.Context, tenantID uint64, u
 	}
 	diff := diffStructure(c, snap)
 	diff.Withheld = withheld
+	if c.Kind == ConnKindDB {
+		if err := e.attachAffectedBindings(ctx, tenantID, c, diff); err != nil {
+			logger.Warnf(ctx, "[ontology] structure diff impact lookup failed connection=%s: %v", c.ID, err)
+		}
+	}
 	if len(withheld) > 0 {
 		diff.Summary += fmt.Sprintf("；源库另有 %d 张表未纳入快照（%s），需要时请重新全量读取结构",
 			len(withheld), strings.Join(withheld, "、"))
@@ -578,6 +592,69 @@ func diffStructure(c *Connection, snap []SnapshotTable) *StructureDiff {
 			diff.Total, len(diff.Added), len(diff.Removed), len(diff.AddedColumns), len(diff.RemovedColumns), len(diff.Changed))
 	}
 	return diff
+}
+
+func (e *Engine) attachAffectedBindings(ctx context.Context, tenantID uint64, conn *Connection, diff *StructureDiff) error {
+	var attrs []Attribute
+	if err := e.repo.db.WithContext(ctx).Where("tenant_id = ?", tenantID).Find(&attrs).Error; err != nil {
+		return err
+	}
+	var objects []Object
+	if err := e.repo.db.WithContext(ctx).Where("tenant_id = ?", tenantID).Find(&objects).Error; err != nil {
+		return err
+	}
+	objectNames := make(map[string]string, len(objects))
+	for _, obj := range objects {
+		objectNames[obj.ID] = obj.Name
+	}
+	removedTables := map[string]bool{}
+	for _, name := range diff.Removed {
+		parts := strings.Split(name, ".")
+		removedTables[parts[len(parts)-1]] = true
+	}
+	removedColumns, changedColumns := map[string]bool{}, map[string]bool{}
+	for _, name := range diff.RemovedColumns {
+		parts := strings.Split(name, ".")
+		if len(parts) >= 3 {
+			removedColumns[parts[len(parts)-2]+"."+parts[len(parts)-1]] = true
+		}
+	}
+	for _, change := range diff.Changed {
+		// Type changes are formatted as <schema>.<table>.<column> <old>→<new>.
+		parts := strings.SplitN(change, " ", 2)
+		path := strings.Split(parts[0], ".")
+		if len(path) >= 3 {
+			changedColumns[path[len(path)-2]+"."+path[len(path)-1]] = true
+		}
+	}
+	for _, attr := range attrs {
+		parts := strings.SplitN(attr.Bind, ".", 3)
+		if len(parts) != 3 || parts[0] != conn.Name {
+			continue
+		}
+		reason := ""
+		switch {
+		case removedTables[parts[1]]:
+			reason = "table_removed"
+		case removedColumns[parts[1]+"."+parts[2]]:
+			reason = "column_removed"
+		case changedColumns[parts[1]+"."+parts[2]]:
+			reason = "column_type_changed"
+		}
+		if reason != "" {
+			diff.AffectedBindings = append(diff.AffectedBindings, StructureAffectedBinding{
+				AttributeID: attr.ID, AttributeName: attr.Name, ObjectID: attr.ObjectID,
+				ObjectName: objectNames[attr.ObjectID], Reason: reason,
+			})
+		}
+	}
+	sort.Slice(diff.AffectedBindings, func(i, j int) bool {
+		if diff.AffectedBindings[i].ObjectID != diff.AffectedBindings[j].ObjectID {
+			return diff.AffectedBindings[i].ObjectID < diff.AffectedBindings[j].ObjectID
+		}
+		return diff.AffectedBindings[i].AttributeID < diff.AffectedBindings[j].AttributeID
+	})
+	return nil
 }
 
 // ListStructureChecks returns the most recent manual schema inspections for a
