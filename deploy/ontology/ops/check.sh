@@ -54,6 +54,28 @@ else
     note "OK disk $DISK_PATH usage ${usage}%"
 fi
 
+# 4) 端到端金丝雀(可选):healthz 只证明依赖进程活着,不证明 app→Cube→源库
+# 链路可用(2026-11-24 实测:停源库 healthz 仍全绿;cube 重启准入空窗期 healthz
+# 秒回 ok)。配了凭据就打一发真实治理聚合查询,链路断了这里才会红。
+# 环境变量:WEKNORA_CANARY_USER/WEKNORA_CANARY_PASSWORD(推荐专用只读账号);
+#           WEKNORA_CANARY_TENANT(多空间时指定 X-Tenant-ID,可省略)。
+if [ -n "${WEKNORA_CANARY_USER:-}" ] && [ -n "${WEKNORA_CANARY_PASSWORD:-}" ]; then
+    if command -v python3 > /dev/null 2>&1; then
+        if canary_out=$(BASE_URL="$BASE_URL" CANARY_TENANT="${WEKNORA_CANARY_TENANT:-}" \
+                CANARY_USER="$WEKNORA_CANARY_USER" CANARY_PASSWORD="$WEKNORA_CANARY_PASSWORD" \
+                python3 "$(dirname "$0")/canary.py" 2>&1); then
+            note "OK canary $canary_out"
+        else
+            note "FAIL canary 端到端治理查询失败: $canary_out"
+            FAILED=1
+        fi
+    else
+        note "WARN canary 需要 python3,本机没有,探针未执行"
+    fi
+else
+    note "WARN canary 未配置(设 WEKNORA_CANARY_USER/WEKNORA_CANARY_PASSWORD 启用端到端探针——healthz 对源库故障与 cube 准入空窗是瞎的)"
+fi
+
 if [ "$FAILED" -ne 0 ]; then
     note "RESULT: FAIL"
     exit 1

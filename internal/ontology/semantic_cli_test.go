@@ -74,6 +74,11 @@ func TestSemanticMetricsCLI(t *testing.T) {
 		token = login.Token
 	}
 	if token == "" || domain == "" {
+		// CI 上下文静默跳过=没测(2026-11-24 第二测试方发现):CI 里缺凭据应显式失败,
+		// 阻塞流水线;本地开发者(无 CI 标志)保留 Skip 以免日常 go test 全红。
+		if os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") != "" || os.Getenv("WEKNORA_CI") != "" {
+			t.Fatalf("CI 环境缺验收凭据: 需要 WEKNORA_TOKEN 或 WEKNORA_USER+PASSWORD,以及 SEM_DOMAIN(拒绝静默跳过)")
+		}
 		t.Skip("需要 WEKNORA_TOKEN/WEKNORA_USER+PASS 与 SEM_DOMAIN(make verify-metrics)")
 	}
 	c := semClient{base: base, token: token}
