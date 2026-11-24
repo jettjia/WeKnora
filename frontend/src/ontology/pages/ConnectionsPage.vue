@@ -129,6 +129,14 @@
                     </div>
                     <p v-if="diffSummary" class="cn-diff">✓ {{ diffSummary }}</p>
                     <p v-if="diffNeedsFix" class="cn-stale cn-stale--inline">⚠ {{ t('kg.conn.staleCheck') }}</p>
+                    <h4 class="cn-sectitle">{{ t('kg.conn.checkHistory') }}</h4>
+                    <div v-if="structureChecks.length" class="cn-check-history">
+                        <div v-for="check in structureChecks" :key="check.id" class="cn-check-history__row">
+                            <span>{{ fmtTime(check.checkedAt) }}</span>
+                            <span>{{ check.diff?.summary || t('kg.conn.checkNoDiff') }}</span>
+                        </div>
+                    </div>
+                    <p v-else class="cn-muted">{{ t('kg.conn.checkEmpty') }}</p>
                 </template>
 
                 <!-- 纳入建模候选范围(多选) -->
@@ -353,6 +361,7 @@ const wizardMeta = ref<{ name: string; columns: number; sensitive: string[] }[]>
 const opVisible = ref(false)
 const opStage = ref('')
 const opPct = ref(0)
+const structureChecks = ref<api.StructureCheck[]>([])
 
 const kindChips = computed(() => [
     { value: '', label: t('kg.chips.all') },
@@ -533,6 +542,10 @@ function openDetail(c: Connection) {
     diffNeedsFix.value = false
     scopeTables.value = (c.tableMeta || []).filter((tm) => tm.mapped).map((tm) => tm.name)
     detailVisible.value = true
+    structureChecks.value = []
+    if (c.kind === 'db') {
+        api.listStructureChecks(c.id).then((rows) => { structureChecks.value = rows }).catch(() => { structureChecks.value = [] })
+    }
 }
 
 function openWizard() {
@@ -652,6 +665,7 @@ async function runStages(id: string, refreshOp: () => Promise<{ connection: Conn
                 savedSnapshot.value = r.connection.structureSnapshot || []
                 diffSummary.value = t('kg.conn.diffSummary', { s: r.diff.summary })
                 diffNeedsFix.value = r.diff.needsFix
+                structureChecks.value = await api.listStructureChecks(id)
                 if (r.diff.needsFix) {
                     staleHint.value = t('kg.conn.staleHint')
                     MessagePlugin.warning(staleHint.value)

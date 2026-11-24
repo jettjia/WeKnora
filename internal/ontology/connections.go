@@ -3,7 +3,9 @@ package ontology
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/csv"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -72,12 +74,14 @@ type SnapshotTable struct {
 
 // StructureDiff is the "重新读取结构" conclusion (§5.2 交互契约): 平台只提示，绝不代改。
 type StructureDiff struct {
-	Total    int      `json:"total"`
-	Added    []string `json:"added"`
-	Removed  []string `json:"removed"`
-	Changed  []string `json:"changed"` // "customer.remark 类型 varchar(255)→varchar(500)" 风格
-	NeedsFix bool     `json:"needsFix"`
-	Summary  string   `json:"summary"`
+	Total          int      `json:"total"`
+	Added          []string `json:"added"`
+	Removed        []string `json:"removed"`
+	Changed        []string `json:"changed"` // "customer.remark 类型 varchar(255)→varchar(500)" 风格
+	AddedColumns   []string `json:"addedColumns,omitempty"`
+	RemovedColumns []string `json:"removedColumns,omitempty"`
+	NeedsFix       bool     `json:"needsFix"`
+	Summary        string   `json:"summary"`
 	// Withheld lists tables the source exposes but the saved snapshot selection
 	// excludes. Without it a modeler sees "table_missing" at publish time and has
 	// no way to learn the connection can actually read the table.
@@ -385,7 +389,20 @@ func (e *Engine) RefreshStructureOptions(ctx context.Context, tenantID uint64, u
 	c.StructureSnapshot = raw
 	now := time.Now()
 	c.StructureAt = &now
-	if err := e.repo.SaveConnection(ctx, c); err != nil {
+	if c.Kind == ConnKindDB {
+		hash := sha256.Sum256(raw)
+		diffRaw, _ := json.Marshal(diff)
+		check := StructureCheck{ID: newID(), TenantID: tenantID, ConnectionID: c.ID, CheckedBy: userID,
+			CheckedAt: time.Now().UTC(), SnapshotHash: hex.EncodeToString(hash[:]), Diff: diffRaw}
+		if err := e.repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Save(c).Error; err != nil {
+				return err
+			}
+			return tx.Create(&check).Error
+		}); err != nil {
+			return nil, nil, fmt.Errorf("保存结构快照及巡检记录失败: %w", err)
+		}
+	} else if err := e.repo.SaveConnection(ctx, c); err != nil {
 		return nil, nil, err
 	}
 	e.logChange(ctx, tenantID, "", userID, "连接", "编辑", fmt.Sprintf("连接「%s」重新读取结构：%s", c.Name, diff.Summary), "")
@@ -495,7 +512,7 @@ func (e *Engine) SetConnectionEnabled(ctx context.Context, tenantID uint64, user
 
 // diffStructure compares the new snapshot with the stored one.
 func diffStructure(c *Connection, snap []SnapshotTable) *StructureDiff {
-	diff := &StructureDiff{Total: len(snap), Added: []string{}, Removed: []string{}, Changed: []string{}}
+	diff := &StructureDiff{Total: len(snap), Added: []string{}, Removed: []string{}, Changed: []string{}, AddedColumns: []string{}, RemovedColumns: []string{}}
 	var old []SnapshotTable
 	if len(c.StructureSnapshot) > 0 {
 		_ = json.Unmarshal(c.StructureSnapshot, &old)
@@ -527,19 +544,43 @@ func diffStructure(c *Connection, snap []SnapshotTable) *StructureDiff {
 			newCols[col.Name] = col.DataType
 		}
 		for name, oldType := range oldCols {
-			if newType, ok := newCols[name]; ok && newType != oldType {
+			if newType, ok := newCols[name]; !ok {
+				diff.RemovedColumns = append(diff.RemovedColumns, key+"."+name)
+			} else if newType != oldType {
 				diff.Changed = append(diff.Changed, fmt.Sprintf("%s.%s %s→%s", key, name, oldType, newType))
 			}
 		}
+		for name := range newCols {
+			if _, ok := oldCols[name]; !ok {
+				diff.AddedColumns = append(diff.AddedColumns, key+"."+name)
+			}
+		}
 	}
-	diff.NeedsFix = len(diff.Removed) > 0 || len(diff.Changed) > 0
+	sort.Strings(diff.Added)
+	sort.Strings(diff.Removed)
+	sort.Strings(diff.Changed)
+	sort.Strings(diff.AddedColumns)
+	sort.Strings(diff.RemovedColumns)
+	diff.NeedsFix = len(diff.Removed) > 0 || len(diff.Changed) > 0 || len(diff.RemovedColumns) > 0
 	if len(old) == 0 {
 		diff.Summary = fmt.Sprintf("%d 表：首次读取结构快照", diff.Total)
 	} else {
-		diff.Summary = fmt.Sprintf("%d 表：新增 %d · 移除 %d · 字段变更 %d",
-			diff.Total, len(diff.Added), len(diff.Removed), len(diff.Changed))
+		diff.Summary = fmt.Sprintf("%d 表：新增 %d · 移除 %d · 新增字段 %d · 移除字段 %d · 类型变更 %d",
+			diff.Total, len(diff.Added), len(diff.Removed), len(diff.AddedColumns), len(diff.RemovedColumns), len(diff.Changed))
 	}
 	return diff
+}
+
+// ListStructureChecks returns the most recent manual schema inspections for a
+// connection. Credentials and the full schema snapshot are never included.
+func (e *Engine) ListStructureChecks(ctx context.Context, tenantID uint64, connectionID string, limit int) ([]StructureCheck, error) {
+	if limit < 1 || limit > 100 {
+		limit = 20
+	}
+	var rows []StructureCheck
+	err := e.repo.db.WithContext(ctx).Where("tenant_id = ? AND connection_id = ?", tenantID, connectionID).
+		Order("checked_at DESC").Limit(limit).Find(&rows).Error
+	return rows, err
 }
 
 // ListConnections returns the credential-free card list with bind reference

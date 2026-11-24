@@ -798,6 +798,17 @@ export const deleteConnection = (id: string) => del(`${BASE}/connections/${id}`)
 export const testConnection = (id: string) => post<Connection>(`${BASE}/connections/${id}/test`, {})
 export const refreshStructure = (id: string) =>
   post<{ connection: Connection; diff: StructureDiff }>(`${BASE}/connections/${id}/refresh-structure`, {})
+export interface StructureCheck {
+  id: string
+  tenantId: number
+  connectionId: string
+  checkedBy: string
+  checkedAt: string
+  snapshotHash: string
+  diff: StructureDiff
+}
+export const listStructureChecks = (id: string) =>
+  get<StructureCheck[]>(`${BASE}/connections/${id}/structure-checks`)
 export const setConnectionTables = (id: string, names: string[]) =>
   put<Connection>(`${BASE}/connections/${id}/tables`, { names })
 export const setConnectionEnabled = (id: string, enabled: boolean) =>

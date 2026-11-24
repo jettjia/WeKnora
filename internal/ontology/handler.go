@@ -1673,6 +1673,21 @@ func (h *Handler) RefreshStructure(c *gin.Context) {
 	h.ok(c, gin.H{"connection": conn, "diff": diff})
 }
 
+// ListStructureChecks shows the recent persisted structure refresh history.
+func (h *Handler) ListStructureChecks(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	rows, err := h.engine.ListStructureChecks(c.Request.Context(), tenantID, pathID(c), 20)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, rows)
+}
+
 // ---- AI 起草（批次 7）----
 
 type AiDraftRequest struct {

@@ -1,8 +1,10 @@
 package ontology
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -54,6 +56,40 @@ func TestSnapshotMetadataRoundTripDiffAndFilter(t *testing.T) {
 	require.Len(t, filtered, 1)
 	require.Equal(t, "订单主表", filtered[0].Comment)
 	require.Len(t, filtered[0].ForeignKeys, 1)
+}
+
+func TestDiffStructureReportsColumnAddsAndRemovals(t *testing.T) {
+	old, err := json.Marshal([]SnapshotTable{{
+		Schema: "demo", Name: "orders",
+		Columns: []dbinspector.ColumnSchema{{Name: "id", DataType: "bigint"}, {Name: "legacy", DataType: "text"}},
+	}})
+	require.NoError(t, err)
+	conn := &Connection{StructureSnapshot: types.JSON(old)}
+	diff := diffStructure(conn, []SnapshotTable{{
+		Schema: "demo", Name: "orders",
+		Columns: []dbinspector.ColumnSchema{{Name: "id", DataType: "bigint"}, {Name: "created_at", DataType: "timestamp"}},
+	}})
+	require.True(t, diff.NeedsFix)
+	require.Equal(t, []string{"demo.orders.created_at"}, diff.AddedColumns)
+	require.Equal(t, []string{"demo.orders.legacy"}, diff.RemovedColumns)
+	require.Contains(t, diff.Summary, "新增字段 1")
+	require.Contains(t, diff.Summary, "移除字段 1")
+}
+
+func TestListStructureChecksIsTenantScopedAndNewestFirst(t *testing.T) {
+	e, r := newTestEngine(t)
+	ctx := context.Background()
+	require.NoError(t, r.db.WithContext(ctx).Create(&[]StructureCheck{
+		{ID: "check-old", TenantID: 7, ConnectionID: "source", CheckedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), Diff: types.JSON(`{"summary":"old"}`)},
+		{ID: "check-new", TenantID: 7, ConnectionID: "source", CheckedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), Diff: types.JSON(`{"summary":"new"}`)},
+		{ID: "check-other", TenantID: 8, ConnectionID: "source", CheckedAt: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC), Diff: types.JSON(`{"summary":"other"}`)},
+	}).Error)
+
+	rows, err := e.ListStructureChecks(ctx, 7, "source", 20)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.Equal(t, "check-new", rows[0].ID)
+	require.Equal(t, "check-old", rows[1].ID)
 }
 
 func TestCapabilityStructureIgnoresDescriptiveMetadata(t *testing.T) {

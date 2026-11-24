@@ -610,6 +610,21 @@ type Connection struct {
 	DeletedAt         gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
+// StructureCheck records one successful manual source-schema refresh. It keeps
+// the observed diff after Connection.StructureSnapshot advances, so drift is
+// still reviewable after a modeler accepts the refreshed snapshot.
+type StructureCheck struct {
+	ID           string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID     uint64     `gorm:"index:idx_ont_structure_checks_tenant_connection" json:"tenantId"`
+	ConnectionID string     `gorm:"type:varchar(36);index:idx_ont_structure_checks_tenant_connection" json:"connectionId"`
+	CheckedBy    string     `gorm:"type:varchar(64)" json:"checkedBy"`
+	CheckedAt    time.Time  `gorm:"index" json:"checkedAt"`
+	SnapshotHash string     `gorm:"type:varchar(64)" json:"snapshotHash"`
+	Diff         types.JSON `gorm:"type:jsonb" json:"diff"`
+}
+
+func (StructureCheck) TableName() string { return "ontology_structure_checks" }
+
 // TableName 显式表名。
 func (Connection) TableName() string { return "ontology_connections" }
 
