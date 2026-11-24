@@ -306,6 +306,18 @@ func (e *Engine) RefreshStructure(ctx context.Context, tenantID uint64, userID, 
 // that named no table. Refresh now reports what the source has that the snapshot
 // does not, and an explicit full re-read adopts it.
 func (e *Engine) RefreshStructureOptions(ctx context.Context, tenantID uint64, userID, id string, includeNewTables bool) (*Connection, *StructureDiff, error) {
+	return e.inspectStructure(ctx, tenantID, userID, id, includeNewTables, true)
+}
+
+// InspectStructure compares live source metadata with the saved modeling
+// snapshot and records the observation without adopting the live structure.
+// Scheduled checks use this path; only an explicit user refresh advances the
+// modeling snapshot.
+func (e *Engine) InspectStructure(ctx context.Context, tenantID uint64, userID, id string) (*Connection, *StructureDiff, error) {
+	return e.inspectStructure(ctx, tenantID, userID, id, false, false)
+}
+
+func (e *Engine) inspectStructure(ctx context.Context, tenantID uint64, userID, id string, includeNewTables, adopt bool) (*Connection, *StructureDiff, error) {
 	c, err := e.repo.GetConnection(ctx, tenantID, id)
 	if err != nil {
 		return nil, nil, err
@@ -402,27 +414,38 @@ func (e *Engine) RefreshStructureOptions(ctx context.Context, tenantID uint64, u
 			len(withheld), strings.Join(withheld, "、"))
 	}
 	raw, _ := json.Marshal(snap)
-	c.StructureSnapshot = raw
-	now := time.Now()
-	c.StructureAt = &now
 	if c.Kind == ConnKindDB {
 		hash := sha256.Sum256(raw)
 		diffRaw, _ := json.Marshal(diff)
 		check := StructureCheck{ID: newID(), TenantID: tenantID, ConnectionID: c.ID, CheckedBy: userID,
 			CheckedAt: time.Now().UTC(), SnapshotHash: hex.EncodeToString(hash[:]), Status: "ok", Diff: diffRaw}
-		if err := e.repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if err := tx.Save(c).Error; err != nil {
-				return err
+		if adopt {
+			c.StructureSnapshot = raw
+			now := time.Now()
+			c.StructureAt = &now
+			if err := e.repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				if err := tx.Save(c).Error; err != nil {
+					return err
+				}
+				return tx.Create(&check).Error
+			}); err != nil {
+				return nil, nil, fmt.Errorf("保存结构快照及巡检记录失败: %w", err)
 			}
-			return tx.Create(&check).Error
-		}); err != nil {
-			return nil, nil, fmt.Errorf("保存结构快照及巡检记录失败: %w", err)
+		} else if err := e.repo.db.WithContext(ctx).Create(&check).Error; err != nil {
+			return nil, nil, fmt.Errorf("保存结构巡检记录失败: %w", err)
 		}
-	} else if err := e.repo.SaveConnection(ctx, c); err != nil {
-		return nil, nil, err
+	} else if adopt {
+		c.StructureSnapshot = raw
+		now := time.Now()
+		c.StructureAt = &now
+		if err := e.repo.SaveConnection(ctx, c); err != nil {
+			return nil, nil, err
+		}
 	}
-	e.logChange(ctx, tenantID, "", userID, "连接", "编辑", fmt.Sprintf("连接「%s」重新读取结构：%s", c.Name, diff.Summary), "")
-	e.audit(ctx, tenantID, userID, AuditConnRefresh, "connection:"+c.Name, map[string]any{"tables": len(snap), "needsFix": diff.NeedsFix})
+	if adopt {
+		e.logChange(ctx, tenantID, "", userID, "连接", "编辑", fmt.Sprintf("连接「%s」重新读取结构：%s", c.Name, diff.Summary), "")
+		e.audit(ctx, tenantID, userID, AuditConnRefresh, "connection:"+c.Name, map[string]any{"tables": len(snap), "needsFix": diff.NeedsFix})
+	}
 	return c, diff, nil
 }
 

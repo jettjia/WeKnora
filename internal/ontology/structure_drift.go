@@ -51,7 +51,7 @@ func (e *Engine) runStructureDriftSweep(ctx context.Context) {
 			return
 		}
 		checkCtx, cancel := context.WithTimeout(ctx, structureDriftTimeout)
-		_, _, err := e.RefreshStructureOptions(checkCtx, conn.TenantID, structureDriftSystemUser, conn.ID, false)
+		_, _, err := e.InspectStructure(checkCtx, conn.TenantID, structureDriftSystemUser, conn.ID)
 		cancel()
 		if err != nil {
 			if recordErr := e.recordStructureCheckFailure(ctx, conn.TenantID, conn.ID, structureDriftSystemUser); recordErr != nil {
