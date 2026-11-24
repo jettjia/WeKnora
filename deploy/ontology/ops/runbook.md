@@ -79,6 +79,26 @@ df -h && du -sh /var/lib/docker/volumes/* 2>/dev/null | sort -h | tail -5
 
 账号层面:管理员在系统设置重置密码/角色;锁屏见 §2.3。查审计:`ontology_audit_logs`。
 
+### 2.6 受治理查询报 400 invalid_cube_request(2026-11-24 实战案例)
+
+按顺序排查(每步约 1 分钟):
+
+```bash
+# a) cube 重启过 → 先强制重推投影与准入登记
+curl -X POST localhost:8080/api/v1/ontology/projection/retry -H "Authorization: Bearer $ADMIN_TOKEN"
+# b) healthz 看 cube 是否 ok;源库容器是否存活(连接指向谁就查谁):
+docker ps --format '{{.Names}}\t{{.Status}}' | grep -i '<源库容器>'
+#    实战案例:明鸿域源库是 odoo-erp-db 容器(compose 网络内 IP 172.31.50.10),
+#    容器退出后 cube 侧 EHOSTUNREACH,docker start <源库容器> 即恢复。
+# c) 仍失败 → 看应用日志的准入拒绝阶段(cube_admission 的 stage 日志):
+#    - "connection config" = 连接密码解密失败(ONTOLOGY_SECRET_KEY 轮换后旧连接失效),
+#      重录连接密码即修(管理页或 PUT /ontology/connections/:id)。
+#    - "material mismatch"/无日志 = 联系平台方,带 diag 包。
+```
+
+要点:**cube 重启会清空其内存准入登记**;健康探针只证明 cube 进程活着,不证明
+"cube→源库"与"准入登记"可用——check.sh 的 healthz ok 不是查询可用的充分条件。
+
 ## 3. 灾难恢复(RTO ≤ 30 分钟,RPO ≤ 1 小时)
 
 **实测基线(2026-11-23,14MB 规模)**:全量备份(库+卷+.env)**4 秒**;恢复到一次性库+
