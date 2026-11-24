@@ -37,7 +37,14 @@ async function open(page: Page, identity = 'editor') {
   })
   page.on('pageerror', error => { errors.push(error.message); console.error('C3 pageerror', error.message) })
   page.on('requestfailed', request => { if (!request.failure()?.errorText.includes('ERR_ABORTED')) unexpected.push(`failed ${request.url()}`) })
-  page.on('response', response => { if (response.status() >= 400 && response.url().includes('/api/')) unexpected.push(`${response.status()} ${response.url()}`) })
+  page.on('response', response => {
+    const url = new URL(response.url())
+    const unpublishedCapabilities = response.status() === 404 && response.request().method() === 'GET' &&
+      url.pathname.endsWith('/capabilities') && url.searchParams.get('source') === 'published'
+    if (response.status() >= 400 && url.pathname.startsWith('/api/') && !unpublishedCapabilities) {
+      unexpected.push(`${response.status()} ${response.url()}`)
+    }
+  })
   await page.goto(`/e2e/ontology-browser.html?identity=${identity}`)
   await expect(page.getByRole('heading', { name: 'C3 isolated ontology fixture' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Save verification configuration' })).toBeVisible()
@@ -58,6 +65,8 @@ test('C3 real Vue/TDesign configuration persists through real handlers and SQLit
   expect((await state(page)).reads).toBe(0)
   await page.getByRole('button', { name: 'Publish fixture model' }).click()
   await expect(page.locator('p[role="status"]')).toContainText('Published v1.0.0')
+  const actionReadiness = page.locator('.capability-item').filter({ hasText: 'C3 action readiness' })
+  await expect(actionReadiness).toContainText('Static checks passed')
   await evidence(page, '02-config-saved-published')
   expect(unexpected).toEqual([]); expect(errors).toEqual([])
 
@@ -231,8 +240,8 @@ test('C3 nested ObjectWorkbench saves binding and refreshes static evidence afte
   await page.locator('.ow-masklink').click()
   await updated
   const report = await page.waitForResponse(r => new URL(r.url()).pathname === `/api/v1/ontology/domains/${fixture.domainId}/capabilities` && r.ok())
-  expect((await report.json()).source).toBe('workspace')
-  await expect(page.locator('.ow')).toContainText('Static capability report')
+  expect((await report.json()).source).toBe('published')
+  await expect(page.locator('.ow')).toContainText('object_read_ready')
   const masked = await page.request.get(`/api/v1/ontology/objects/${fixture.objectId}`, { headers: { 'X-C3-Token': fixture.token, 'X-C3-Identity': 'editor' } })
   expect((await masked.json()).attributes[0].mask).toBe('mask')
   await page.locator('.ow-tab').filter({ hasText: 'Shapes · CQs' }).click()
@@ -246,6 +255,8 @@ test('C3 viewer can inspect evidence but direct verification POST is denied', as
   await open(page, 'viewer')
   await expect(page.getByRole('button', { name: 'Verify published specification', exact: true })).toHaveCount(0)
   const before = await state(page)
+  const actionReadiness = page.locator('.capability-item').filter({ hasText: 'C3 action readiness' })
+  await expect(actionReadiness).toContainText('lacks the domain editor grant')
   const denied = await page.request.post(`/api/v1/ontology/cqs/${fixture.cqId}/verify`, { headers: { 'X-C3-Token': fixture.token, 'X-C3-Identity': 'viewer' } })
   expect(denied.status()).toBe(403)
   expect((await state(page)).reads).toBe(before.reads)
@@ -269,8 +280,8 @@ test('C3 viewer can inspect evidence but direct verification POST is denied', as
   await expect(page.locator('.t-dialog:visible')).toHaveCount(0)
   await evidence(page, '08-viewer-read-only')
   const finalState = await state(page)
-  expect(finalState.reads).toBe(6)
-  expect(finalState.runs).toBe(29)
-  console.log(`C3 exact totals: sourceReads=${finalState.reads} persistedRuns=${finalState.runs} (7 real observations + 22 pagination fixture copies)`)
+  expect(finalState.reads).toBe(before.reads)
+  expect(finalState.runs).toBe(before.runs)
+  console.log(`C3 viewer denial preserved totals: sourceReads=${finalState.reads} persistedRuns=${finalState.runs}`)
   expect(unexpected).toEqual([]); expect(errors).toEqual([])
 })

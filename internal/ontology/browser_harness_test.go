@@ -79,6 +79,12 @@ func TestC3BrowserHarness(t *testing.T) {
 	require.NoError(t, err)
 	attr, err := e.CreateAttribute(ctx, 7, "editor", &Attribute{ObjectID: obj.ID, Name: "Title", Type: AttrString, Bind: "source.records.title"})
 	require.NoError(t, err)
+	action, err := e.CreateAction(ctx, 7, "editor", &Action{
+		DomainID: domain.ID, Name: "C3 action readiness", Binding: ActionBindingAPI, Status: ObjectPublished,
+		BindingConfig: types.JSON(fmt.Sprintf(`{"source":"inline","url":%q,"method":"POST","authType":"none"}`, source.URL+"/action")),
+		ParamsSchema:  types.JSON(`[]`),
+	})
+	require.NoError(t, err)
 	cq, err := e.CreateCQ(ctx, 7, "editor", &CompetencyQuestion{DomainID: domain.ID, Question: "Records have titles?", Priority: "P1"})
 	require.NoError(t, err)
 	conn := &Connection{ID: "c3-source", TenantID: 7, Name: "source", Kind: ConnKindAPI, URL: source.URL + "/records", Status: ConnOK, StructureSnapshot: types.JSON(`[{"schema":"","name":"records","columns":[{"name":"title"}]}]`)}
@@ -127,7 +133,7 @@ func TestC3BrowserHarness(t *testing.T) {
 	controls.GET("/state", func(c *gin.Context) {
 		var count int64
 		require.NoError(t, repo.DB().Model(&CQValidationRun{}).Count(&count).Error)
-		c.JSON(200, gin.H{"reads": reads.Load(), "runs": count, "domainId": domain.ID, "objectId": obj.ID, "attributeId": attr.ID, "cqId": cq.ID})
+		c.JSON(200, gin.H{"reads": reads.Load(), "runs": count, "domainId": domain.ID, "objectId": obj.ID, "attributeId": attr.ID, "actionId": action.ID, "cqId": cq.ID})
 	})
 	controls.POST("/mode/:mode", role(GrantOwner), func(c *gin.Context) {
 		next := c.Param("mode")
