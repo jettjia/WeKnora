@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -267,8 +268,38 @@ func (e *Engine) capabilityAction(ctx context.Context, tenantID uint64, userID s
 	}
 	if err == nil {
 		item.Readiness, item.Code, item.Detail = "ready", "action_preflight_ready", "B2 静态行动检查通过；提交时仍须校验参数、实时授权与审批。未执行、未探测，未确认源系统可达。"
+	} else {
+		item.Code, item.Detail = actionCapabilityFailure(err)
 	}
 	return item, nil
+}
+
+// actionCapabilityFailure maps preflight failures to stable, safe categories.
+// The raw validation error can contain connector details, so capability
+// reports expose only curated copy and never echo the error itself.
+func actionCapabilityFailure(err error) (string, string) {
+	if err == nil {
+		return "action_preflight_ready", "静态行动检查通过；提交时仍须校验参数、实时授权与审批。未执行、未探测，未确认源系统可达。"
+	}
+	if errors.Is(err, ErrForbidden) {
+		return "action_permission_required", "当前身份未通过行动所需的业务域编辑权限检查；请向域管理员申请授权。未执行行动或探测外部服务。"
+	}
+	if !errors.Is(err, ErrInvalid) {
+		return "action_preflight_blocked", "行动就绪检查暂时无法完成，请刷新报告或联系管理员。未执行行动或探测外部服务。"
+	}
+	message := err.Error()
+	switch {
+	case strings.Contains(message, "尚不支持") || strings.Contains(message, "不支持受治理执行") || strings.Contains(message, "SSE 尚不支持"):
+		return "action_binding_unsupported", "行动使用的连接协议或认证方式暂不支持受治理执行；请改用当前支持的 API、规则式或 HTTP-streamable MCP 配置。未执行行动或探测外部服务。"
+	case strings.Contains(message, "安全策略") || strings.Contains(message, "风险策略"):
+		return "action_policy_invalid", "行动安全策略或风险配置不可用，或与发布版本不一致；请检查策略并重新发布。未执行行动或探测外部服务。"
+	case strings.Contains(message, "行动已删除") || strings.Contains(message, "行动目标对象") || strings.Contains(message, "行动契约"):
+		return "action_definition_unavailable", "行动或目标对象未发布、已删除或与发布契约不一致；请检查生命周期并重新发布。未执行行动或探测外部服务。"
+	case strings.Contains(message, "连接") || strings.Contains(message, "服务") || strings.Contains(message, "目标"):
+		return "action_target_unavailable", "行动目标、连接或 MCP 服务不可用，已停用或与发布契约不一致；请检查绑定并重新发布。未执行行动或探测外部服务。"
+	default:
+		return "action_configuration_invalid", "行动定义、参数或绑定未通过静态检查；请检查行动配置和发布状态。未执行行动或探测外部服务。"
+	}
 }
 
 // capabilityObjectDependencies is a reusable metadata-only object preflight.

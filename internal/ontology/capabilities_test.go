@@ -37,6 +37,29 @@ func capabilityItem(t *testing.T, report *CapabilityReport, kind, id string) Cap
 	return CapabilityItem{}
 }
 
+func TestActionCapabilityFailureUsesSafeStableReasons(t *testing.T) {
+	tests := []struct {
+		name, code, message string
+		err                 error
+	}{
+		{name: "authorization", code: "action_permission_required", err: forbidden("private authorization detail")},
+		{name: "unsupported auth", code: "action_binding_unsupported", message: "行动使用的连接协议", err: invalidInput("认证类型尚不支持受治理执行: token=secret")},
+		{name: "policy", code: "action_policy_invalid", message: "行动安全策略", err: invalidInput("行动安全策略已变化")},
+		{name: "target", code: "action_target_unavailable", message: "连接或 MCP 服务", err: invalidInput("连接不可用")},
+		{name: "definition", code: "action_definition_unavailable", message: "目标对象", err: invalidInput("行动目标对象不存在或未发布")},
+		{name: "configuration", code: "action_configuration_invalid", message: "参数", err: invalidInput("参数配置无效")},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			code, detail := actionCapabilityFailure(tc.err)
+			require.Equal(t, tc.code, code)
+			require.Contains(t, detail, tc.message)
+			require.NotContains(t, detail, "secret")
+			require.NotContains(t, detail, "private authorization detail")
+		})
+	}
+}
+
 func TestCapabilityObjectStaticReadinessAndIdentity(t *testing.T) {
 	ctx := context.Background()
 	e, r, _, o, c := capabilityFixture(t)
