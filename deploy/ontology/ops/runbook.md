@@ -99,6 +99,30 @@ docker ps --format '{{.Names}}\t{{.Status}}' | grep -i '<源库容器>'
 要点:**cube 重启会清空其内存准入登记**;健康探针只证明 cube 进程活着,不证明
 "cube→源库"与"准入登记"可用——check.sh 的 healthz ok 不是查询可用的充分条件。
 
+### 2.7 页头红标"Cube 服务不可用",但治理问答正常(2026-11-24 实战案例)
+
+现象:`数据建模`页(SemanticStudio)页头红标,业务建模/受治理问答全部正常。
+
+根因:红标只反映 **semantic 模块**(数据建模页)的自检 `GET /api/v1/semantic/info`
+的 `cube_ready`,与 ontology 治理链路相互独立。宿主机进程形态下两类问题都会触发:
+
+```bash
+# 1) /semantic/info 404 → 模块没注册,看应用启动日志:
+#    "model directory not writable /cube-workspace/model: permission denied"
+#    = CUBE_MODEL_DIR / CUBE_DATASOURCES_FILE 还是容器路径。宿主机进程必须
+#    指向宿主机 bind-mount 实路径(compose 把 deploy/cube/workspace 挂进 cube 容器):
+#      CUBE_MODEL_DIR=<repo>/deploy/cube/workspace/model
+#      CUBE_DATASOURCES_FILE=<repo>/deploy/cube/workspace/datasources.yaml
+# 2) cube_ready=false 且 cube_error 是 "lookup cube ... timeout"
+#    = CUBE_API_URL 用了容器主机名。宿主机进程改回环地址:
+#      CUBE_API_URL=http://127.0.0.1:4000/cubejs-api/v1   (cube 端口已映射宿主)
+# 同族:RETRIEVE 的 QDRANT_HOST 也必须 127.0.0.1(容器主机名在宿主机不可解析)。
+# 改完 up 重启应用,验证:curl /api/v1/semantic/info → "cube_ready":true
+```
+
+判定口诀:**页面红标只管"数据建模"这一个模块;治理问答好坏看 /ontology 链路。**
+两者都挂才需要怀疑 cube 容器本身(docker ps + cube 日志)。
+
 ## 3. 灾难恢复(RTO ≤ 30 分钟,RPO ≤ 1 小时)
 
 **实测基线(2026-11-23,14MB 规模)**:全量备份(库+卷+.env)**4 秒**;恢复到一次性库+
