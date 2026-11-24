@@ -93,6 +93,30 @@ func (h *Handler) failCube(c *gin.Context, err error) {
 	c.JSON(status, gin.H{"error": code})
 }
 
+func cubeFailureDiagnostic(err error) (class, code string) {
+	if p, ok := ProblemOf(err); ok {
+		if p.Class != "" && p.Code != "" {
+			return p.Class, p.Code
+		}
+	}
+	switch {
+	case errors.Is(err, ErrForbidden):
+		return ProblemAuthorization, "cube_access_denied"
+	case errors.Is(err, ErrNotFound):
+		return "platform", "cube_record_not_found"
+	case errors.Is(err, ErrInvalid):
+		return ProblemShape, "invalid_cube_request"
+	default:
+		return ProblemUpstream, "cube_unavailable"
+	}
+}
+
+func (h *Handler) failCubeQueryStage(c *gin.Context, stage string, err error) {
+	class, code := cubeFailureDiagnostic(err)
+	logger.Warnf(c.Request.Context(), "[ontology] cube query failed: stage=%s class=%s code=%s", stage, class, code)
+	h.failCube(c, err)
+}
+
 // GetMetricBaselines exposes the publish-time direct-read baselines of the
 // current (or given) version for semantic tests and auditors. Values are the
 // declared 口径's platform-side truth; mismatches are flagged in status.
@@ -273,37 +297,37 @@ func (h *Handler) QueryCubeDomain(c *gin.Context) {
 	}
 	var query CubeBusinessQuery
 	if c.Request.URL.RawQuery != "" {
-		h.failCube(c, invalidInput("Cube query does not accept URL arguments"))
+		h.failCubeQueryStage(c, "request_query", invalidInput("Cube query does not accept URL arguments"))
 		return
 	}
 	if err := readCubeHTTPRequest(c, &query); err != nil {
-		h.failCube(c, err)
+		h.failCubeQueryStage(c, "request_decode", err)
 		return
 	}
 	ctx, domainID := c.Request.Context(), pathID(c)
 	// Mandatory live viewer grant even if legacy grant enforcement is disabled.
 	if err := h.engine.authorizeActionPrincipal(ctx, tenantID, userID, domainID, GrantViewer); err != nil {
-		h.failCube(c, err)
+		h.failCubeQueryStage(c, "authorize_before", err)
 		return
 	}
 	view, err := h.engine.LoadPublishedReadView(ctx, tenantID, "")
 	if err != nil {
-		h.failCube(c, err)
+		h.failCubeQueryStage(c, "load_published_view", err)
 		return
 	}
 	object, exists := view.objects[query.ObjectID]
 	if !exists || object.DomainID != domainID {
-		h.failCube(c, invalidInput("Cube object is outside requested domain"))
+		h.failCubeQueryStage(c, "validate_object_scope", invalidInput("Cube object is outside requested domain"))
 		return
 	}
 	result, err := h.engine.QueryCubePublishedView(ctx, tenantID, userID, view, query, []string{domainID})
 	if err != nil {
-		h.failCube(c, err)
+		h.failCubeQueryStage(c, "execute", err)
 		return
 	}
 	// Recheck the route's mandatory grant after execution as well.
 	if err := h.engine.authorizeActionPrincipal(ctx, tenantID, userID, domainID, GrantViewer); err != nil {
-		h.failCube(c, err)
+		h.failCubeQueryStage(c, "authorize_after", err)
 		return
 	}
 	h.ok(c, gin.H{"columns": result.Columns, "rows": result.Rows, "source": result.Source, "elapsed": result.Elapsed, "metadata": result.Metadata})

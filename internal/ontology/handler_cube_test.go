@@ -28,6 +28,25 @@ func cubeHandlerRouter(e *Engine, tenantID uint64, userID string) *gin.Engine {
 	return router
 }
 
+func TestCubeFailureDiagnosticUsesSafeCodes(t *testing.T) {
+	class, code := cubeFailureDiagnostic(problem(&QueryProblem{
+		Class: ProblemUpstream, Code: "cube_load_failed",
+		Message: "driver error password=do-not-log SELECT private_table",
+	}))
+	require.Equal(t, ProblemUpstream, class)
+	require.Equal(t, "cube_load_failed", code)
+	require.NotContains(t, code, "do-not-log")
+
+	class, code = cubeFailureDiagnostic(errors.New("driver error password=do-not-log"))
+	require.Equal(t, ProblemUpstream, class)
+	require.Equal(t, "cube_unavailable", code)
+	require.NotContains(t, code, "do-not-log")
+
+	class, code = cubeFailureDiagnostic(forbidden("private authorization detail"))
+	require.Equal(t, ProblemAuthorization, class)
+	require.Equal(t, "cube_access_denied", code)
+}
+
 func TestCubeHandlerStrictDecode(t *testing.T) {
 	good := `{"kind":"detail","objectId":"object","attributeIds":["id"],"limit":5}`
 	var query CubeBusinessQuery
