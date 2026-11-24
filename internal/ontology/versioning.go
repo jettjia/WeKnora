@@ -636,6 +636,15 @@ func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog
 	var baselines []MetricBaseline
 	var baselineBlockers []Blocker
 	if snap0, snapErr := e.repo.snapshotTenant(ctx, tenantID); snapErr == nil {
+		connectionBlockers := e.probePublishDBConnections(ctx, tenantID, userID, snap0)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if len(connectionBlockers) > 0 {
+			result.Blockers = append(result.Blockers, connectionBlockers...)
+			e.audit(ctx, tenantID, userID, AuditPublishBlocked, "version", map[string]any{"blockers": len(result.Blockers), "stage": "connection_probe"})
+			return result, nil
+		}
 		baselines, baselineBlockers = e.computeMetricBaselines(ctx, tenantID, snap0)
 	}
 	if len(baselineBlockers) > 0 {

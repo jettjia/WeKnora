@@ -26,6 +26,9 @@ type Engine struct {
 	actionIdentityResolver func(context.Context, uint64, string) (types.TenantRole, bool, error)
 	actionRulesOpen        actionRulesOpener
 	dbReadOpen             dbReadOpener
+	// publishConnectionProbe verifies referenced DB credentials before release;
+	// tests can replace the network handshake with a deterministic result.
+	publishConnectionProbe func(context.Context, *Connection) (int64, error)
 	// sandboxSampleFn 沙盘世界克隆抽样钩子(nil=默认白名单下推);仅供测试注入。
 	sandboxSampleFn func(ctx context.Context, tenantID uint64, userID, objectName, domainID string, limit int) (*QueryResult, error)
 	// profileJobs 画像调度器的唤醒通道(StartSemanticProfileScheduler 装配;

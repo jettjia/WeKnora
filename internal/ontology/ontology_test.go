@@ -21,6 +21,7 @@ func newTestEngine(t *testing.T) (*Engine, *Repository) {
 	eng, err := NewEngine(cfg, db)
 	require.NoError(t, err)
 	eng.actionIdentityResolver = testActionIdentity
+	eng.publishConnectionProbe = func(context.Context, *Connection) (int64, error) { return 0, nil }
 	return eng, eng.repo
 }
 
