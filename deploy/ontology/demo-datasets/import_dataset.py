@@ -79,6 +79,13 @@ def find_by(items, key, value):
     return None
 
 
+def connection_password(args, existing):
+    """已有连接仅在用户显式提供密码时更新凭据。"""
+    if existing and not getattr(args, "mysql_password_explicit", False):
+        return None
+    return args.mysql_password
+
+
 def login(user, password):
     global TOKEN, USER_ID, TENANT_ID
     d = unwrap(api("POST", "/auth/login", {"email": user, "password": password}))
@@ -239,8 +246,10 @@ def upsert_connection(manifest, args):
             "host": os.environ.get("DEMO_DB_HOST") or conn["host"],
             "port": int(os.environ.get("DEMO_DB_PORT") or conn["port"]),
             "database": conn["database"],
-            "username": conn["username"],
-            "password": os.environ.get("DEMO_DB_PASSWORD", args.mysql_password)}
+            "username": conn["username"]}
+    password = connection_password(args, existing)
+    if password is not None:
+        body["password"] = password
     if existing:
         api("PUT", f"/ontology/connections/{existing['id']}", body)
         cid = existing["id"]
@@ -796,13 +805,16 @@ def main():
     ap.add_argument("--token", default=os.environ.get("WEKNORA_TOKEN", ""))
     ap.add_argument("--mysql-container", default=os.environ.get("DEMO_MYSQL_CONTAINER", "cube-erp-test-mysql"))
     ap.add_argument("--mysql-user", default=os.environ.get("DEMO_DB_USER", "root"))
-    ap.add_argument("--mysql-password", default=os.environ.get("DEMO_DB_PASSWORD", "cube123"))
+    ap.add_argument("--mysql-password", default=None,
+                    help="MySQL 密码；更新已有连接时仅在显式提供时覆盖原密码")
     ap.add_argument("--reset", action="store_true", help="一键还原(删域/连接/智能体/知识库/库)")
     seed = ap.add_mutually_exclusive_group()
     seed.add_argument("--no-seed", action="store_true", help="完全跳过 MySQL 写入")
     seed.add_argument("--reseed", action="store_true", help="显式 DROP+重建演示表并重装 CSV")
     ap.add_argument("--strict-publish", action="store_true", help="发布被阻塞时非零退出")
     args = ap.parse_args()
+    args.mysql_password_explicit = bool(args.mysql_password or os.environ.get("DEMO_DB_PASSWORD"))
+    args.mysql_password = args.mysql_password or os.environ.get("DEMO_DB_PASSWORD") or "cube123"
 
     args.dataset_dir = os.path.join(args.datasets_root, args.dataset)
     manifest = json.load(open(os.path.join(args.dataset_dir, "manifest.json"), encoding="utf-8"))
