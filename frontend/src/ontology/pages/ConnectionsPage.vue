@@ -133,7 +133,7 @@
                     <div v-if="structureChecks.length" class="cn-check-history">
                         <div v-for="check in structureChecks" :key="check.id" class="cn-check-history__row">
                             <span>{{ fmtTime(check.checkedAt) }}</span>
-                            <span>{{ check.diff?.summary || t('kg.conn.checkNoDiff') }}</span>
+                            <span>{{ check.status === 'failed' ? t('kg.conn.checkFailed') : (check.diff?.summary || t('kg.conn.checkNoDiff')) }}</span>
                         </div>
                     </div>
                     <p v-else class="cn-muted">{{ t('kg.conn.checkEmpty') }}</p>

@@ -805,6 +805,8 @@ export interface StructureCheck {
   checkedBy: string
   checkedAt: string
   snapshotHash: string
+  status: 'ok' | 'failed'
+  failureCode?: string
   diff: StructureDiff
 }
 export const listStructureChecks = (id: string) =>

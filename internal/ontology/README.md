@@ -37,6 +37,14 @@ KG 社区发现 + 社区摘要喂回检索（GraphRAG 的模式，不是 Microso
 - 测试：`go test ./internal/ontology -run 'TestCommunity'`（划分/确定性/跳过/
   预算/幂等/检索/授权裁剪/跨引擎水合/LLM 升级与失败路径/发布钩子/降级）。
 
+## 数据源结构巡检历史（000036–000037）
+
+- 手动重读数据库结构时，结构快照与巡检记录在同一事务保存；历史保留差异摘要、操作者、时间和快照哈希。
+- `GET /connections/:id/structure-checks` 返回最近 20 次记录，按租户和连接隔离；不会返回凭据或完整结构快照。
+- 可配置 `ONTOLOGY_SCHEMA_DRIFT_INTERVAL_HOURS` 周期巡检数据库连接，默认 24 小时，设为 `0` 禁用。每连接超时 2 分钟，跳过停用连接；只检查结构元数据。
+- 巡检失败记为 `failed/source_unavailable`，不冒充“无变化”；界面不显示底层驱动错误或凭据内容。
+- 巡检只保存新结构快照和变化记录，不自动改绑定、不发布模型。绑定影响面和受影响查询的主动 fail-closed 尚未接入。
+
 ## Cube governed reads（2026-11-05，迁移中）
 
 数据库读执行新增显式 Cube 路径：Ontology 管业务定义、不可变发布、当前授权与证据；Cube 管数据库驱动与查询；Semantica 保留正式图/SHACL；文档仍走现有 RAG 工具。

@@ -92,6 +92,23 @@ func TestListStructureChecksIsTenantScopedAndNewestFirst(t *testing.T) {
 	require.Equal(t, "check-old", rows[1].ID)
 }
 
+func TestStructureDriftSweepRecordsFailedInspections(t *testing.T) {
+	e, r := newTestEngine(t)
+	ctx := context.Background()
+	require.NoError(t, r.CreateConnection(ctx, &Connection{
+		ID: "drift-source", TenantID: 7, Name: "source", Kind: ConnKindDB, DBType: "postgres",
+		Host: "127.0.0.1", Port: 1, Database: "missing", Username: "reader", PasswordEnc: "invalid",
+		Status: ConnOK,
+	}))
+	e.runStructureDriftSweep(ctx)
+	rows, err := e.ListStructureChecks(ctx, 7, "drift-source", 20)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "failed", rows[0].Status)
+	require.Equal(t, "source_unavailable", rows[0].FailureCode)
+	require.Empty(t, rows[0].SnapshotHash)
+}
+
 func TestCapabilityStructureIgnoresDescriptiveMetadata(t *testing.T) {
 	base := []SnapshotTable{{
 		Schema: "demo", Name: "orders",

@@ -123,6 +123,7 @@ func Register(v1 *gin.RouterGroup, db *gorm.DB, viewer, contributor, admin gin.H
 	eng.StartSemanticBaselineWorker(context.Background())
 	// 保留策略 worker(查询计划 30d TTL + 终态行动运行清理,启动即扫一次)。
 	eng.StartRetentionWorker(context.Background())
+	eng.StartStructureDriftScheduler(context.Background())
 
 	// 启动重投影:引擎重启会清空内嵌图;路由起来后自动补推一次(best-effort)。
 	go func() {

@@ -15,13 +15,15 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/ontology/dbinspector"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/xuri/excelize/v2"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
 )
 
 // 连接语义（§0.4）：连接 = 只读链接。本文件只有三个动作——保存配置（加密）、
-// 测试连通性（握手不取业务数）、读取结构快照（只读元数据）。没有任何定时任务。
+// 测试连通性（握手不取业务数）、读取结构快照（只读元数据）。周期巡检只读 schema，
+// 由 structure_drift.go 调度，不读取业务行。
 
 // ConnectionView is the credential-free DTO returned to the frontend.
 type ConnectionView struct {
@@ -393,7 +395,7 @@ func (e *Engine) RefreshStructureOptions(ctx context.Context, tenantID uint64, u
 		hash := sha256.Sum256(raw)
 		diffRaw, _ := json.Marshal(diff)
 		check := StructureCheck{ID: newID(), TenantID: tenantID, ConnectionID: c.ID, CheckedBy: userID,
-			CheckedAt: time.Now().UTC(), SnapshotHash: hex.EncodeToString(hash[:]), Diff: diffRaw}
+			CheckedAt: time.Now().UTC(), SnapshotHash: hex.EncodeToString(hash[:]), Status: "ok", Diff: diffRaw}
 		if err := e.repo.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			if err := tx.Save(c).Error; err != nil {
 				return err
@@ -408,6 +410,13 @@ func (e *Engine) RefreshStructureOptions(ctx context.Context, tenantID uint64, u
 	e.logChange(ctx, tenantID, "", userID, "连接", "编辑", fmt.Sprintf("连接「%s」重新读取结构：%s", c.Name, diff.Summary), "")
 	e.audit(ctx, tenantID, userID, AuditConnRefresh, "connection:"+c.Name, map[string]any{"tables": len(snap), "needsFix": diff.NeedsFix})
 	return c, diff, nil
+}
+
+func (e *Engine) recordStructureCheckFailure(ctx context.Context, tenantID uint64, connectionID, checkedBy string) error {
+	return e.repo.db.WithContext(ctx).Create(&StructureCheck{
+		ID: newID(), TenantID: tenantID, ConnectionID: connectionID, CheckedBy: checkedBy,
+		CheckedAt: time.Now().UTC(), Status: "failed", FailureCode: "source_unavailable", Diff: types.JSON(`{}`),
+	}).Error
 }
 
 // withheldTables names the tables a full re-read returned but the saved

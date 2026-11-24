@@ -620,6 +620,8 @@ type StructureCheck struct {
 	CheckedBy    string     `gorm:"type:varchar(64)" json:"checkedBy"`
 	CheckedAt    time.Time  `gorm:"index" json:"checkedAt"`
 	SnapshotHash string     `gorm:"type:varchar(64)" json:"snapshotHash"`
+	Status       string     `gorm:"type:varchar(16);default:ok" json:"status"`
+	FailureCode  string     `gorm:"type:varchar(32)" json:"failureCode,omitempty"`
 	Diff         types.JSON `gorm:"type:jsonb" json:"diff"`
 }
 
