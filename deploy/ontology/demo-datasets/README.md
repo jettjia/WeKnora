@@ -32,7 +32,30 @@ WEKNORA_TOKEN=<jwt> python3 import_dataset.py supplychain-hd
 4. 独立智能体(kg_domains=本域,kb=本库,模型按 type 自动解析:KnowledgeQA/Rerank)。
 
 环境变量:`WEKNORA_USER/WEKNORA_PASSWORD` 或 `WEKNORA_TOKEN`;`DEMO_DB_PASSWORD`(默认 cube123);
-`WEKNORA_BASE_URL`(默认 http://localhost:8080);`DEMO_MYSQL_CONTAINER`(默认 cube-erp-test-mysql)。
+`WEKNORA_BASE_URL`(默认 http://localhost:8080);`DEMO_MYSQL_CONTAINER`(默认 cube-erp-test-mysql);
+`WEKNORA_TENANT_ID`(可选,多空间交付时指定目标空间——须为本账号成员空间)。
+
+## 多空间交付(空间=受众,遵循 WeKnora 设计)
+
+数据边界 = 空间边界:每个数据受众一个空间,行域**固化在对象 where**、掩码在模型里,
+越权即平台 403(空间成员之外)——不在模块内维护授权矩阵。
+
+```bash
+# 0) 各受众账号自助建空间(创建者即 Owner):
+#    POST /api/v1/tenants {"name": "明鸿·华东空间"}(前端:空间列表 → 新建)
+# 1) 按受众的 manifest 变体导入(行域在 cube.objects.<对象>.where):
+WEKNORA_TENANT_ID=10006 WEKNORA_USER='weknora-demo-sf@example.com' WEKNORA_PASSWORD='***' \
+DEMO_DB_PASSWORD='weknora_ro_demo' python3 import_dataset.py odoo-erp-huadong --no-seed
+WEKNORA_TENANT_ID=10007 WEKNORA_USER='weknora-demo-chi@example.com' WEKNORA_PASSWORD='***' \
+DEMO_DB_PASSWORD='weknora_ro_demo' python3 import_dataset.py odoo-erp-chicago --no-seed
+# 2) 验证:各空间 订单金额 = 各自行域真值(华东 54,860.50 / 芝加哥 21,000.00,
+#    2026-11-24 实测一致);跨空间访问 = 平台 403。
+```
+
+- `--no-seed`:源数据在业务系统(odoo-erp 用 Postgres),不写 MySQL 种子。
+- 新空间首发布自带"从未画像"语义警告,导入器按指纹确认后自动重发布。
+- KB 文档解析需在该空间管理页选一次**嵌入模型**(模型按空间授权,一次性手工步骤)。
+- 实测基线(2026-11-24):两受众空间导入+发布全通过;总控空间(全量模型/容量测试)不受影响。
 
 ## 一键还原
 

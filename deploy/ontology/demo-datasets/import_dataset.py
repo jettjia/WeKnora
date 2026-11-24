@@ -39,6 +39,9 @@ def api(method, path, body=None, headers=None, raw=False):
     url = API + path if path.startswith("/") else path
     data = None
     hdr = {"Authorization": "Bearer " + TOKEN}
+    # 多空间交付(空间=受众):WEKNORA_TENANT_ID 指定目标空间(须为本账号成员空间)
+    if os.environ.get("WEKNORA_TENANT_ID"):
+        hdr["X-Tenant-ID"] = os.environ["WEKNORA_TENANT_ID"]
     if headers:
         hdr.update(headers)
     if body is not None:
@@ -686,15 +689,29 @@ def upsert_agent(manifest, kb_id):
 
 
 def publish(manifest, strict=False):
-    d = unwrap(api("POST", "/ontology/versions/publish",
-                   {"changelog": f"演示数据集导入: {manifest['title']}"})) or {}
-    print(f"[6/6] 发布: {d.get('version')} published={d.get('published')}")
-    if not d.get("published"):
-        blockers = json.dumps(d.get("blockers"), ensure_ascii=False)[:400]
+    # 新空间首发布必然携带语义警告(对象从未画像,G2c)——按指纹逐轮确认重试,
+    # 与门禁的 WarningAck 机制一致;机械 blocker 仍会显式失败。
+    acks = []
+    for attempt in range(3):
+        d = unwrap(api("POST", "/ontology/versions/publish",
+                       {"changelog": f"演示数据集导入: {manifest['title']}",
+                        "acknowledgedWarnings": acks})) or {}
+        if d.get("published"):
+            print(f"[6/6] 发布: {d.get('version')} published=True")
+            return True
+        msg = json.dumps(d.get("blockers"), ensure_ascii=False)
+        fps = re.findall(r"\b[0-9a-f]{16}\b", msg)
+        if "语义口径警告" in msg and fps:
+            acks = sorted(set(acks) | set(fps))
+            print(f"  发布门禁:确认语义警告 {len(acks)} 个指纹后重试({attempt + 1}/3)")
+            continue
+        blockers = msg[:400]
         print("  ⚠ 发布门禁拦截:", blockers)
         if strict:
             raise SystemExit(f"发布被阻塞(验收失败): {blockers}")
-    return bool(d.get("published"))
+        return False
+    print("  ⚠ 发布未完成(确认轮次用尽)")
+    return False
 
 
 # ---------- reset ----------
