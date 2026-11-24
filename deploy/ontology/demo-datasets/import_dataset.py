@@ -299,13 +299,32 @@ def upsert_domain(manifest):
     dom = manifest["domain"]
     existing = find_by(unwrap(api("GET", "/ontology/domains")), "name", dom["name"])
     if existing:
+        ensure_viewer_role_grant(existing["id"])
         print(f"[3/6] 域已存在: {dom['name']}")
         return existing["id"]
     d = unwrap(api("POST", "/ontology/domains",
                    {"name": dom["name"], "description": dom.get("description", ""),
                     "status": "active", "audience": "internal", "ownerName": dom.get("ownerName", "admin")}))
+    ensure_viewer_role_grant(d["id"])
     print(f"[3/6] 域已创建: {dom['name']}")
     return d["id"]
+
+
+def ensure_viewer_role_grant(domain_id):
+    """空间=受众:给域挂一条 viewer 角色授权,空间成员(任意角色)即持域读权,
+    无需逐用户授权;与 Cube 读取策略的空间成员复制配套。幂等。"""
+    try:
+        grants = unwrap(api("GET", f"/ontology/domains/{domain_id}/grants")) or []
+    except RuntimeError:
+        grants = []
+    for g in grants:
+        if g.get("subjectType") == "role" and g.get("subjectId") == "viewer" and g.get("role") == "viewer":
+            return
+    try:
+        api("POST", f"/ontology/domains/{domain_id}/grants",
+            {"subjectType": "role", "subjectId": "viewer", "subjectName": "空间成员(只读)", "role": "viewer"})
+    except RuntimeError as e:
+        print(f"  ⚠ viewer 角色授权写入失败(空间成员将无法读取域): {e}")
 
 
 def upsert_objects(manifest, domain_id, conn_name, schema, api_conn_ids=None):
@@ -484,7 +503,31 @@ def upsert_cube(manifest, object_ids, relation_ids):
             api("PUT", f"/ontology/objects/{oid}/cube-policies/{subject}", payload)
         except RuntimeError as e:
             raise SystemExit(f"Cube 读取策略写入失败(部署可能未包含本次 Cube 改造): {e}")
+        if spec.get("subject", "@current") == "@current":
+            # 空间=受众:读取策略按用户存储,@current 只覆盖导入者。把同一份策略
+            # 复制给本空间全部成员,空间成员才有治理查询权(引擎逐用户查策略行)。
+            for uid in space_member_ids():
+                if uid == subject:
+                    continue
+                try:
+                    api("PUT", f"/ontology/objects/{oid}/cube-policies/{uid}", payload)
+                except RuntimeError as e:
+                    print(f"  ⚠ 成员 {uid[:8]} 读取策略复制失败: {e}")
     print(f"[3/6] Cube 映射/读取策略就绪: {len(cube.get('objects') or {})} 个对象")
+
+
+def space_member_ids():
+    """当前目标空间的全体成员 user_id(空间=受众;失败退化为仅导入者)。"""
+    tid = os.environ.get("WEKNORA_TENANT_ID") or TENANT_ID
+    if not tid:
+        return []
+    try:
+        d = unwrap(api("GET", f"/tenants/{tid}/members")) or {}
+        return [m["user_id"] for m in (d.get("members") or [])
+                if m.get("status", "active") == "active"]
+    except RuntimeError as e:
+        print(f"  ⚠ 无法列举空间成员(tid={tid}),读取策略仅覆盖导入者: {e}")
+        return []
 
 
 def upsert_vocab(manifest, domain_id):
@@ -763,7 +806,11 @@ def main():
 
     args.dataset_dir = os.path.join(args.datasets_root, args.dataset)
     manifest = json.load(open(os.path.join(args.dataset_dir, "manifest.json"), encoding="utf-8"))
-    state_path = os.path.join(args.dataset_dir, ".import-state.json")
+    # 状态文件按目标空间隔离:空间 A 的指标/对象 ID 拿到空间 B 是毒数据
+    # (幂等检查会按旧 ID 跳过创建)。多空间交付(WEKNORA_TENANT_ID)各存各的。
+    _state_tid = os.environ.get("WEKNORA_TENANT_ID") or ""
+    state_path = os.path.join(
+        args.dataset_dir, f".import-state{('-' + _state_tid) if _state_tid else ''}.json")
     state = json.load(open(state_path)) if os.path.exists(state_path) else {}
 
     global TOKEN

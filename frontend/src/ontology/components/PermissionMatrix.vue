@@ -29,7 +29,9 @@
                 :class="{ 'is-checked': hasRole(user.id, role), 'is-disabled': !canEdit }"
                 @click="canEdit && toggleRole(user.id, role)"
               >
-                <span v-if="hasRole(user.id, role)" class="pm-check">✓</span>
+                <svg v-if="hasRole(user.id, role)" class="pm-check" width="10" height="10" viewBox="0 0 16 16" fill="none">
+                  <path d="M3 8.5L6.5 12L13 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
               </div>
             </td>
           </tr>
@@ -160,7 +162,8 @@ function roleLabel(role: string): string {
 
 .pm-role-col {
   width: 100px;
-  text-align: center;
+  /* 列头标签与单元格内复选框同左缘对齐(同 12px 单元格内边距) */
+  text-align: left;
 }
 
 .pm-user-cell {
@@ -183,24 +186,24 @@ function roleLabel(role: string): string {
 }
 
 .pm-role-cell {
-  text-align: center;
+  text-align: left;
 }
 
 .pm-checkbox {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border: 1px solid #d0d0d0;
-  border-radius: 4px;
+  width: 16px;
+  height: 16px;
+  border: 1px solid #c9cdd4;
+  border-radius: 3px;
+  background: #fff;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background-color 0.15s, border-color 0.15s;
 }
 
 .pm-checkbox:hover:not(.is-disabled) {
   border-color: #0052d9;
-  background: #f0f7ff;
 }
 
 .pm-checkbox.is-checked {
@@ -208,14 +211,40 @@ function roleLabel(role: string): string {
   border-color: #0052d9;
 }
 
-.pm-checkbox.is-checked .pm-check {
+.pm-checkbox.is-checked:hover:not(.is-disabled) {
+  background: #4080ff;
+  border-color: #4080ff;
+}
+
+.pm-check {
+  display: block;
   color: #fff;
-  font-weight: bold;
+  animation: pm-check-in 0.15s ease-out;
+}
+
+@keyframes pm-check-in {
+  from {
+    transform: scale(0.4);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
 }
 
 .pm-checkbox.is-disabled {
   cursor: not-allowed;
-  opacity: 0.5;
+}
+
+.pm-checkbox.is-disabled:not(.is-checked) {
+  background: #f2f3f5;
+  border-color: #e3e6eb;
+}
+
+.pm-checkbox.is-disabled.is-checked {
+  background: #b5c7ff;
+  border-color: #b5c7ff;
 }
 
 .pm-empty {

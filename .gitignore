@@ -82,4 +82,4 @@ deploy/ai-agent/backups/
 
 # 构建产物
 licensetool
-.import-state.json
+.import-state*.json
