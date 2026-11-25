@@ -44,6 +44,10 @@ def api(method, path, body=None, headers=None, raw=False, timeout=60):
     url = API + path if path.startswith("/") else path
     data = None
     hdr = {"Authorization": "Bearer " + TOKEN}
+    # 受众空间语义与 import_dataset.py 同一约定:WEKNORA_TENANT_ID → X-Tenant-ID。
+    # 不设置 = token 默认租户(总控 10000);odoo-erp 等受众数据集必须在对应空间跑。
+    if os.environ.get("WEKNORA_TENANT_ID"):
+        hdr["X-Tenant-ID"] = os.environ["WEKNORA_TENANT_ID"]
     if headers:
         hdr.update(headers)
     if body is not None:
@@ -125,11 +129,16 @@ def sse_events(resp):
 def run_chat(session_id, question, agent_id, timeout):
     body = {"query": question, "agent_id": agent_id, "channel": "api",
             "disable_title": True, "web_search_enabled": False}
+    hdr = {"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json",
+           "Accept": "text/event-stream"}
+    # 与 api() 同一约定:WEKNORA_TENANT_ID → X-Tenant-ID。缺此头时聊天落在
+    # JWT 默认租户,跨空间验收(会话建在受众空间)会 404 "Session not found"。
+    if os.environ.get("WEKNORA_TENANT_ID"):
+        hdr["X-Tenant-ID"] = os.environ["WEKNORA_TENANT_ID"]
     req = urllib.request.Request(
         f"{API}/agent-chat/{session_id}",
         data=json.dumps(body, ensure_ascii=False).encode(),
-        headers={"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json",
-                 "Accept": "text/event-stream"},
+        headers=hdr,
         method="POST")
     trace = {"events": 0, "tools": {}, "answer": "", "final": "",
              "assistant_message_id": "", "error": ""}
