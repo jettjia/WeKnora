@@ -1,0 +1,14 @@
+# 独立测试栈容器化覆盖:宿主机 .env 面向 host-run(127.0.0.1/localhost),
+# 容器内必须改用 compose 网络主机名。用法:
+#   docker compose -f docker-compose.yml -f docker-compose.cube.yml \
+#     -f docker-compose.test.yml up -d app cube
+services:
+  app:
+    environment:
+      DB_HOST: postgres
+      REDIS_ADDR: redis:6379
+      DOCREADER_ADDR: docreader:50051
+      ONTOLOGY_CUBE_API_URL: http://cube:4000/cubejs-api/v1
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

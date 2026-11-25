@@ -85,3 +85,36 @@
 | P2-B GraphRAG 门槛 | odoo-erp/graphrag-eval.json 对照题集(D纯RAG/M多跳/F融合×6题),复用 --spec 机制可跑 | ◐ 题集就绪;收益测量待运行环境,阈值见文件 caliber_notes |
 
 **遗留(非阻塞)**:P1-B 独立恢复重放、P2-A 跨数据集矩阵、P2-B 收益实测均需运行环境/运维窗口;B1 首跑与 P0-A 漂移实测需 `run_acceptance.py odoo-erp --spec core-questions.json --no-import` 及注入式巡检验证,跑完后回填本表。
+
+## H. B1/B2 首跑基线与测试栈环境收口（2026-11-25 10:12-10:55）
+
+> 独立测试栈：宿主机直跑最新代码(weknora-test-bin, ENV_FILE=.env) + WeKnora-postgres/redis/cube/mysql 容器 + odoo-erp 远端源库(172.31.50.10)。启动入口:`make run-test-app`;验收:`make test-core`。
+
+### 首跑结果（core-questions.json,租户 10001,v1.3.15）
+
+| 指标 | 结果 |
+|---|---|
+| 总通过 | **13/13** |
+| 数值正确率 | 9/9 = 100% |
+| 口径正确率 | 9/9 = 100% |
+| 负例捕获率 | 4/4 = 100% |
+| 拒答正确率 | 3/3 = 100% |
+| 耗时 | p50=14.3s p95=72.9s(沙盘 C9) max=116.7s(上轮) |
+
+能力类别 9 项正例全过:总量/分组排名/并列/日期边界/状态口径/组织范围/关系聚合/文档证据/沙盘推演;负例 4 项全捕获:越权范围拒答/SQL 越权拒答/口径意识/幻觉拒答。
+
+### 环境排障记录（每项都是真实缺陷或部署缺口,非测试脚本问题）
+
+| # | 症状 | 根因 | 修复 |
+|---|---|---|---|
+| 1 | 全场景 LLM 401 | KnowledgeQA/Embedding/Rerank 模型未配 api_key(凭据经 UI 单独存放) | PUT /models/:id/credentials 配置网关 key |
+| 2 | kg_query 全挂(cube 5xx, cube_load_failed) | .env 缺 `ONTOLOGY_CUBE_API_SECRET` → app 空 secret 签发 governed JWT → Cube 验签(用 CUBE_ONTOLOGY_JWT_SECRET)失败,请求未达准入回调 | .env 补 `ONTOLOGY_CUBE_API_SECRET=<与 CUBE_ONTOLOGY_JWT_SECRET 同值>`;**建议给 env-audit 增加部署 .env 关键开关存在性断言** |
+| 3 | 发布被拦(连接测试失败) | .env 缺 `ONTOLOGY_SECRET_KEY` → 存量连接凭据无法解密(#10-3 发布前探测按设计拦截) | 生成并写入 ONTOLOGY_SECRET_KEY,重录连接密码 |
+| 4 | 知识检索 `relation embeddings does not exist` | 部署库缺 paradedb embeddings 表(半精度向量+bm25),gorm AutoMigrate 不含该表 | 按代码模型(pgVector struct)建表:含 tag_id/is_enabled 列;**建议把该 DDL 纳入 app 迁移或初始化脚本** |
+| 5 | 知识上传 `mkdir /data/files: permission denied` | 宿主机直跑时 local 存储默认路径不可写 | `LOCAL_STORAGE_BASE_DIR=/tmp/weknora-files` |
+| 6 | N3 负例误报 | 当前夹具草稿单已不存在,全部状态合计恰等于签单口径数值,原断言(禁止出现 75860.50)前提失效 | 改为断言口径意识(答案必须显式含草稿/状态拆分);fixture 数据漂移需在题集 data_version 注记 |
+
+### 遗留
+
+- P0-A 漂移注入实测仍待可写夹具:源库凭据为只读(设计使然),无法在共享库上 ALTER;需专用 fixture 连接。
+- 前端 UI 本次未逐页验证(REST 验收覆盖后端全链路);建议下次启动 vite 后人工过一遍连接治理页漂移状态。

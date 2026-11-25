@@ -419,3 +419,23 @@ dev-engine-stop:
 # 用法: make verify-metrics DOMAIN=明鸿制造经营域 USER=admin@x PASS=xxx
 verify-metrics:
 	go test -tags=semantic ./internal/ontology/ -run TestSemanticMetricsCLI -count=1 -v
+
+# 独立测试栈:宿主机直跑最新编译产物(见 scripts/start-app-test.sh)
+run-test-app:
+	bash scripts/start-app-test.sh
+.PHONY: run-test-app
+
+# P0-B1/B2 核心题集验收(13题:9正例+4负例)
+test-core:
+	cd deploy/ontology/demo-datasets && WEKNORA_BASE_URL=http://127.0.0.1:8080 WEKNORA_TENANT_ID=10001 WEKNORA_USER=928721730@qq.com WEKNORA_PASSWORD=360e0efa python3 run_acceptance.py odoo-erp --spec core-questions.json --no-import --delete-session --json-out /tmp/report-core.json
+.PHONY: test-core
+
+# 重新同步 odoo-erp 数据集(幂等;重推 Cube schema/模型)
+test-import:
+	cd deploy/ontology/demo-datasets && WEKNORA_BASE_URL=http://127.0.0.1:8080 WEKNORA_TENANT_ID=10001 WEKNORA_USER=928721730@qq.com WEKNORA_PASSWORD=360e0efa python3 import_dataset.py odoo-erp --no-seed
+.PHONY: test-import
+
+# 单场景快速验收: make test-one SCENARIO=C6-org-scope
+test-one:
+	cd deploy/ontology/demo-datasets && WEKNORA_BASE_URL=http://127.0.0.1:8080 WEKNORA_TENANT_ID=10001 WEKNORA_USER=928721730@qq.com WEKNORA_PASSWORD=360e0efa python3 run_acceptance.py odoo-erp --spec core-questions.json --no-import --delete-session --scenario $(SCENARIO) --json-out /tmp/report-one.json
+.PHONY: test-one
