@@ -62,6 +62,12 @@ export REDIS_ADDR=127.0.0.1:6379
 export DOCREADER_ADDR=127.0.0.1:50051
 export OLLAMA_BASE_URL=http://127.0.0.1:11434
 export ONTOLOGY_SEM_GATE=true ONTOLOGY_SEM_NO_SILENT_ZERO=true ONTOLOGY_SEM_BASELINE=true ONTOLOGY_SEM_PROFILE=true
+# 独立测试栈与 make dev 保持同一配置语义：.env 基础，.env.local 本机覆盖。
+set -a
+[ -f .env ] && . ./.env
+[ -f .env.local ] && . ./.env.local
+set +a
+unset ENV_FILE
 nohup "$LOG_DIR/weknora-test-app" > "$LOG_DIR/app.log" 2>&1 &
 echo "  app PID=$! 日志=$LOG_DIR/app.log"
 
