@@ -148,3 +148,26 @@ odoo-erp-chicago 变体(租户 10002,独立发布 v1.0.2,行域=公司2,独立�
 | 通用 Ontology 执行代码 | 零改动 | 差异全部经 模型配置/行域策略/租户隔离 表达 |
 
 **证据结论**:核心建模/发布/治理查询/Agent 工具链不绑定单一租户配置;预期值与数据范围绑定(题集 data_version 已注记)。真正异构 schema(P2-A 完整目标)仍需非 Odoo 数据集。
+
+## K. P0-A 漂移注入端到端实测（2026-11-25 11:43-12:05，本地可写夹具）
+
+> 夹具:cube-erp-test-mysql(可写,13306)/drift_test.orders_test;测试对象「漂移测试订单」绑定 amount/customer/id;app 以容器方式运行(daemon 托管,含 machine-id 挂载)。
+
+### 全周期结果
+
+| 步骤 | 操作 | 结果 |
+|---|---|---|
+| 基线 | detail 查询 | ✅ 2 行(Acme 100.50/Beta 200.00),901ms,executor=cube |
+| 注入 | `ALTER ... MODIFY amount TEXT` + refresh-structure | ✅ active 漂移事件(column_type_changed,expected=decimal) |
+| 门禁 | 同对象 detail 查询 | ✅ **400 拦截**,日志 `stage=execute class=mapping code=source_schema_drift`,未触达源库 |
+| 隔离 | 销售订单指标查询 | ✅ 75860.50 正常返回(同域不相关对象不受影响) |
+| 解除 | 列恢复 decimal + refresh | ⚠ 发现真实 Bug(见下)→ 修复后 ✅ 双事件 resolved(source_restored) |
+| 复查 | 同对象 detail 查询 | ✅ 恢复 2 行,852ms |
+
+### 实测发现并修复的真实 Bug
+
+中间巡检把漂移后快照(类型 text)采纳为新基线;源恢复后,baseline(text) vs observed(decimal) 被判为"新漂移",新建 expectedType=**text** 的 active 事件把查询继续锁死。修复:恢复判定与事件创建引入"已证明类型"集合(同路径已解除事件的 expectedType),observed 匹配即视为恢复。回归测试 `TestRestoreAfterAdoptedDriftedBaselineResolvesAndDoesNotRelatch`。
+
+### P1-A 数据链路延迟归因（同环境实测）
+
+治理数据链路直连(无 LLM):**0.84-1.2s/次**(含准入回调+Cube 编译+MySQL 查询)。验收场景的 14-20s 主要由 Agent LLM 多轮推理贡献——**数据链路已满足 p95≤10s 目标**,优化重心应在 LLM 环节(模型侧/提示词/轮数),不在治理查询层。

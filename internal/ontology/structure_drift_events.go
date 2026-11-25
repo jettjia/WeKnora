@@ -34,6 +34,46 @@ func structureDriftFingerprint(connectionID, attributeID, sourcePath, driftType,
 	return hex.EncodeToString(digest[:])
 }
 
+
+// snapshotColumnTypeAt returns the observed column type at schema.table.column
+// and how many columns match the name (0 = absent).
+func snapshotColumnTypeAt(snapshot []SnapshotTable, sourcePath string) (string, int) {
+	parts := strings.SplitN(sourcePath, ".", 3)
+	if len(parts) != 3 {
+		return "", 0
+	}
+	count, found := 0, ""
+	for _, table := range snapshot {
+		if table.Name != parts[1] {
+			continue
+		}
+		for _, column := range table.Columns {
+			if column.Name == parts[2] {
+				count++
+				found = column.DataType
+			}
+		}
+	}
+	return found, count
+}
+
+// previouslyProvenTypes lists expectedTypes of RESOLVED events for the same
+// (attribute, path): types the source provably had when the model worked.
+func (e *Engine) previouslyProvenTypes(ctx context.Context, tx *gorm.DB, tenantID uint64, connectionID, attributeID, sourcePath string) (map[string]bool, error) {
+	var rows []StructureDriftEvent
+	err := tx.WithContext(ctx).Where(
+		"tenant_id = ? AND connection_id = ? AND attribute_id = ? AND source_path = ? AND status = ? AND expected_type <> ''",
+		tenantID, connectionID, attributeID, sourcePath, structureDriftResolved).Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		out[row.ExpectedType] = true
+	}
+	return out, nil
+}
+
 // syncStructureDriftEvents persists a successful inspection and its active
 // incompatibilities together. Failed introspection never reaches this method,
 // so it cannot clear a previously confirmed drift.
@@ -42,9 +82,25 @@ func (e *Engine) syncStructureDriftEvents(ctx context.Context, tx *gorm.DB, tena
 		return nil
 	}
 	now := time.Now().UTC()
+	// 中间巡检可能把漂移后的快照采纳为新基线(adopt);其后源恢复时
+	// baseline(漂移类型) vs observed(原声明类型) 会再次报漂移,但 observed
+	// 类型是本模型曾经证明可用过的类型(已解除事件的 expectedType)——
+	// 这是恢复,不是新漂移,不落新事件。
+	provenCache := map[string]map[string]bool{}
 	for _, affected := range diff.AffectedBindings {
 		if affected.AttributeID == "" || affected.SourcePath == "" {
 			continue
+		}
+		observedType, observedCount := snapshotColumnTypeAt(observed, affected.SourcePath)
+		if observedCount == 1 {
+			proven, err := e.previouslyProvenTypes(ctx, tx, tenantID, connectionID, affected.AttributeID, affected.SourcePath)
+			if err != nil {
+				return fmt.Errorf("查询已解除漂移事件失败: %w", err)
+			}
+			provenCache[affected.SourcePath] = proven
+			if proven[observedType] {
+				continue
+			}
 		}
 		fingerprint := structureDriftFingerprint(connectionID, affected.AttributeID, affected.SourcePath, affected.Reason, baselineHash)
 		event := StructureDriftEvent{
@@ -74,7 +130,19 @@ func (e *Engine) syncStructureDriftEvents(ctx context.Context, tx *gorm.DB, tena
 		return err
 	}
 	for _, event := range active {
-		if event.ExpectedType == "" || !snapshotHasBoundColumnType(observed, event.SourcePath, event.ExpectedType) {
+		observedType, observedCount := snapshotColumnTypeAt(observed, event.SourcePath)
+		matchesOwn := event.ExpectedType != "" && observedCount == 1 && observedType == event.ExpectedType
+		proven := provenCache[event.SourcePath]
+		if proven == nil {
+			loaded, loadErr := e.previouslyProvenTypes(ctx, tx, tenantID, connectionID, event.AttributeID, event.SourcePath)
+			if loadErr != nil {
+				return loadErr
+			}
+			proven = loaded
+			provenCache[event.SourcePath] = proven
+		}
+		matchesProven := observedCount == 1 && proven[observedType]
+		if !matchesOwn && !matchesProven {
 			continue
 		}
 		if err := tx.WithContext(ctx).Model(&StructureDriftEvent{}).

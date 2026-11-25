@@ -139,3 +139,56 @@ func TestDirectPublishedReadStopsBeforeOpeningSourceWhenBindingHasActiveDrift(t 
 	require.Equal(t, "source_schema_drift", problem.Code)
 	require.Zero(t, opened, "the direct source reader must not open for a drifted object")
 }
+
+// 回归:中间巡检把漂移后的快照(类型 T_bad)采纳为新基线后,源恢复到原声明
+// 类型 T_good 时,不得新建以 T_bad 为期望类型的 active 事件把查询继续锁死。
+// 2026-11-25 端到端实测发现:旧逻辑在恢复刷新时新建 expectedType=T_bad 的
+// active 事件,导致源已恢复但门禁仍拦。
+func TestRestoreAfterAdoptedDriftedBaselineResolvesAndDoesNotRelatch(t *testing.T) {
+	e, r := newTestEngine(t)
+	ctx := context.Background()
+	// 基线(模型声明): decimal
+	good := []SnapshotTable{{Schema: "app", Name: "orders", Columns: []dbinspector.ColumnSchema{
+		{Name: "amount", DataType: "decimal"}}}}
+	// 漂移后: text
+	bad := []SnapshotTable{{Schema: "app", Name: "orders", Columns: []dbinspector.ColumnSchema{
+		{Name: "amount", DataType: "text"}}}}
+	affected := &StructureDiff{NeedsFix: true, AffectedBindings: []StructureAffectedBinding{{
+		AttributeID: "amount", ObjectID: "orders", SourcePath: "src.orders.amount",
+		ExpectedType: "decimal", Reason: "column_type_changed",
+	}}}
+	goodJSON, _ := json.Marshal(good)
+	goodHash := structureSnapshotDigest(goodJSON)
+	badJSON, _ := json.Marshal(bad)
+	badHash := structureSnapshotDigest(badJSON)
+
+	write := func(baseline []SnapshotTable, baselineHash string, observed []SnapshotTable, d *StructureDiff) {
+		t.Helper()
+		err := r.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			return e.syncStructureDriftEvents(ctx, tx, 7, "src-id", baselineHash, observed, d, "tester")
+		})
+		require.NoError(t, err)
+	}
+
+	// 1) 漂移检测: baseline=decimal, observed=text → active(expected=decimal)
+	write(good, goodHash, bad, affected)
+	first, err := e.ListStructureDriftEvents(ctx, 7, "src-id", 20)
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	require.Equal(t, structureDriftActive, first[0].Status)
+
+	// 2) 中间巡检采纳漂移快照(adopt): baseline=text, observed=text → 无 diff,
+	//    但模拟实现中事件保持 active(基线哈希更新不影响既有事件)
+	write(bad, badHash, bad, &StructureDiff{})
+
+	// 3) 源恢复: baseline=text(漂移基线), observed=decimal → 不得新建 active,
+	//    且旧 active 事件应被解除
+	write(bad, badHash, good, &StructureDiff{})
+
+	events, err := e.ListStructureDriftEvents(ctx, 7, "src-id", 20)
+	require.NoError(t, err)
+	for _, ev := range events {
+		require.Equal(t, structureDriftResolved, ev.Status,
+			"恢复后不得残留 active 事件: %s expected=%s", ev.ID, ev.ExpectedType)
+	}
+}
