@@ -269,7 +269,7 @@ const zhCN = {
       sampleHint: '结果仅为本次有界样本观察；样本行数不等于全量总数，历史通过不是永久事实。这里只展示安全元数据，不展示业务行、SQL 或过滤值。',
       editorRequired: '查看者仅可读取证据；运行验证需要编辑权限。', history: '验证历史', not_run: '尚未运行', passed: '本次验证通过', assertion_failed: '样本断言未通过', source_error: '源系统读取错误', stale: '待重新验证 / 证据已过期',
       recordedStatus: '历史运行结果', requestedBy: '执行用户', sampleRows: '样本 {n} 行 / 上限 {limit}', reason: '安全原因码', checkPassed: '通过', checkFailed: '未通过', fingerprints: '记录与依赖摘要', unknownCheck: '未知断言', previous: '上一页', next: '下一页',
-      verifyUnavailable: '无法完成验证。请检查发布规格、域权限及连接准备状态。', assistantStatic: '建模助手仅解释静态缺口并提出草稿建议，不自动执行 CQ，也不能将建议标记为已验证。', metricDefined: '已定义口径 · 未接指标执行器',
+      verifyUnavailable: '无法完成验证。请检查发布规格、域权限及连接准备状态。', assistantStatic: '建模助手仅解释静态缺口并提出草稿建议，不自动执行 CQ，也不能将建议标记为已验证。', metricDefined: '指标口径已定义 · 执行状态加载中', metricReady: '指标执行器就绪', metricNotReady: '指标执行器未就绪', metricNoExecutor: '未绑定指标执行器',
     },
     chips: { all: '全部', db: '数据库', api: 'API', file: '文件', kb: '知识库' },
     conn: {
@@ -788,7 +788,7 @@ const enUS: typeof zhCN = {
       sampleHint: 'This is a bounded sample observation, not a population count. Historical passes are not permanent facts. Only safe metadata is displayed: no business rows, SQL or filter values.',
       editorRequired: 'Viewers can read evidence; verification requires edit permission.', history: 'Verification history', not_run: 'Not run', passed: 'Observation passed', assertion_failed: 'Sample assertion failed', source_error: 'Source read error', stale: 'Reverification required / stale evidence',
       recordedStatus: 'Recorded outcome', requestedBy: 'Requested by', sampleRows: 'Sample: {n} rows / limit {limit}', reason: 'Safe reason code', checkPassed: 'Passed', checkFailed: 'Failed', fingerprints: 'Record and dependency fingerprints', unknownCheck: 'Unknown assertion', previous: 'Previous', next: 'Next',
-      verifyUnavailable: 'Verification could not complete. Check the published specification, domain permissions and connection readiness.', assistantStatic: 'The modeling assistant explains static gaps and proposes drafts only. It never automatically executes CQs or marks suggestions as verified.', metricDefined: 'Metric defined · no metric executor',
+      verifyUnavailable: 'Verification could not complete. Check the published specification, domain permissions and connection readiness.', assistantStatic: 'The modeling assistant explains static gaps and proposes drafts only. It never automatically executes CQs or marks suggestions as verified.', metricDefined: 'Metric defined · status loading', metricReady: 'Metric executor ready', metricNotReady: 'Metric executor not ready', metricNoExecutor: 'No metric executor',
     },
     chips: { all: 'All', db: 'Database', api: 'API', file: 'File', kb: 'Knowledge base' },
     conn: {

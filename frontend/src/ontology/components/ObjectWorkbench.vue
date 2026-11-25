@@ -72,7 +72,7 @@
 
                     <h4 class="dw-sectitle">{{ t('kg.object.metrics') }} <span class="dw-pill">{{ detail.metrics.length }}</span></h4>
                     <div v-for="m in detail.metrics" :key="m.id" class="dw-rowitem">
-                        <t-tag size="small" variant="outline">{{ t('kg.c1.metricDefined') }}</t-tag>
+                        <t-tag size="small" :theme="metricStatusTheme(m.id)" variant="outline">{{ metricStatusLabel(m.id) }}</t-tag>
                         <span class="dw-rowitem__t"><b>{{ m.name }}</b> = <code>{{ m.expr }}</code></span>
                         <span class="ow-muted">{{ m.window }}</span>
                         <t-button variant="text" theme="danger" size="small" :disabled="!canEdit" @click="removeMetric(m)">×</t-button>
@@ -329,6 +329,23 @@ function invalidateEvidence() {
 watch(() => props.refreshKey, invalidateEvidence)
 function cqReadiness(id: string) {
     return capabilityReport.value?.source === 'workspace' ? capabilityReport.value.items.find(i => i.kind === 'cq' && i.id === id)?.readiness : undefined
+}
+function metricCapability(id: string) {
+    return capabilityReport.value?.items.find(i => i.kind === 'metric' && i.id === id)
+}
+function metricStatusLabel(id: string) {
+    const cap = metricCapability(id)
+    if (!cap) return t('kg.c1.metricDefined')
+    if (cap.readiness === 'ready') return t('kg.c1.metricReady')
+    if (cap.code === 'metric_executor_unbound') return t('kg.c1.metricNoExecutor')
+    return t('kg.c1.metricNotReady')
+}
+function metricStatusTheme(id: string) {
+    const readiness = metricCapability(id)?.readiness
+    if (readiness === 'ready') return 'success'
+    if (readiness === 'blocked') return 'danger'
+    if (readiness === 'unconfirmed') return 'warning'
+    return 'default'
 }
 function locateCapability(item: api.CapabilityItem) {
     if (item.kind === 'cq') emit('gotoTab', 'cqs')
