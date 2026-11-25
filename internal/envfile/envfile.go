@@ -27,6 +27,16 @@ import (
 // or a present file with invalid syntax, is reported to the caller.
 func Load(lite bool) error {
 	if path := strings.TrimSpace(os.Getenv("ENV_FILE")); path != "" {
+		// Optional local overrides use the same convention as dev.sh: they are
+		// loaded first so an explicit ENV_FILE cannot overwrite them, while real
+		// deployment environment variables still win over both files.
+		if local := filepath.Join(filepath.Dir(path), ".env.local"); local != path {
+			if _, err := os.Stat(local); err == nil {
+				if err := godotenv.Load(local); err != nil {
+					return fmt.Errorf("load local env %q: %w", local, err)
+				}
+			}
+		}
 		if err := godotenv.Load(path); err != nil {
 			return fmt.Errorf("load ENV_FILE %q: %w", path, err)
 		}

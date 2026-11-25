@@ -62,6 +62,7 @@ services:
       - cube-store:/cube/conf/.cubestore
     networks:
       - WeKnora-network
+      - odoo-erp_default
     restart: unless-stopped
 
   app:
@@ -74,6 +75,10 @@ services:
       - cube
     networks:
       - WeKnora-network
+
+networks:
+  odoo-erp_default:
+    external: true
 
 volumes:
   cube-store:

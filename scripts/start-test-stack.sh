@@ -9,6 +9,13 @@ ROOT="$PWD"
 LOG_DIR=/tmp/weknora-test-stack
 mkdir -p "$LOG_DIR"
 
+# Compose only reads .env automatically. Export local overrides too so Cube
+# and other containers get the same deployment semantics as the host app.
+set -a
+[ -f .env ] && . ./.env
+[ -f .env.local ] && . ./.env.local
+set +a
+
 if [ "${1:-}" = "--stop" ]; then
   pkill -f 'weknora-test-app' 2>/dev/null || true
   pkill -f 'vite' 2>/dev/null || true
@@ -19,15 +26,23 @@ if [ "${1:-}" = "--stop" ]; then
 fi
 
 if [ "${1:-}" = "--minimal" ] || [ "${2:-}" = "--minimal" ]; then
-  echo "== [1/5] 基础设施(精简: 仅 postgres/redis,跳过 docreader/searxng/milvus 等) =="
-  docker compose -f docker-compose.dev.yml up -d postgres redis
+  if docker ps --format '{{.Names}}' | grep -qx 'WeKnora-postgres'      && docker ps --format '{{.Names}}' | grep -qx 'WeKnora-redis'; then
+    echo "== [1/5] 基础设施(精简): 复用运行中的 WeKnora-postgres / WeKnora-redis =="
+  else
+    echo "== [1/5] 基础设施(精简: 仅 postgres/redis,跳过 docreader/searxng/milvus 等) =="
+    docker compose -f docker-compose.dev.yml up -d postgres redis
+  fi
 else
   echo "== [1/5] 基础设施 (postgres/redis/searxng/minio/qdrant/docreader...) =="
   docker compose -f docker-compose.dev.yml up -d
 fi
 
+# Odoo fixture lives on its own compose network; Cube must join it to execute
+# governed queries against 172.31.50.10. Recreating Cube loses ad-hoc network
+# connects, so this is made explicit here.
+docker network inspect odoo-erp_default >/dev/null 2>&1 || docker network create odoo-erp_default >/dev/null
 echo "== [2/5] Cube 语义层 =="
-docker compose -f docker-compose.yml -f docker-compose.cube.yml up -d cube
+docker compose -f docker-compose.yml -f docker-compose.cube.yml up -d --force-recreate cube
 
 echo "== [3/5] 演示 MySQL fixture (验证器/部分数据集) =="
 if ! docker ps --format '{{.Names}}' | grep -qx 'cube-erp-test-mysql'; then
@@ -39,9 +54,13 @@ else
 fi
 
 echo "== [4/5] 等待基础设施健康 =="
+PG_CONTAINER=WeKnora-postgres-dev
+REDIS_CONTAINER=WeKnora-redis-dev
+if docker ps --format '{{.Names}}' | grep -qx 'WeKnora-postgres'; then PG_CONTAINER=WeKnora-postgres; fi
+if docker ps --format '{{.Names}}' | grep -qx 'WeKnora-redis'; then REDIS_CONTAINER=WeKnora-redis; fi
 for i in $(seq 1 30); do
-  if docker exec WeKnora-postgres-dev pg_isready -U postgres >/dev/null 2>&1 \
-     && docker exec WeKnora-redis-dev redis-cli -a "$(grep '^REDIS_PASSWORD=' .env | cut -d= -f2-)" ping 2>/dev/null | grep -q PONG; then
+  if docker exec "$PG_CONTAINER" pg_isready -U postgres >/dev/null 2>&1 \
+     && docker exec "$REDIS_CONTAINER" redis-cli -a "$(grep '^REDIS_PASSWORD=' .env | cut -d= -f2-)" ping 2>/dev/null | grep -q PONG; then
     echo "  postgres/redis 就绪 (${i}s)"; break
   fi
   [ "$i" = 30 ] && { echo "FATAL: 基础设施 30s 未就绪"; docker compose -f docker-compose.dev.yml ps; exit 1; }
@@ -53,23 +72,29 @@ for i in $(seq 1 60); do
   sleep 1
 done
 
-echo "== [5/5] 宿主机 app + 前端 =="
-pkill -f 'weknora-test-app' 2>/dev/null || true
-echo "  编译 app..."
-GOCACHE=/tmp/weknora-ontology-gocache go build -o "$LOG_DIR/weknora-test-app" ./cmd/server
-# 宿主机运行覆盖容器主机名;进程环境变量优先于 .env 文件。
-export REDIS_ADDR=127.0.0.1:6379
-export DOCREADER_ADDR=127.0.0.1:50051
-export OLLAMA_BASE_URL=http://127.0.0.1:11434
-export ONTOLOGY_SEM_GATE=true ONTOLOGY_SEM_NO_SILENT_ZERO=true ONTOLOGY_SEM_BASELINE=true ONTOLOGY_SEM_PROFILE=true
-# 独立测试栈与 make dev 保持同一配置语义：.env 基础，.env.local 本机覆盖。
-set -a
-[ -f .env ] && . ./.env
-[ -f .env.local ] && . ./.env.local
-set +a
-unset ENV_FILE
-nohup "$LOG_DIR/weknora-test-app" > "$LOG_DIR/app.log" 2>&1 &
-echo "  app PID=$! 日志=$LOG_DIR/app.log"
+echo "== [5/5] app + 前端 =="
+if docker ps --format '{{.Names}}' | grep -qx 'weknora-test-app'; then
+  echo "  复用 daemon 托管 app 容器: weknora-test-app"
+else
+  pkill -f 'weknora-test-app' 2>/dev/null || true
+  echo "  编译 app..."
+  GO_BIN="$(command -v go || true)"
+  if [ -z "$GO_BIN" ] && [ -x /usr/local/go/bin/go ]; then GO_BIN=/usr/local/go/bin/go; fi
+  if [ -z "$GO_BIN" ]; then echo "FATAL: go not found"; exit 1; fi
+  GOCACHE=/tmp/weknora-ontology-gocache "$GO_BIN" build -o "$LOG_DIR/weknora-test-app" ./cmd/server
+  # .env / .env.local first, then host-runtime overrides win for the host app.
+  set -a
+  [ -f .env ] && . ./.env
+  [ -f .env.local ] && . ./.env.local
+  set +a
+  unset ENV_FILE
+  export REDIS_ADDR=127.0.0.1:6379
+  export DOCREADER_ADDR=127.0.0.1:50051
+  export OLLAMA_BASE_URL=http://127.0.0.1:11434
+  export ONTOLOGY_SEM_GATE=true ONTOLOGY_SEM_NO_SILENT_ZERO=true ONTOLOGY_SEM_BASELINE=true ONTOLOGY_SEM_PROFILE=true
+  nohup "$LOG_DIR/weknora-test-app" > "$LOG_DIR/app.log" 2>&1 &
+  echo "  app PID=$! 日志=$LOG_DIR/app.log"
+fi
 
 if [ "${1:-}" != "--no-frontend" ]; then
   pkill -f 'vite' 2>/dev/null || true
@@ -79,7 +104,7 @@ fi
 
 echo "== 健康检查 =="
 for i in $(seq 1 45); do
-  if curl -sf -m 2 http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+  if curl -sf -m 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then
     echo "✅ app: http://127.0.0.1:8080 (healthz OK)"
     break
   fi
