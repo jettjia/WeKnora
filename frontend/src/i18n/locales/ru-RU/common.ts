@@ -635,6 +635,7 @@ export default {
     }
   },
   menu: {
+    semantic: "Семантические модели",
     knowledgeGraph: "Бизнес-моделирование",
     sessionInProgress: 'Диалог выполняется',
     sessionUnread: 'Новый ответ',

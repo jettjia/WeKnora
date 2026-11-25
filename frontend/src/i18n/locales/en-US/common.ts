@@ -45,6 +45,7 @@ export default {
     nameDescending: 'Z–A'
   },
   menu: {
+    semantic: "Semantic Models",
     knowledgeGraph: "Business Modeling",
     sessionInProgress: 'Conversation in progress',
     sessionUnread: 'New reply',

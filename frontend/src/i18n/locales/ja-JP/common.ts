@@ -45,6 +45,7 @@ export default {
     nameDescending: 'Z–A'
   },
   menu: {
+    semantic: "セマンティックモデル",
     knowledgeGraph: "ビジネスモデリング",
     sessionInProgress: '会話中',
     sessionUnread: '新しい回答',

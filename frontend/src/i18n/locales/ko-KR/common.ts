@@ -635,6 +635,7 @@ export default {
     }
   },
   menu: {
+    semantic: "시맨틱 모델",
     knowledgeGraph: "비즈니스 모델링",
     sessionInProgress: '대화 진행 중',
     sessionUnread: '새 답변',

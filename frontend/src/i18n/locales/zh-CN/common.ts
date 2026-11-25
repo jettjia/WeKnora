@@ -635,6 +635,7 @@ export default {
     }
   },
   menu: {
+    semantic: "语义模型",
     knowledgeGraph: "业务建模",
     sessionInProgress: '会话进行中',
     sessionUnread: '有新回复',

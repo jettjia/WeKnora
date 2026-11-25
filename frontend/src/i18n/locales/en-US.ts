@@ -1,12 +1,14 @@
-import common from './en-US/common.ts'
-import auth from './en-US/auth.ts'
-import chat from './en-US/chat.ts'
-import agent from './en-US/agent.ts'
-import knowledge from './en-US/knowledge.ts'
-import datasource from './en-US/datasource.ts'
-import model from './en-US/model.ts'
-import settings from './en-US/settings.ts'
-import system from './en-US/system.ts'
+import common from "./en-US/common.ts"
+import auth from "./en-US/auth.ts"
+import chat from "./en-US/chat.ts"
+import agent from "./en-US/agent.ts"
+import knowledge from "./en-US/knowledge.ts"
+import datasource from "./en-US/datasource.ts"
+import model from "./en-US/model.ts"
+import settings from "./en-US/settings.ts"
+import system from "./en-US/system.ts"
+import ontology from "./en-US/ontology.ts"
+import semantic from "./en-US/semantic.ts"
 
 export default {
   ...common,
@@ -18,4 +20,6 @@ export default {
   ...model,
   ...settings,
   ...system,
+  ...ontology,
+  ...semantic,
 }

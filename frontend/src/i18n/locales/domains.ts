@@ -8,6 +8,8 @@ export const LOCALE_DOMAINS = [
   'model',
   'settings',
   'system',
+  'ontology',
+  'semantic',
 ] as const
 
 export type LocaleDomain = (typeof LOCALE_DOMAINS)[number]
@@ -125,6 +127,12 @@ export const DOMAIN_BY_NAMESPACE: Readonly<Record<string, LocaleDomain>> = {
   // system administration, queues & document progress
   system: 'system',
   documentProgress: 'system',
+
+  // business modeling / ontology studio
+  kg: 'ontology',
+
+  // semantic model studio
+  semantic: 'semantic',
 }
 
 export function resolveLocaleDomain(namespace: string): LocaleDomain {

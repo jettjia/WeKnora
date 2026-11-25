@@ -11,8 +11,7 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import i18n from '@/i18n'
 import { normalizeSettingsSection } from '@/config/settingsRoute'
 // 知识图谱/本体建模模块文案已并入 i18n/locales/<locale>/ontology.ts
-// 语义模型模块 (自包含): 启动即注册其自带 i18n, 使侧栏菜单文案可用
-import '@/semantic'
+// 语义模型模块文案已并入 i18n/locales/<locale>/semantic.ts
 import { isToolboxSection, toolboxLocation } from '@/config/toolbox'
 
 /** Lite /桌面 WebView 硬刷新时可能只打开 `/`，用 session 记住上次页面以便恢复 */
