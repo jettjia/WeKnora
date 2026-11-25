@@ -87,6 +87,19 @@ python3 run_acceptance.py sales-ranking
 
 断言覆盖:必需/禁止工具(`cube_sql/cube_query/cube_meta` 不得出现)、`kg_query` 由 `cube` 执行、期望数字(去千分位)、排序、禁止的干扰金额、知识库引用真实 `chunk_id`。真实模型可能换行或改写措辞,因此只断言业务事实与来源,不断言整段文案。
 
+替选题集与回归报告(P0-B1/B2):
+
+```bash
+# 固定核心题集(按能力类别组织的 13 题,含拒答/口径负例)
+python3 run_acceptance.py odoo-erp --spec core-questions.json --no-import
+# GraphRAG 收益对照题集(P2-B)
+python3 run_acceptance.py odoo-erp --spec graphrag-eval.json --no-import
+```
+
+- 每次运行输出五维回归指标:数值正确率 / 口径正确率 / 负例捕获率 / 拒答正确率 / 耗时 p50·p95;系统失败(异常)与业务答案失败分开统计,写入报告 `regression` 字段。
+- 负例题(`negative: true` + `refusal_required` / `answer_not_contains`)必须被系统捕获才算通过。
+- 可选题集支持 `validator`(单条只读 SELECT,经人工审阅),配 `DEMO_MYSQL_CONTAINER`(默认取环境变量,空则自动跳过不阻塞)对源库独立复核预期值;校验不匹配记 `[校验]` 失败。
+
 离线自检(不需要服务/凭据):
 
 ```bash

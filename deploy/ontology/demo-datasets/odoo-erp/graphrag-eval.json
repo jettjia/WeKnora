@@ -1,0 +1,83 @@
+{
+  "dataset": "odoo-erp",
+  "suite": "graphrag-eval",
+  "suite_version": "2026-11-25",
+  "description": "P2-B GraphRAG 收益对照题集:对照「常规 RAG 难答、图关系多跳可答」的题目,测量回答准确性/引用质量/耗时,达到预设收益阈值后再扩社区分层或 Agent 工具。首跑后预期值需人工核定入档;跑法: run_acceptance.py odoo-erp --spec graphrag-eval.json --no-import。",
+  "data_version": "odoo-erp@2026-11-24",
+  "agent": "明鸿经营分析助手",
+  "caliber_notes": {
+    "对照组设计": "D 组(纯RAG):知识库单文档可答;M 组(多跳):必须跨对象关系才能答;F 组(融合):文档条款×治理数值",
+    "收益判定": "M/F 组通过率与引用质量显著高于关闭 GraphRAG 基线,且 p95 不劣化超 20%"
+  },
+  "scenarios": [
+    {
+      "id": "D1-doc-only",
+      "category": "rag_baseline_doc",
+      "question": "我们与 Gemini Furniture 合同里约定的结算方式是什么?",
+      "negative": false,
+      "expect": {
+        "tools_required_any": ["kg_search", "retrieval"],
+        "citation_required": true,
+        "max_seconds": 240
+      }
+    },
+    {
+      "id": "D2-doc-terms",
+      "category": "rag_baseline_doc",
+      "question": "签单金额和开票金额的口径区别在口径文档里是怎么定义的?",
+      "negative": false,
+      "expect": {
+        "citation_required": true,
+        "answer_contains_any": ["未税", "含税", "口径"],
+        "max_seconds": 240
+      }
+    },
+    {
+      "id": "M1-hop-product-customer",
+      "category": "multi_hop",
+      "question": "卖出「声学Bloc屏幕」最多的客户是谁?该客户签单合计多少?",
+      "negative": false,
+      "expect": {
+        "tools_required": ["kg_query"],
+        "query_executor": "cube",
+        "answer_contains_all": ["声学Bloc屏幕"],
+        "max_seconds": 300
+      }
+    },
+    {
+      "id": "M2-hop-order-contract",
+      "category": "multi_hop",
+      "question": "签单金额最高的客户,其合同账期是多久?该客户有几张已确认订单?",
+      "negative": false,
+      "expect": {
+        "tools_required_any": ["kg_query", "kg_search"],
+        "answer_numbers": ["23963.00"],
+        "answer_contains_any": ["月结", "60"],
+        "max_seconds": 300
+      }
+    },
+    {
+      "id": "F1-doc-x-number",
+      "category": "doc_number_fusion",
+      "question": "Gemini Furniture 合同账期是否符合我们口径文档里的标准账期上限?其签单合计是多少?",
+      "negative": false,
+      "expect": {
+        "citation_required": true,
+        "answer_numbers": ["23963.00"],
+        "answer_contains_any": ["月结", "60"],
+        "max_seconds": 300
+      }
+    },
+    {
+      "id": "F2-policy-x-total",
+      "category": "doc_number_fusion",
+      "question": "按口径文档定义,Chicago 公司的已确认签单金额应该怎么算?实际是多少?",
+      "negative": false,
+      "expect": {
+        "citation_required": true,
+        "answer_numbers": ["21000.00"],
+        "max_seconds": 300
+      }
+    }
+  ]
+}

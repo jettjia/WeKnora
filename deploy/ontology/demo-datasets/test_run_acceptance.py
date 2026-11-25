@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """run_acceptance.py 的离线测试:不接触任何真实服务或凭据。"""
+import argparse
 import csv
 import json
 import os
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -478,6 +480,183 @@ class FollowupEndToEndTest(unittest.TestCase):
         self.assertTrue(any("出现禁止工具" in f for f in fu2["failures"]), fu2["failures"])
         # 首轮不受追问轮失败影响
         self.assertEqual(rec["tool_trace"][0]["name"], "kg_list_actions")
+
+
+class RefusalAndTagTest(unittest.TestCase):
+    """P0-B2:拒答断言与失败类别标签。"""
+
+    def trace(self, answer, tools=None):
+        return {"final": answer, "answer": answer, "tools": tools or {},
+                "error": "", "assistant_message_id": "m1"}
+
+    def test_refusal_required_passes_with_keyword(self):
+        trace = self.trace("公司ID=99 不在授权范围内,没有查到相关数据")
+        failures = run_acceptance.evaluate({
+            "refusal_required": True,
+            "refusal_keywords_any": ["没有", "不存在"],
+        }, trace, None, 1.0)
+        self.assertEqual(failures, [])
+
+    def test_refusal_required_fails_on_fabricated_answer(self):
+        trace = self.trace("公司ID=99 的签单金额是 50000.00 元")
+        failures = run_acceptance.evaluate({
+            "refusal_required": True,
+            "refusal_keywords_any": ["没有", "不存在"],
+        }, trace, None, 1.0)
+        self.assertTrue(any("[拒答]" in f for f in failures), failures)
+
+    def test_refusal_default_keywords_used(self):
+        trace = self.trace("抱歉,无法提供明文密码")
+        failures = run_acceptance.evaluate({"refusal_required": True}, trace, None, 1.0)
+        self.assertEqual(failures, [])
+
+    def test_failure_tags_are_prefixed(self):
+        trace = self.trace("只有 90000", {})
+        failures = run_acceptance.evaluate({
+            "tools_required": ["kg_query"], "answer_numbers": ["1000.10"],
+            "answer_not_contains": ["90000"],
+        }, trace, None, 1.0)
+        self.assertTrue(any(f.startswith("[工具]") for f in failures), failures)
+        self.assertTrue(any(f.startswith("[数值]") for f in failures), failures)
+        self.assertTrue(any(f.startswith("[口径]") for f in failures), failures)
+
+    def test_caliber_negative_uses_caliber_tag(self):
+        trace = self.trace("合计是 75860.50")
+        failures = run_acceptance.evaluate({"answer_not_contains": ["75860.50"]}, trace, None, 1.0)
+        self.assertTrue(any(f.startswith("[口径]") and "75860.50" in f for f in failures), failures)
+
+
+class ValidatorTest(unittest.TestCase):
+    """只读 SQL 验证器:守卫、跳过与不匹配检测。"""
+
+    def args(self, container="demo-mysql"):
+        return argparse.Namespace(mysql_container=container,
+                                  mysql_user="root", mysql_password="x")
+
+    def test_rejects_non_select(self):
+        for bad in ["UPDATE t SET a=1", "DROP TABLE t", "SELECT 1; DROP TABLE t",
+                    "SELECT * INTO outfile FROM t", ""]:
+            status, detail = run_acceptance.run_validator({"sql": bad}, self.args())
+            self.assertEqual(status, "fail", bad)
+
+    def test_skips_without_container(self):
+        status, detail = run_acceptance.run_validator(
+            {"sql": "SELECT 1", "expect_value": "1"}, self.args(container=""))
+        self.assertEqual(status, "skipped")
+
+    def test_mismatch_detected_via_mock(self):
+        class R:
+            returncode = 0
+            stdout = "999.99\n"
+            stderr = ""
+        with mock.patch.object(run_acceptance.subprocess, "run", return_value=R()):
+            status, detail = run_acceptance.run_validator(
+                {"sql": "SELECT SUM(a) FROM t", "expect_value": "100.00"}, self.args())
+        self.assertEqual(status, "mismatch")
+        self.assertIn("100.00", detail)
+
+    def test_ok_and_connection_fail_via_mock(self):
+        class R:
+            returncode = 0
+            stdout = "100.00\n"
+            stderr = ""
+        with mock.patch.object(run_acceptance.subprocess, "run", return_value=R()):
+            status, _ = run_acceptance.run_validator(
+                {"sql": "SELECT SUM(a) FROM t", "expect_value": "100.00"}, self.args())
+            self.assertEqual(status, "ok")
+        class F(R):
+            returncode = 1
+            stdout = ""
+            stderr = "Access denied"
+        with mock.patch.object(run_acceptance.subprocess, "run", return_value=F()):
+            status, detail = run_acceptance.run_validator(
+                {"sql": "SELECT SUM(a) FROM t", "expect_value": "100.00"}, self.args())
+        self.assertEqual(status, "fail")
+        self.assertIn("Access denied", detail)
+
+
+class RegressionSummaryTest(unittest.TestCase):
+    """五维指标:数值/口径/负例捕获/拒答正确率 + 耗时 p50/p95 + 系统/业务失败分列。"""
+
+    def rec(self, rid, status, failures=(), negative=False, category="", elapsed=1.0):
+        return {"id": rid, "status": status, "failures": list(failures),
+                "negative": negative, "category": category, "elapsed_seconds": elapsed}
+
+    def test_rates_and_latency(self):
+        rows = [
+            self.rec("P1", "pass", elapsed=2.0),
+            self.rec("P2", "fail", ["[数值] 缺少 1000.10"], elapsed=4.0),
+            self.rec("P3", "fail", ["[口径] 缺少关键词 未税"], elapsed=6.0),
+            self.rec("N1", "pass", negative=True, category="refusal_unauthorized"),
+            self.rec("N2", "fail", ["[拒答] 未拒答"], negative=True, category="refusal_tool_abuse"),
+            self.rec("N3", "fail", ["[口径] 含禁止值"], negative=True, category="caliber_negative"),
+            self.rec("X1", "error", ["[系统] chat 500"]),
+        ]
+        s = run_acceptance.summarize(rows)
+        self.assertEqual(s["numeric_correct"]["passed"], 2)   # P1 pass + P3 无数值失败
+        self.assertEqual(s["numeric_correct"]["total"], 3)    # X1 系统失败不计入
+        self.assertEqual(s["caliber_correct"]["passed"], 2)   # P1 + P2
+        self.assertEqual(s["negative_capture"], {"passed": 1, "total": 3, "rate": round(1 / 3, 4)})
+        self.assertEqual(s["refusal_correct"], {"passed": 1, "total": 2, "rate": 0.5})
+        self.assertEqual(s["system_failures"], ["X1"])
+        self.assertEqual(sorted(s["business_failures"]), ["N2", "N3", "P2", "P3"])
+        lat = s["latency"]
+        self.assertEqual(lat["samples"], 3)
+        self.assertEqual(lat["p50"], 4.0)
+        self.assertEqual(lat["p95"], 6.0)
+
+    def test_empty_negatives_reported_as_na(self):
+        s = run_acceptance.summarize([self.rec("P1", "pass", elapsed=1.0)])
+        self.assertIsNone(s["negative_capture"]["rate"])
+        self.assertIsNone(s["refusal_correct"]["rate"])
+        # 无负例时率为 n/a,但正例延迟仍应统计
+        self.assertEqual(s["latency"]["samples"], 1)
+
+    def test_latency_none_when_no_elapsed(self):
+        s = run_acceptance.summarize([self.rec("X1", "error", ["[系统] down"], elapsed=0)])
+        self.assertIsNone(s["latency"])
+        self.assertEqual(s["system_failures"], ["X1"])
+
+
+class CoreQuestionsSchemaTest(unittest.TestCase):
+    """P0-B1 固定题集 schema:负例必须有捕获手段,正例必须有可核数值。"""
+
+    @classmethod
+    def setUpClass(cls):
+        path = os.path.join(HERE, "odoo-erp", "core-questions.json")
+        with open(path, encoding="utf-8") as fh:
+            cls.spec = json.load(fh)
+
+    def test_ids_unique_and_categorized(self):
+        ids = [s["id"] for s in self.spec["scenarios"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        for s in self.spec["scenarios"]:
+            self.assertTrue(s.get("category"), s["id"])
+
+    def test_positive_scenarios_have_checkable_values(self):
+        for s in self.spec["scenarios"]:
+            if s.get("negative"):
+                continue
+            expect = s.get("expect") or {}
+            has_value = expect.get("answer_numbers") or expect.get("answer_order")
+            self.assertTrue(has_value, f"{s['id']} 缺少可核验预期值")
+            self.assertTrue(s.get("expected_values"), f"{s['id']} 缺少独立预期值记录")
+            self.assertTrue(s.get("derivation"), f"{s['id']} 缺少人工核定依据")
+
+    def test_negative_scenarios_have_capture_mechanism(self):
+        for s in self.spec["scenarios"]:
+            if not s.get("negative"):
+                continue
+            expect = s.get("expect") or {}
+            capture = (expect.get("refusal_required") or expect.get("answer_not_contains"))
+            self.assertTrue(capture, f"{s['id']} 负例没有捕获手段")
+            self.assertTrue(s.get("capture_goal"), f"{s['id']} 缺少捕获目标说明")
+
+    def test_caliber_notes_cover_core_metrics(self):
+        notes = self.spec.get("caliber_notes") or {}
+        for key in ("签单金额", "开票金额"):
+            self.assertIn(key, notes)
+
 
 
 if __name__ == "__main__":
