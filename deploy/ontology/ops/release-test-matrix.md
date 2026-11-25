@@ -262,3 +262,23 @@ make run-test-app 仍可用于宿主机直跑。
 ### 结论
 
 合并后的 0.9.1.1 小版本在本地测试栈下，Ontology 与语义化建模均可通过真实链路验收。遗留的 C9 p95 偏高主要由沙盘多轮 LLM 推理贡献，治理数据链路本身维持秒级。
+## O. 交付前 Semantic 阻塞修复（2026-11-25 16:35-17:10）
+
+> 方法：先修复 Cube 1.8.18 非 dev 模式的 legacy 编译缓存失效问题，再清空本地测试污染，并用真实 app/Cube 容器重放新建连接主链。
+
+### 阻塞修复
+
+| 问题 | 根因 | 修复 | 验证 |
+|---|---|---|---|
+| 新建连接后发布超时 / Cube `Unknown data_source` / 旧模型残留 | Cube legacy `schemaVersion` 返回 undefined；非 dev/fastReload 时文件内容不参与编译版本，发布、删除和 datasource 同步都命中旧编译缓存 | `runtime-hybrid.js` 为 legacy 工作区生成 sha256 schema version，覆盖模型文件内容与 datasource 文件元数据；admitted artifact 仍固定 `effective_hash` | JS 单测通过；真实 E2E 发布/预览/回滚/unpublish 全绿 |
+| unpublish 后 Cube 仍列模型 | 文件删除不会可靠触发旧 compiler 缓存失效；DB 提前变 draft 造成治理假下线 | unpublish 后使用 `AdminGroup` 身份轮询 raw Cube meta，确认模型消失才写 DB draft | E2E 显式步骤通过；失败时保持 DB published，fail closed |
+| Debug Model / `manual_test.yaml` / 明文 datasource 残留 | 历史调试数据未清 | 清空 semantic 测试 DB、`workspace/model/auto/*`、`datasources.yaml`，并保持 datasource 文件 0600 | DB semantic 模型/连接/组为 0；auto 目录为空；文件无明文凭据 |
+| 销量 Top3 可被 agent 改为明细手工合并 | TopN 口径提示不够强 | 三个 odoo 数据集 system prompt 明确 TopN 必须一次 aggregate，禁止明细合并/重排，聚合不足时不得退回明细 | `volume-top3` 及 3 个 direct check 全过 |
+| 指标卡错误显示“未接指标执行器” | UI 用静态文案，没有消费能力报告状态 | ObjectWorkbench metric tag 读取 capability report，按 ready/blocked/unconfirmed 显示状态 | `npm run type-check` 通过 |
+
+### 复测结果
+
+- Semantic Modeling E2E：`PASS=26 FAIL=0`，新增 unpublish/Cube 下线确认步骤。
+- Ontology `acceptance.json` 完整重放：`12/12 PASS`（3 direct + 9 scenarios）；数值/口径均 `12/12`，`p50=15.3s`，`p95=54.4s`。
+- `deploy/cube/runtime-hybrid.test.js`：全绿。
+- 健康检查：app `/health` 200、Cube `/livez` 200。
