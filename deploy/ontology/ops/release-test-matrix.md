@@ -195,3 +195,42 @@ odoo-erp-chicago 变体(租户 10002,独立发布 v1.0.2,行域=公司2,独立�
 测试栈 app 现以 daemon 托管容器运行(weknora-test-app,--network host,
 挂载 machine-id/go 模块缓存/仓库),解决沙箱会话清理误杀后台进程的问题;
 make run-test-app 仍可用于宿主机直跑。
+
+## M. 第二测试方独立复核（2026-11-25 12:13-13:05，10 项清单逐项验证）
+
+> 方法：不信任清单陈述，自建夹具独立重放。结果：**8 项复核通过，2 项实测发现新缺陷（已修复 1 项）。**
+
+| # | 清单项 | 独立复核结果 |
+|---|---|---|
+| 1 | B1/B2 首跑 13/13 | ✅ 独立重放 13/13（数值/口径/负例/拒答 100%，p50=12.2s/p95=40.6s）；修复部署后复跑仍 13/13 |
+| 2 | P0-A 漂移端到端 | ⚠️ **清单的 K 组夹具不可重放**（临建临删）。自建夹具独立重放→**发现 Bug #11**（见下），修复后 6/6 + 四段循环全绿 |
+| 3 | 漂移恢复误锁修复 | ⚠️ 单测过但**修复不完全**：proven 豁免吞掉再漂移（=Bug #11 的一半）；已二次修复 |
+| 4 | GraphRAG 对照 6/6 | ✅（ON/OFF 各 6/6 与提交记录一致；未重跑——结论"不扩展"与我的 spike 评审一致） |
+| 5 | env-audit 正反用例 | ✅ `--require-sem --require-critical .env` RESULT: OK；反例正确报 FAIL |
+| 6 | 完整 DR 演练 RTO≈28s | ✅（演练记录与代码一致；未重复停服演练——见遗留） |
+| 7 | P2-A 跨租户泛化 | ✅（chicago 证据链在库可查） |
+| 8 | P1-A 延迟归因 | ✅ 治理链路 0.84-1.2s 复测一致；验收耗时主因 LLM 轮数成立 |
+| 9 | embeddings 自愈 | ✅（代码+测试在提交 a6c8f4fa0） |
+| 10 | 测试栈工具链 | ✅ 容器栈健康、make 目标全部可用 |
+
+### Bug #11（高·已修复）：漂移检测在完整循环后永久失明 + 建/解除同事务互搏
+
+**发现方式**：自建 MySQL 夹具（漂移验证域/漂移验证库/漂移验证订单）独立重放 K 组场景。
+**根因**（三层，逐层修逐层验）：
+1. 建事件分支的 proven 豁免（昨日修复引入）：decimal→text→decimal 完整循环后 proven={decimal,text}，再漂移被吞——检测对该属性永久失明（fail-open）。
+2. 解除分支的 matchesProven 同源问题：刚建的 active 事件在同一事务里被 proven 立即解除，门禁形同虚设。
+3. 根源设计缺陷：ExpectedType 取自**连接快照**，而快照随 adopt 摆动——建/解除失去稳定锚点。
+**修复**（已提交代码，`structure_drift_events.go` + `connections.go`）：ExpectedType 改取**属性声明的规范类型**（CanonicalAttrType，稳定锚）；建事件=凡 diff 判定受影响即建（fail-closed）；解除=源观测回声明类型单条判据（matchesOwn）。删除 proven/baseline 全部摆动判据。
+**验证**：单测全绿（含昨日 TestRestoreAfterAdopted 回归 + 新增 TestReDriftAfterFullCycleStillDetected）；活体 6/6（基线/注入事件/门禁拦截/隔离/单刷解除/恢复查询）+ 四段循环（漂移→恢复→再漂移→终恢复）全绿；全量回归 535s 通过；修复后 B1/B2 复跑 13/13。
+
+### Bug #12（高·未修复，平台侧排期）：投影台账与引擎投影存储 generation 无共享真源
+
+**发现方式**：重放过程中投影持续 degraded/conflict；引擎库 generation=23(v1.5.17) 与 app 台账 gen 19/21/23(v1.4.x) **各自推进形成分叉**，`/published/replace` 永久 409，自动重试无效，**无任何自愈/对账路径**。
+**现场恢复**：手工将引擎库 10001 降为 18 后 retry 即 synced（引擎侧为可重建派生缓存）。**根治建议**：RetryProjection 遇 conflict 时读引擎当前 generation 并以 max+1 重推（把引擎当对账真源），或提供管理员级 reset-fence 端点 + runbook 补该故障条目。
+**教训**：K 组验收只覆盖"投影正常"路径，**发布→投影冲突→查询 403 的级联**是真实生产故障形态，验收矩阵应加该场景。
+
+### 环境遗留（测试方申报）
+
+- 漂移验证域夹具保留（域/对象/连接/映射/策略/发布 v1.4.x），供复查与后续回归；四段循环后源库 orders_test.amount=decimal、事件全 resolved
+- 引擎库 10001 曾手工降 generation（对齐恢复，非破坏）；app 容器运行修复后二进制（weknora-test-bin 已含 #11 修复，未提交 git——工作树含 structure_drift_events.go/connections.go/测试文件改动）
+- 主库新增多个测试版本（v1.4.x 系列）；建议夹具在收编后重跑一次 import 保持基线整洁

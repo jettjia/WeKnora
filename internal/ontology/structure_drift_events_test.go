@@ -192,3 +192,54 @@ func TestRestoreAfterAdoptedDriftedBaselineResolvesAndDoesNotRelatch(t *testing.
 			"恢复后不得残留 active 事件: %s expected=%s", ev.ID, ev.ExpectedType)
 	}
 }
+
+// 回归(2026-11-25 第二测试方端到端二次重放发现):decimal→text→decimal
+// 完整循环后,proven 集合已含 {decimal,text};此时源再次 decimal→text,
+// 旧逻辑以"observed∈proven"跳过建事件——漂移检测对该属性永久失明。
+// 修复后:路径无 active 事件且源确为漂移类型时必须重建 active 事件。
+func TestReDriftAfterFullCycleStillDetected(t *testing.T) {
+	e, r := newTestEngine(t)
+	ctx := context.Background()
+	good := []SnapshotTable{{Schema: "app", Name: "orders", Columns: []dbinspector.ColumnSchema{
+		{Name: "amount", DataType: "decimal"}}}}
+	bad := []SnapshotTable{{Schema: "app", Name: "orders", Columns: []dbinspector.ColumnSchema{
+		{Name: "amount", DataType: "text"}}}}
+	driftToText := &StructureDiff{NeedsFix: true, AffectedBindings: []StructureAffectedBinding{{
+		AttributeID: "amount", ObjectID: "orders", SourcePath: "src.orders.amount",
+		ExpectedType: "decimal", Reason: "column_type_changed",
+	}}}
+	goodJSON, _ := json.Marshal(good)
+	goodHash := structureSnapshotDigest(goodJSON)
+	badJSON, _ := json.Marshal(bad)
+	badHash := structureSnapshotDigest(badJSON)
+
+	write := func(baselineHash string, observed []SnapshotTable, d *StructureDiff) {
+		t.Helper()
+		require.NoError(t, r.DB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			return e.syncStructureDriftEvents(ctx, tx, 7, "src-id", baselineHash, observed, d, "tester")
+		}))
+	}
+
+	// 1) 漂移: decimal→text → active(expected=decimal)
+	write(goodHash, bad, driftToText)
+	// 2) 恢复: baseline=text(已采纳), observed=decimal → 旧事件解除,无新事件
+	write(badHash, good, &StructureDiff{})
+	events, err := e.ListStructureDriftEvents(ctx, 7, "src-id", 20)
+	require.NoError(t, err)
+	for _, ev := range events {
+		require.Equal(t, structureDriftResolved, ev.Status, "恢复后不得残留 active")
+	}
+
+	// 3) 再次漂移: decimal→text(两种类型都已在 proven 里) → 必须重建 active
+	write(goodHash, bad, driftToText)
+	events, err = e.ListStructureDriftEvents(ctx, 7, "src-id", 20)
+	require.NoError(t, err)
+	hasActive := false
+	for _, ev := range events {
+		if ev.Status == structureDriftActive && ev.SourcePath == "src.orders.amount" {
+			hasActive = true
+			require.Equal(t, "decimal", ev.ExpectedType, "再漂移事件的期望类型应为当前声明类型")
+		}
+	}
+	require.True(t, hasActive, "完整漂移循环后再次漂移必须重建 active 事件,不得被 proven 豁免吞掉")
+}

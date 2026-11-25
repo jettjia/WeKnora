@@ -693,7 +693,14 @@ func (e *Engine) attachAffectedBindings(ctx context.Context, tenantID uint64, co
 			reason = "column_type_changed"
 		}
 		if reason != "" {
-			expectedType, _ := structureColumnType(conn.StructureSnapshot, parts[1], parts[2])
+			// ExpectedType 取属性声明的规范类型而非连接快照:快照会随 adopt
+			// 摆动(2026-11-25 端到端实测:漂移快照被采纳后,恢复判定失去锚点,
+			// 同一事务里建/解除互搏)。模型声明(属性 Type)是唯一稳定锚——
+			// 事件的解除判据因此恒为"源回到声明类型"。
+			expectedType, ok := CanonicalAttrType(attr.Type)
+			if !ok {
+				expectedType, _ = structureColumnType(conn.StructureSnapshot, parts[1], parts[2])
+			}
 			key := attr.ID + "\x00" + attr.Bind
 			if seen[key] {
 				continue

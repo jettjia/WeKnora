@@ -34,7 +34,6 @@ func structureDriftFingerprint(connectionID, attributeID, sourcePath, driftType,
 	return hex.EncodeToString(digest[:])
 }
 
-
 // snapshotColumnTypeAt returns the observed column type at schema.table.column
 // and how many columns match the name (0 = absent).
 func snapshotColumnTypeAt(snapshot []SnapshotTable, sourcePath string) (string, int) {
@@ -57,23 +56,6 @@ func snapshotColumnTypeAt(snapshot []SnapshotTable, sourcePath string) (string, 
 	return found, count
 }
 
-// previouslyProvenTypes lists expectedTypes of RESOLVED events for the same
-// (attribute, path): types the source provably had when the model worked.
-func (e *Engine) previouslyProvenTypes(ctx context.Context, tx *gorm.DB, tenantID uint64, connectionID, attributeID, sourcePath string) (map[string]bool, error) {
-	var rows []StructureDriftEvent
-	err := tx.WithContext(ctx).Where(
-		"tenant_id = ? AND connection_id = ? AND attribute_id = ? AND source_path = ? AND status = ? AND expected_type <> ''",
-		tenantID, connectionID, attributeID, sourcePath, structureDriftResolved).Find(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]bool, len(rows))
-	for _, row := range rows {
-		out[row.ExpectedType] = true
-	}
-	return out, nil
-}
-
 // syncStructureDriftEvents persists a successful inspection and its active
 // incompatibilities together. Failed introspection never reaches this method,
 // so it cannot clear a previously confirmed drift.
@@ -82,25 +64,19 @@ func (e *Engine) syncStructureDriftEvents(ctx context.Context, tx *gorm.DB, tena
 		return nil
 	}
 	now := time.Now().UTC()
-	// 中间巡检可能把漂移后的快照采纳为新基线(adopt);其后源恢复时
-	// baseline(漂移类型) vs observed(原声明类型) 会再次报漂移,但 observed
-	// 类型是本模型曾经证明可用过的类型(已解除事件的 expectedType)——
-	// 这是恢复,不是新漂移,不落新事件。
-	provenCache := map[string]map[string]bool{}
+	// 2026-11-25 三次端到端重放修正后的事件语义:
+	//   - ExpectedType = 属性声明的规范类型(connections.go attachAffectedBindings),
+	//     不随快照 adopt 摆动,是唯一稳定锚;
+	//   - 建事件:凡 diff 判定该绑定受影响即建(fail-closed),无 proven 豁免
+	//     ——旧豁免会吞掉完整漂移循环后的再漂移(检测永久失明);
+	//   - 解除:源列观测回声明类型(matchesOwn)即解除,单条判据完备。
+	//     proven/baseline 判据已移除:基线随 adopt 摆动会让"建/解除"在同一
+	//     事务里互搏;proven 集合则把历史类型当成豁免理由。
+	//   - "漂移快照被采纳后源恢复"场景:建事件分支用声明类型做期望,恢复时
+	//     matchesOwn 天然成立,不会误锁(见 TestRestoreAfterAdopted...)。
 	for _, affected := range diff.AffectedBindings {
 		if affected.AttributeID == "" || affected.SourcePath == "" {
 			continue
-		}
-		observedType, observedCount := snapshotColumnTypeAt(observed, affected.SourcePath)
-		if observedCount == 1 {
-			proven, err := e.previouslyProvenTypes(ctx, tx, tenantID, connectionID, affected.AttributeID, affected.SourcePath)
-			if err != nil {
-				return fmt.Errorf("查询已解除漂移事件失败: %w", err)
-			}
-			provenCache[affected.SourcePath] = proven
-			if proven[observedType] {
-				continue
-			}
 		}
 		fingerprint := structureDriftFingerprint(connectionID, affected.AttributeID, affected.SourcePath, affected.Reason, baselineHash)
 		event := StructureDriftEvent{
@@ -122,9 +98,13 @@ func (e *Engine) syncStructureDriftEvents(ctx context.Context, tx *gorm.DB, tena
 		}
 	}
 
-	// Restore detection follows the original type/path, even if a modeler had
-	// previously adopted the changed snapshot. A newly inspected schema that
-	// matches the original declaration is enough evidence to safely reopen it.
+	// Restore detection follows the declared type: an active event resolves
+	// when the source column is observed back at the attribute's declared
+	// (canonical) type — the stable anchor that never moves with adopted
+	// snapshots. 2026-11-25 三次端到端重放修正:proven/matchesBaseline 判据
+	// 全部移除——快照基线随 adopt 摆动,"基线==observed"在建事件事务里必然
+	// 成立,会当场解除刚建的事件;proven 集合则吞掉完整循环后的再漂移。
+	// 声明类型锚点(ExpectedType=属性规范类型)使 matchesOwn 单条即完备。
 	var active []StructureDriftEvent
 	if err := tx.WithContext(ctx).Where("tenant_id = ? AND connection_id = ? AND status = ?", tenantID, connectionID, structureDriftActive).Find(&active).Error; err != nil {
 		return err
@@ -132,17 +112,7 @@ func (e *Engine) syncStructureDriftEvents(ctx context.Context, tx *gorm.DB, tena
 	for _, event := range active {
 		observedType, observedCount := snapshotColumnTypeAt(observed, event.SourcePath)
 		matchesOwn := event.ExpectedType != "" && observedCount == 1 && observedType == event.ExpectedType
-		proven := provenCache[event.SourcePath]
-		if proven == nil {
-			loaded, loadErr := e.previouslyProvenTypes(ctx, tx, tenantID, connectionID, event.AttributeID, event.SourcePath)
-			if loadErr != nil {
-				return loadErr
-			}
-			proven = loaded
-			provenCache[event.SourcePath] = proven
-		}
-		matchesProven := observedCount == 1 && proven[observedType]
-		if !matchesOwn && !matchesProven {
+		if !matchesOwn {
 			continue
 		}
 		if err := tx.WithContext(ctx).Model(&StructureDriftEvent{}).
