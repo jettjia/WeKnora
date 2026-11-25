@@ -27,4 +27,14 @@ copy deploy/cube/runtime.js          deploy/cube/runtime.js
 copy deploy/cube/runtime-ontology.js deploy/cube/runtime-ontology.js
 copy deploy/cube/runtime-hybrid.js   deploy/cube/runtime-hybrid.js
 
+echo "== 运维脚本（备份/恢复/巡检） =="
+copy deploy/ontology/ops/backup.sh  deploy/ontology/ops/backup.sh
+copy deploy/ontology/ops/restore.sh deploy/ontology/ops/restore.sh
+copy deploy/ontology/ops/check.sh   deploy/ontology/ops/check.sh
+copy deploy/ontology/ops/canary.py  deploy/ontology/ops/canary.py
+copy deploy/ontology/ops/runbook.md deploy/ontology/ops/runbook.md
+chmod 755 "$PKG/deploy/ontology/ops/backup.sh" \
+          "$PKG/deploy/ontology/ops/restore.sh" \
+          "$PKG/deploy/ontology/ops/check.sh"
+
 echo "完成。上传服务器前请确认 images.txt 的镜像已在 ACR/tar 中。"

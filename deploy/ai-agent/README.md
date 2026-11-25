@@ -234,17 +234,20 @@ sudo systemctl enable --now docker
 ## 5. 部署包准备（开发机 → 服务器）
 
 ```bash
-# ===== 开发机：刷新包内副本 + 生成密钥，上传整个 deploy/ai-agent 目录 =====
+# ===== 开发机：刷新包内副本 =====
+# 注意：不要直接 rsync 开发目录里的 backups/ 和本地生成的 .env*；
+# 那会把开发密钥和数据库备份带到客户环境。
 cd /home/jett/ai/bkn/WeKnora
-bash deploy/ai-agent/sync-from-repo.sh    # 官方 compose / config.yaml / cube 脚本与仓库源对齐
-bash deploy/ai-agent/gen-env.sh           # 生成 .env/.env.local/.env.docker（真实密钥；已存在则跳过）
-rsync -av deploy/ai-agent/ user@AI-AGENT:/opt/weknora/      # 首次上传：全量（含三个 .env）
-# 后续同步代码副本时（防止覆盖服务器侧已填密钥，改用）:
-# rsync -av --exclude '.env*' deploy/ai-agent/ user@AI-AGENT:/opt/weknora/
+bash deploy/ai-agent/sync-from-repo.sh    # compose/config/cube 脚本/ops 脚本与仓库源对齐
+rsync -av --exclude '.env' --exclude '.env.*' --exclude 'backups/' \
+  deploy/ai-agent/ user@AI-AGENT:/opt/weknora/
 
-# ===== AI-AGENT：配置已随包就绪 =====
+# ===== AI-AGENT：生成本机密钥 =====
 cd /opt/weknora
-# .env 三件已在包内（gen-env.sh 生成）；若要在服务器重新生成: bash gen-env.sh
+bash gen-env.sh                            # 从模板生成 .env/.env.local/.env.docker（已存在则跳过）
+# 上传前也可在开发机先生成三件，再只上传这三件；服务器侧重复执行会自动跳过。
+# 校验包完整性/配置插值：
+bash bundle-check.sh
 ```
 
 > app 容器的 env_file 按字面路径读本目录 `.env`。生效三件由 `gen-env.sh` 从模板生成
@@ -252,8 +255,17 @@ cd /opt/weknora
 > `SYSTEM_AES_KEY` 必须是**恰好 32 字节原始字符串**（openssl rand -hex 16），
 > 按 hex 32 生成会让 AES 加密被静默禁用（runtime/startup.go 启动时警告）。
 > **沿用老环境三件套时**：老配置可以继续用，但新增的 `CUBE_* / ONTOLOGY_* / ONTOLOGY_CUBE_*`
+> 和 `CUBE_ONTOLOGY_HYBRID / CUBE_ONTOLOGY_ADMISSION_URL / CUBE_ONTOLOGY_ADMISSION_KEY / CUBE_ONTOLOGY_JWT_SECRET`
 > 段必须合并进 **`.env`**（app 容器的 env_file 只加载 `.env`；放 .env.docker 进不了容器，模块会静默失效）。
+> `CUBE_ONTOLOGY_JWT_SECRET` 必须等于 `ONTOLOGY_CUBE_API_SECRET` / `CUBEJS_API_SECRET`；
+> `CUBE_ONTOLOGY_ADMISSION_KEY` 是独立的 service key。模板和 `gen-env.sh` 已生成并校验。
 > `.env.docker` 只留引擎开关类有 compose 插值位的键（见模板注释）。
+
+**当前镜像版本说明**：包内 Cube runtime/编排已同步到最新源；但 `images.txt` 和
+`docker-compose.qdrant-override.yml` 仍 pin `jettjia/weknora-app:v0.9.0.2` /
+`jettjia/weknora-ui:v0.9.0.2`。这个包可以按老版本镜像部署；若要带上最近的应用侧修复
+（semantic publish/unpublish、UI metric 状态等），必须先构建/推送 `v0.9.1.1` 的
+app/UI 镜像，再同步更新这三个引用。
 
 包内 compose 挂载关系（已全部落在包目录内，`sync-from-repo.sh` 维护）：
 `config/config.yaml`→app、`deploy/cube/*.js`+`deploy/cube/workspace/`→cube/app、
@@ -393,12 +405,12 @@ curl -X PATCH http://localhost:6333/collections/weknora_embeddings \
 ```bash
 # 每小时全量备份,保留 48 份(RPO ≤ 1h;单次实测 4s/14MB,日增约 700MB;
 # cron 替换 §8 里裸 pg_dump 一行)
-0 * * * * cd /opt/weknora/deploy/ai-agent && KEEP_BACKUPS=48 ./../ontology/ops/backup.sh ./backups >> /var/log/weknora-backup.log 2>&1
+0 * * * * cd /opt/weknora && KEEP_BACKUPS=48 ./deploy/ontology/ops/backup.sh ./backups >> /var/log/weknora-backup.log 2>&1
 
 # 恢复演练(试点验收必做一次,对演练环境):脚本自动停应用 → 恢复 → 三查
-./restore.sh backups/weknora-db-XXXX.sql.gz --yes
+./deploy/ontology/ops/restore.sh backups/weknora-db-XXXX.sql.gz --yes
 # 应用已由运维手动停止/容器名非常规时,显式确认后才继续:
-./restore.sh backups/weknora-db-XXXX.sql.gz --yes --skip-app-stop
+./deploy/ontology/ops/restore.sh backups/weknora-db-XXXX.sql.gz --yes --skip-app-stop
 # 三查:登录可用 / 发布版本号与备份时一致 / cube-query 返回与语义测试一致
 ```
 

@@ -282,3 +282,29 @@ make run-test-app 仍可用于宿主机直跑。
 - Ontology `acceptance.json` 完整重放：`12/12 PASS`（3 direct + 9 scenarios）；数值/口径均 `12/12`，`p50=15.3s`，`p95=54.4s`。
 - `deploy/cube/runtime-hybrid.test.js`：全绿。
 - 健康检查：app `/health` 200、Cube `/livez` 200。
+
+## P. AI-AGENT 部署包完整性修正（2026-11-25 18:00）
+
+> 结论：修正后，`deploy/ai-agent` 可作为“无源码、只拉镜像”的自包含部署包上传；但要获得最近应用侧修复，仍需 `v0.9.1.1` app/UI 镜像。
+
+### 修正
+
+| 问题 | 处理 |
+|---|---|
+| 包内 `runtime-hybrid.js` 落后仓库，缺 legacy schema version 修复 | `sync-from-repo.sh` 同步；包校验脚本检查 `legacySchemaVersion` |
+| 模板缺 `CUBE_ONTOLOGY_HYBRID/ADMISSION_*`，Cube hybrid 治理链不会启用 | `.env.ai-agent` 增加四键；`gen-env.sh` 生成独立 admission key 并校验 Cube JWT secret 链一致 |
+| README 声称自包含，但备份/巡检脚本在包外 | 包内新增 `deploy/ontology/ops/{backup,restore,check,canary,runbook}`；README 命令改指包内路径 |
+| 直接整目录 rsync 会带上开发密钥和 DB 备份 | README 改为 `--exclude .env* --exclude backups/`，服务器侧 `gen-env.sh` 生成本机密钥 |
+| 根目录测试栈把本地 Odoo 网络写进生产 Cube overlay | 已移出 `docker-compose.cube.yml`，改为测试脚本按需 connect |
+| 部署前无法快速确认包完整 | 新增 `bundle-check.sh`，检查必需文件、runtime 修复、env 密钥链和 compose 插值 |
+
+### 验证
+
+- 干净模板目录：`gen-env.sh` 生成成功；`bundle-check.sh` 先 WARN（未生成 env），生成后 `PASS`。
+- 当前包目录：`bundle-check.sh PASS`。
+- 根目录 `scripts/start-test-stack.sh --minimal --no-frontend`：健康检查通过。
+- Cube runtime JS：全绿。
+
+### 交付注意
+
+`images.txt` 与 qdrant override 仍 pin `jettjia/*:v0.9.0.2`。可按老版本部署；如需包含最近 semantic/ontology 应用修复，必须构建/推送 `v0.9.1.1` app/UI 镜像，并同步更新 `images.txt`、`docker-compose.qdrant-override.yml`、README。

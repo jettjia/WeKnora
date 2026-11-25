@@ -43,6 +43,12 @@ fi
 docker network inspect odoo-erp_default >/dev/null 2>&1 || docker network create odoo-erp_default >/dev/null
 echo "== [2/5] Cube 语义层 =="
 docker compose -f docker-compose.yml -f docker-compose.cube.yml up -d --force-recreate cube
+# Only the local Odoo fixture uses this test network; production deployments
+# do not create it. Connect after recreation because ad-hoc networks do not
+# survive a container recreate.
+if docker network inspect odoo-erp_default >/dev/null 2>&1; then
+  docker network connect odoo-erp_default WeKnora-cube >/dev/null 2>&1 || true
+fi
 
 echo "== [3/5] 演示 MySQL fixture (验证器/部分数据集) =="
 if ! docker ps --format '{{.Names}}' | grep -qx 'cube-erp-test-mysql'; then
