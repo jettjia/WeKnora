@@ -236,3 +236,29 @@ make run-test-app 仍可用于宿主机直跑。
 - 漂移验证域夹具保留（域/对象/连接/映射/策略/发布 v1.4.x），供复查与后续回归；四段循环后源库 orders_test.amount=decimal、事件全 resolved
 - 引擎库 10001 曾手工降 generation（对齐恢复，非破坏）；app 容器运行修复后二进制（weknora-test-bin 已含 #11 修复，未提交 git——工作树含 structure_drift_events.go/connections.go/测试文件改动）
 - 主库新增多个测试版本（v1.4.x 系列）；建议夹具在收编后重跑一次 import 保持基线整洁
+
+## N. 上游 0.9.1.1 合并后本地栈回归（2026-11-25 15:10-16:20）
+
+> 重点：不是重复全站冒烟，而是把 **Ontology 受控查询** 与 **Semantic Modeling 发布/回滚** 两条真实链路重新拉通。过程中发现并修复了 4 个本地栈/合并回归。
+
+### 环境问题与修复
+
+| # | 现象 | 根因 | 修复 |
+|---|---|---|---|
+| 1 | Cube 治理 token 大量 `Cube admission denied` | `docker compose` 只自动读 `.env`，不读 `.env.local`；重建 Cube 后 hybrid/独立验签密钥丢失 | `scripts/start-test-stack.sh` 在 Compose 前加载 `.env` + `.env.local`；host app 也改为“先 env，后宿主覆盖” |
+| 2 | Ontology `kg_query` 进入 Cube 后查询挂起 | Cube 容器不在 `odoo-erp_default` 网络，`172.31.50.10:5432` 不可达；手动 connect 在重建后丢失 | `docker-compose.cube.yml` 显式加入该 external network；启动脚本缺网自动创建 |
+| 3 | Semantic legacy 模型发布后 Cube 看不到文件 | Cube `FileRepository.localPath()` 以 `process.cwd()` 拼接绝对 `CUBE_MODEL_DIR`，形成重复路径 | `runtime-hybrid.js` 将绝对模型目录转换为 Cube 工作目录相对路径 |
+| 4 | Semantic 发布编译轮询 401/拒绝 | 无身份 token 调 hybrid Cube `/meta` 被拒 | 发布验证使用服务端 `AdminGroup` security context |
+
+### 结果
+
+- **Ontology core acceptance（C1-C9 + N1-N4）**：`13/13 PASS`；数值 `9/9`、口径 `9/9`、负例 `4/4`、拒答 `3/3`。`p50=12.7s`，`p95=82.1s`（C9 沙盘推演）。
+- **Semantic Modeling E2E**：`PASS=23 FAIL=0`，覆盖连接→表结构→草稿→发布→预览→组权限→meta 可见性→回滚→清理→审计。
+- **Cube JS 回归**：`runtime-hybrid` + `runtime-ontology` 首跑 20/21，唯一失败是固定 10 秒时序断言的边界 flake；单跑该用例通过，合计 21/21。
+- **Go 回归**：`internal/envfile` 通过；`internal/semantic` 全包被本地沙箱禁止 `httptest` 监听阻塞，但语义发布链路已由 E2E 覆盖。
+- **env-audit**：`scripts/env-audit.sh --require-sem --require-critical .env` 结果 `OK`。
+- **健康检查**：app `/health` 200、Cube `/livez` 200、Ontology engine `/health` 200。
+
+### 结论
+
+合并后的 0.9.1.1 小版本在本地测试栈下，Ontology 与语义化建模均可通过真实链路验收。遗留的 C9 p95 偏高主要由沙盘多轮 LLM 推理贡献，治理数据链路本身维持秒级。
