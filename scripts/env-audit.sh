@@ -41,6 +41,8 @@ ALLOWLIST=(
   "WEKNORA_PASSWORD"               # 同上
   "WEKNORA_TOKEN"                  # 同上
   "WEKNORA_BASE_URL"               # 技能运行时保留名(env_declare 校验引用),非 app 进程变量
+  "WEKNORA_CI"                     # CI 上下文探测(测试凭据缺失时改 Fail),非 app 进程变量
+  "WEKNORA_TENANT_ID"              # 验收脚本跨空间约定(X-Tenant-ID),非 app 进程变量
 )
 
 # case + 未引用 $pat = 完整 glob 匹配(支持 * 中缀)。
