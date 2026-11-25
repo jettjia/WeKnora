@@ -9,6 +9,7 @@ package semantic
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,6 +27,14 @@ type ConflictError struct{ Msg string }
 
 func (e *ConflictError) Error() string { return e.Msg }
 func (e *ConflictError) Unwrap() error { return ErrConflict }
+
+// ErrInvalid marks a request/state the caller can correct. The HTTP layer maps
+// it to 400 so lifecycle mistakes are never reported as generic server errors.
+var ErrInvalid = errors.New("semantic: invalid input")
+
+func invalidInput(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
+}
 
 // Connection types with guided support (test + schema browsing).
 const (

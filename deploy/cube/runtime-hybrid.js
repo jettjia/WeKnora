@@ -74,6 +74,22 @@ function configureHybrid(runtime, {
     ? legacyRepository()
     : new (require('@cubejs-backend/shared').FileRepository)(legacyModelDir);
 
+  // Legacy compilers are cached by schemaVersion. In non-dev mode Cube does
+  // not include file contents in that version, so adding/removing a model or
+  // a datasource would otherwise continue serving a stale schema. Hash the
+  // workspace files and datasource file metadata to make publish/unpublish
+  // and connection sync invalidate the compiler. Never hash credentials.
+  const legacySchemaVersion = async () => {
+    const fs = require('node:fs/promises');
+    const stats = await fs.stat(datasourceFile).catch(() => null);
+    const files = await legacyRepo.dataSchemaFiles();
+    const digest = createHash('sha256').update(JSON.stringify({
+      files,
+      datasource: stats ? { mtimeMs: stats.mtimeMs, size: stats.size } : null,
+    }));
+    return `legacy_${digest.digest('hex')}`;
+  };
+
   // Admitted material lives only here, keyed by the exact frozen context the
   // governed branch attached. Legacy contexts never enter this map.
   const trusted = new WeakMap();
@@ -146,8 +162,9 @@ function configureHybrid(runtime, {
       (admittedOf(context) ? requireAdmitted(context).partition : contextPartition(context)),
     schemaVersion: (context) => {
       const state = admittedOf(context);
-      // undefined keeps Cube's default behaviour for legacy compilers.
-      return state ? state.admission.effectiveHash : undefined;
+      // Admitted artifacts pin the exact effective hash; legacy workspaces
+      // derive their version from workspace/datasource changes.
+      return state ? state.admission.effectiveHash : legacySchemaVersion();
     },
     repositoryFactory: (context) => {
       const state = admittedOf(context);

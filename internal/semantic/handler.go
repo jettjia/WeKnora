@@ -79,6 +79,9 @@ func (h *Handler) respondError(c *gin.Context, err error) {
 	case errors.Is(err, ErrConflict):
 		// ConflictError 的具体消息是业务可读的，安全透出
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, ErrInvalid):
+		// Lifecycle and validation errors are safe, actionable client errors.
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 	default:
 		logger.Errorf(c.Request.Context(), "[semantic] internal error: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})

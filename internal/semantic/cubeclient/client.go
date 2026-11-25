@@ -286,6 +286,36 @@ func (c *Client) WaitUntilCompiledVerify(
 	}
 }
 
+// WaitUntilRemoved polls /v1/meta until the model disappears. Unpublish is a
+// governance operation: the DB status must not move to draft while Cube can
+// still compile and serve the old model.
+func (c *Client) WaitUntilRemoved(ctx context.Context, modelName string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		meta, err := c.Meta(ctx)
+		found := false
+		if err == nil {
+			for _, cube := range meta.Cubes {
+				if cube.Name == modelName {
+					found = true
+					break
+				}
+			}
+		}
+		if err == nil && !found {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("model %s unpublish poll timeout (%s); Cube still serves a stale schema", modelName, timeout)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
 // ---- securityContext plumbing through request context ----
 
 type secCtxKeyType struct{}

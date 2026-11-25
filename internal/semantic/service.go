@@ -864,6 +864,19 @@ func (e *Engine) Unpublish(ctx context.Context, userID string, tenant uint64, id
 	if err := e.deployer.UnpublishModel(m.TenantID, m.Name); err != nil {
 		return err
 	}
+	// Fail closed: only record the draft transition after Cube no longer
+	// exposes the model. With the workspace schema version this normally takes
+	// one recompile; if it cannot be proven, leave the DB/file state intact.
+	if e.client != nil {
+		verifyCtx := cubeclient.WithSecurityContext(ctx, cubeclient.SecurityContext{
+			Sub: userID, TenantID: tenant, Groups: []string{AdminGroup},
+		})
+		unpubCtx, cancel := context.WithTimeout(verifyCtx, e.cfg.PublishTimeout)
+		defer cancel()
+		if err := e.client.WaitUntilRemoved(unpubCtx, m.Name, e.cfg.PublishTimeout); err != nil {
+			return invalidInput("unpublish not confirmed: %v", err)
+		}
+	}
 	m.Status = ModelStatusDraft
 	m.PublishedYAML = ""
 	if err := e.repo.SaveModel(ctx, m); err != nil {
@@ -1137,7 +1150,7 @@ func (e *Engine) Preview(
 		return nil, err
 	}
 	if m.Status != ModelStatusPublished {
-		return nil, fmt.Errorf("model is not published; publish it before previewing")
+		return nil, invalidInput("model is not published; publish it before previewing")
 	}
 	uctx, err := e.WithUserContext(ctx, tenant, userID)
 	if err != nil {

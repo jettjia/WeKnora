@@ -136,12 +136,30 @@ test('legacy contexts never reach admitted repository, driver or schema version'
   const files = await repository.dataSchemaFiles();
   assert.ok(Array.isArray(files));
 
-  assert.equal(config.schemaVersion(legacy), undefined);
+  assert.match(await config.schemaVersion(legacy), /^legacy_[0-9a-f]{64}$/);
 
   // The fixture document only declares erp_main; an admitted-only ID is unknown.
   assert.throws(() => config.driverFactory({ ...legacy, dataSource: SOURCE }), /Unknown data_source/);
   const driver = config.driverFactory({ ...legacy, dataSource: 'erp_main' });
   assert.equal(driver.host, 'legacy.invalid');
+});
+
+test('legacy schema version invalidates workspace changes', async () => {
+  let files = [{ fileName: 'orders.yml', content: 'cubes: []\n' }];
+  const config = runtime({
+    legacyRepository: () => ({
+      localPath: () => '/fixture/model',
+      dataSchemaFiles: async () => files,
+    }),
+  });
+  const legacy = await authenticate(config, 'legacy-token');
+  const before = await config.schemaVersion(legacy);
+
+  files = [...files, { fileName: 'orders2.yml', content: 'cubes: []\n' }];
+  const after = await config.schemaVersion(legacy);
+  assert.notEqual(before, after);
+  assert.match(before, /^legacy_[0-9a-f]{64}$/);
+  assert.match(after, /^legacy_[0-9a-f]{64}$/);
 });
 
 test('governed contexts never reach the legacy workspace or datasource file', async () => {

@@ -53,7 +53,7 @@ echo "=== 数据建模端到端测试 (prefix=$PREFIX) ==="
 echo ""
 
 # ---- 登录 ----
-echo "[1/12] 登录"
+echo "[1/13] 登录"
 TOKEN=$(curl -s -X POST http://127.0.0.1:8080/api/v1/auth/login \
   -H 'Content-Type: application/json' \
   -d "{\"email\":\"$EMAIL\",\"password\":\"$PASS\"}" \
@@ -66,14 +66,14 @@ USER_ID=$(curl -s http://127.0.0.1:8080/api/v1/auth/me -H "$H1" -H "$H2" \
   | python3 -c "import sys,json; print(json.load(sys.stdin).get('data',{}).get('user',{}).get('id',''))" 2>/dev/null || echo "")
 
 # ---- 模块健康 ----
-echo "[2/12] 模块健康检查"
+echo "[2/13] 模块健康检查"
 INFO=$(curl -s $B/info -H "$H1" -H "$H2")
 check "module enabled" "[ \"$(echo "$INFO" | python3 -c "import sys,json;print(json.load(sys.stdin)['enabled'])")\" = 'True' ]"
 check "cube ready" "[ \"$(echo "$INFO" | python3 -c "import sys,json;print(json.load(sys.stdin)['cube_ready'])")\" = 'True' ]"
 check "guided types = 4" "[ $(echo "$INFO" | python3 -c "import sys,json;print(len(json.load(sys.stdin)['guided_types']))") -eq 4 ]"
 
 # ---- 建连接 ----
-echo "[3/12] 建数据源连接"
+echo "[3/13] 建数据源连接"
 CONN_ID=$(curl -s -X POST $B/connections -H "$H1" -H "$H2" -H "$H3" \
   -d "{\"name\":\"$CONN_NAME\",\"title\":\"E2E Test\",\"type\":\"mysql\",\"host\":\"$DB_HOST\",\"port\":$DB_PORT,\"database\":\"$DB_NAME\",\"username\":\"$DB_USER\",\"password\":\"$DB_PASS\"}" \
   | python3 -c "import sys,json; print(json.load(sys.stdin).get('id',''))" 2>/dev/null || echo "")
@@ -86,18 +86,18 @@ check "no password in response" "[ $(echo "$CONN_RESP" | grep -c '\"password\"')
 check "host pre-filled" "[ \"$(echo "$CONN_RESP" | python3 -c "import sys,json;print(json.load(sys.stdin).get('host',''))")\" = '$DB_HOST' ]"
 
 # ---- 测试连接 ----
-echo "[4/12] 测试连接"
+echo "[4/13] 测试连接"
 TEST=$(curl -s -X POST "$B/connections/$CONN_ID/test" -H "$H1" -H "$H2" -H "$H3" -d '{}')
 check "connection test ok" "[ \"$(echo "$TEST" | python3 -c "import sys,json;print(json.load(sys.stdin).get('test',{}).get('ok',''))")\" = 'True' ]"
 
 # ---- 表结构浏览 ----
-echo "[5/12] 表结构浏览"
+echo "[5/13] 表结构浏览"
 TABLES=$(curl -s "$B/connections/$CONN_ID/tables" -H "$H1" -H "$H2")
 TABLE_COUNT=$(echo "$TABLES" | python3 -c "import sys,json;print(len(json.load(sys.stdin).get('tables',[])))" 2>/dev/null || echo 0)
 check "tables non-empty" "[ $TABLE_COUNT -gt 0 ]"
 
 # ---- 草稿生成 ----
-echo "[6/12] 草稿生成"
+echo "[6/13] 草稿生成"
 DRAFT=$(curl -s "$B/connections/$CONN_ID/draft?schema=$TABLE_SCHEMA&table=$TABLE_NAME" -H "$H1" -H "$H2")
 DRAFT_YAML=$(echo "$DRAFT" | python3 -c "import sys,json;print(json.load(sys.stdin).get('yaml',''))" 2>/dev/null || echo "")
 check "draft generated" "[ ${#DRAFT_YAML} -gt 50 ]"
@@ -105,7 +105,7 @@ check "draft has count measure" "[ $(echo "$DRAFT_YAML" | grep -c 'count') -ge 1
 check "draft has soft-delete filter" "[ $(echo "$DRAFT_YAML" | grep -c 'deleted_at') -ge 0 ]"
 
 # ---- 建模型 ----
-echo "[7/12] 建模型"
+echo "[7/13] 建模型"
 # 用草稿 YAML 但改名为我们的测试名
 DRAFT_MODIFIED=$(echo "$DRAFT_YAML" | sed "s/name: $TABLE_NAME/name: $MODEL_NAME/" | sed "s/title: $TABLE_NAME/title: E2E Test Model/")
 MODEL_PAYLOAD=$(python3 -c "
@@ -119,21 +119,21 @@ check "model created" "[ ${#MODEL_ID} -gt 10 ]"
 check "model status draft" "[ \"$(curl -s $B/models/$MODEL_ID -H "$H1" -H "$H2" | python3 -c "import sys,json;print(json.load(sys.stdin).get('status',''))")\" = 'draft' ]"
 
 # ---- 发布 ----
-echo "[8/12] 发布模型"
+echo "[8/13] 发布模型"
 PUB=$(curl -s -X POST "$B/models/$MODEL_ID/publish" -H "$H1" -H "$H2" -H "$H3" -d '{"note":"e2e test publish"}')
 check "publish success" "[ \"$(echo "$PUB" | python3 -c "import sys,json;print(json.load(sys.stdin).get('status',''))")\" = 'published' ]"
 PUB_VERSION=$(echo "$PUB" | python3 -c "import sys,json;print(json.load(sys.stdin).get('version',0))" 2>/dev/null || echo 0)
 check "version >= 1" "[ $PUB_VERSION -ge 1 ]"
 
 # ---- 预览 ----
-echo "[9/12] 数据预览"
+echo "[9/13] 数据预览"
 PREVIEW=$(curl -s -X POST "$B/models/$MODEL_ID/preview" -H "$H1" -H "$H2" -H "$H3" \
   -d "{\"measures\":[\"${MODEL_NAME}.count\"],\"limit\":3}")
 PREVIEW_ROWS=$(echo "$PREVIEW" | python3 -c "import sys,json;print(len(json.load(sys.stdin).get('data',[])))" 2>/dev/null || echo 0)
 check "preview returns data" "[ $PREVIEW_ROWS -ge 1 ]"
 
 # ---- 建数据组 + 权限 ----
-echo "[10/12] 数据组与权限"
+echo "[10/13] 数据组与权限"
 GROUP_ID=$(curl -s -X POST $B/groups -H "$H1" -H "$H2" -H "$H3" \
   -d "{\"name\":\"$GROUP_NAME\",\"title\":\"E2E Group\",\"description\":\"test group\"}" \
   | python3 -c "import sys,json;print(json.load(sys.stdin).get('id',''))" 2>/dev/null || echo "")
@@ -157,7 +157,7 @@ META_COUNT=$(curl -s $B/meta -H "$H1" -H "$H2" \
 check "meta visible after group auth" "[ $META_COUNT -ge 1 ]"
 
 # ---- 回滚 ----
-echo "[11/12] 版本回滚"
+echo "[11/13] 版本回滚"
 # v1 的 id
 V1_ID=$(curl -s "$B/models/$MODEL_ID/versions" -H "$H1" -H "$H2" \
   | python3 -c "
@@ -173,8 +173,17 @@ else
   check "rollback (no v1 found)" false
 fi
 
+# ---- Unpublish 治理确认 ----
+echo "[12/13] Unpublish 与 Cube 下线确认"
+UNPUB=$(curl -s -X POST "$B/models/$MODEL_ID/unpublish" -H "$H1" -H "$H2")
+check "unpublish accepted" "[ \"$(echo "$UNPUB" | python3 -c "import sys,json;print(json.load(sys.stdin).get('status',''))")\" = 'draft' ]"
+MODEL_STATUS=$(curl -s "$B/models/$MODEL_ID" -H "$H1" -H "$H2" | python3 -c "import sys,json;print(json.load(sys.stdin).get('status',''))")
+check "model status draft" "[ \"$MODEL_STATUS\" = 'draft' ]"
+VISIBLE_META=$(curl -s "$B/meta" -H "$H1" -H "$H2" | python3 -c "import sys,json;print(any(c.get('name')=='$MODEL_NAME' for c in json.load(sys.stdin).get('cubes',[])))")
+check "semantic meta no longer lists model" "[ \"$VISIBLE_META\" = 'False' ]"
+
 # ---- 清理 ----
-echo "[12/12] 清理"
+echo "[13/13] 清理"
 if [ "$CLEANUP" = "true" ]; then
   # 下线模型再删
   curl -s -X POST "$B/models/$MODEL_ID/unpublish" -H "$H1" -H "$H2" > /dev/null 2>&1

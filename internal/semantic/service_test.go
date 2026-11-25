@@ -70,6 +70,13 @@ func (f *fakeCube) setMeasures(name string, n int) {
 	f.measures[name] = n
 }
 
+// deleteModel simulates Cube no longer exposing an unpublished model.
+func (f *fakeCube) deleteModel(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.measures, name)
+}
+
 func (f *fakeCube) setLoadRows(rows []map[string]interface{}) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -185,6 +192,36 @@ func TestPublishFullFlowForcesOverridesAndSnapshots(t *testing.T) {
 	assert.Equal(t, 1, versions[0].Version)
 	assert.Equal(t, "first release", versions[0].Note)
 	assert.Equal(t, "u1", versions[0].PublishedBy)
+}
+
+func TestUnpublishWaitsUntilCubeStopsServing(t *testing.T) {
+	e, f := newTestEngine(t)
+	ctx := context.Background()
+	m := seedConnectionAndModel(t, e, 7, testDraftYAML, nil, "")
+
+	f.setMeasures("orders", 1)
+	_, err := e.Publish(ctx, "u1", 7, m.ID, "publish")
+	require.NoError(t, err)
+
+	// File removal alone is not enough; the old fake Cube continues to expose
+	// the schema. Unpublish must fail closed rather than mark the DB draft.
+	err = e.Unpublish(ctx, "u1", 7, m.ID)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unpublish poll timeout")
+
+	reloaded, err := e.GetModel(ctx, 7, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ModelStatusPublished, reloaded.Status)
+	assert.NotEmpty(t, reloaded.PublishedYAML)
+
+	f.deleteModel("orders")
+	require.NoError(t, e.Unpublish(ctx, "u1", 7, m.ID))
+	reloaded, err = e.GetModel(ctx, 7, m.ID)
+	require.NoError(t, err)
+	assert.Equal(t, ModelStatusDraft, reloaded.Status)
+	assert.Empty(t, reloaded.PublishedYAML)
+	_, err = os.Stat(filepath.Join(e.cfg.ModelDir, "auto", "t7_orders.yaml"))
+	assert.True(t, os.IsNotExist(err))
 }
 
 func TestPublishCompileFailureSelfHealsAndMarksFailed(t *testing.T) {
