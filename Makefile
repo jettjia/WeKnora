@@ -436,8 +436,9 @@ test-import:
 .PHONY: test-import
 
 # 单场景快速验收: make test-one SCENARIO=C6-org-scope
+TENANT ?= 10001
 test-one:
-	cd deploy/ontology/demo-datasets && WEKNORA_BASE_URL=http://127.0.0.1:8080 WEKNORA_TENANT_ID=10001 WEKNORA_USER=928721730@qq.com WEKNORA_PASSWORD=360e0efa python3 run_acceptance.py odoo-erp --spec core-questions.json --no-import --delete-session --scenario $(SCENARIO) --json-out /tmp/report-one.json
+	cd deploy/ontology/demo-datasets && WEKNORA_BASE_URL=http://127.0.0.1:8080 WEKNORA_TENANT_ID=$(TENANT) WEKNORA_USER=928721730@qq.com WEKNORA_PASSWORD=360e0efa python3 run_acceptance.py odoo-erp --spec core-questions.json --no-import --delete-session --scenario $(SCENARIO) --json-out /tmp/report-one.json
 .PHONY: test-one
 
 # P2-B GraphRAG 对照评测(6题:D纯RAG/M多跳/F融合)
@@ -459,3 +460,8 @@ run-test-app-nocommunity:
 ops-backup:
 	cd deploy/ontology/ops && WEKNORA_BACKUP_DIR=/tmp/weknora-backup ./backup.sh /tmp/weknora-backup
 .PHONY: ops-backup
+
+# P2-A 跨数据集:导入 chicago 变体到租户 10002
+test-import-chicago:
+	cd deploy/ontology/demo-datasets && WEKNORA_BASE_URL=http://127.0.0.1:8080 WEKNORA_TENANT_ID=10002 WEKNORA_USER=928721730@qq.com WEKNORA_PASSWORD=360e0efa DEMO_DB_PASSWORD=weknora_ro_demo python3 import_dataset.py odoo-erp-chicago --no-seed
+.PHONY: test-import-chicago
