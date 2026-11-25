@@ -1688,6 +1688,21 @@ func (h *Handler) ListStructureChecks(c *gin.Context) {
 	h.ok(c, rows)
 }
 
+// ListStructureDrifts shows active and recently resolved query-blocking drift.
+func (h *Handler) ListStructureDriftEvents(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	rows, err := h.engine.ListStructureDriftEvents(c.Request.Context(), tenantID, pathID(c), 50)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, rows)
+}
+
 // ---- AI 起草（批次 7）----
 
 type AiDraftRequest struct {

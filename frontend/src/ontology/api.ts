@@ -822,6 +822,21 @@ export interface StructureCheck {
 }
 export const listStructureChecks = (id: string) =>
   get<StructureCheck[]>(`${BASE}/connections/${id}/structure-checks`)
+export interface StructureDriftEvent {
+  id: string
+  connectionId: string
+  attributeId: string
+  objectId: string
+  sourcePath: string
+  driftType: string
+  status: 'active' | 'resolved'
+  firstSeenAt: string
+  lastSeenAt: string
+  resolvedAt?: string
+  resolution?: string
+}
+export const listStructureDrifts = (id: string) =>
+  get<StructureDriftEvent[]>(`${BASE}/connections/${id}/structure-drifts`)
 export const setConnectionTables = (id: string, names: string[]) =>
   put<Connection>(`${BASE}/connections/${id}/tables`, { names })
 export const setConnectionEnabled = (id: string, enabled: boolean) =>

@@ -33,7 +33,7 @@ func ModuleModels() []any {
 		&Domain{}, &Object{}, &Attribute{}, &Metric{}, &Relation{}, &Action{}, &CubeObjectMapping{}, &CubeReadPolicy{},
 		&Vocabulary{}, &VocabularyTerm{}, &Shape{}, &CompetencyQuestion{}, &CQValidationRun{},
 		&Grant{}, &Change{}, &Version{}, &ProjectionState{}, &AuditLog{}, &RiskType{},
-		&Connection{}, &StructureCheck{}, &ActionRun{}, &OntologyEmbedding{},
+		&Connection{}, &StructureCheck{}, &StructureDriftEvent{}, &ActionRun{}, &OntologyEmbedding{},
 		&SimulationWorld{}, &SimulationEntity{}, &SimulationEvent{}, &SimulationEffect{},
 		&SimulationCheckpoint{}, &SimulationRule{}, &SimulationKpiHist{},
 		&TwinScene{}, &TwinSceneVersion{}, &TwinGenerationRun{},
@@ -275,6 +275,7 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.POST("/connections/:id/test", contributor, h.TestConnection)
 	og.POST("/connections/:id/refresh-structure", contributor, h.RefreshStructure)
 	og.GET("/connections/:id/structure-checks", viewer, h.ListStructureChecks)
+	og.GET("/connections/:id/structure-drifts", viewer, h.ListStructureDriftEvents)
 	og.PUT("/connections/:id/tables", contributor, h.SetConnectionTables)
 	// CSV 导入
 	og.PUT("/connections/:id/enabled", contributor, h.SetConnectionEnabled)

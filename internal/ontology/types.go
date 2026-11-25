@@ -174,7 +174,7 @@ const (
 	AuditSandboxHypothesis = "sandbox.hypothesis"
 	AuditSandboxScenario   = "sandbox.scenario"
 	// 投影降级自愈:自动重试的结果留痕,供失败率统计与告警。
-	AuditProjectionAutoRecovered     = "projection.auto_recovered"
+	AuditProjectionAutoRecovered      = "projection.auto_recovered"
 	AuditProjectionAutoRetryExhausted = "projection.auto_retry_exhausted"
 )
 
@@ -471,22 +471,22 @@ type Shape struct {
 
 // CompetencyQuestion 能力问题（本体建设的靶子，§5.3.1a ③）。
 type CompetencyQuestion struct {
-	ID        string     `gorm:"type:varchar(36);primaryKey" json:"id"`
-	TenantID  uint64     `gorm:"index;uniqueIndex:idx_ont_cq_norm,priority:1" json:"tenantId"`
-	DomainID  string     `gorm:"type:varchar(36);index;uniqueIndex:idx_ont_cq_norm,priority:2" json:"domainId"`
-	Question  string     `gorm:"type:text" json:"question"`
+	ID       string `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID uint64 `gorm:"index;uniqueIndex:idx_ont_cq_norm,priority:1" json:"tenantId"`
+	DomainID string `gorm:"type:varchar(36);index;uniqueIndex:idx_ont_cq_norm,priority:2" json:"domainId"`
+	Question string `gorm:"type:text" json:"question"`
 	// QuestionNorm 是去重键（lower+trim 的规范化文本）；同域同文只允许一行，
 	// 由 000028 迁移回填并建唯一索引，写入侧经 cqNormalize 维护。
-	QuestionNorm string     `gorm:"type:text;not null;default:'';uniqueIndex:idx_ont_cq_norm,priority:3" json:"-"`
-	Priority  string     `gorm:"type:varchar(8);default:P2" json:"priority"`
-	Category  string     `gorm:"type:varchar(16)" json:"category"` // aggregate|relation|metric|value|temporal
-	Status    string     `gorm:"type:varchar(8);default:no" json:"status"`
-	Trace     types.JSON `gorm:"type:jsonb" json:"trace"` // [{kind,name}] 命中的概念/属性/关系
+	QuestionNorm     string     `gorm:"type:text;not null;default:'';uniqueIndex:idx_ont_cq_norm,priority:3" json:"-"`
+	Priority         string     `gorm:"type:varchar(8);default:P2" json:"priority"`
+	Category         string     `gorm:"type:varchar(16)" json:"category"` // aggregate|relation|metric|value|temporal
+	Status           string     `gorm:"type:varchar(8);default:no" json:"status"`
+	Trace            types.JSON `gorm:"type:jsonb" json:"trace"` // [{kind,name}] 命中的概念/属性/关系
 	VerificationSpec types.JSON `gorm:"type:jsonb" json:"verificationSpec"`
-	Note      string     `gorm:"type:text" json:"note"`
-	CreatedBy string     `gorm:"type:varchar(64)" json:"createdBy"`
-	CreatedAt time.Time  `json:"createdAt"`
-	UpdatedAt time.Time  `json:"updatedAt"`
+	Note             string     `gorm:"type:text" json:"note"`
+	CreatedBy        string     `gorm:"type:varchar(64)" json:"createdBy"`
+	CreatedAt        time.Time  `json:"createdAt"`
+	UpdatedAt        time.Time  `json:"updatedAt"`
 }
 
 // Grant 域级授权矩阵（主体=用户组/用户 × 角色=所有者/可编辑/可查看）。
@@ -627,6 +627,30 @@ type StructureCheck struct {
 
 func (StructureCheck) TableName() string { return "ontology_structure_checks" }
 
+// StructureDriftEvent is an active, query-blocking source-schema incompatibility.
+// Observation history is kept in StructureCheck; this row carries its lifecycle
+// until the source is restored or a new published model no longer uses the path.
+type StructureDriftEvent struct {
+	ID           string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID     uint64     `gorm:"index:idx_ont_structure_drift_tenant_status;uniqueIndex:idx_ont_structure_drift_fingerprint,priority:1" json:"tenantId"`
+	Fingerprint  string     `gorm:"type:varchar(64);uniqueIndex:idx_ont_structure_drift_fingerprint,priority:2" json:"-"`
+	ConnectionID string     `gorm:"type:varchar(36);index:idx_ont_structure_drift_connection_status" json:"connectionId"`
+	AttributeID  string     `gorm:"type:varchar(36);index:idx_ont_structure_drift_attribute_status" json:"attributeId"`
+	ObjectID     string     `gorm:"type:varchar(36)" json:"objectId"`
+	SourcePath   string     `gorm:"type:varchar(512)" json:"sourcePath"`
+	ExpectedType string     `gorm:"type:varchar(128)" json:"expectedType,omitempty"`
+	DriftType    string     `gorm:"type:varchar(32)" json:"driftType"`
+	BaselineHash string     `gorm:"type:varchar(64)" json:"baselineHash"`
+	Status       string     `gorm:"type:varchar(16);index:idx_ont_structure_drift_tenant_status,priority:2;index:idx_ont_structure_drift_connection_status,priority:3;index:idx_ont_structure_drift_attribute_status,priority:3" json:"status"`
+	FirstSeenAt  time.Time  `json:"firstSeenAt"`
+	LastSeenAt   time.Time  `json:"lastSeenAt"`
+	ResolvedAt   *time.Time `json:"resolvedAt,omitempty"`
+	ResolvedBy   string     `gorm:"type:varchar(64)" json:"resolvedBy,omitempty"`
+	Resolution   string     `gorm:"type:varchar(32)" json:"resolution,omitempty"`
+}
+
+func (StructureDriftEvent) TableName() string { return "ontology_structure_drift_events" }
+
 // TableName 显式表名。
 func (Connection) TableName() string { return "ontology_connections" }
 
@@ -686,9 +710,9 @@ func (SimulationWorld) TableName() string { return "simulation_worlds" }
 
 // WorldConfig 世界配置(克隆样本量/tick 粒度/KPI 定义)。
 type WorldConfig struct {
-	TickMinutes     int        `json:"tickMinutes"`     // 1 tick = 多少分钟模拟时间
-	SamplePerObject int        `json:"samplePerObject"` // 每对象克隆实体上限(≤50)
-	Kpis            []WorldKpi `json:"kpis"`            // 场景 KPI 定义
+	TickMinutes     int        `json:"tickMinutes"`      // 1 tick = 多少分钟模拟时间
+	SamplePerObject int        `json:"samplePerObject"`  // 每对象克隆实体上限(≤50)
+	Kpis            []WorldKpi `json:"kpis"`             // 场景 KPI 定义
 	Origin          string     `json:"origin,omitempty"` // 创建来源:agent-sim=智能体一次性 what-if 世界(新建时自动归档同域上一个)
 }
 
@@ -711,7 +735,7 @@ type WorldKpi struct {
 // gt/gte/lt/lte 做数值比较(任一侧不可数值则视为不匹配)。
 type WorldKpiFilter struct {
 	Attr  string `json:"attr"`
-	Op    string `json:"op"`   // equals|notEquals|gt|gte|lt|lte
+	Op    string `json:"op"` // equals|notEquals|gt|gte|lt|lte
 	Value string `json:"value"`
 }
 

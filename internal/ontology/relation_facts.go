@@ -82,6 +82,9 @@ func (e *Engine) QueryRelationFacts(ctx context.Context, tenantID uint64, userID
 			toAttrs[i].ObjectID = to.ID
 		}
 	}
+	if err := e.guardPublishedStructureDrift(ctx, tenantID, view, []string{from.ID, to.ID}); err != nil {
+		return nil, err
+	}
 
 	type link struct {
 		source Attribute

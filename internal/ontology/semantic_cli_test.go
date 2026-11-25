@@ -22,8 +22,9 @@ import (
 )
 
 type semClient struct {
-	base  string
-	token string
+	base   string
+	token  string
+	tenant string
 }
 
 func (c semClient) call(method, path string, body any, out any) error {
@@ -44,6 +45,10 @@ func (c semClient) call(method, path string, body any, out any) error {
 	req.Header.Set("Content-Type", "application/json")
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	// 受众空间语义:WEKNORA_TENANT_ID → X-Tenant-ID(与 import_dataset.py 一致)。
+	if c.tenant != "" {
+		req.Header.Set("X-Tenant-ID", c.tenant)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -81,7 +86,7 @@ func TestSemanticMetricsCLI(t *testing.T) {
 		}
 		t.Skip("需要 WEKNORA_TOKEN/WEKNORA_USER+PASS 与 SEM_DOMAIN(make verify-metrics)")
 	}
-	c := semClient{base: base, token: token}
+	c := semClient{base: base, token: token, tenant: os.Getenv("WEKNORA_TENANT_ID")}
 
 	var domains []struct {
 		ID   string `json:"id"`

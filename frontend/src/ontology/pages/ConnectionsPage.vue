@@ -135,6 +135,13 @@
                             {{ binding.objectName }}.{{ binding.attributeName }}
                         </t-tag>
                     </div>
+                    <div v-if="structureDrifts.some((event) => event.status === 'active')" class="cn-stale cn-stale--inline">
+                        <strong>{{ t('kg.conn.driftQueriesBlocked') }}</strong>
+                        <div v-for="event in structureDrifts.filter((item) => item.status === 'active')" :key="event.id" class="cn-check-history__row">
+                            <span>{{ event.sourcePath }}</span>
+                            <span>{{ t(`kg.conn.driftType.${event.driftType}`) }}</span>
+                        </div>
+                    </div>
                     <h4 class="cn-sectitle">{{ t('kg.conn.checkHistory') }}</h4>
                     <div v-if="structureChecks.length" class="cn-check-history">
                         <div v-for="check in structureChecks" :key="check.id" class="cn-check-history__row">
@@ -368,6 +375,7 @@ const opVisible = ref(false)
 const opStage = ref('')
 const opPct = ref(0)
 const structureChecks = ref<api.StructureCheck[]>([])
+const structureDrifts = ref<api.StructureDriftEvent[]>([])
 
 const kindChips = computed(() => [
     { value: '', label: t('kg.chips.all') },
@@ -549,8 +557,15 @@ function openDetail(c: Connection) {
     scopeTables.value = (c.tableMeta || []).filter((tm) => tm.mapped).map((tm) => tm.name)
     detailVisible.value = true
     structureChecks.value = []
+    structureDrifts.value = []
     if (c.kind === 'db') {
-        api.listStructureChecks(c.id).then((rows) => { structureChecks.value = rows }).catch(() => { structureChecks.value = [] })
+        Promise.all([api.listStructureChecks(c.id), api.listStructureDrifts(c.id)]).then(([checks, drifts]) => {
+            structureChecks.value = checks
+            structureDrifts.value = drifts
+        }).catch(() => {
+            structureChecks.value = []
+            structureDrifts.value = []
+        })
     }
 }
 
@@ -672,6 +687,7 @@ async function runStages(id: string, refreshOp: () => Promise<{ connection: Conn
                 diffSummary.value = t('kg.conn.diffSummary', { s: r.diff.summary })
                 diffNeedsFix.value = r.diff.needsFix
                 structureChecks.value = await api.listStructureChecks(id)
+                structureDrifts.value = await api.listStructureDrifts(id)
                 if (r.diff.needsFix) {
                     staleHint.value = t('kg.conn.staleHint')
                     MessagePlugin.warning(staleHint.value)

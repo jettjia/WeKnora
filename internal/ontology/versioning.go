@@ -750,6 +750,12 @@ func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog
 		return result, nil
 	}
 	result.Version, result.Hash, result.Published = version.Version, version.ContentHash, true
+	var publishedState elementState
+	if err := json.Unmarshal(version.Snapshot, &publishedState); err != nil {
+		logger.Warnf(ctx, "[ontology][drift] published snapshot decode failed; active events remain blocked version=%s", version.ID)
+	} else if err := e.resolveRepublishedStructureDrifts(ctx, tenantID, &publishedState, userID); err != nil {
+		logger.Warnf(ctx, "[ontology][drift] resolve republished bindings failed; active events remain blocked version=%s: %v", version.ID, err)
+	}
 	// P0-B2:本次请求携带的确认指纹按发布前工作区哈希落库,同快照重发布不再重复索要。
 	if len(acknowledged) > 0 {
 		if ackErr := e.repo.RecordWarningAcks(ctx, tenantID, ackKey, userID, acknowledged); ackErr != nil {

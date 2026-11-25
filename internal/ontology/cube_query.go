@@ -203,6 +203,14 @@ func (e *Engine) executeCubeBusinessQuery(ctx context.Context, tenantID uint64, 
 	if err != nil {
 		return nil, err
 	}
+	involvedObjectIDs := make([]string, 0, len(plan.involved))
+	for objectID := range plan.involved {
+		involvedObjectIDs = append(involvedObjectIDs, objectID)
+	}
+	sort.Strings(involvedObjectIDs)
+	if err := e.guardPublishedStructureDrift(ctx, tenantID, view, involvedObjectIDs); err != nil {
+		return nil, err
+	}
 	if e.cube.loader == nil {
 		return nil, problem(&QueryProblem{
 			Class: ProblemUpstream, Code: "execution_unconfigured",

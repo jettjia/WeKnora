@@ -369,6 +369,9 @@ func (e *Engine) queryPublishedView(ctx context.Context, tenantID uint64, userID
 			attrs[i].ObjectID = target.ID
 		}
 	}
+	if err := e.guardPublishedStructureDrift(ctx, tenantID, view, []string{target.ID}); err != nil {
+		return nil, err
+	}
 	if attr, blocked := unmaskedPIIAttribute(attrs); blocked {
 		return nil, invalidInput("对象「%s」包含未脱敏敏感属性「%s」：请先在治理页设置掩码/哈希并重新发布后再查询；受治理问数不会返回明文敏感值", target.Name, attr.Name)
 	}

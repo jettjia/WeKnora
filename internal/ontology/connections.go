@@ -3,9 +3,7 @@ package ontology
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/csv"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -96,6 +94,8 @@ type StructureAffectedBinding struct {
 	AttributeName string `json:"attributeName"`
 	ObjectID      string `json:"objectId"`
 	ObjectName    string `json:"objectName"`
+	SourcePath    string `json:"sourcePath"`
+	ExpectedType  string `json:"expectedType,omitempty"`
 	Reason        string `json:"reason"`
 }
 
@@ -322,6 +322,7 @@ func (e *Engine) inspectStructure(ctx context.Context, tenantID uint64, userID, 
 	if err != nil {
 		return nil, nil, err
 	}
+	baselineHash := structureSnapshotDigest(c.StructureSnapshot)
 	var snap []SnapshotTable
 	switch c.Kind {
 	case ConnKindDB:
@@ -406,7 +407,7 @@ func (e *Engine) inspectStructure(ctx context.Context, tenantID uint64, userID, 
 	diff.Withheld = withheld
 	if c.Kind == ConnKindDB {
 		if err := e.attachAffectedBindings(ctx, tenantID, c, diff); err != nil {
-			logger.Warnf(ctx, "[ontology] structure diff impact lookup failed connection=%s: %v", c.ID, err)
+			return nil, nil, fmt.Errorf("计算结构变化影响范围失败，巡检结果未确认: %w", err)
 		}
 	}
 	if len(withheld) > 0 {
@@ -415,10 +416,15 @@ func (e *Engine) inspectStructure(ctx context.Context, tenantID uint64, userID, 
 	}
 	raw, _ := json.Marshal(snap)
 	if c.Kind == ConnKindDB {
-		hash := sha256.Sum256(raw)
 		diffRaw, _ := json.Marshal(diff)
 		check := StructureCheck{ID: newID(), TenantID: tenantID, ConnectionID: c.ID, CheckedBy: userID,
-			CheckedAt: time.Now().UTC(), SnapshotHash: hex.EncodeToString(hash[:]), Status: "ok", Diff: diffRaw}
+			CheckedAt: time.Now().UTC(), SnapshotHash: structureSnapshotDigest(raw), Status: "ok", Diff: diffRaw}
+		persistCheckAndDrifts := func(tx *gorm.DB) error {
+			if err := tx.Create(&check).Error; err != nil {
+				return err
+			}
+			return e.syncStructureDriftEvents(ctx, tx, tenantID, c.ID, baselineHash, snap, diff, userID)
+		}
 		if adopt {
 			c.StructureSnapshot = raw
 			now := time.Now()
@@ -427,12 +433,12 @@ func (e *Engine) inspectStructure(ctx context.Context, tenantID uint64, userID, 
 				if err := tx.Save(c).Error; err != nil {
 					return err
 				}
-				return tx.Create(&check).Error
+				return persistCheckAndDrifts(tx)
 			}); err != nil {
 				return nil, nil, fmt.Errorf("保存结构快照及巡检记录失败: %w", err)
 			}
-		} else if err := e.repo.db.WithContext(ctx).Create(&check).Error; err != nil {
-			return nil, nil, fmt.Errorf("保存结构巡检记录失败: %w", err)
+		} else if err := e.repo.db.WithContext(ctx).Transaction(persistCheckAndDrifts); err != nil {
+			return nil, nil, fmt.Errorf("保存结构巡检和漂移事件失败: %w", err)
 		}
 	} else if adopt {
 		c.StructureSnapshot = raw
@@ -630,6 +636,27 @@ func (e *Engine) attachAffectedBindings(ctx context.Context, tenantID uint64, co
 	for _, obj := range objects {
 		objectNames[obj.ID] = obj.Name
 	}
+	// The workspace may already contain un-published edits. Include the latest
+	// immutable release too, otherwise a drift affecting its old binding could
+	// be missed after an editor changes the draft.
+	publishedRaw, err := e.repo.latestVersionSnapshot(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if len(publishedRaw) > 0 {
+		var published elementState
+		if err := json.Unmarshal(publishedRaw, &published); err != nil {
+			return fmt.Errorf("load published bindings for schema impact: %w", err)
+		}
+		for _, attr := range published.Attributes {
+			attrs = append(attrs, attr)
+		}
+		for _, obj := range published.Objects {
+			if objectNames[obj.ID] == "" {
+				objectNames[obj.ID] = obj.Name
+			}
+		}
+	}
 	removedTables := map[string]bool{}
 	for _, name := range diff.Removed {
 		parts := strings.Split(name, ".")
@@ -650,6 +677,7 @@ func (e *Engine) attachAffectedBindings(ctx context.Context, tenantID uint64, co
 			changedColumns[path[len(path)-2]+"."+path[len(path)-1]] = true
 		}
 	}
+	seen := map[string]bool{}
 	for _, attr := range attrs {
 		parts := strings.SplitN(attr.Bind, ".", 3)
 		if len(parts) != 3 || parts[0] != conn.Name {
@@ -665,9 +693,15 @@ func (e *Engine) attachAffectedBindings(ctx context.Context, tenantID uint64, co
 			reason = "column_type_changed"
 		}
 		if reason != "" {
+			expectedType, _ := structureColumnType(conn.StructureSnapshot, parts[1], parts[2])
+			key := attr.ID + "\x00" + attr.Bind
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
 			diff.AffectedBindings = append(diff.AffectedBindings, StructureAffectedBinding{
 				AttributeID: attr.ID, AttributeName: attr.Name, ObjectID: attr.ObjectID,
-				ObjectName: objectNames[attr.ObjectID], Reason: reason,
+				ObjectName: objectNames[attr.ObjectID], SourcePath: attr.Bind, ExpectedType: expectedType, Reason: reason,
 			})
 		}
 	}
@@ -675,9 +709,33 @@ func (e *Engine) attachAffectedBindings(ctx context.Context, tenantID uint64, co
 		if diff.AffectedBindings[i].ObjectID != diff.AffectedBindings[j].ObjectID {
 			return diff.AffectedBindings[i].ObjectID < diff.AffectedBindings[j].ObjectID
 		}
-		return diff.AffectedBindings[i].AttributeID < diff.AffectedBindings[j].AttributeID
+		if diff.AffectedBindings[i].AttributeID != diff.AffectedBindings[j].AttributeID {
+			return diff.AffectedBindings[i].AttributeID < diff.AffectedBindings[j].AttributeID
+		}
+		return diff.AffectedBindings[i].SourcePath < diff.AffectedBindings[j].SourcePath
 	})
 	return nil
+}
+
+func structureColumnType(raw types.JSON, tableName, columnName string) (string, bool) {
+	var tables []SnapshotTable
+	if len(raw) == 0 || json.Unmarshal(raw, &tables) != nil {
+		return "", false
+	}
+	var found string
+	count := 0
+	for _, table := range tables {
+		if table.Name != tableName {
+			continue
+		}
+		for _, column := range table.Columns {
+			if column.Name == columnName {
+				found = column.DataType
+				count++
+			}
+		}
+	}
+	return found, count == 1
 }
 
 // ListStructureChecks returns the most recent manual schema inspections for a
