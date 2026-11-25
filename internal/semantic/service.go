@@ -764,7 +764,13 @@ func (e *Engine) Publish(
 		e.markPublishFailed(ctx, m, err.Error())
 		return nil, err
 	}
-	pubCtx, cancel := context.WithTimeout(ctx, e.cfg.PublishTimeout)
+	// Cube hybrid mode rejects identity-less tokens. Publish verification is a
+	// trusted server-side compile poll after the admin-only route has passed,
+	// so use the built-in operator group instead of the caller's data groups.
+	verifyCtx := cubeclient.WithSecurityContext(ctx, cubeclient.SecurityContext{
+		Sub: userID, TenantID: tenant, Groups: []string{AdminGroup},
+	})
+	pubCtx, cancel := context.WithTimeout(verifyCtx, e.cfg.PublishTimeout)
 	defer cancel()
 	if e.client == nil {
 		e.markPublishFailed(ctx, m, "cube client not configured")

@@ -62,10 +62,17 @@ function configureHybrid(runtime, {
   // Legacy repository is bound once: the deployment's publisher writes files
   // in place, and FileRepository re-reads them per compilation. Only the image
   // has @cubejs-backend/shared, so the default is resolved lazily here.
+  // FileRepository resolves paths against process.cwd(), while deployments
+  // naturally configure an absolute CUBE_MODEL_DIR. Convert it to a path
+  // relative to the Cube working directory, otherwise /cube/conf/model becomes
+  // /cube/conf/cube/conf/model and the repository sees an empty directory.
+  const configuredModelDir = env.CUBE_MODEL_DIR || '/cube/conf/model';
+  const legacyModelDir = require('node:path').isAbsolute(configuredModelDir)
+    ? require('node:path').relative(process.cwd(), configuredModelDir)
+    : configuredModelDir;
   const legacyRepo = legacyRepository
     ? legacyRepository()
-    : new (require('@cubejs-backend/shared').FileRepository)(
-      env.CUBE_MODEL_DIR || '/cube/conf/model');
+    : new (require('@cubejs-backend/shared').FileRepository)(legacyModelDir);
 
   // Admitted material lives only here, keyed by the exact frozen context the
   // governed branch attached. Legacy contexts never enter this map.
