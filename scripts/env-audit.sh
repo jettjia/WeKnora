@@ -4,8 +4,10 @@
 # 代码里存在但模板零记载的开关,会让"照文档部署"的生产环境静默失去配置能力
 # (实例:ONTOLOGY_CUBE_ENABLE 与 CUBE_ENABLE 是两个开关,漏配前者=本体问数整体不注册)。
 #
-# 用法: scripts/env-audit.sh [deployed.env ...]
-# 退出码: 0=一致; 1=存在未记载开关(发布阻塞)
+# 用法: scripts/env-audit.sh [--require-sem] [deployed.env ...]
+#   --require-sem: 部署验收(A3)额外断言给定 .env 中四个 SEM 闸门显式配置
+#   且 SEM_GATE/NO_SILENT_ZERO/BASELINE=true(PROFILE 按需)。缺任一 → FAIL。
+# 退出码: 0=一致; 1=存在未记载开关或 SEM 断言未过(发布阻塞)
 # 白名单: 脚本内 ALLOWLIST 追加确意不入模板的变量(测试专用等)。
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -88,15 +90,50 @@ while IFS= read -r v; do
   fi
 done < <(code_vars)
 
+# 参数解析:--require-sem 是旗标,其余全是 deployed.env 路径。
+REQUIRE_SEM=0
+ENV_FILES=()
+for a in "$@"; do
+  if [ "$a" = "--require-sem" ]; then REQUIRE_SEM=1; else ENV_FILES+=("$a"); fi
+done
+
+# 2.5) A3 部署验收:SEM 闸门必须显式入档(2026-11-24 教训:运行实例无 SEM
+# 开关时"验收通过"会掩盖闸门全关——见 release-test-matrix.md #9)。
+if [ "$REQUIRE_SEM" -eq 1 ]; then
+  if [ "${#ENV_FILES[@]}" -eq 0 ]; then
+    echo "RESULT: FAIL — --require-sem 需要至少一个 deployed.env 参数"
+    exit 1
+  fi
+  echo "== A3: SEM 闸门显式配置断言 =="
+  SEM_FAIL=0
+  for f in "${ENV_FILES[@]}"; do
+    [ -f "$f" ] || continue
+    for key in ONTOLOGY_SEM_GATE ONTOLOGY_SEM_NO_SILENT_ZERO ONTOLOGY_SEM_BASELINE; do
+      # 匹配 KEY=value 或 export KEY=value(忽略注释行),取最后一个赋值。
+      val=$(grep -E "^[[:space:]]*(export[[:space:]]+)?${key}=" "$f" | tail -1 \
+            | sed -E "s/^[^=]*=//" | tr -d '"' | tr "[:upper:]" "[:lower:]")
+      if [ "$val" != "true" ]; then
+        echo "  SEM-FAIL  $f: ${key} 未显式配置为 true(实际: ${val:-未配置})"
+        SEM_FAIL=$((SEM_FAIL + 1))
+      fi
+    done
+  done
+  if [ "$SEM_FAIL" -gt 0 ]; then
+    echo "RESULT: FAIL — $SEM_FAIL 项 SEM 闸门未开(可证伪性闸门是生产验收底线)"
+    exit 1
+  fi
+  echo "  SEM OK — GATE/NO_SILENT_ZERO/BASELINE 均显式为 true"
+fi
+
 # 3) 可选:部署侧 .env 里配了但代码不读的键(拼错/过期提醒,仅 WARN)。
-if [ $# -gt 0 ]; then
+if [ "${#ENV_FILES[@]}" -gt 0 ]; then
   echo "== 部署侧配置了但代码不读取的键(仅提醒) =="
   while IFS= read -r k; do
     [ -z "$k" ] && continue
     if ! code_vars | grep -qx "$k"; then
-      echo "  UNKNOWN  $k  (in $1)"
+      echo "  UNKNOWN  $k  (in ${ENV_FILES[0]})"
     fi
-  done < <(sed -E 's/^\s*export\s+//; s/=.*//' "$1" | grep -E '^[A-Z][A-Z0-9_]+$' | sort -u)
+  done < <(sed -E 's/^\s*export\s+//; s/=.*//' "${ENV_FILES[0]}" | grep -E '^[A-Z][A-Z0-9_]+$' | sort -u)
 fi
 
 if [ "$MISSING" -gt 0 ]; then

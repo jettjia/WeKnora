@@ -69,3 +69,19 @@
 | 六 | 4 并发会话×2 轮治理查询：8/8 200，P95=2.81s，无串扰 | ✅ |
 
 **裁决：6/6 幕通过。** 过程新证：四眼原则(申请人≠审批人)真实生效；受治理写回端到端(含审批、源库落库、审计留痕、还原)首次完整验证。
+
+## G. 路线图落地状态（2026-11-25，平台侧开发 + 离线验证）
+
+> 依据:`weknora-ontology-overall-improvement-plan-2026-11-24.md`。状态口径:代码与离线测试完成 ≠ 运行环境实测完成,后者单列。
+
+| 项 | 交付 | 状态 |
+|---|---|---|
+| P0-A 漂移保护 | 4cf513ded:000038 事件表 + 对象级 fail-closed 门禁(Cube/DB读/关系/CQ)+ 双解除路径 + 前端;effff3010:巡检开关入档 | ✅ 代码+单测;**待环境实测**:列删除→5min内事件→受影响查询拒绝 |
+| P0-B1 固定题集 | odoo-erp/core-questions.json:13 题(9正例×7能力类别 + 4负例),预期值人工核定、口径与依据入档 | ✅ 题集+schema测试;**待真实 agent 首跑** |
+| P0-B2 负例与回归 | run_acceptance.py:失败类别标签([数值]/[口径]/[工具]/[拒答]…)、refusal_required 断言、只读 SQL 验证器(DEMO_MYSQL_CONTAINER,未配置自动跳过)、五维回归报告(数值/口径/负例捕获/拒答正确率+p50/p95+系统/业务失败分列);13 个新单测 | ✅ 代码+离线测试;**待首跑入基线** |
+| P1-A 延迟治理 | 回归报告已输出 p50/p95(固定条件记录前提已具备) | ◐ 测量能力就绪;优化待 B1 首跑基线后按证据进行 |
+| P1-B 运营收口 | env-audit.sh --require-sem:部署 .env 的 SEM 闸门显式断言(A3 机制项收口,T1-T4 用例验证) | ◐ A3 ✅;独立恢复重放仍待运维窗口 |
+| P2-A 泛化第一步 | irrule_boundary_test.go:守卫测试,断言 ir_rule/domain_force 只存在于 irrule.go 适配器,渗入 query/cube/db_read/published_view/cube_admission 即 FAIL | ✅ 守卫已入 CI;跨数据集矩阵待新数据集 |
+| P2-B GraphRAG 门槛 | odoo-erp/graphrag-eval.json 对照题集(D纯RAG/M多跳/F融合×6题),复用 --spec 机制可跑 | ◐ 题集就绪;收益测量待运行环境,阈值见文件 caliber_notes |
+
+**遗留(非阻塞)**:P1-B 独立恢复重放、P2-A 跨数据集矩阵、P2-B 收益实测均需运行环境/运维窗口;B1 首跑与 P0-A 漂移实测需 `run_acceptance.py odoo-erp --spec core-questions.json --no-import` 及注入式巡检验证,跑完后回填本表。
