@@ -2,6 +2,8 @@ package ontology
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -70,4 +72,40 @@ func TestPublishedSnapshotWithLegacyTypesRenders(t *testing.T) {
 	require.NoError(t, err, "legacy spellings must not degrade the projection")
 	require.NotEmpty(t, payload)
 	require.NotEmpty(t, domains)
+}
+
+// Bug #12: app desired generation and engine fence can diverge after fixture
+// recovery. A plain retry replays the stale generation and remains 409 forever.
+func TestRetryProjectionRealignsDivergedEngineFence(t *testing.T) {
+	eng, repo, st := publishedTestEngine(t)
+	ctx := context.Background()
+	version := publishedTestVersion(t, repo, st, "v-realign-1")
+	_, payload, err := renderPublishedProjection(version)
+	require.NoError(t, err)
+
+	const divergedGeneration = 23
+	fake := &projectionFake{current: ProjectionReceipt{
+		Key: projectionKey(publishedTestTenant), Generation: divergedGeneration,
+		VersionID: "engine-old", Version: "v1.5.17", SnapshotHash: "old", PayloadHash: "old",
+	}}
+	srv := httptest.NewServer(http.HandlerFunc(fake.serve))
+	t.Cleanup(srv.Close)
+	eng.ec = NewEngineClient(srv.URL, 5*time.Second)
+
+	require.NoError(t, repo.db.WithContext(ctx).Create(&ProjectionState{
+		TenantID: publishedTestTenant, Key: projectionKey(publishedTestTenant), Generation: 21,
+		VersionID: version.ID, Version: version.Version, SnapshotHash: version.ContentHash,
+		PayloadHash: payload, Status: "degraded", ErrorCode: "conflict", UpdatedAt: time.Now(),
+	}).Error)
+
+	state, err := eng.RetryProjection(ctx, publishedTestTenant)
+	require.NoError(t, err)
+	require.Equal(t, "synced", state.Status)
+	require.EqualValues(t, divergedGeneration+1, state.Generation)
+	require.EqualValues(t, state.Generation, state.ConfirmedGeneration)
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	require.Len(t, fake.packages, 1)
+	require.EqualValues(t, divergedGeneration+1, fake.packages[0].Generation)
+	require.Equal(t, version.ID, fake.packages[0].VersionID)
 }

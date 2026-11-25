@@ -223,10 +223,12 @@ make run-test-app 仍可用于宿主机直跑。
 **修复**（已提交代码，`structure_drift_events.go` + `connections.go`）：ExpectedType 改取**属性声明的规范类型**（CanonicalAttrType，稳定锚）；建事件=凡 diff 判定受影响即建（fail-closed）；解除=源观测回声明类型单条判据（matchesOwn）。删除 proven/baseline 全部摆动判据。
 **验证**：单测全绿（含昨日 TestRestoreAfterAdopted 回归 + 新增 TestReDriftAfterFullCycleStillDetected）；活体 6/6（基线/注入事件/门禁拦截/隔离/单刷解除/恢复查询）+ 四段循环（漂移→恢复→再漂移→终恢复）全绿；全量回归 535s 通过；修复后 B1/B2 复跑 13/13。
 
-### Bug #12（高·未修复，平台侧排期）：投影台账与引擎投影存储 generation 无共享真源
+### Bug #12（高·已修复）：投影台账与引擎投影存储 generation 分叉后永久 409
 
 **发现方式**：重放过程中投影持续 degraded/conflict；引擎库 generation=23(v1.5.17) 与 app 台账 gen 19/21/23(v1.4.x) **各自推进形成分叉**，`/published/replace` 永久 409，自动重试无效，**无任何自愈/对账路径**。
-**现场恢复**：手工将引擎库 10001 降为 18 后 retry 即 synced（引擎侧为可重建派生缓存）。**根治建议**：RetryProjection 遇 conflict 时读引擎当前 generation 并以 max+1 重推（把引擎当对账真源），或提供管理员级 reset-fence 端点 + runbook 补该故障条目。
+**现场恢复**：手工将引擎库 10001 降为 18 后 retry 即 synced（引擎侧为可重建派生缓存）。
+**修复（2026-11-25 复核后实现）**：`RetryProjection` 对 `degraded/conflict` 先读引擎 `/published/status` 的当前 receipt；若 key 一致且引擎 generation 不低于 app 台账，则在版本事务/CAS 中把同一发布意图推进到 `engine_generation + 1` 后重推。引擎仍是可重建派生存储，不人工降 fence；读取不到引擎时保持原 conflict/降级路径，不引入误推进。
+**验证**：新增 `TestRetryProjectionRealignsDivergedEngineFence`（引擎 gen=23、app gen=21 → retry 后推送 gen=24 并 synced）；Projection/Published 相关回归 108s 全绿。运行路径：`POST /projection/retry` 或投影自愈调度。
 **教训**：K 组验收只覆盖"投影正常"路径，**发布→投影冲突→查询 403 的级联**是真实生产故障形态，验收矩阵应加该场景。
 
 ### 环境遗留（测试方申报）

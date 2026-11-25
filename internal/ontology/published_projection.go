@@ -32,6 +32,13 @@ func firstProjection(db *gorm.DB, tenantID uint64, st *ProjectionState) error {
 // setProjectionIntent is called inside the version transaction, never after
 // its commit. The row lock/CAS serializes release order across app instances.
 func (r *Repository) setProjectionIntent(ctx context.Context, v *Version) (*ProjectionState, error) {
+	return r.setProjectionIntentAtOrAfter(ctx, v, 0)
+}
+
+// setProjectionIntentAtOrAfter reuses the locked durable intent to advance to a
+// generation above an observed engine fence. It is still called inside a
+// version transaction; the CAS keeps concurrent releases from overwriting it.
+func (r *Repository) setProjectionIntentAtOrAfter(ctx context.Context, v *Version, generationFloor int64) (*ProjectionState, error) {
 	initial := ProjectionState{TenantID: v.TenantID, Key: projectionKey(v.TenantID), Status: "pending"}
 	if err := r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&initial).Error; err != nil {
 		return nil, err
@@ -41,6 +48,9 @@ func (r *Repository) setProjectionIntent(ctx context.Context, v *Version) (*Proj
 		return nil, err
 	}
 	generation := state.Generation + 1
+	if generationFloor > generation {
+		generation = generationFloor + 1
+	}
 	if generation <= 0 {
 		return nil, invalidInput("投影序号已超出范围")
 	}
@@ -217,8 +227,42 @@ func (e *Engine) ProjectionStatus(ctx context.Context, tenantID uint64) (*Projec
 	return e.projectionState(ctx, tenantID)
 }
 
+// realignProjectionIntent recovers from a durable desired-generation that has
+// fallen behind the engine fence. The engine is a rebuildable derived store,
+// but its status receipt is the only live authority for its fence. A conflict
+// retry therefore reads that receipt and advances the same release to a fresh
+// generation above it, instead of replaying a permanently rejected number.
+func (e *Engine) realignProjectionIntent(ctx context.Context, state *ProjectionState) (*ProjectionState, bool, error) {
+	if state.Status != "degraded" || state.ErrorCode != "conflict" {
+		return state, false, nil
+	}
+	remote, err := e.ec.PublishedStatus(ctx, state.Key)
+	if err != nil || remote == nil || remote.Key != state.Key || remote.Generation <= 0 || remote.Generation < state.Generation {
+		// Keep the original conflict for normal retry handling/status reporting.
+		return state, false, nil
+	}
+	version, err := e.repo.GetVersion(ctx, state.TenantID, state.VersionID)
+	if err != nil {
+		return nil, true, err
+	}
+	var next *ProjectionState
+	err = e.repo.versionTransaction(ctx, func(r *Repository) error {
+		var txErr error
+		next, txErr = r.setProjectionIntentAtOrAfter(ctx, version, remote.Generation)
+		return txErr
+	})
+	if err != nil {
+		return nil, true, err
+	}
+	return next, true, nil
+}
+
 func (e *Engine) RetryProjection(ctx context.Context, tenantID uint64) (*ProjectionState, error) {
 	state, err := e.ensureProjectionIntent(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	state, _, err = e.realignProjectionIntent(ctx, state)
 	if err != nil {
 		return nil, err
 	}
