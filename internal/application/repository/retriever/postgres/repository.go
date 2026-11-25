@@ -35,11 +35,49 @@ type pgRepository struct {
 	buildHNSWIndex func(dimension int)
 }
 
+// ensureEmbeddingsSchema creates the halfvec embeddings table when missing.
+// App AutoMigrate does not own this table (halfvec/bm25 are ParadeDB-specific),
+// so deployments that skipped the init SQL previously failed every KB write
+// with "relation embeddings does not exist". Fail-soft: on engines without the
+// halfvec type the CREATE fails and only a warning is logged, matching the
+// previous behaviour where the table had to be provisioned out of band.
+func (g *pgRepository) ensureEmbeddingsSchema(ctx context.Context) {
+	const ddl = `CREATE TABLE IF NOT EXISTS embeddings (
+		id SERIAL PRIMARY KEY,
+		created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+		updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+		source_id VARCHAR(64) NOT NULL,
+		source_type INTEGER NOT NULL,
+		chunk_id VARCHAR(64),
+		knowledge_id VARCHAR(64),
+		knowledge_base_id VARCHAR(64),
+		tag_id VARCHAR(64),
+		content TEXT,
+		dimension INTEGER NOT NULL,
+		embedding halfvec,
+		is_enabled BOOLEAN DEFAULT true
+	)`
+	if err := g.db.WithContext(ctx).Exec(ddl).Error; err != nil {
+		logger.GetLogger(ctx).Warnf("[Postgres] ensure embeddings table skipped (halfvec engine required): %v", err)
+		return
+	}
+	for _, idx := range []string{
+		"CREATE UNIQUE INDEX IF NOT EXISTS embeddings_unique_source ON embeddings(source_id, source_type)",
+		"CREATE INDEX IF NOT EXISTS idx_embeddings_knowledge_id ON embeddings(knowledge_id)",
+		"CREATE INDEX IF NOT EXISTS idx_embeddings_chunk_id ON embeddings(chunk_id)",
+	} {
+		if err := g.db.WithContext(ctx).Exec(idx).Error; err != nil {
+			logger.GetLogger(ctx).Warnf("[Postgres] ensure embeddings index skipped: %v", err)
+		}
+	}
+}
+
 // NewPostgresRetrieveEngineRepository creates a new PostgreSQL retriever repository
 func NewPostgresRetrieveEngineRepository(db *gorm.DB) interfaces.RetrieveEngineRepository {
 	logger.GetLogger(context.Background()).Info("[Postgres] Initializing PostgreSQL retriever engine repository")
 	repo := &pgRepository{db: db, autoIndex: autoHNSWIndexEnabled()}
 	repo.buildHNSWIndex = repo.buildHNSWIndexInBackground
+	repo.ensureEmbeddingsSchema(context.Background())
 	return repo
 }
 

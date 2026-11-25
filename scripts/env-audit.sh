@@ -4,9 +4,12 @@
 # 代码里存在但模板零记载的开关,会让"照文档部署"的生产环境静默失去配置能力
 # (实例:ONTOLOGY_CUBE_ENABLE 与 CUBE_ENABLE 是两个开关,漏配前者=本体问数整体不注册)。
 #
-# 用法: scripts/env-audit.sh [--require-sem] [deployed.env ...]
+# 用法: scripts/env-audit.sh [--require-sem] [--require-critical] [deployed.env ...]
 #   --require-sem: 部署验收(A3)额外断言给定 .env 中四个 SEM 闸门显式配置
 #   且 SEM_GATE/NO_SILENT_ZERO/BASELINE=true(PROFILE 按需)。缺任一 → FAIL。
+#   --require-critical: 部署验收断言关键密钥/开关在 .env 中非空
+#   (2026-11-25 教训:缺 ONTOLOGY_CUBE_API_SECRET=治理查询全挂;
+#    缺 ONTOLOGY_SECRET_KEY=连接凭据不可解密,发布被拦)。
 # 退出码: 0=一致; 1=存在未记载开关或 SEM 断言未过(发布阻塞)
 # 白名单: 脚本内 ALLOWLIST 追加确意不入模板的变量(测试专用等)。
 set -euo pipefail
@@ -90,11 +93,16 @@ while IFS= read -r v; do
   fi
 done < <(code_vars)
 
-# 参数解析:--require-sem 是旗标,其余全是 deployed.env 路径。
+# 参数解析:--require-sem/--require-critical 是旗标,其余全是 deployed.env 路径。
 REQUIRE_SEM=0
+REQUIRE_CRITICAL=0
 ENV_FILES=()
 for a in "$@"; do
-  if [ "$a" = "--require-sem" ]; then REQUIRE_SEM=1; else ENV_FILES+=("$a"); fi
+  case "$a" in
+    --require-sem) REQUIRE_SEM=1 ;;
+    --require-critical) REQUIRE_CRITICAL=1 ;;
+    *) ENV_FILES+=("$a") ;;
+  esac
 done
 
 # 2.5) A3 部署验收:SEM 闸门必须显式入档(2026-11-24 教训:运行实例无 SEM
@@ -123,6 +131,38 @@ if [ "$REQUIRE_SEM" -eq 1 ]; then
     exit 1
   fi
   echo "  SEM OK — GATE/NO_SILENT_ZERO/BASELINE 均显式为 true"
+fi
+
+# 2.6) A3 扩展:关键密钥存在性断言(2026-11-25 独立测试栈排障教训)。
+if [ "$REQUIRE_CRITICAL" -eq 1 ]; then
+  if [ "${#ENV_FILES[@]}" -eq 0 ]; then
+    echo "RESULT: FAIL — --require-critical 需要至少一个 deployed.env 参数"
+    exit 1
+  fi
+  echo "== A3+: 关键密钥/开关存在性断言 =="
+  CRIT_FAIL=0
+  for f in "${ENV_FILES[@]}"; do
+    [ -f "$f" ] || continue
+    for key in ONTOLOGY_CUBE_API_SECRET ONTOLOGY_SECRET_KEY CUBEJS_API_SECRET CUBE_ONTOLOGY_ADMISSION_KEY JWT_SECRET; do
+      val=$(grep -E "^[[:space:]]*(export[[:space:]]+)?${key}=" "$f" | tail -1 | sed -E "s/^[^=]*=//" | tr -d '"' | tr -d "'" || true)
+      if [ -z "$val" ]; then
+        echo "  CRIT-FAIL  $f: ${key} 未配置或为空"
+        CRIT_FAIL=$((CRIT_FAIL + 1))
+      fi
+    done
+    # SYSTEM_AES_KEY 与 SYSTEM_SIGNING_KEY 二选一即可
+    aes=$(grep -E "^[[:space:]]*(export[[:space:]]+)?SYSTEM_AES_KEY=" "$f" | tail -1 | sed -E "s/^[^=]*=//" | tr -d '"' || true)
+    sign=$(grep -E "^[[:space:]]*(export[[:space:]]+)?SYSTEM_SIGNING_KEY=" "$f" | tail -1 | sed -E "s/^[^=]*=//" | tr -d '"' || true)
+    if [ -z "$aes" ] && [ -z "$sign" ]; then
+      echo "  CRIT-FAIL  $f: SYSTEM_AES_KEY / SYSTEM_SIGNING_KEY 均未配置(会话与签名链接将降级)"
+      CRIT_FAIL=$((CRIT_FAIL + 1))
+    fi
+  done
+  if [ "$CRIT_FAIL" -gt 0 ]; then
+    echo "RESULT: FAIL — $CRIT_FAIL 项关键密钥缺失(见 2026-11-25 release-test-matrix H 组排障 #2/#3)"
+    exit 1
+  fi
+  echo "  CRITICAL OK — 关键密钥全部非空"
 fi
 
 # 3) 可选:部署侧 .env 里配了但代码不读的键(拼错/过期提醒,仅 WARN)。
