@@ -956,7 +956,9 @@ export default {
       droppedWarning: '已儲存。以下工具由智慧體的其他設定控制，已從工具列表中移除：{names}',
       effectiveLabel: '最終啟用的工具',
       effectiveDesc: '根據當前設定計算，這是智慧代理儲存後實際能呼叫的工具集合',
-      effectiveEmpty: '當前沒有可用工具，智慧代理將退化為純模型問答'
+      effectiveEmpty: '當前沒有可用工具，智慧代理將退化為純模型問答',
+      kgDomainManaged: '隨關聯業務域自動生效，不可單獨勾選',
+      groupSim: '沙盤推演'
     },
     desc: {
       name: '為智慧代理設定一個易於識別的名稱',
@@ -1066,6 +1068,22 @@ export default {
       knowledge: '知識檢索',
       capability: '能力擴展',
       integration: '發布集成'
+    },
+    modeling: {
+      navLabel: '業務建模',
+      sectionDesc: '把業務建模中已發布的業務域交付給智慧體：檢索、問數、行動執行、建模（落草稿）能力隨綁定域自動生效',
+      bindLabel: '關聯業務域',
+      bindDesc: '域範圍即能力邊界：綁定域之外的物件與行動一律不可見、不可執行；建模產出全部進入草稿區，發布仍需人工評審',
+      modeAll: '全部業務域',
+      modeSelected: '指定業務域',
+      modeNone: '不綁定',
+      noneWarning: '未綁定業務域：智慧體將不具備本體檢索、問數、關係路徑與業務行動能力',
+      selectDomains: '選擇業務域',
+      selectDomainsDesc: '勾選要交付給智慧體的業務域；能力隨綁定域自動生效',
+      myDomains: '業務域（已發布）',
+      publishedTag: '已發布',
+      moduleDisabled: '業務建模未啟用（ONTOLOGY_ENABLE）',
+      noDomains: '暫無已發布內容的業務域——先到業務建模中建立並發布'
     }
   },
   agentStream: {

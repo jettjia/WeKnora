@@ -841,6 +841,17 @@ export default {
     hostApprovalDefault: {
       title: '既定の実行権限の承認',
       description: 'エージェントがファイルを削除するとき、またはワークスペースの外へ書き込むときに、毎回確認するかモデルに承認させるかを決めます。新しいチャットはここから始まり、今のチャットは入力欄の左で切り替えられます。'
+    },
+    license: {
+      title: 'ライセンス管理',
+      description: 'プライベートデプロイのライセンス状態と更新（システム管理者のみ）',
+      importTitle: 'ライセンスコードの投入',
+      importHint: 'ベンダー提供のライセンスコードを貼り付けると即時有効化。ロック中は .env での投入と再起動を使用してください',
+      importPlaceholder: 'ライセンスコード（base64 文字列）を貼り付け',
+      importAction: 'ライセンスを投入',
+      importSuccess: 'ライセンスの投入に成功しました',
+      importFailed: 'ライセンスの投入に失敗しました',
+      neverExpires: '無期限'
     }
   },
   webSearchSettings: {

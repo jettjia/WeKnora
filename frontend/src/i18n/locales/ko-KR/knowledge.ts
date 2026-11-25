@@ -1725,7 +1725,8 @@ export default {
       fromOrg: '공유 공간에서',
       sharedAt: '공유일시',
       lastUpdated: '마지막 업데이트'
-    }
+    },
+    channelPDS: 'Alibaba Cloud PDS'
   },
   imageAttr: {
     contain_text: {

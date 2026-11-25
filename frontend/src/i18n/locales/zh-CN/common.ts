@@ -635,6 +635,7 @@ export default {
     }
   },
   menu: {
+    knowledgeGraph: "业务建模",
     sessionInProgress: '会话进行中',
     sessionUnread: '有新回复',
     knowledgeBase: '知识库',
@@ -664,5 +665,27 @@ export default {
     myChats: '我的对话',
     apiChats: 'API 会话',
     noSessions: '暂无对话'
+  },
+  license: {
+    title: '系统未激活',
+    subtitle: '私有化部署授权校验未通过，功能暂不可用',
+    statusLabel: '当前状态',
+    customerLabel: '授权客户',
+    expiresLabel: '到期时间',
+    daysLeft: '剩余天数',
+    statusActive: '授权有效',
+    statusUnlicensed: '未导入授权码',
+    statusExpired: '授权已过期',
+    statusMachineMismatch: '授权码与本机不匹配',
+    statusClockRollback: '检测到系统时钟回拨',
+    statusMachineUnknown: '无法读取机器指纹',
+    statusNotYetValid: '授权尚未生效',
+    statusInvalid: '授权码无效',
+    howToTitle: '如何激活',
+    step1: '联系供应商，提供本机 machine-id 获取绑定该机器的授权码',
+    step2: '将授权码写入部署目录 .env：WEKNORA_LICENSE=<授权码>',
+    step3: '重启应用容器：docker compose up -d app',
+    retry: '我已导入，重新检查',
+    activated: '授权已生效，正在前往登录页'
   }
 }

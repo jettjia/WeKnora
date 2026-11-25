@@ -414,7 +414,8 @@ export default {
     allFilesSkippedNoEngine: 'All selected files were skipped due to no available parser engine',
     filesSkippedNoEngine: '{count} file(s) skipped due to no available parser engine',
     deleteSuccess: 'Knowledge deleted successfully!',
-    chunkLoadFailed: 'Failed to load chunks'
+    chunkLoadFailed: 'Failed to load chunks',
+    channelPDS: 'Alibaba Cloud PDS'
   },
   uploadConfirm: {
     imageEmbeddingModel: 'Image indexing embedding model',

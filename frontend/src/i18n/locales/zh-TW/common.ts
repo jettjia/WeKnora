@@ -635,6 +635,7 @@ export default {
     }
   },
   menu: {
+    knowledgeGraph: "業務建模",
     sessionInProgress: '會話進行中',
     sessionUnread: '有新回覆',
     knowledgeBase: '知識庫',
@@ -664,5 +665,27 @@ export default {
     myChats: '我的對話',
     apiChats: 'API 會話',
     noSessions: '暫無對話'
+  },
+  license: {
+    title: '系統未啟用',
+    subtitle: '私有化部署授權校驗未通過，功能暫不可用',
+    statusLabel: '目前狀態',
+    customerLabel: '授權客戶',
+    expiresLabel: '到期時間',
+    daysLeft: '剩餘天數',
+    statusActive: '授權有效',
+    statusUnlicensed: '未匯入授權碼',
+    statusExpired: '授權已過期',
+    statusMachineMismatch: '授權碼與本機不匹配',
+    statusClockRollback: '偵測到系統時鐘回撥',
+    statusMachineUnknown: '無法讀取機器指紋',
+    statusNotYetValid: '授權尚未生效',
+    statusInvalid: '授權碼無效',
+    howToTitle: '如何啟用',
+    step1: '聯絡供應商，提供本機 machine-id 取得綁定該機器的授權碼',
+    step2: '將授權碼寫入部署目錄 .env：WEKNORA_LICENSE=<授權碼>',
+    step3: '重啟應用容器：docker compose up -d app',
+    retry: '我已匯入，重新檢查',
+    activated: '授權已生效，正在前往登入頁'
   }
 }

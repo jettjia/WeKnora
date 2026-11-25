@@ -1725,7 +1725,8 @@ export default {
       fromOrg: 'Из пространства',
       sharedAt: 'Дата общего доступа',
       lastUpdated: 'Последнее обновление'
-    }
+    },
+    channelPDS: 'Alibaba Cloud PDS'
   },
   imageAttr: {
     contain_text: {

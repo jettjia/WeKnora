@@ -829,7 +829,8 @@ export default {
       rss: 'RSS / Atom 피드에서 글 동기화',
       gitlab: 'GitLab 프로젝트의 파일 동기화',
       nextcloud: 'WebDAV로 Nextcloud 폴더와 파일 동기화',
-      seafile: 'Seafile 라이브러리의 폴더와 파일 동기화'
+      seafile: 'Seafile 라이브러리의 폴더와 파일 동기화',
+      pds: 'Alibaba Cloud PDS 드라이브의 파일 동기화'
     },
     connector: {
       feishu: '페이슈 (Feishu)',
@@ -844,7 +845,8 @@ export default {
       rss: 'RSS / Atom 피드',
       gitlab: 'GitLab',
       nextcloud: 'Nextcloud',
-      seafile: 'Seafile'
+      seafile: 'Seafile',
+      pds: 'Alibaba Cloud PDS'
     },
     logDetail: {
       startTime: '시작 시간',
@@ -934,6 +936,11 @@ export default {
       seafile_invalid_response: 'Seafile이 해석할 수 없는 응답을 반환했습니다. 서버 버전과 리버스 프록시 설정을 확인하세요.',
       seafile_ssrf_blocked: 'Seafile 다운로드 URL이 SSRF 정책에 의해 차단되었습니다. fileserver 호스트를 SSRF_WHITELIST에 추가하세요.',
       seafile_fetch_failed: 'Seafile에서 파일을 가져오지 못했습니다. 다음 동기화에서 다시 시도합니다.'
+    },
+    pds: {
+      accessKeyId: 'Access Key ID',
+      accessKeySecret: 'Access Key Secret',
+      domainId: 'Domain ID'
     }
   },
   mcp: {

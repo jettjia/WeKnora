@@ -1725,7 +1725,8 @@ export default {
       fromOrg: '来自空间',
       sharedAt: '共享于',
       lastUpdated: '最后更新'
-    }
+    },
+    channelPDS: '阿里云 PDS'
   },
   imageAttr: {
     contain_text: {

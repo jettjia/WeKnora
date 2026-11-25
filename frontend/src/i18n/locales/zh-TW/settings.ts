@@ -1363,6 +1363,17 @@ export default {
     hostApprovalDefault: {
       title: '預設執行權限審批',
       description: '智慧體要刪除檔案，或寫入工作區以外時，用這裡決定是每次詢問你，還是由模型替你審批。新工作階段按這個開始；目前工作階段可在輸入框左側切換。'
+    },
+    license: {
+      title: '授權管理',
+      description: '私有化部署授權狀態與續期（僅系統管理員可見）',
+      importTitle: '匯入授權碼',
+      importHint: '貼上供應商提供的授權碼，儲存後立即生效；鎖死狀態下請改用 .env 匯入後重啟',
+      importPlaceholder: '貼上授權碼（base64 授權串）',
+      importAction: '匯入授權',
+      importSuccess: '授權匯入成功',
+      importFailed: '授權匯入失敗',
+      neverExpires: '永久有效'
     }
   }
 }

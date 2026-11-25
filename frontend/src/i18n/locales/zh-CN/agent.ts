@@ -956,7 +956,9 @@ export default {
       droppedWarning: '已保存。以下工具由智能体的其他设置控制，已从工具列表中移除：{names}',
       effectiveLabel: '最终启用的工具',
       effectiveDesc: '根据当前配置计算，这是智能体保存后实际能调用的工具集合',
-      effectiveEmpty: '当前没有可用工具，智能体将退化为纯模型问答'
+      effectiveEmpty: '当前没有可用工具，智能体将退化为纯模型问答',
+      kgDomainManaged: '随关联业务域自动生效，不可单独勾选',
+      groupSim: '沙盘推演'
     },
     desc: {
       name: '为智能体设置一个易于识别的名称',
@@ -1066,6 +1068,22 @@ export default {
       knowledge: '知识检索',
       capability: '能力扩展',
       integration: '发布集成'
+    },
+    modeling: {
+      navLabel: '业务建模',
+      sectionDesc: '把业务建模中已发布的业务域交付给智能体：检索、问数、行动执行、建模（落草稿）能力随绑定域自动生效',
+      bindLabel: '关联业务域',
+      bindDesc: '域范围即能力边界：绑定域之外的对象与行动一律不可见、不可执行；建模产出全部进入草稿区，发布仍需人工评审',
+      modeAll: '全部业务域',
+      modeSelected: '指定业务域',
+      modeNone: '不绑定',
+      noneWarning: '未绑定业务域：智能体将不具备本体检索、问数、关系路径与业务行动能力',
+      selectDomains: '选择业务域',
+      selectDomainsDesc: '勾选要交付给智能体的业务域；能力随绑定域自动生效',
+      myDomains: '业务域（已发布）',
+      publishedTag: '已发布',
+      moduleDisabled: '业务建模未启用（ONTOLOGY_ENABLE）',
+      noDomains: '暂无已发布内容的业务域——先到业务建模中创建并发布'
     }
   },
   agentStream: {

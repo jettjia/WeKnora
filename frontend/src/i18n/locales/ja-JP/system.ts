@@ -63,7 +63,8 @@ export default {
       embedding: '索引作成',
       multimodal: '画像処理',
       postprocess: '後処理'
-    }
+    },
+    confirmBatch: '現在の検索範囲で、待機時間の長い資料から最大 {count} 件の Wiki 処理を予約しますか？'
   },
   system: {
     title: 'システム情報',
@@ -475,7 +476,7 @@ export default {
         title: 'プラットフォームユーザー一覧',
         rowLabel: 'ユーザー管理',
         rowDesc: 'ワークスペース横断の登録ユーザーを、ページ送りとユーザー名/メール絞り込み付きで表示します。',
-        searchPlaceholder: 'ユーザー名またはメールで絞り込み',
+        searchPlaceholder: 'ユーザー名またはメールで絞り込み（現在ページ）',
         refresh: '更新',
         active: '有効',
         inactive: '無効',
@@ -486,7 +487,7 @@ export default {
         colAction: '操作',
         prev: '前へ',
         next: '次へ',
-        pageCount: 'ページ内 {total} 件',
+        pageCount: '{shown} 件表示 / ページ内 {total}',
         enable: '有効化',
         disable: '無効化',
         resetPassword: 'パスワードリセット',

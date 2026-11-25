@@ -635,6 +635,7 @@ export default {
     }
   },
   menu: {
+    knowledgeGraph: "비즈니스 모델링",
     sessionInProgress: '대화 진행 중',
     sessionUnread: '새 답변',
     knowledgeBase: '지식베이스',
@@ -664,5 +665,27 @@ export default {
     myChats: '내 대화',
     apiChats: 'API 세션',
     noSessions: '대화가 없습니다'
+  },
+  license: {
+    title: '시스템이 활성화되지 않았습니다',
+    subtitle: '프라이빗 배포 라이선스 검증에 실패하여 기능을 사용할 수 없습니다',
+    statusLabel: '현재 상태',
+    customerLabel: '라이선스 고객',
+    expiresLabel: '만료 시간',
+    daysLeft: '잔여 일수',
+    statusActive: '라이선스 유효',
+    statusUnlicensed: '라이선스 코드 미적용',
+    statusExpired: '라이선스 만료',
+    statusMachineMismatch: '라이선스가 이 머신과 일치하지 않습니다',
+    statusClockRollback: '시스템 시간 되돌림 감지',
+    statusMachineUnknown: '머신 지문을 읽을 수 없습니다',
+    statusNotYetValid: '라이선스가 아직 유효하지 않습니다',
+    statusInvalid: '라이선스 코드가 잘못되었습니다',
+    howToTitle: '활성화 방법',
+    step1: '벤더에 이 머신의 machine-id를 제공하여 바인딩된 라이선스 코드를 받으세요',
+    step2: '배포 디렉터리 .env에 라이선스 코드를 기입: WEKNORA_LICENSE=<코드>',
+    step3: '앱 재시작: docker compose up -d app',
+    retry: '적용했습니다, 다시 확인',
+    activated: '라이선스가 활성화되었습니다. 로그인 페이지로 이동합니다'
   }
 }

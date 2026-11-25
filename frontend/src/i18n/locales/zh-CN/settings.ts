@@ -1363,6 +1363,17 @@ export default {
     hostApprovalDefault: {
       title: '默认执行权限审批',
       description: '智能体要删除文件，或写入工作区以外时，用这里决定是每次问你，还是由模型替你审批。新会话按这个开始；当前会话可在输入框左侧切换。'
+    },
+    license: {
+      title: '授权管理',
+      description: '私有化部署授权状态与续期（仅系统管理员可见）',
+      importTitle: '导入授权码',
+      importHint: '粘贴供应商提供的授权码，保存后立即生效；锁死状态下请改用 .env 导入后重启',
+      importPlaceholder: '粘贴授权码（base64 授权串）',
+      importAction: '导入授权',
+      importSuccess: '授权导入成功',
+      importFailed: '授权导入失败',
+      neverExpires: '永久有效'
     }
   }
 }

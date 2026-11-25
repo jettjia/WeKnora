@@ -841,6 +841,17 @@ export default {
     hostApprovalDefault: {
       title: 'Default execution approval',
       description: 'When the agent deletes a file or writes outside the workspace, this chooses whether to ask you each time or let the model approve it. New chats start here; switch the current chat to the left of the input box.'
+    },
+    license: {
+      title: 'License',
+      description: 'Private deployment license status and renewal (system admins only)',
+      importTitle: 'Import license code',
+      importHint: 'Paste the license code from the vendor; takes effect immediately. When locked, import via .env and restart instead',
+      importPlaceholder: 'Paste the license code (base64 string)',
+      importAction: 'Import license',
+      importSuccess: 'License imported successfully',
+      importFailed: 'Failed to import license',
+      neverExpires: 'Never expires'
     }
   },
   webSearchSettings: {

@@ -487,7 +487,8 @@ export default {
       ima: 'Tencent IMA',
       gitlab: 'GitLab',
       nextcloud: 'Nextcloud',
-      seafile: 'Seafile'
+      seafile: 'Seafile',
+      pds: 'Alibaba Cloud PDS'
     },
     connectorDesc: {
       feishu: 'Sync documents, spreadsheets and files from Feishu Wiki',
@@ -502,7 +503,8 @@ export default {
       ima: 'Sync documents, notes and files from Tencent IMA knowledge bases (AI sessions and video parses are not supported)',
       gitlab: 'Sync files from GitLab projects',
       nextcloud: 'Sync folders and files from Nextcloud over WebDAV',
-      seafile: 'Sync folders and files from Seafile libraries'
+      seafile: 'Sync folders and files from Seafile libraries',
+      pds: 'Sync files from an Alibaba Cloud PDS drive'
     },
     drive: {
       folderTokenLabel: 'Drive folder token',
@@ -670,6 +672,11 @@ export default {
       seafile_invalid_response: 'Seafile returned a response that could not be parsed; check the server version and reverse proxy.',
       seafile_ssrf_blocked: 'The Seafile download URL was blocked by the SSRF policy; add the fileserver host to SSRF_WHITELIST.',
       seafile_fetch_failed: 'Failed to fetch the file from Seafile; the next sync retries it.'
+    },
+    pds: {
+      accessKeyId: 'Access Key ID',
+      accessKeySecret: 'Access Key Secret',
+      domainId: 'Domain ID'
     }
   },
   integrations: {

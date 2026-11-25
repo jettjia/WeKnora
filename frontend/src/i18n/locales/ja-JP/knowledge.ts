@@ -414,7 +414,8 @@ export default {
     allFilesSkippedNoEngine: '利用可能な解析エンジンがないため、選択したすべてのファイルをスキップしました',
     filesSkippedNoEngine: '利用可能な解析エンジンがないため、{count}件のファイルをスキップしました',
     deleteSuccess: 'ナレッジを削除しました。',
-    chunkLoadFailed: 'チャンクの読み込みに失敗しました'
+    chunkLoadFailed: 'チャンクの読み込みに失敗しました',
+    channelPDS: 'Alibaba Cloud PDS'
   },
   uploadConfirm: {
     imageEmbeddingModel: '画像インデックス用 Embedding モデル',

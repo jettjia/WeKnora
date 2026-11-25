@@ -829,7 +829,8 @@ export default {
       rss: '同步 RSS / Atom 訂閱源中的文章',
       gitlab: '同步 GitLab 專案中的檔案',
       nextcloud: '透過 WebDAV 同步 Nextcloud 中的資料夾與檔案',
-      seafile: '同步 Seafile 資料庫中的目錄與檔案'
+      seafile: '同步 Seafile 資料庫中的目錄與檔案',
+      pds: '同步阿里雲 PDS 網盤中的檔案'
     },
     connector: {
       feishu: '飛書',
@@ -844,7 +845,8 @@ export default {
       rss: 'RSS / Atom 訂閱',
       gitlab: 'GitLab',
       nextcloud: 'Nextcloud',
-      seafile: 'Seafile'
+      seafile: 'Seafile',
+      pds: '阿里雲 PDS'
     },
     logDetail: {
       startTime: '開始時間',
@@ -934,6 +936,11 @@ export default {
       seafile_invalid_response: 'Seafile 回傳了無法解析的回應，請檢查伺服器版本與反向代理設定。',
       seafile_ssrf_blocked: 'Seafile 檔案下載地址被 SSRF 策略攔截，請將 fileserver 網域加入 SSRF_WHITELIST。',
       seafile_fetch_failed: '從 Seafile 獲取檔案失敗，下次同步將重試。'
+    },
+    pds: {
+      accessKeyId: 'Access Key ID',
+      accessKeySecret: 'Access Key Secret',
+      domainId: 'Domain ID'
     }
   },
   mcp: {

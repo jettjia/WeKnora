@@ -1363,6 +1363,17 @@ export default {
     hostApprovalDefault: {
       title: '기본 실행 권한 승인',
       description: '에이전트가 파일을 삭제하거나 작업 영역 밖에 쓸 때, 매번 물어볼지 모델이 대신 승인할지를 정합니다. 새 대화는 여기서 시작하고, 현재 대화는 입력창 왼쪽에서 바꿀 수 있습니다.'
+    },
+    license: {
+      title: '라이선스 관리',
+      description: '프라이빗 배포 라이선스 상태 및 갱신(시스템 관리자만)',
+      importTitle: '라이선스 코드 가져오기',
+      importHint: '벤더가 제공한 라이선스 코드를 붙여넣으면 즉시 적용됩니다. 잠긴 상태에서는 .env 적용 후 재시작하세요',
+      importPlaceholder: '라이선스 코드(base64 문자열) 붙여넣기',
+      importAction: '라이선스 가져오기',
+      importSuccess: '라이선스 가져오기 성공',
+      importFailed: '라이선스 가져오기 실패',
+      neverExpires: '무기한'
     }
   }
 }

@@ -63,7 +63,8 @@ export default {
       embedding: 'Indexing',
       multimodal: 'Image processing',
       postprocess: 'Post-processing'
-    }
+    },
+    confirmBatch: 'Schedule up to {count} eligible waiting documents, oldest first, within the current search?'
   },
   system: {
     title: 'System Information',
@@ -475,7 +476,7 @@ export default {
         title: 'Platform users',
         rowLabel: 'User management',
         rowDesc: 'View every registered user across workspaces, with pagination and username/email filtering.',
-        searchPlaceholder: 'Filter by username or email',
+        searchPlaceholder: 'Filter by username or email (current page)',
         refresh: 'Refresh',
         active: 'Active',
         inactive: 'Disabled',
@@ -486,7 +487,7 @@ export default {
         colAction: 'Actions',
         prev: 'Previous',
         next: 'Next',
-        pageCount: '{total} on page',
+        pageCount: '{shown} shown / {total} on page',
         enable: 'Enable',
         disable: 'Disable',
         resetPassword: 'Reset password',

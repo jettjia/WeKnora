@@ -1836,7 +1836,9 @@ export default {
       droppedWarning: 'Saved. These tools are controlled by other settings of this agent and were removed from the tool list: {names}',
       effectiveLabel: 'Effective Tools',
       effectiveDesc: 'Computed from the current config — these are the tools the agent will actually be able to call',
-      effectiveEmpty: 'No tool available — the agent will fall back to plain model chat'
+      effectiveEmpty: 'No tool available — the agent will fall back to plain model chat',
+      kgDomainManaged: 'Follows the bound business domains automatically; not selectable here',
+      groupSim: 'Sandbox Simulation'
     },
     embed: {
       title: 'Web Page Embed',
@@ -2042,6 +2044,22 @@ export default {
       excel: 'Excel Spreadsheets (.xlsx/.xls)',
       imageLabel: 'Images',
       image: 'Image Files (.jpg/.jpeg/.png)'
+    },
+    modeling: {
+      navLabel: 'Business Modeling',
+      sectionDesc: 'Deliver published business domains from the Business Modeling module to this agent: search, query, action execution and modeling (draft-only) follow the bound domains automatically',
+      bindLabel: 'Business domains',
+      bindDesc: 'The domain scope is the capability boundary: objects and actions outside bound domains are invisible and unrunnable; modeling output lands in the draft area and publishing stays human-only',
+      modeAll: 'All business domains',
+      modeSelected: 'Selected domains',
+      modeNone: 'None',
+      noneWarning: 'No domain bound: this agent will have no ontology search, Q&A, relation-path or business-action capability',
+      selectDomains: 'Pick business domains',
+      selectDomainsDesc: 'Choose the domains to deliver to this agent; capabilities follow the bound domains automatically',
+      myDomains: 'Business domains (published)',
+      publishedTag: 'Published',
+      moduleDisabled: 'Business Modeling disabled (ONTOLOGY_ENABLE)',
+      noDomains: 'No business domains with published content yet — model and publish in Business Modeling first'
     }
   }
 }

@@ -45,6 +45,7 @@ export default {
     nameDescending: 'Z–A'
   },
   menu: {
+    knowledgeGraph: "ビジネスモデリング",
     sessionInProgress: '会話中',
     sessionUnread: '新しい回答',
     knowledgeBase: 'ナレッジベース',
@@ -664,5 +665,27 @@ export default {
     download: '画像をダウンロード',
     close: '閉じる',
     downloading: 'ダウンロード中...'
+  },
+  license: {
+    title: 'システムが未アクティベートです',
+    subtitle: 'プライベートデプロイのライセンス検証に失敗し、機能は利用できません',
+    statusLabel: '現在の状態',
+    customerLabel: 'ライセンス顧客',
+    expiresLabel: '有効期限',
+    daysLeft: '残り日数',
+    statusActive: 'ライセンス有効',
+    statusUnlicensed: 'ライセンスコード未投入',
+    statusExpired: 'ライセンスの期限切れ',
+    statusMachineMismatch: 'ライセンスがこのマシンと一致しません',
+    statusClockRollback: 'システムクロックの巻き戻りを検出',
+    statusMachineUnknown: 'マシンフィンガープリントを読み取れません',
+    statusNotYetValid: 'ライセンスはまだ有効ではありません',
+    statusInvalid: 'ライセンスコードが無効です',
+    howToTitle: 'アクティベート方法',
+    step1: 'ベンダーに本機の machine-id を提供し、紐付けられたライセンスコードを取得してください',
+    step2: 'デプロイの .env にライセンスコードを記入：WEKNORA_LICENSE=<コード>',
+    step3: 'アプリを再起動：docker compose up -d app',
+    retry: '投入済みのため再チェック',
+    activated: 'ライセンスが有効になりました。ログインページへ移動します'
   }
 }

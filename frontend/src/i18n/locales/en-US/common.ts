@@ -45,6 +45,7 @@ export default {
     nameDescending: 'Z–A'
   },
   menu: {
+    knowledgeGraph: "Business Modeling",
     sessionInProgress: 'Conversation in progress',
     sessionUnread: 'New reply',
     knowledgeBase: 'Knowledge Base',
@@ -664,5 +665,27 @@ export default {
     download: 'Download Image',
     close: 'Close',
     downloading: 'Downloading...'
+  },
+  license: {
+    title: 'System Not Activated',
+    subtitle: 'Private deployment license check failed; all features are unavailable',
+    statusLabel: 'Status',
+    customerLabel: 'Licensed to',
+    expiresLabel: 'Expires at',
+    daysLeft: 'days left',
+    statusActive: 'Licensed',
+    statusUnlicensed: 'No license imported',
+    statusExpired: 'License expired',
+    statusMachineMismatch: 'License does not match this machine',
+    statusClockRollback: 'System clock rollback detected',
+    statusMachineUnknown: 'Machine fingerprint unavailable',
+    statusNotYetValid: 'License not yet valid',
+    statusInvalid: 'Invalid license code',
+    howToTitle: 'How to activate',
+    step1: 'Contact the vendor with the machine-id of this machine to obtain a bound license code',
+    step2: 'Write the license code into the deployment .env: WEKNORA_LICENSE=<code>',
+    step3: 'Restart the app: docker compose up -d app',
+    retry: 'I have imported it, re-check',
+    activated: 'License activated, redirecting to login'
   }
 }

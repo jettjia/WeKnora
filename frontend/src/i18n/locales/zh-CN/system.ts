@@ -63,7 +63,8 @@ export default {
       embedding: '索引构建',
       multimodal: '图片处理',
       postprocess: '后处理'
-    }
+    },
+    confirmBatch: '按当前搜索范围，从等待最久的资料开始，安排最多 {count} 份 Wiki 待办？'
   },
   system: {
     title: '系统信息',
@@ -195,7 +196,7 @@ export default {
         title: '平台用户列表',
         rowLabel: '用户管理',
         rowDesc: '查看平台上的全部注册用户（跨空间），支持分页与按用户名/邮箱筛选。',
-        searchPlaceholder: '按用户名或邮箱筛选',
+        searchPlaceholder: '按用户名或邮箱筛选（当前页）',
         refresh: '刷新',
         active: '正常',
         inactive: '已停用',
@@ -206,7 +207,7 @@ export default {
         colAction: '操作',
         prev: '上一页',
         next: '下一页',
-        pageCount: '本页 {total} 条',
+        pageCount: '{shown} 条 / 本页 {total}',
         enable: '启用',
         disable: '停用',
         resetPassword: '重置密码',

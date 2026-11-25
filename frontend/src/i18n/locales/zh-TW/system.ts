@@ -63,7 +63,8 @@ export default {
       embedding: '索引建立',
       multimodal: '圖片處理',
       postprocess: '後處理'
-    }
+    },
+    confirmBatch: '依目前搜尋範圍，從等待最久的資料開始，安排最多 {count} 份 Wiki 待辦？'
   },
   system: {
     title: '系統資訊',
@@ -195,7 +196,7 @@ export default {
         title: '平台使用者列表',
         rowLabel: '使用者管理',
         rowDesc: '檢視平台上的全部註冊使用者（跨空間），支援分頁與依使用者名稱/郵箱篩選。',
-        searchPlaceholder: '依使用者名稱或郵箱篩選',
+        searchPlaceholder: '依使用者名稱或郵箱篩選（目前頁面）',
         refresh: '重新整理',
         active: '正常',
         inactive: '已停用',
@@ -206,7 +207,7 @@ export default {
         colAction: '操作',
         prev: '上一頁',
         next: '下一頁',
-        pageCount: '本頁 {total} 筆',
+        pageCount: '{shown} 筆 / 本頁 {total}',
         enable: '啟用',
         disable: '停用',
         resetPassword: '重設密碼',

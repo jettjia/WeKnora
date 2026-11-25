@@ -10,8 +10,7 @@ import type { DeploymentCapabilityKey } from '@/config/deploymentCapabilities'
 import { MessagePlugin } from 'tdesign-vue-next'
 import i18n from '@/i18n'
 import { normalizeSettingsSection } from '@/config/settingsRoute'
-// 知识图谱/本体建模模块(自包含):启动即注册其自带 i18n
-import '@/ontology'
+// 知识图谱/本体建模模块文案已并入 i18n/locales/<locale>/ontology.ts
 // 语义模型模块 (自包含): 启动即注册其自带 i18n, 使侧栏菜单文案可用
 import '@/semantic'
 import { isToolboxSection, toolboxLocation } from '@/config/toolbox'

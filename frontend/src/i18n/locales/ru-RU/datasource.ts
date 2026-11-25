@@ -829,7 +829,8 @@ export default {
       rss: 'Синхронизация статей из лент RSS / Atom',
       gitlab: 'Синхронизация файлов из проектов GitLab',
       nextcloud: 'Синхронизация папок и файлов Nextcloud через WebDAV',
-      seafile: 'Синхронизация папок и файлов из библиотек Seafile'
+      seafile: 'Синхронизация папок и файлов из библиотек Seafile',
+      pds: 'Синхронизация файлов с диска Alibaba Cloud PDS'
     },
     connector: {
       feishu: 'Feishu (Фэйшу)',
@@ -844,7 +845,8 @@ export default {
       rss: 'RSS / Atom лента',
       gitlab: 'GitLab',
       nextcloud: 'Nextcloud',
-      seafile: 'Seafile'
+      seafile: 'Seafile',
+      pds: 'Alibaba Cloud PDS'
     },
     logDetail: {
       startTime: 'Время начала',
@@ -934,6 +936,11 @@ export default {
       seafile_invalid_response: 'Seafile вернул ответ, который не удалось разобрать. Проверьте версию сервера и обратный прокси.',
       seafile_ssrf_blocked: 'URL скачивания Seafile заблокирован политикой SSRF. Добавьте хост fileserver в SSRF_WHITELIST.',
       seafile_fetch_failed: 'Не удалось получить файл из Seafile; при следующей синхронизации попытка повторится.'
+    },
+    pds: {
+      accessKeyId: 'Access Key ID',
+      accessKeySecret: 'Access Key Secret',
+      domainId: 'Domain ID'
     }
   },
   mcp: {

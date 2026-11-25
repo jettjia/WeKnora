@@ -63,7 +63,8 @@ export default {
       embedding: '색인 생성',
       multimodal: '이미지 처리',
       postprocess: '후처리'
-    }
+    },
+    confirmBatch: '현재 검색 범위에서 가장 오래 기다린 자료부터 최대 {count}개의 Wiki 처리를 예약할까요?'
   },
   system: {
     title: '시스템 정보',
@@ -195,7 +196,7 @@ export default {
         title: '플랫폼 사용자 목록',
         rowLabel: '사용자 관리',
         rowDesc: '워크스페이스 전체의 등록 사용자를 페이지네이션 및 사용자 이름/이메일 필터와 함께 표시합니다.',
-        searchPlaceholder: '사용자 이름 또는 이메일로 필터링',
+        searchPlaceholder: '사용자 이름 또는 이메일로 필터링(현재 페이지)',
         refresh: '새로고침',
         active: '활성',
         inactive: '비활성',
@@ -206,7 +207,7 @@ export default {
         colAction: '작업',
         prev: '이전',
         next: '다음',
-        pageCount: '페이지 내 {total}개',
+        pageCount: '{shown}개 표시 / 페이지 내 {total}',
         enable: '활성화',
         disable: '비활성화',
         resetPassword: '비밀번호 재설정',

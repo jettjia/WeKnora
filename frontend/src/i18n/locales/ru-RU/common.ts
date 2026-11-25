@@ -635,6 +635,7 @@ export default {
     }
   },
   menu: {
+    knowledgeGraph: "Бизнес-моделирование",
     sessionInProgress: 'Диалог выполняется',
     sessionUnread: 'Новый ответ',
     knowledgeBase: 'База знаний',
@@ -664,5 +665,27 @@ export default {
     myChats: 'Мои чаты',
     apiChats: 'Сессии API',
     noSessions: 'Пока нет диалогов'
+  },
+  license: {
+    title: 'Система не активирована',
+    subtitle: 'Проверка лицензии частного развертывания не пройдена; функции недоступны',
+    statusLabel: 'Статус',
+    customerLabel: 'Лицензиат',
+    expiresLabel: 'Истекает',
+    daysLeft: 'дней осталось',
+    statusActive: 'Лицензия действительна',
+    statusUnlicensed: 'Лицензионный код не импортирован',
+    statusExpired: 'Срок лицензии истёк',
+    statusMachineMismatch: 'Лицензия не соответствует этой машине',
+    statusClockRollback: 'Обнаружен перевод системных часов назад',
+    statusMachineUnknown: 'Отпечаток машины недоступен',
+    statusNotYetValid: 'Лицензия ещё не действует',
+    statusInvalid: 'Неверный лицензионный код',
+    howToTitle: 'Как активировать',
+    step1: 'Свяжитесь с поставщиком и сообщите machine-id этой машины для получения привязанного лицензионного кода',
+    step2: 'Впишите лицензионный код в .env каталога развертывания: WEKNORA_LICENSE=<код>',
+    step3: 'Перезапустите приложение: docker compose up -d app',
+    retry: 'Я импортировал, проверить снова',
+    activated: 'Лицензия активирована, переход на страницу входа'
   }
 }

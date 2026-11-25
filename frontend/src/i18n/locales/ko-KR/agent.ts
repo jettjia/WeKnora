@@ -956,7 +956,9 @@ export default {
       droppedWarning: '저장했습니다. 다음 도구는 에이전트의 다른 설정으로 제어되므로 도구 목록에서 뺐습니다: {names}',
       effectiveLabel: '최종 활성 도구',
       effectiveDesc: '현재 설정 기준 저장 시 에이전트가 실제 호출할 수 있는 도구 집합',
-      effectiveEmpty: '사용 가능한 도구가 없어 일반 모델 대화로 동작합니다'
+      effectiveEmpty: '사용 가능한 도구가 없어 일반 모델 대화로 동작합니다',
+      kgDomainManaged: '연결된 비즈니스 도메인을 자동으로 따릅니다(개별 선택 불가)',
+      groupSim: '샌드박스 시뮬레이션'
     },
     desc: {
       name: '에이전트를 쉽게 식별할 수 있는 이름을 설정하세요',
@@ -1066,6 +1068,22 @@ export default {
       knowledge: '지식 검색',
       capability: '기능 확장',
       integration: '게시 및 통합'
+    },
+    modeling: {
+      navLabel: '비즈니스 모델링',
+      sectionDesc: '비즈니스 모델링에서 게시한 비즈니스 도메인을 에이전트에 제공합니다. 검색, 질의, 액션 실행, 모델링(초안 저장) 기능은 바인딩된 도메인을 자동으로 따릅니다',
+      bindLabel: '비즈니스 도메인',
+      bindDesc: '도메인 범위가 기능의 경계입니다. 바인딩되지 않은 객체와 액션은 보이지 않고 실행할 수 없습니다. 모델링 결과는 모두 초안 영역에 들어가며 게시에는 여전히 사람의 검토가 필요합니다',
+      modeAll: '모든 비즈니스 도메인',
+      modeSelected: '지정한 도메인',
+      modeNone: '바인딩 안 함',
+      noneWarning: '도메인 미바인딩: 이 에이전트는 온톨로지 검색, 질의, 관계 경로, 비즈니스 액션 기능을 사용할 수 없습니다',
+      selectDomains: '비즈니스 도메인 선택',
+      selectDomainsDesc: '이 에이전트에 제공할 도메인을 선택하세요. 기능은 바인딩된 도메인을 자동으로 따릅니다',
+      myDomains: '비즈니스 도메인(게시됨)',
+      publishedTag: '게시됨',
+      moduleDisabled: '비즈니스 모델링이 비활성화되었습니다(ONTOLOGY_ENABLE)',
+      noDomains: '게시된 콘텐츠가 있는 비즈니스 도메인이 없습니다. 먼저 비즈니스 모델링에서 모델링하고 게시하세요'
     }
   },
   agentStream: {
