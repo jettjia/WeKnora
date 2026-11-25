@@ -439,3 +439,23 @@ test-import:
 test-one:
 	cd deploy/ontology/demo-datasets && WEKNORA_BASE_URL=http://127.0.0.1:8080 WEKNORA_TENANT_ID=10001 WEKNORA_USER=928721730@qq.com WEKNORA_PASSWORD=360e0efa python3 run_acceptance.py odoo-erp --spec core-questions.json --no-import --delete-session --scenario $(SCENARIO) --json-out /tmp/report-one.json
 .PHONY: test-one
+
+# P2-B GraphRAG 对照评测(6题:D纯RAG/M多跳/F融合)
+test-graphrag:
+	cd deploy/ontology/demo-datasets && WEKNORA_BASE_URL=http://127.0.0.1:8080 WEKNORA_TENANT_ID=10001 WEKNORA_USER=928721730@qq.com WEKNORA_PASSWORD=360e0efa python3 run_acceptance.py odoo-erp --spec graphrag-eval.json --no-import --delete-session --json-out /tmp/report-graphrag.json
+.PHONY: test-graphrag
+
+# GraphRAG 对照:关闭社区检索
+test-graphrag-off:
+	cd deploy/ontology/demo-datasets && WEKNORA_BASE_URL=http://127.0.0.1:8080 WEKNORA_TENANT_ID=10001 WEKNORA_USER=928721730@qq.com WEKNORA_PASSWORD=360e0efa ONTOLOGY_COMMUNITY_RETRIEVAL=off python3 run_acceptance.py odoo-erp --spec graphrag-eval.json --no-import --delete-session --json-out /tmp/report-graphrag-off.json
+.PHONY: test-graphrag-off
+
+# 以社区检索关闭模式重启测试 app(配合 test-graphrag-off)
+run-test-app-nocommunity:
+	ONTOLOGY_COMMUNITY_RETRIEVAL=off bash scripts/start-app-test.sh
+.PHONY: run-test-app-nocommunity
+
+# P1-B 备份(主库+.env+卷)到指定目录
+ops-backup:
+	cd deploy/ontology/ops && WEKNORA_BACKUP_DIR=/tmp/weknora-backup ./backup.sh /tmp/weknora-backup
+.PHONY: ops-backup

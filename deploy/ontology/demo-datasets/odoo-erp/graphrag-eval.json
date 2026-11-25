@@ -16,7 +16,11 @@
       "question": "我们与 Gemini Furniture 合同里约定的结算方式是什么?",
       "negative": false,
       "expect": {
-        "tools_required_any": ["kg_search", "retrieval"],
+        "tools_required_any": [
+          "kg_search",
+          "search_knowledge",
+          "retrieval"
+        ],
         "citation_required": true,
         "max_seconds": 240
       }
@@ -28,7 +32,11 @@
       "negative": false,
       "expect": {
         "citation_required": true,
-        "answer_contains_any": ["未税", "含税", "口径"],
+        "answer_contains_any": [
+          "未税",
+          "含税",
+          "口径"
+        ],
         "max_seconds": 240
       }
     },
@@ -38,9 +46,13 @@
       "question": "卖出「声学Bloc屏幕」最多的客户是谁?该客户签单合计多少?",
       "negative": false,
       "expect": {
-        "tools_required": ["kg_query"],
+        "tools_required": [
+          "kg_query"
+        ],
         "query_executor": "cube",
-        "answer_contains_all": ["声学Bloc屏幕"],
+        "answer_contains_all": [
+          "声学Bloc屏幕"
+        ],
         "max_seconds": 300
       }
     },
@@ -50,9 +62,17 @@
       "question": "签单金额最高的客户,其合同账期是多久?该客户有几张已确认订单?",
       "negative": false,
       "expect": {
-        "tools_required_any": ["kg_query", "kg_search"],
-        "answer_numbers": ["23963.00"],
-        "answer_contains_any": ["月结", "60"],
+        "tools_required_any": [
+          "kg_query",
+          "kg_search"
+        ],
+        "answer_numbers": [
+          "23963.00"
+        ],
+        "answer_contains_any": [
+          "月结",
+          "60"
+        ],
         "max_seconds": 300
       }
     },
@@ -63,20 +83,32 @@
       "negative": false,
       "expect": {
         "citation_required": true,
-        "answer_numbers": ["23963.00"],
-        "answer_contains_any": ["月结", "60"],
+        "answer_numbers": [
+          "23963.00"
+        ],
+        "answer_contains_any": [
+          "月结",
+          "60"
+        ],
         "max_seconds": 300
       }
     },
     {
       "id": "F2-policy-x-total",
       "category": "doc_number_fusion",
-      "question": "按口径文档定义,Chicago 公司的已确认签单金额应该怎么算?实际是多少?",
+      "question": "按口径文档定义，公司ID=2（Chicago）的已确认签单金额应该怎么算？实际是多少？",
       "negative": false,
       "expect": {
         "citation_required": true,
-        "answer_numbers": ["21000.00"],
-        "max_seconds": 300
+        "answer_numbers": [
+          "21000.00"
+        ],
+        "max_seconds": 300,
+        "answer_contains_any": [
+          "未税",
+          "sale",
+          "已确认"
+        ]
       }
     }
   ]

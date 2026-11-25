@@ -118,3 +118,21 @@
 
 - P0-A 漂移注入实测仍待可写夹具:源库凭据为只读(设计使然),无法在共享库上 ALTER;需专用 fixture 连接。
 - 前端 UI 本次未逐页验证(REST 验收覆盖后端全链路);建议下次启动 vite 后人工过一遍连接治理页漂移状态。
+
+## I. P2-B GraphRAG 对照评测 + P1-B 恢复重放（2026-11-25 11:20-11:35）
+
+### GraphRAG 收益对照（graphrag-eval.json,租户 10001,开关 ONTOLOGY_COMMUNITY_RETRIEVAL）
+
+| 轮次 | D纯RAG | M多跳 | F融合 | 总通过 | p50 | p95 |
+|---|---|---|---|---|---|---|
+| 社区检索 ON | ✅✅ | ✅✅ | ✅✅ | 6/6 | 20.2s | 49.4s |
+| 社区检索 OFF | ✅✅ | ✅✅ | ✅✅ | 6/6 | 17.7s | 40.4s |
+
+**证据结论**:当前题集(n=6,单轮)上社区检索**无准确率增益**且延迟 +2~9s。按路线图证据门槛:**不扩展社区分层/Agent 工具**,维持现状;新增 `ONTOLOGY_COMMUNITY_RETRIEVAL` 开关(默认 on)供部署关闭。样本量小,扩题集后可复测。
+
+### 恢复重放（独立库方式,不触碰现网）
+
+- 备份:`pg_dump --clean --if-exists`(容器内落盘,等效 backup.sh 主库部分)
+- 恢复:新建 `weknora_restore` 库导入,psql 退出码 0
+- **RTO(库恢复+可查询)≈ 4.5s**;一致性核验 6 表计数逐一相等:users 2/2, tenants 4/4, ontology_versions 22/22, knowledge_bases 3/3, embeddings 5/5, sessions 191/191
+- 完整 restore.sh(含停 app/卷恢复)仍需真实 DR 窗口演练;本次验证的是备份完整性与恢复流程核心路径

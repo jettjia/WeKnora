@@ -497,6 +497,11 @@ func (e *Engine) upgradeCommunitySummaries(ctx context.Context, tenantID uint64,
 // communitySearchHits 从就绪的社区文档里做词面命中。要求至少一个查询词
 // 命中文档词集;命中数排序,同分按规模、社区 ID 破平,全程确定性。
 func (e *Engine) communitySearchHits(ctx context.Context, tenantID uint64, view *PublishedReadView, query string, allowed map[string]bool, limit int) []SearchHit {
+	// P2-B 收益评测开关:对照测量需要能在不重建模型的情况下关闭社区检索。
+	// 默认开启;部署可显式设 false 观测纯关键词/语义检索基线。
+	if !envBool("ONTOLOGY_COMMUNITY_RETRIEVAL", true) {
+		return nil
+	}
 	if view == nil || view.communities == nil {
 		return nil
 	}
