@@ -1,3 +1,13 @@
+import common from './ru-RU/common.ts'
+import auth from './ru-RU/auth.ts'
+import chat from './ru-RU/chat.ts'
+import agent from './ru-RU/agent.ts'
+import knowledge from './ru-RU/knowledge.ts'
+import datasource from './ru-RU/datasource.ts'
+import model from './ru-RU/model.ts'
+import settings from './ru-RU/settings.ts'
+import system from './ru-RU/system.ts'
+
 export default {
   license: {
     title: 'Система не активирована',
@@ -9569,5 +9579,14 @@ export default {
       description:
         'Сначала наблюдаются признаки изображения и создаётся его описание, затем по этим признакам решается, вызывать ли OCR. Экономит вызовы модели и ускоряет разбор Если изображение распознано как фотография выравниваемой страницы или этикетки, перед распознаванием оно автоматически выравнивается и обрезается для повышения точности OCR; при неудаче используется исходное изображение.'
     }
-  }
+  },
+...common,
+  ...auth,
+  ...chat,
+  ...agent,
+  ...knowledge,
+  ...datasource,
+  ...model,
+  ...settings,
+  ...system,
 }

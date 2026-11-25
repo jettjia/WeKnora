@@ -1,3 +1,13 @@
+import common from './ko-KR/common.ts'
+import auth from './ko-KR/auth.ts'
+import chat from './ko-KR/chat.ts'
+import agent from './ko-KR/agent.ts'
+import knowledge from './ko-KR/knowledge.ts'
+import datasource from './ko-KR/datasource.ts'
+import model from './ko-KR/model.ts'
+import settings from './ko-KR/settings.ts'
+import system from './ko-KR/system.ts'
+
 export default {
   license: {
     title: '시스템이 활성화되지 않았습니다',
@@ -9569,5 +9579,14 @@ export default {
       description:
         '먼저 이미지 특징을 관찰하여 설명을 생성하고, 그 특징을 바탕으로 OCR 실행 여부를 결정합니다. 모델 호출을 절약하고 분석 속도를 높입니다 이미지가 보정 가능한 문서나 라벨 사진으로 인식되면 인식 전에 페이지를 자동으로 정렬하고 잘라내어 OCR 정확도를 높입니다. 보정에 실패하면 원본 이미지를 사용합니다.'
     }
-  }
+  },
+...common,
+  ...auth,
+  ...chat,
+  ...agent,
+  ...knowledge,
+  ...datasource,
+  ...model,
+  ...settings,
+  ...system,
 }

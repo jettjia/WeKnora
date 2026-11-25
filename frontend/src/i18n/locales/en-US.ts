@@ -1,3 +1,13 @@
+import common from './en-US/common.ts'
+import auth from './en-US/auth.ts'
+import chat from './en-US/chat.ts'
+import agent from './en-US/agent.ts'
+import knowledge from './en-US/knowledge.ts'
+import datasource from './en-US/datasource.ts'
+import model from './en-US/model.ts'
+import settings from './en-US/settings.ts'
+import system from './en-US/system.ts'
+
 export default {
   license: {
     title: 'System Not Activated',
@@ -9575,5 +9585,14 @@ export default {
       description:
         'Observe the image attributes and describe the image first, then decide from the attributes whether to run OCR, saving model calls and speeding up parsing. When the image is recognised as a photograph of a correctable page or label, it is straightened and cropped before recognition to improve OCR accuracy; if that fails, the original image is used.'
     }
-  }
+  },
+...common,
+  ...auth,
+  ...chat,
+  ...agent,
+  ...knowledge,
+  ...datasource,
+  ...model,
+  ...settings,
+  ...system,
 }
