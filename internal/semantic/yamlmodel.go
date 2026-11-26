@@ -312,10 +312,22 @@ func CubeTypeForColumn(dataType string) string {
 	}
 }
 
+// draftMeasureCandidates reports whether a numeric column should also get a
+// sum measure. IDs are dimensions, not business quantities; summing them is
+// misleading and wastes Cube metadata.
+func draftMeasureCandidates(col ColumnSchema, dimName string) bool {
+	if col.PrimaryKey || dimName == "id" ||
+		strings.HasSuffix(dimName, "_id") || strings.HasSuffix(dimName, "_uid") {
+		return false
+	}
+	return CubeTypeForColumn(col.DataType) == "number"
+}
+
 // BuildDraftCube generates a starting-point cube from an inspected table:
-// a count measure, one dimension per column (typed), a primary key, and the
-// soft-delete filter when the table has a deleted_at column — matching the
-// modelling conventions already used by the hand-written models.
+// a count measure, one dimension per column (typed), one sum measure per
+// non-ID numeric column, a primary key, and the soft-delete filter when the
+// table has a deleted_at column. Agents cannot answer "total amount" unless
+// a numeric column is exposed as a measure, so the draft must include one.
 func BuildDraftCube(connSlug string, table TableSchema) (*ModelDoc, error) {
 	tableRef := table.Name
 	if table.Schema != "" {
@@ -348,6 +360,7 @@ func BuildDraftCube(connSlug string, table TableSchema) (*ModelDoc, error) {
 		},
 	}
 	seen := map[string]bool{}
+	measureNames := map[string]bool{"count": true}
 	for _, col := range table.Columns {
 		if col.Name == "deleted_at" {
 			continue
@@ -369,6 +382,18 @@ func BuildDraftCube(connSlug string, table TableSchema) (*ModelDoc, error) {
 			dim.PrimaryKey = true
 		}
 		cube.Dimensions = append(cube.Dimensions, dim)
+		if draftMeasureCandidates(col, dimName) {
+			measureName := "total_" + dimName
+			if !measureNames[measureName] {
+				measureNames[measureName] = true
+				cube.Measures = append(cube.Measures, MemberDef{
+					Name:  measureName,
+					SQL:   col.Name,
+					Type:  "sum",
+					Title: "Total " + col.Name,
+				})
+			}
+		}
 	}
 	doc := &ModelDoc{Cubes: []CubeDef{cube}}
 	if _, err := GenerateModelYAML(doc); err != nil {
@@ -408,4 +433,3 @@ func Slugify(s string) string {
 	}
 	return out
 }
-

@@ -95,6 +95,9 @@
         <div class="section-header">
           <h2>{{ t('semantic.model.editor.measures') }}</h2>
           <p class="section-description">{{ t('semantic.model.editor.measuresDesc') }}</p>
+          <t-alert v-if="isCube && !measureRows.length" theme="warning" class="section-warning">
+            {{ t('semantic.model.editor.noMeasuresWarn') }}
+          </t-alert>
         </div>
         <t-table row-key="_rowKey" :data="measureRows" :columns="memberColumns" size="small" max-height="420">
           <template #name="{ row }"><t-input v-model="row.name" size="small" :disabled="!canEdit" /></template>

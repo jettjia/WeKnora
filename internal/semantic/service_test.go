@@ -111,6 +111,33 @@ func newTestEngine(t *testing.T) (*Engine, *fakeCube) {
 	return e, f
 }
 
+// newOfflineTestEngine builds the real engine without an httptest Cube server.
+// Draft/update validation never calls Cube, so this keeps those tests runnable
+// in restricted environments while still using the real DB and deployer paths.
+func newOfflineTestEngine(t *testing.T) *Engine {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(
+		&CubeConnection{}, &SemanticModel{}, &SemanticModelVersion{},
+		&DataGroup{}, &DataGroupMember{}, &AuditLog{}, &SemanticModelShare{},
+	))
+	dir := t.TempDir()
+	e, err := NewEngine(Config{
+		Enabled:         true,
+		APIURL:          "http://127.0.0.1:1/v1",
+		APISecret:       "offline-test-secret",
+		ModelDir:        filepath.Join(dir, "model"),
+		DatasourcesFile: filepath.Join(dir, "datasources.yaml"),
+		PublishTimeout:  time.Second,
+		HTTPTimeout:     2 * time.Second,
+		MaxPreviewRows:  10,
+		AuditLimit:      100,
+	}, db)
+	require.NoError(t, err)
+	return e
+}
+
 const testDraftYAML = `cubes:
   - name: orders
     title: Orders
@@ -316,6 +343,79 @@ func TestUpdateModelOptimisticLockConflict(t *testing.T) {
 	var conflict *ConflictError
 	require.True(t, errors.As(err, &conflict), "expected ConflictError, got %T: %v", err, err)
 	assert.Contains(t, err.Error(), "modified by another user")
+}
+
+func TestUpdateModelJoinValidationIsClientError(t *testing.T) {
+	const partnerYAML = `cubes:
+  - name: partner
+    title: Partners
+    sql: SELECT * FROM public.partner
+    data_source: sales_db
+    measures:
+      - name: count
+        type: count
+    dimensions:
+      - name: id
+        sql: id
+        type: number
+        primary_key: true
+`
+	const orderJoinYAML = `cubes:
+  - name: orders
+    title: Orders
+    sql: SELECT * FROM public.orders
+    data_source: sales_db
+    joins:
+      - name: partner
+        sql: ${partner}.id = ${orders}.partner_id
+        relationship: many_to_one
+    measures:
+      - name: count
+        type: count
+    dimensions:
+      - name: id
+        sql: id
+        type: number
+        primary_key: true
+      - name: partner_name
+        sql: ${partner}.name
+        type: string
+`
+	e := newOfflineTestEngine(t)
+	ctx := context.Background()
+	seedConnectionAndModel(t, e, 7, testDraftYAML, nil, "")
+
+	// A missing join target is a user-fixable modeling mistake, not a 500.
+	_, err := e.UpdateModel(ctx, "u1", 7, "missing", &SaveModelInput{})
+	require.Error(t, err)
+	require.ErrorIs(t, err, ErrNotFound)
+
+	// Create the target, then joins are accepted by draft validation.
+	_, err = e.CreateModel(ctx, "u1", 7, &SaveModelInput{
+		Name: "partner", Title: "Partners", DraftYAML: partnerYAML,
+	})
+	require.NoError(t, err)
+
+	// We don't need the actual model ID: use ListModels and update orders.
+	models, err := e.ListModels(ctx, 7)
+	require.NoError(t, err)
+	var orders *SemanticModel
+	for _, m := range models {
+		if m.Name == "orders" {
+			orders = m
+		}
+	}
+	require.NotNil(t, orders)
+	_, err = e.UpdateModel(ctx, "u1", 7, orders.ID, &SaveModelInput{DraftYAML: orderJoinYAML})
+	require.NoError(t, err)
+
+	// Replacing the target with a ghost is a validation error and must map to
+	// ErrInvalid (HTTP 400), not an opaque internal server error.
+	ghostYAML := strings.Replace(orderJoinYAML, "name: partner\n", "name: ghost\n", 1)
+	_, err = e.UpdateModel(ctx, "u1", 7, orders.ID, &SaveModelInput{DraftYAML: ghostYAML})
+	require.Error(t, err)
+	require.ErrorIs(t, err, ErrInvalid)
+	assert.Contains(t, err.Error(), "ghost")
 }
 
 func TestDeleteGroupReferenceProtection(t *testing.T) {

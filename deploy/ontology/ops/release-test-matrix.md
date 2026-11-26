@@ -308,3 +308,18 @@ make run-test-app 仍可用于宿主机直跑。
 ### 交付注意
 
 `images.txt` 与 qdrant override 仍 pin `jettjia/*:v0.9.0.2`。可按老版本部署；如需包含最近 semantic/ontology 应用修复，必须构建/推送 `v0.9.1.1` app/UI 镜像，并同步更新 `images.txt`、`docker-compose.qdrant-override.yml`、README。
+## Q. Agent × Semantic 交付前修复（2026-11-26 09:20）
+
+> 用户实测确认：cube_* 工具是动态注入，“语义化测试”智能体已能调用 cube_meta/cube_query/cube_sql；金额失败不是工具缺失，而是草稿模型缺 sum 度量。另一问题是 joins 校验错误被映射为 500。
+
+### 修复
+
+| 问题 | 修复 | 验证 |
+|---|---|---|
+| 自动草稿只生成 count，金额列全是维度，agent 无法求和 | `BuildDraftCube` 对非 ID 数值列额外生成 `total_<column>` / `sum` 度量；跳过 primary key、`id`、`*_id`、`*_uid` | 单测通过；真实 `/connections/:id/draft?...sale_order` 生成 `total_amount_untaxed/total_amount_tax/total_amount_total` |
+| PUT joins 返回 500 | YAML parse/join target/connection 缺失统一包装为 `ErrInvalid`；HTTP 层映射 400，错误文案可见 | 新增 `TestUpdateModelJoinValidationIsClientError` 通过；离线服务实测 ghost join 返回 400 |
+| UI 无度量提示 | ModelEditor 在 cube 无度量时显示 warning，明确 agent 无法答合计/TopN | `npm run type-check` 通过 |
+
+### 结论
+
+Agent × Semantic 主链保持可用；新草稿默认具备金额求和能力，joins 配置错误不再以 500 遮蔽根因。

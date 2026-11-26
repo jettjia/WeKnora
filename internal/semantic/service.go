@@ -539,14 +539,17 @@ type SaveModelInput struct {
 func (e *Engine) validateModelYAML(ctx context.Context, draftYAML string, selfName string) (*ModelDoc, error) {
 	doc, err := ParseModelYAML(draftYAML)
 	if err != nil {
-		return nil, err
+		return nil, invalidInput("%v", err)
 	}
 	known, err := e.repo.AllModelNames(ctx, "")
 	if err != nil {
 		return nil, err
 	}
 	delete(known, selfName) // self is being replaced
-	return doc, doc.Validate(KnownModelNames(known, doc))
+	if err := doc.Validate(KnownModelNames(known, doc)); err != nil {
+		return nil, invalidInput("%v", err)
+	}
+	return doc, nil
 }
 
 // CreateModel persists a new draft.
@@ -563,7 +566,7 @@ func (e *Engine) CreateModel(
 	_, name, _ := doc.Identity()
 	if in.ConnectionID != "" {
 		if _, err := e.repo.FindConnection(ctx, tenant, in.ConnectionID); err != nil {
-			return nil, fmt.Errorf("data source not found: %w", err)
+			return nil, invalidInput("data source not found: %v", err)
 		}
 	}
 	m := &SemanticModel{
@@ -626,7 +629,7 @@ func (e *Engine) UpdateModel(
 	}
 	if in.ConnectionID != "" {
 		if _, err := e.repo.FindConnection(ctx, tenant, in.ConnectionID); err != nil {
-			return nil, fmt.Errorf("data source not found: %w", err)
+			return nil, invalidInput("data source not found: %v", err)
 		}
 		m.ConnectionID = in.ConnectionID
 	}
@@ -709,7 +712,7 @@ func (e *Engine) Publish(
 		return nil, fmt.Errorf("model is not bound to a data source; pick one in the editor first")
 	}
 	if _, err := e.repo.FindConnection(ctx, tenant, m.ConnectionID); err != nil {
-		return nil, fmt.Errorf("bound data source not found: %w", err)
+		return nil, invalidInput("bound data source not found: %v", err)
 	}
 	doc, err := ParseModelYAML(m.DraftYAML)
 	if err != nil {
@@ -725,14 +728,14 @@ func (e *Engine) Publish(
 	}
 	if err := doc.Validate(KnownModelNames(otherNames, doc)); err != nil {
 		e.markPublishFailed(ctx, m, err.Error())
-		return nil, err
+		return nil, invalidInput("%v", err)
 	}
 	// Force-override data_source with the bound connection slug.
 	// Prevents a contributor from writing another tenant's connection slug
 	// in YAML to query cross-tenant databases.
 	boundConn, err := e.repo.FindConnection(ctx, tenant, m.ConnectionID)
 	if err != nil {
-		return nil, fmt.Errorf("bound data source not found: %w", err)
+		return nil, invalidInput("bound data source not found: %v", err)
 	}
 	kind, name, idErr := doc.Identity()
 	if idErr != nil {

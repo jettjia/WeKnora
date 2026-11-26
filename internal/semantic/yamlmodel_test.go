@@ -31,6 +31,7 @@ func TestBuildDraftCubeSoftDelete(t *testing.T) {
 			{Name: "id", DataType: "bigint", PrimaryKey: true},
 			{Name: "order_no", DataType: "varchar"},
 			{Name: "amount", DataType: "int"},
+			{Name: "partner_id", DataType: "bigint"},
 			{Name: "created_at", DataType: "datetime"},
 			{Name: "deleted_at", DataType: "datetime"},
 		},
@@ -46,8 +47,20 @@ func TestBuildDraftCubeSoftDelete(t *testing.T) {
 		!strings.Contains(cube.SQL, "WHERE deleted_at IS NULL") {
 		t.Errorf("sql missing table ref/soft-delete: %s", cube.SQL)
 	}
-	if len(cube.Measures) != 1 || cube.Measures[0].Type != "count" {
-		t.Errorf("expected single count measure, got %+v", cube.Measures)
+	if len(cube.Measures) != 2 {
+		t.Fatalf("expected count + numeric sum measure, got %+v", cube.Measures)
+	}
+	if cube.Measures[0].Name != "count" || cube.Measures[0].Type != "count" {
+		t.Errorf("expected count measure first, got %+v", cube.Measures[0])
+	}
+	sum := cube.Measures[1]
+	if sum.Name != "total_amount" || sum.Type != "sum" || sum.SQL != "amount" {
+		t.Errorf("expected total_amount sum measure, got %+v", sum)
+	}
+	for _, m := range cube.Measures {
+		if m.Name == "total_partner_id" {
+			t.Errorf("ID columns must not become sum measures: %+v", cube.Measures)
+		}
 	}
 	// deleted_at is filtered out of dimensions; created_at maps to time
 	types := map[string]string{}
