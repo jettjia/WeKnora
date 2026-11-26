@@ -61,8 +61,8 @@ services:
       dockerfile: Dockerfile
     image: weknora-ontology/mock-logistics-api:latest
     container_name: WeKnora-mock-logistics
-    ports:
-      - "18777:8000"
+    # ports:
+    #   - "18777:8000"
     restart: unless-stopped
     networks:
       - WeKnora-network

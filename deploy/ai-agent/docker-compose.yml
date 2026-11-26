@@ -49,8 +49,8 @@ services:
         - COMMIT_ID_ARG=${COMMIT_ID_ARG:-}
         - BUILD_TIME_ARG=${BUILD_TIME_ARG:-}
     container_name: WeKnora-app
-    ports:
-      - "${APP_PORT:-8080}:8080"
+    # ports:
+    #   - "${APP_PORT:-8080}:8080"
     volumes:
       - data-files:/data/files
       - docreader-tmp:/tmp/docreader:ro
@@ -725,9 +725,9 @@ services:
   qdrant:
     image: qdrant/qdrant:v1.16.2
     container_name: WeKnora-qdrant
-    ports:
-      - "${QDRANT_REST_PORT:-6333}:6333"
-      - "${QDRANT_PORT:-6334}:6334"
+    # ports:
+    #   - "${QDRANT_REST_PORT:-6333}:6333"
+    #   - "${QDRANT_PORT:-6334}:6334"
     volumes:
       - qdrant_data:/qdrant/storage
     networks:
