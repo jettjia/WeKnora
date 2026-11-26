@@ -39,6 +39,35 @@ else
   exit 1
 fi
 
+# Image versions are intentionally centralized in env. Compose and images.txt
+# must resolve to the same manifest, otherwise a package can mix app revisions.
+env_file=.env
+[[ -f "$env_file" ]] || env_file=.env.ai-agent
+get_env() {
+  grep -E "^$1=" "$env_file" | tail -1 | cut -d= -f2-
+}
+app_image=$(get_env WEKNORA_APP_IMAGE)
+ui_image=$(get_env WEKNORA_UI_IMAGE)
+docreader_image=$(get_env WEKNORA_DOCREADER_IMAGE)
+sandbox_image=$(get_env WEKNORA_SANDBOX_IMAGE)
+if [[ -z "$app_image" || -z "$ui_image" || -z "$docreader_image" || -z "$sandbox_image" ]]; then
+  echo "FAIL required image variables missing in $env_file" >&2
+  exit 1
+fi
+for image in "$app_image" "$ui_image" "$docreader_image" "$sandbox_image"; do
+  if ! grep -Fxq "$image" images.txt; then
+    echo "FAIL compose image $image is missing from images.txt" >&2
+    exit 1
+  fi
+done
+for variable in WEKNORA_APP_IMAGE WEKNORA_UI_IMAGE WEKNORA_DOCREADER_IMAGE WEKNORA_SANDBOX_IMAGE; do
+  if ! grep -q "\${$variable" docker-compose.qdrant-override.yml; then
+    echo "FAIL qdrant override does not consume $variable" >&2
+    exit 1
+  fi
+done
+echo "OK image manifest: $app_image / $ui_image / $docreader_image / $sandbox_image"
+
 if [[ -f .env ]]; then
   if grep -R 'CHANGE_ME__' .env .env.local .env.docker >/dev/null 2>&1; then
     echo "FAIL generated env still contains CHANGE_ME placeholders" >&2

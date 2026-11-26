@@ -140,6 +140,8 @@ build_app_image() {
         --build-arg WITH_ANYDOC=${WITH_ANYDOC:-1} \
         -f docker/Dockerfile.app \
         -t wechatopenai/weknora-app:latest \
+        -t "wechatopenai/weknora-app:$VERSION" \
+        -t "jettjia/weknora-app:$VERSION" \
         .
     
     if [ $? -eq 0 ]; then
@@ -171,6 +173,7 @@ build_docreader_image() {
         --build-arg COMMIT_ID_ARG="$COMMIT_ID" \
         -f docker/Dockerfile.docreader \
         -t wechatopenai/weknora-docreader:latest \
+        -t "wechatopenai/weknora-docreader:$VERSION" \
         .
     
     if [ $? -eq 0 ]; then
@@ -198,6 +201,8 @@ build_frontend_image() {
         ${NODE_MAX_OLD_SPACE_SIZE:+--build-arg NODE_MAX_OLD_SPACE_SIZE="$NODE_MAX_OLD_SPACE_SIZE"} \
         -f frontend/Dockerfile \
         -t wechatopenai/weknora-ui:latest \
+        -t "wechatopenai/weknora-ui:$VERSION" \
+        -t "jettjia/weknora-ui:$VERSION" \
         frontend/
     
     if [ $? -eq 0 ]; then

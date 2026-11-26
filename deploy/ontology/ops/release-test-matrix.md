@@ -323,3 +323,22 @@ make run-test-app 仍可用于宿主机直跑。
 ### 结论
 
 Agent × Semantic 主链保持可用；新草稿默认具备金额求和能力，joins 配置错误不再以 500 遮蔽根因。
+## R. AI-AGENT 镜像版本对齐（2026-11-26 10:05）
+
+> 修正 README/清单/compose 中 app、UI、docreader 版本散写导致的 ACR tag 与部署 tag 不一致。
+
+| 项 | 修正 |
+|---|---|
+| 版本事实源 | `.env.ai-agent` 新增 `WEKNORA_APP_IMAGE` / `WEKNORA_UI_IMAGE` / `WEKNORA_DOCREADER_IMAGE` / `WEKNORA_SANDBOX_IMAGE` |
+| Compose | qdrant override 全部改为消费镜像变量，不再硬编码旧 tag |
+| 清单/文档 | `images.txt`、README 全部对齐到 `v0.9.1.1`；docreader 也固定为 `v0.9.1.1` |
+| 构建脚本 | `build_images.sh` 构建时同时打 `latest`、`$VERSION`、`jettjia/*:$VERSION`，避免构建后漏 tag |
+| 包校验 | `bundle-check.sh` 增加镜像变量与 `images.txt` / qdrant override 一致性校验 |
+| 老环境升级 | `gen-env.sh` 对已有 `.env` 只追加缺失镜像变量，不覆盖密钥 |
+
+### 验证
+
+- 当前包目录 `bundle-check.sh`：`PASS`。
+- 干净模板目录：`gen-env.sh` + `bundle-check.sh`：`PASS`。
+- compose 插值结果：app/UI/docreader 均为 `v0.9.1.1`，sandbox 为 `main-zh`。
+- 跟踪文件中已无 `v0.9.0.*` 引用。

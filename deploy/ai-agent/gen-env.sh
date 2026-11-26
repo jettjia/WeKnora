@@ -12,7 +12,21 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 FORCE="${1:-}"
 
 if [ -f .env ] && [ "$FORCE" != "--force" ]; then
-  echo ".env 已存在，跳过（--force 可强制重生成，会换掉全部密钥）"; exit 0
+  # Existing deployments keep their secrets, but package upgrades may add new
+  # non-secret keys. Append only missing keys; never overwrite existing values.
+  ensure_key() {
+    local key="$1" value="$2"
+    if ! grep -q "^${key}=" .env; then
+      printf '%s=%s\n' "$key" "$value" >> .env
+      echo "  补充 $key"
+    fi
+  }
+  ensure_key WEKNORA_APP_IMAGE "jettjia/weknora-app:v0.9.1.1"
+  ensure_key WEKNORA_UI_IMAGE "jettjia/weknora-ui:v0.9.1.1"
+  ensure_key WEKNORA_DOCREADER_IMAGE "wechatopenai/weknora-docreader:v0.9.1.1"
+  ensure_key WEKNORA_SANDBOX_IMAGE "wechatopenai/weknora-sandbox:main-zh"
+  echo ".env 已存在，保留密钥并补充缺失的非密钥配置"
+  exit 0
 fi
 
 # 纯 hex 生成，避免特殊字符在 env / 命令行 / URL 里转义
