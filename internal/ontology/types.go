@@ -651,6 +651,34 @@ type StructureDriftEvent struct {
 
 func (StructureDriftEvent) TableName() string { return "ontology_structure_drift_events" }
 
+// QuestionLog 是提问遥测回流(进化#2)的原料行:用户怎么问、命中什么、拒在哪。
+// 只追加不改写;月度从这里长新 CQ、词表条目与"无知声明"。敏感面:question 是
+// 用户原文(仅 kg_search/enhance_rag 有原文,结构化工具记意图),回收查询按
+// 空间隔离,不跨租户。
+type QuestionLog struct {
+	ID             string    `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID       uint64    `gorm:"index:idx_ont_question_log_tenant_time,priority:1;index:idx_ont_question_log_tenant_object,priority:1;index:idx_ont_question_log_tenant_error,priority:1" json:"tenantId"`
+	UserID         string    `gorm:"type:varchar(36)" json:"userId"`
+	SessionID      string    `gorm:"type:varchar(36)" json:"sessionId"`
+	Tool           string    `gorm:"type:varchar(32)" json:"tool"`
+	Question       string    `gorm:"-" json:"question"`
+	QuestionText   string    `gorm:"column:question;type:text" json:"-"`
+	SearchTerm     string    `gorm:"type:text" json:"searchTerm"`
+	Kind           string    `gorm:"type:varchar(16)" json:"kind"`
+	ObjectID       string    `gorm:"type:varchar(36);index:idx_ont_question_log_tenant_object,priority:2" json:"objectId"`
+	MetricIDs      string    `gorm:"type:text" json:"metricIds"`
+	AttributeIDs   string    `gorm:"type:text" json:"attributeIds"`
+	DomainIDs      string    `gorm:"type:text" json:"domainIds"`
+	ModelVersionID string    `gorm:"type:varchar(36)" json:"modelVersionId"`
+	OK             bool      `gorm:"index:idx_ont_question_log_tenant_error,priority:2" json:"ok"`
+	ErrorCode      string    `gorm:"type:varchar(64);index:idx_ont_question_log_tenant_error,priority:2" json:"errorCode"`
+	RowsReturned   int       `json:"rowsReturned"`
+	DurationMs     int64     `json:"durationMs"`
+	CreatedAt      time.Time `gorm:"index:idx_ont_question_log_tenant_time,priority:2" json:"createdAt"`
+}
+
+func (QuestionLog) TableName() string { return "ontology_question_log" }
+
 // TableName 显式表名。
 func (Connection) TableName() string { return "ontology_connections" }
 

@@ -257,6 +257,9 @@ func (e *Engine) recordQueryPlan(ctx context.Context, tenantID uint64, artifactI
 func (e *Engine) StartRetentionWorker(ctx context.Context) {
 	planTTL := time.Duration(envInt("ONTOLOGY_QUERY_PLAN_TTL_HOURS", 24*30)) * time.Hour
 	runTTL := time.Duration(envInt("ONTOLOGY_ACTION_RUN_TTL_HOURS", 24*30)) * time.Hour
+	// 遥测保留期(进化#2):question_log 含用户原文,不能无限留;默认 180 天,
+	// 月度回收节奏下足够两轮对比,到期由同一把 GC 扫掉。
+	questionTTL := time.Duration(envInt("ONTOLOGY_QUESTION_LOG_TTL_HOURS", 24*180)) * time.Hour
 	go func() {
 		ticker := time.NewTicker(24 * time.Hour)
 		defer ticker.Stop()
@@ -270,6 +273,11 @@ func (e *Engine) StartRetentionWorker(ctx context.Context) {
 				logger.Warnf(ctx, "[ontology] action run gc failed: %v", err)
 			} else if n > 0 {
 				logger.Infof(ctx, "[ontology] action run gc removed %d terminal rows", n)
+			}
+			if n, err := e.repo.DeleteExpiredQuestionLogs(ctx, time.Now().Add(-questionTTL)); err != nil {
+				logger.Warnf(ctx, "[ontology] question log gc failed: %v", err)
+			} else if n > 0 {
+				logger.Infof(ctx, "[ontology] question log gc removed %d rows", n)
 			}
 		}
 		// 启动即清一次:演示/试点环境的存量脏数据不等 24h。
@@ -411,5 +419,13 @@ func (r *Repository) DeleteExpiredActionRuns(ctx context.Context, cutoff time.Ti
 	res := r.db.WithContext(ctx).
 		Where("created_at < ? AND status IN ?", cutoff, []string{RunRejected, RunSuccess, RunFailed, RunUnknown}).
 		Delete(&ActionRun{})
+	return res.RowsAffected, res.Error
+}
+
+// DeleteExpiredQuestionLogs sweeps telemetry rows past the retention TTL.
+// question_log carries raw user text — retention is a privacy obligation,
+// not just storage hygiene (进化#2).
+func (r *Repository) DeleteExpiredQuestionLogs(ctx context.Context, cutoff time.Time) (int64, error) {
+	res := r.db.WithContext(ctx).Where("created_at < ?", cutoff).Delete(&QuestionLog{})
 	return res.RowsAffected, res.Error
 }

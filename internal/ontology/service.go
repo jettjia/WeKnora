@@ -31,6 +31,8 @@ type Engine struct {
 	publishConnectionProbe func(context.Context, *Connection) (int64, error)
 	// sandboxSampleFn 沙盘世界克隆抽样钩子(nil=默认白名单下推);仅供测试注入。
 	sandboxSampleFn func(ctx context.Context, tenantID uint64, userID, objectName, domainID string, limit int) (*QueryResult, error)
+	// telemetrySink 提问遥测测试桩(nil=走仓库落表);仅供测试注入。
+	telemetrySink func(entry QuestionLogEntry)
 	// profileJobs 画像调度器的唤醒通道(StartSemanticProfileScheduler 装配;
 	// 未启动=画像功能关闭,RequestSemanticProfiles 静默跳过)。
 	profileJobs chan profileJob

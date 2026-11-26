@@ -635,6 +635,7 @@ func (e *AgentEngine) runToolCallAnswered(
 		Snapshot:    e.snapshotFunc(i, tc.Function.Name),
 		Answered:    answered,
 		Mode:        e.mode,
+		UserQuery:   e.userQuery,
 	})
 
 	var result *types.ToolResult

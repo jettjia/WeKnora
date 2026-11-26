@@ -106,6 +106,10 @@ func (t *KgPublishedTools) Tool(name string) types.Tool {
 type kgPublishedTool struct {
 	BaseTool
 	run *KgPublishedTools
+	// 每次调用(Execute)的遥测状态:并发工具调用各自持有一个 kgPublishedTool
+	// (Tool() 每次新建),状态放这里而不是共享的 run,否则并行调用互相关掉
+	// 对方的遥测记录(进化#2 实测教训)。
+	telemetryDone bool
 }
 
 func (t *kgPublishedTool) result(payload any, note, problem string) (*types.ToolResult, error) {
@@ -136,6 +140,29 @@ func (t *kgPublishedTool) result(payload any, note, problem string) (*types.Tool
 }
 
 func (t *kgPublishedTool) fail(err error) (*types.ToolResult, error) {
+	return t.failWith(context.Background(), err)
+}
+
+func (t *kgPublishedTool) runEngine() *ontology.Engine {
+	if t == nil || t.run == nil {
+		return nil
+	}
+	return t.run.engine
+}
+
+func (t *kgPublishedTool) failWith(ctx context.Context, err error) (*types.ToolResult, error) {
+	// 拒绝遥测(进化#2):refusal 语料是本体的"错误训练集",比成功记录更值钱。
+	// 状态在 per-call 的 t 上,与成功出口互斥且不影响并行调用。
+	if eng := t.runEngine(); eng != nil && !t.telemetryDone {
+		t.telemetryDone = true
+		code := ""
+		if qp, ok := ontology.ProblemOf(err); ok {
+			code = qp.Code
+		}
+		userID, sessionID, userQuery := telemetryIdentity(ctx)
+		eng.RecordQuestionLog(ctx, t.run.tenantID, userID, sessionID, t.run.view.VersionID(),
+			ontology.QuestionLogEntry{Tool: t.Name(), Question: userQuery, OK: false, ErrorCode: code})
+	}
 	// A typed QueryProblem carries its class, machine code, remedy list and
 	// terminal flag so the model can act on the failure instead of guessing:
 	// reshape the request per remedy, or stop and explain the boundary when
@@ -171,10 +198,11 @@ func (t *kgPublishedTool) Execute(ctx context.Context, args json.RawMessage) (*t
 	if tenantID != t.run.tenantID {
 		return t.result(nil, "", "当前执行上下文与固定发布版本不匹配")
 	}
+	t.telemetryDone = false // per-call 状态,见 kgPublishedTool 注释
 	eng, view := t.run.engine, t.run.view
 	scope, err := eng.PublishedDomainScope(ctx, tenantID, userID, view, t.run.domains)
 	if err != nil {
-		return t.fail(err)
+		return t.failWith(ctx, err)
 	}
 	var payload any
 	var note string
@@ -215,7 +243,7 @@ func (t *kgPublishedTool) Execute(ctx context.Context, args json.RawMessage) (*t
 		}
 		catalog, err := eng.CatalogPublishedViewDetailed(ctx, tenantID, userID, view, t.run.domains, input.DomainID, input.ObjectID, input.Limit, input.Offset, input.IncludeRelations)
 		if err != nil {
-			return t.fail(err)
+			return t.failWith(ctx, err)
 		}
 		payload = catalog
 		audit["summary"] = "catalog"
@@ -338,7 +366,7 @@ func (t *kgPublishedTool) Execute(ctx context.Context, args json.RawMessage) (*t
 		// the workspace now contains a runnable action with the same ID.
 		actions, err := eng.ActionsPublishedView(ctx, tenantID, view, scope)
 		if err != nil {
-			return t.fail(err)
+			return t.failWith(ctx, err)
 		}
 		var selected *ontology.PublishedActionSummary
 		for i := range actions {
@@ -359,7 +387,7 @@ func (t *kgPublishedTool) Execute(ctx context.Context, args json.RawMessage) (*t
 		}
 		res, err := eng.RunPublishedAction(ctx, tenantID, userID, view, input.ActionID, input.Params, scope)
 		if err != nil {
-			return t.fail(err)
+			return t.failWith(ctx, err)
 		}
 		if res == nil {
 			return t.result(nil, "", "行动提交未返回结果，请核对执行记录；不要自动重试")
@@ -376,12 +404,73 @@ func (t *kgPublishedTool) Execute(ctx context.Context, args json.RawMessage) (*t
 		return t.result(res, "", problem)
 	}
 	if err != nil {
-		return t.fail(err)
+		return t.failWith(ctx, err)
 	}
 	audit["modelVersionId"], audit["modelVersion"], audit["modelSource"] = view.VersionID(), view.VersionName(), "published"
 	audit["duration_ms"], audit["note"] = time.Since(start).Milliseconds(), note
 	eng.RecordKGQuery(ctx, tenantID, userID, t.Name(), audit)
+	t.recordTelemetry(ctx, eng, tenantID, userID, view.VersionID(), audit, time.Since(start).Milliseconds())
 	return t.result(payload, note, "")
+}
+
+// recordTelemetry feeds the question-log harvest (进化#2): every governed
+// call leaves a raw row of "how users ask / what they hit / why refused".
+// Failure-path telemetry is emitted inside failWith(); this is the success path.
+func (t *kgPublishedTool) recordTelemetry(ctx context.Context, eng *ontology.Engine, tenantID uint64, userID, versionID string, audit map[string]any, durationMs int64) {
+	if eng == nil || t.telemetryDone {
+		return
+	}
+	t.telemetryDone = true
+	userID, sessionID, userQuery := telemetryIdentity(ctx)
+	entry := ontology.QuestionLogEntry{
+		Tool:       t.Name(),
+		Question:   userQuery, // 用户原问(模型改写前的提问),回收语料的真源
+		OK:         true,
+		Rows:       auditInt(audit, "rows"),
+		DurationMs: durationMs,
+	}
+	// 工具入参里的搜索词(kg_search/kg_enhance_rag)作为补充上下文:
+	// 它反映模型怎么把原问翻译给本体,与原问对照本身就是回收素材。
+	if q, ok := audit["summary"].(string); ok {
+		if rest, found := strings.CutPrefix(q, "question="); found {
+			entry.SearchTerm = rest
+		} else if rest, found := strings.CutPrefix(q, "query="); found {
+			entry.SearchTerm = rest
+		}
+	}
+	entry.ObjectID = auditString(audit, "object")
+	if entry.ObjectID == "" {
+		entry.ObjectID = auditString(audit, "relation")
+	}
+	eng.RecordQuestionLog(ctx, tenantID, userID, sessionID, versionID, entry)
+}
+
+// telemetryIdentity pulls the per-run identity trio for telemetry rows:
+// user ID (auth context), session ID and raw user query (ToolExecContext,
+// injected by the agent act loop). Absent contexts yield empty strings —
+// telemetry is best-effort and never gates execution.
+func telemetryIdentity(ctx context.Context) (userID, sessionID, userQuery string) {
+	userID, _ = ctx.Value(types.UserIDContextKey).(string)
+	if meta, ok := ToolExecFromContext(ctx); ok && meta != nil {
+		sessionID = meta.SessionID
+		userQuery = meta.UserQuery
+	}
+	return userID, sessionID, userQuery
+}
+
+func auditInt(audit map[string]any, key string) int {
+	switch v := audit[key].(type) {
+	case int:
+		return v
+	case int64:
+		return int(v)
+	}
+	return 0
+}
+
+func auditString(audit map[string]any, key string) string {
+	v, _ := audit[key].(string)
+	return v
 }
 
 // Legacy workspace implementations are opt-in for their focused tests only.

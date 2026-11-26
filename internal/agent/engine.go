@@ -51,6 +51,7 @@ type AgentEngine struct {
 	pageContext          *PageContextInfo        // Page the user has open, if any
 	assistantName        string                  // Workspace name for the assistant, if renamed
 	sessionID            string                  // Session ID for logging and event emission
+	userQuery            string                  // Originating user turn text; telemetry records it verbatim (进化#2)
 	systemPromptTemplate string                  // System prompt template (optional, uses default if empty)
 	memoryPrompt         string                  // Long-term memory envelope appended to the system prompt
 	runNote              string                  // How this run was started; see SetRunNote
@@ -385,6 +386,7 @@ func (e *AgentEngine) Execute(
 ) (*types.AgentState, error) {
 	logger.Infof(ctx, "[Agent] Starting execution: session=%s, message=%s, query_len=%d, context_msgs=%d",
 		sessionID, messageID, len(query), len(llmContext))
+	e.userQuery = query
 	// Ensure tools are cleaned up after execution
 	defer e.toolRegistry.Cleanup(ctx)
 

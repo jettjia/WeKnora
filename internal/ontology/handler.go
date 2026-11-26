@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -133,6 +134,33 @@ func (h *Handler) Overview(c *gin.Context) {
 		return
 	}
 	h.ok(c, ov)
+}
+
+// QuestionLogHarvest serves the monthly telemetry harvest (进化#2): top raw
+// questions, hit objects and refusal codes since ?days= (default 30).
+// Read-only, tenant-scoped; the harvest feeds new CQs, vocabulary entries
+// and explicit ignorance statements — never the live query path.
+func (h *Handler) QuestionLogHarvest(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	days := 30
+	if raw := c.Query("days"); raw != "" {
+		v, err := strconv.Atoi(raw)
+		if err != nil || v < 1 || v > 365 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "days must be between 1 and 365"})
+			return
+		}
+		days = v
+	}
+	summary, err := h.engine.SummarizeQuestionLog(c.Request.Context(), tenantID, time.Now().AddDate(0, 0, -days))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, summary)
 }
 
 // ---- 域 ----

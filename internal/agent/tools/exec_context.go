@@ -38,6 +38,11 @@ type ToolExecContext struct {
 	// Mode says whether the client can show and answer prompts; IM and
 	// MCP-server runs have no such surface.
 	Mode types.RunMode
+	// UserQuery is the originating user turn text (the raw question before
+	// any model rewriting). Telemetry (ontology question log) records it so
+	// the monthly harvest sees what users actually asked, not the model's
+	// paraphrase. Empty for runs without a user turn (e.g. internal jobs).
+	UserQuery string
 }
 
 // Attended reports whether a client can answer prompts now.
