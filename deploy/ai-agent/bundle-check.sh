@@ -61,11 +61,19 @@ for image in "$app_image" "$ui_image" "$docreader_image" "$sandbox_image"; do
   fi
 done
 for variable in WEKNORA_APP_IMAGE WEKNORA_UI_IMAGE WEKNORA_DOCREADER_IMAGE WEKNORA_SANDBOX_IMAGE; do
+  if ! grep -q "\${$variable" docker-compose.yml; then
+    echo "FAIL base compose does not consume $variable" >&2
+    exit 1
+  fi
   if ! grep -q "\${$variable" docker-compose.qdrant-override.yml; then
     echo "FAIL qdrant override does not consume $variable" >&2
     exit 1
   fi
 done
+if grep -q "\${WEKNORA_VERSION" docker-compose.yml; then
+  echo "FAIL base compose still resolves core images from WEKNORA_VERSION" >&2
+  exit 1
+fi
 echo "OK image manifest: $app_image / $ui_image / $docreader_image / $sandbox_image"
 
 if [[ -f .env ]]; then

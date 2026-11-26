@@ -307,7 +307,7 @@ make run-test-app 仍可用于宿主机直跑。
 
 ### 交付注意
 
-`images.txt` 与 qdrant override 仍 pin `jettjia/*:v0.9.0.2`。可按老版本部署；如需包含最近 semantic/ontology 应用修复，必须构建/推送 `v0.9.1.1` app/UI 镜像，并同步更新 `images.txt`、`docker-compose.qdrant-override.yml`、README。
+`images.txt`、主 compose 和 override 已统一 pin `jettjia/*:v0.9.1.1`；`bundle-check.sh` 会校验镜像变量消费链和版本清单一致性。
 ## Q. Agent × Semantic 交付前修复（2026-11-26 09:20）
 
 > 用户实测确认：cube_* 工具是动态注入，“语义化测试”智能体已能调用 cube_meta/cube_query/cube_sql；金额失败不是工具缺失，而是草稿模型缺 sum 度量。另一问题是 joins 校验错误被映射为 500。

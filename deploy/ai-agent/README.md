@@ -260,7 +260,7 @@ bash bundle-check.sh
 > `.env.docker` 只留引擎开关类有 compose 插值位的键（见模板注释）。
 
 **镜像版本事实源**：`.env.ai-agent` 里的 `WEKNORA_APP_IMAGE` / `WEKNORA_UI_IMAGE` /
-`WEKNORA_DOCREADER_IMAGE` 是唯一事实源；`docker-compose.qdrant-override.yml`、
+`WEKNORA_DOCREADER_IMAGE` 是唯一事实源；`docker-compose.yml`、`docker-compose.qdrant-override.yml`、
 `images.txt` 和 README 必须一致。当前版本为 `v0.9.1.1`，包含最近的
 semantic publish/unpublish、UI metric 状态等修复。`bundle-check.sh` 会校验三者一致。
 
@@ -269,7 +269,7 @@ semantic publish/unpublish、UI metric 状态等修复。`bundle-check.sh` 会�
 `docker/searxng/settings.yml`→searxng（可选）。
 `docker-compose.qdrant-override.yml` 把四类数据全部指到 /nfs 共享卷
 （qdrant→`/nfs/weknora/qdrant`、postgres→`/nfs/weknora/postgres`、文件→`/nfs/weknora/files`、解析临时→`/nfs/weknora/tmp`），
-并 pin 了 app/frontend/docreader 三个镜像 tag（与 images.txt 一致，服务器只 pull 不 build）。
+主 compose 与 overlay 都从统一镜像变量解析 app/frontend/docreader/sandbox 版本（与 images.txt 一致，服务器只 pull 不 build）。
 
 老环境的 `docker-compose.override.yml` 从老服务器拷到本目录（第 6 节 -f 链最后一位）：
 
