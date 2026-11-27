@@ -33,6 +33,16 @@ func TestQuestionLogRecordAndSummarize(t *testing.T) {
 	eng.RecordQuestionLog(ctx, 10002, "u3", "s3", "v2", QuestionLogEntry{
 		Tool: "kg_search", Question: "芝加哥在产数量", OK: true, Rows: 5,
 	})
+	// 进化#3建议规则:
+	//   coverage_gap: 原问/搜索词一致,但未命中已声明对象;
+	//   empty_result: 原问/搜索词一致且对象存在,但成功后返回0行。
+	eng.RecordQuestionLog(ctx, 10001, "u4", "s4", "v1", QuestionLogEntry{
+		Tool: "kg_search", Question: "查所有客户和产品", SearchTerm: "客户和产品", OK: true, Rows: 3,
+	})
+	eng.RecordQuestionLog(ctx, 10001, "u5", "s5", "v1", QuestionLogEntry{
+		Tool: "kg_query", Question: "查批准的合同", SearchTerm: "批准的合同",
+		ObjectID: "obj-contract", OK: true, Rows: 0,
+	})
 	// 超长原问:截断不报错。
 	long := make([]byte, questionLogMaxText+500)
 	for i := range long {
@@ -44,15 +54,32 @@ func TestQuestionLogRecordAndSummarize(t *testing.T) {
 
 	sum, err := eng.SummarizeQuestionLog(ctx, 10001, time.Now().Add(-24*time.Hour))
 	require.NoError(t, err)
-	require.EqualValues(t, 4, sum.TotalCalls)
+	require.EqualValues(t, 6, sum.TotalCalls)
 
 	require.NotEmpty(t, sum.TopQuestions)
-	require.Equal(t, "华东上月订单金额合计是多少", sum.TopQuestions[0].Value)
-	require.GreaterOrEqual(t, sum.TopQuestions[0].Count, 1)
+	questionValues := make([]string, 0, len(sum.TopQuestions))
+	for _, q := range sum.TopQuestions {
+		questionValues = append(questionValues, q.Value)
+	}
+	require.Contains(t, questionValues, "华东上月订单金额合计是多少")
+	require.Contains(t, questionValues, "查所有客户和产品")
 
 	require.NotEmpty(t, sum.TopObjects)
 	require.Equal(t, "obj-sale", sum.TopObjects[0].Value)
 	require.EqualValues(t, 2, sum.TopObjects[0].Count)
+
+	require.NotEmpty(t, sum.TopSearchTerms)
+	searchTermValues := make([]string, 0, len(sum.TopSearchTerms))
+	for _, term := range sum.TopSearchTerms {
+		searchTermValues = append(searchTermValues, term.Value)
+	}
+	require.Contains(t, searchTermValues, "订单金额 销售订单")
+	require.NotEmpty(t, sum.Suggestions)
+	require.True(t, hasSuggestion(sum.Suggestions, "semantic_mismatch", "华东上月订单金额合计是多少"))
+	require.True(t, hasSuggestion(sum.Suggestions, "missing_search_term", truncateText(string(long), questionLogMaxText)))
+	require.True(t, hasSuggestion(sum.Suggestions, "refusal", "帮我查芝加哥空间的数据"))
+	require.True(t, hasSuggestion(sum.Suggestions, "coverage_gap", "查所有客户和产品"))
+	require.True(t, hasSuggestion(sum.Suggestions, "empty_result", "查批准的合同"))
 
 	require.NotEmpty(t, sum.Refusals)
 	require.Equal(t, "object_not_readable", sum.Refusals[0].Value)
@@ -62,6 +89,15 @@ func TestQuestionLogRecordAndSummarize(t *testing.T) {
 	for _, q := range sum.TopQuestions {
 		require.NotContains(t, q.Value, "芝加哥在产数量")
 	}
+}
+
+func hasSuggestion(suggestions []QuestionLogSuggestion, typ, question string) bool {
+	for _, s := range suggestions {
+		if s.Type == typ && s.Question == question {
+			return true
+		}
+	}
+	return false
 }
 
 func TestQuestionLogRetentionSweep(t *testing.T) {

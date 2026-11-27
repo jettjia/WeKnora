@@ -4,7 +4,8 @@
 const zhCN = {
   menu: { knowledgeGraph: '业务建模' },
   kg: {
-    nav: { overview: '总览', domains: '本体建模', connections: '数据连接', governance: '治理审计', sandbox: '推演沙盘', twin: 'AI 数字孪生', experimental: '实验特性', experimentalTag: '实验' },
+    nav: { overview: '总览', domains: '本体建模', connections: '数据连接', governance: '治理审计', harvest: '问数回收', sandbox: '推演沙盘', twin: 'AI 数字孪生', experimental: '实验特性', experimentalTag: '实验' },
+    harvest: { title: '问数回收', subtitle: '从真实提问回收本体资产，不参与实时查询，也不自动改模型。', totalCalls: '调用总数', refresh: '刷新', empty: '暂无数据', questions: 'Top 原问', searchTerms: 'Top 搜索词', objects: 'Top 命中对象', refusals: 'Top 拒绝码', suggestions: '改进建议', tableValue: '内容', tableCount: '次数', tableReason: '判断', tableAction: '建议动作' },
     mention: { domain: '业务域' },
     cube: {
       title: 'Cube 受治理问数', mapping: '对象映射（编辑者）', policy: '用户读取策略（所有者）', query: '业务查询',
@@ -523,7 +524,8 @@ const zhCN = {
 const enUS: typeof zhCN = {
   menu: { knowledgeGraph: 'Business Modeling' },
   kg: {
-    nav: { overview: 'Overview', domains: 'Ontology', connections: 'Connections', governance: 'Governance', sandbox: 'Simulation sandbox', twin: 'AI Digital Twin', experimental: 'Experimental', experimentalTag: 'Beta' },
+    nav: { overview: 'Overview', domains: 'Ontology', connections: 'Connections', governance: 'Governance', harvest: 'Question harvest', sandbox: 'Simulation sandbox', twin: 'AI Digital Twin', experimental: 'Experimental', experimentalTag: 'Beta' },
+    harvest: { title: 'Question harvest', subtitle: 'Turn real questions into ontology assets without joining live queries or auto-editing the model.', totalCalls: 'Total calls', refresh: 'Refresh', empty: 'No data', questions: 'Top questions', searchTerms: 'Top search terms', objects: 'Top objects', refusals: 'Top refusal codes', suggestions: 'Suggestions', tableValue: 'Value', tableCount: 'Count', tableReason: 'Reason', tableAction: 'Recommended action' },
     mention: { domain: 'Business domain' },
     cube: {
       title: 'Governed Cube queries', mapping: 'Object mapping (editor)', policy: 'User read policy (owner)', query: 'Business query',

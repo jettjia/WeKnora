@@ -369,3 +369,20 @@ Agent × Semantic 主链保持可用；新草稿默认具备金额求和能力�
 ### 结论
 
 `v0.9.1.2` 已完成本体进化#2 的发版收口：代码、隐私配置、部署模板、版本事实源、升级路径和运营说明一致。当前自测为定向回归 + 包结构校验；未重复运行全量 549 秒 ontology 回归，上一轮实现提交已记录全量通过。
+## T. v0.9.1.3 Candidate — 问数回收管理页（2026-11-27）
+
+> 目标：把进化#2 的 `ontology_question_log` 从 API 数据变成管理员可读的产品闭环。范围刻意收窄为读侧汇总与规则建议，不新增表、不自动写本体、不影响治理查询主链路。
+
+| 项 | 处理 |
+|---|---|
+| Harvest API | `QuestionLogSummary` 新增 `topSearchTerms` 与 `suggestions`，保留既有 `topQuestions`、`topObjects`、`refusals` |
+| 建议规则 | 从最近样本导出 `semantic_mismatch`、`missing_search_term`、`coverage_gap`、`refusal`、`empty_result`；仅做建议，不持久化、不自动修改模型 |
+| 前端入口 | Ontology Studio 新增“问数回收”页面；仅 admin 可见 |
+| 管理页 | 提供总调用数、Top 原问、Top 搜索词、Top 命中对象、Top 拒绝码和建议表，未接入实时查询 |
+| 测试 | 定向引擎测试 + 前端 `vue-tsc --build` |
+
+### 自测记录
+
+- `go test ./internal/ontology -run 'QuestionLog' -count=1`：**PASS**
+- `cd frontend && npm run type-check`：**PASS**
+- 建议规则覆盖：`semantic_mismatch`、`missing_search_term`、`refusal`、`empty_result`、`coverage_gap` 的 SQLite 路径已由单测覆盖

@@ -49,6 +49,7 @@
                 :initial-tab="jumpTab" />
             <ConnectionsPage v-else-if="view === 'connections'" @mapped="switchView('domains')" />
             <GovernancePage v-else-if="view === 'governance'" @jump="onGovernanceJump" />
+            <HarvestPage v-else-if="view === 'harvest'" />
             <SandboxPage v-else-if="view === 'sandbox'" />
             <TwinPage v-else-if="view === 'twin'" />
         </section>
@@ -64,11 +65,13 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useAuthStore } from '@/stores/auth'
 import { getModuleInfo, type ModuleInfo } from './api'
 import OverviewPage from './pages/OverviewPage.vue'
 import DomainsPage from './pages/DomainsPage.vue'
 import ConnectionsPage from './pages/ConnectionsPage.vue'
 import GovernancePage from './pages/GovernancePage.vue'
+import HarvestPage from './pages/HarvestPage.vue'
 import SandboxPage from './sandbox/SandboxPage.vue'
 import TwinPage from './pages/TwinPage.vue'
 import OntologyAssistantDrawer from './assistant/OntologyAssistantDrawer.vue'
@@ -76,6 +79,7 @@ import { openOntologyAssistant } from './assistant/state'
 import * as api from './api'
 
 const { t } = useI18n()
+const authStore = useAuthStore()
 
 onMounted(() => {
     // 决策分叉:治理审计页创建沙盘分叉世界后,切入沙盘视图(世界接管由 SandboxPage 监听完成)
@@ -88,7 +92,7 @@ function onSandboxOpen(ev: Event) {
     const worldId = String((ev as CustomEvent).detail?.worldId || '')
     if (worldId && SANDBOX_TWIN_UI_ENABLED) activeView.value = 'sandbox'
 }
-type StudioView = 'overview' | 'domains' | 'connections' | 'governance' | 'sandbox' | 'twin'
+type StudioView = 'overview' | 'domains' | 'connections' | 'governance' | 'harvest' | 'sandbox' | 'twin'
 
 // 沙盘推演与 AI 数字孪生入口开关。2026-11-06 恢复验收:两者重新暴露,
 // 包括 nav 页签与 twinShare 分享链接直达。若需再次冻结发布,改为 false 即可,
@@ -136,6 +140,7 @@ const ICONS: Record<string, string> = {
     domains: '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><circle cx="9" cy="4" r="2" stroke="currentColor" stroke-width="1.3"/><circle cx="4" cy="13" r="2" stroke="currentColor" stroke-width="1.3"/><circle cx="14" cy="13" r="2" stroke="currentColor" stroke-width="1.3"/><path d="M8 5.8 5 11.2M10 5.8l3 5.4M6 13h6" stroke="currentColor" stroke-width="1.3"/></svg>',
     connections: '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><path d="M7.5 10.5 10.5 7.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><rect x="2" y="8" width="5.5" height="4" rx="1.5" transform="rotate(-45 2 8)" stroke="currentColor" stroke-width="1.3"/><rect x="10.5" y="6" width="5.5" height="4" rx="1.5" transform="rotate(-45 10.5 6)" stroke="currentColor" stroke-width="1.3"/></svg>',
     governance: '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><path d="M9 2 3.5 4v4.2c0 3.4 2.3 6.4 5.5 7.3 3.2-.9 5.5-3.9 5.5-7.3V4L9 2Z" stroke="currentColor" stroke-width="1.3"/><path d="m6.5 9 1.8 1.8 3.2-3.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+    harvest: '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><path d="M3 16h12M6 12V6M10 13V8M13 16v-4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
     sandbox: '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><circle cx="9" cy="9" r="7" stroke="currentColor" stroke-width="1.3"/><path d="M9 2v14M2 9h14" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="11.5" cy="6.5" r="2" fill="currentColor" opacity=".85"/></svg>',
     twin: '<svg viewBox="0 0 18 18" width="18" height="18" fill="none"><rect x="2" y="2" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.3"/><rect x="8" y="8" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.3" fill="currentColor" opacity=".28"/><path d="M6 6l6 6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
 }
@@ -146,11 +151,15 @@ const navItems = computed(() => {
         { key: 'domains', label: 'kg.nav.domains', icon: ICONS.domains },
         { key: 'connections', label: 'kg.nav.connections', icon: ICONS.connections },
         { key: 'governance', label: 'kg.nav.governance', icon: ICONS.governance },
+        { key: 'harvest', label: 'kg.nav.harvest', icon: ICONS.harvest },
         { key: 'sandbox', label: 'kg.nav.sandbox', icon: ICONS.sandbox, experimental: true },
         { key: 'twin', label: 'kg.nav.twin', icon: ICONS.twin, experimental: true },
     ] as const
-    if (SANDBOX_TWIN_UI_ENABLED && TWIN_UI_ENABLED) return items
-    return items.filter((item) => (SANDBOX_TWIN_UI_ENABLED || item.key !== 'sandbox') && (TWIN_UI_ENABLED || item.key !== 'twin'))
+    const visible = authStore.hasRole('admin') || authStore.isSystemAdmin
+        ? items
+        : items.filter((item) => item.key !== 'harvest')
+    if (SANDBOX_TWIN_UI_ENABLED && TWIN_UI_ENABLED) return visible
+    return visible.filter((item) => (SANDBOX_TWIN_UI_ENABLED || item.key !== 'sandbox') && (TWIN_UI_ENABLED || item.key !== 'twin'))
 })
 
 function switchView(key: string) {

@@ -52,6 +52,35 @@ export interface Overview {
 
 export const getOverview = () => get<Overview>(`${BASE}/overview`)
 
+// ---- 提问遥测回收（进化#2/#3） ----
+export interface QuestionLogFrequency {
+  value: string
+  count: number
+}
+
+export interface QuestionLogSuggestion {
+  type: 'semantic_mismatch' | 'missing_search_term' | 'coverage_gap' | 'refusal' | 'empty_result'
+  question?: string
+  searchTerm?: string
+  objectId?: string
+  errorCode?: string
+  count: number
+  reason: string
+  action: string
+}
+
+export interface QuestionLogHarvest {
+  totalCalls: number
+  topQuestions: QuestionLogFrequency[]
+  topSearchTerms: QuestionLogFrequency[]
+  topObjects: QuestionLogFrequency[]
+  refusals: QuestionLogFrequency[]
+  suggestions: QuestionLogSuggestion[]
+  since: string
+}
+
+export const getQuestionLogHarvest = (days = 30) => get<QuestionLogHarvest>(`${BASE}/question-log/harvest?days=${days}`)
+
 // ---- 域 ----
 
 export interface Domain {
