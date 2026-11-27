@@ -292,6 +292,7 @@ onMounted(async () => {
         margin-left: 6px;
         font-size: 10px;
         color: var(--td-text-color-secondary);
+        pointer-events: none;
     }
 
     &__item {

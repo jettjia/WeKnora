@@ -200,6 +200,13 @@ test('template uses disabled gates, safe targets and explicit frozen/live proven
   assert.match(objectWorkbench, /unknown: t\('kg\.gov\.runUnknown'\)/)
 })
 
+test('OntologyStudio removes the platform sidebar on its dedicated full-screen route', () => {
+  const platformSource = readFileSync(new URL('../../views/platform/index.vue', import.meta.url), 'utf8')
+  assert.match(platformSource, /const isOntologyStudio = computed\(\(\) => route\.name === 'ontologyStudio'\)/)
+  assert.match(platformSource, /main--ontology-focus/)
+  assert.match(platformSource, /\.main--ontology-focus \.aside_box/)
+})
+
 test('run read APIs address run IDs, not action IDs or posted client parameters', t => {
   const f = fixture(t)
   const calls: string[] = []

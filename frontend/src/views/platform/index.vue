@@ -1,5 +1,5 @@
 <template>
-    <div class="main" ref="dropzone" :style="{ '--sidebar-width': `${uiStore.sidebarDisplayWidth}px` }">
+    <div class="main" :class="{ 'main--ontology-focus': isOntologyStudio }" ref="dropzone" :style="{ '--sidebar-width': `${uiStore.sidebarDisplayWidth}px` }">
         <Menu></Menu>
         <div v-if="isRouterAlive" class="platform-route-outlet">
             <RouterView />
@@ -24,7 +24,7 @@
 </template>
 <script setup lang="ts">
 import Menu from '@/components/menu.vue'
-import { ref, onMounted, onUnmounted, nextTick, provide, watch } from 'vue';
+import { ref, computed, onMounted, onUnmounted, nextTick, provide, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router'
 import UploadMask from '@/components/upload-mask.vue'
 import Settings from '@/views/settings/Settings.vue'
@@ -50,6 +50,7 @@ let ismask = ref(false)
 const { t } = useI18n();
 
 const isRouterAlive = ref(true)
+const isOntologyStudio = computed(() => route.name === 'ontologyStudio')
 const reloadApp = () => {
     isRouterAlive.value = false
     nextTick(() => {
@@ -270,6 +271,14 @@ onUnmounted(() => {
     display: flex;
     flex-direction: column;
     overflow: hidden;
+}
+
+.main--ontology-focus {
+    --sidebar-width: 0px;
+}
+
+.main--ontology-focus .aside_box {
+    display: none;
 }
 
 .upload-mask {

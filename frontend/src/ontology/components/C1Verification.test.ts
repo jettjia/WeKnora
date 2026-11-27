@@ -204,12 +204,13 @@ test('object readiness shares the static workspace report and local dependency e
 
 test('capability reasons use translated stable codes, never raw backend text', async t => {
   const { vm } = fixture(t).component(new URL('./CapabilityPanel.vue', import.meta.url), {
-    'vue-i18n': { useI18n: () => ({ t: (key: string) => key, te: (key: string) => key === 'kg.c1.reasons.object_read_ready' }) },
+    'vue-i18n': { useI18n: () => ({ t: (key: string) => key, te: (key: string) => ['kg.c1.reasons.object_read_ready','kg.c1.reasons.cube_connection_unavailable'].includes(key) }) },
     'tdesign-vue-next': { MessagePlugin: {} },
     '../api': { getCapabilities: async () => ({ source: 'workspace', domainId: 'd', items: [], checkedAt: 'now' }) },
   }, { domainId: 'd' })
   const panel = vm as any
   assert.equal(panel.reasonText('object_read_ready'), 'kg.c1.reasons.object_read_ready')
+  assert.equal(panel.reasonText('cube_connection_unavailable'), 'kg.c1.reasons.cube_connection_unavailable')
   assert.equal(panel.reasonText('unknown_future_code'), 'kg.c1.reasonUnknown')
   assert.equal(panel.reasonText('SECRET raw source error'), 'kg.c1.reasonUnknown')
   const template = readFileSync(new URL('./CapabilityPanel.vue', import.meta.url), 'utf8')

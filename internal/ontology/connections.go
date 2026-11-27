@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -449,10 +450,42 @@ func (e *Engine) inspectStructure(ctx context.Context, tenantID uint64, userID, 
 		}
 	}
 	if adopt {
-		e.logChange(ctx, tenantID, "", userID, "连接", "编辑", fmt.Sprintf("连接「%s」重新读取结构：%s", c.Name, diff.Summary), "")
+		e.logStructureRefreshChange(ctx, tenantID, userID, c, diff)
 		e.audit(ctx, tenantID, userID, AuditConnRefresh, "connection:"+c.Name, map[string]any{"tables": len(snap), "needsFix": diff.NeedsFix})
 	}
 	return c, diff, nil
+}
+
+// logStructureRefreshChange keeps the pending change set readable when the
+// same connection is re-read many times during tests or an outage window.
+// The latest refresh replaces the previous summary instead of adding another
+// row; the audit trail remains append-only.
+func (e *Engine) logStructureRefreshChange(ctx context.Context, tenantID uint64, userID string, c *Connection, diff *StructureDiff) {
+	description := fmt.Sprintf("连接「%s」重新读取结构：%s", c.Name, diff.Summary)
+	prefix := fmt.Sprintf("连接「%s」重新读取结构：", c.Name)
+	var existing Change
+	err := e.repo.db.WithContext(ctx).
+		Where("tenant_id = ? AND status = ? AND section = ? AND op = ?", tenantID, ChangePending, "连接", "编辑").
+		Where("description LIKE ?", prefix+"%").
+		Order("created_at ASC").
+		First(&existing).Error
+	if err == nil {
+		if err := e.repo.db.WithContext(ctx).Model(&Change{}).
+			Where("id = ?", existing.ID).
+			Updates(map[string]any{
+				"description": description,
+				"created_by":  userID,
+				"created_at":  time.Now(),
+			}).Error; err != nil {
+			logger.Warnf(ctx, "[ontology] update structure change failed: %v", err)
+			return
+		}
+		return
+	}
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		logger.Warnf(ctx, "[ontology] lookup structure change failed: %v", err)
+	}
+	e.logChange(ctx, tenantID, "", userID, "连接", "编辑", description, "")
 }
 
 func (e *Engine) recordStructureCheckFailure(ctx context.Context, tenantID uint64, connectionID, checkedBy string) error {
