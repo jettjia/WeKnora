@@ -202,6 +202,26 @@ test('object readiness shares the static workspace report and local dependency e
   assert.match(domain, /:refresh-key="objRefresh"/)
 })
 
+test('all Cube capability reason codes have localized zh/en entries', () => {
+  const messages = readFileSync(new URL('../messages.ts', import.meta.url), 'utf8')
+  const codes = [
+    'cube_connection_unavailable',
+    'cube_publication_required',
+    'cube_runtime_not_configured',
+    'cube_policy_or_binding_blocked',
+    'cube_read_policy_missing',
+    'cube_mapping_invalid',
+    'cube_member_policy_blocked',
+    'cube_object_plan_ready',
+    'cube_metric_policy_blocked',
+    'cube_metric_plan_ready',
+  ]
+  for (const code of codes) {
+    const count = (messages.match(new RegExp(`\\b${code}:`, 'g')) || []).length
+    assert.ok(count >= 2, `${code} must exist in zh-CN and en-US messages`)
+  }
+})
+
 test('capability reasons use translated stable codes, never raw backend text', async t => {
   const { vm } = fixture(t).component(new URL('./CapabilityPanel.vue', import.meta.url), {
     'vue-i18n': { useI18n: () => ({ t: (key: string) => key, te: (key: string) => ['kg.c1.reasons.object_read_ready','kg.c1.reasons.cube_connection_unavailable'].includes(key) }) },

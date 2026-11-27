@@ -955,7 +955,7 @@
         </t-dialog>
 
         <!-- 发布四步向导(v1.9/§13:变更集 → 破坏性检测 → 兼容性验证 → 确认发布) -->
-        <t-dialog v-model:visible="pubVisible" :header="t('kg.dw.publishWizard')" width="680px" :footer="false">
+        <t-dialog v-model:visible="pubVisible" :header="t('kg.dw.publishWizard')" width="680px" :footer="false" @close="closePub">
             <div class="dw-psteps">
                 <div v-for="(st, i) in pubSteps" :key="st" class="dw-pstep" :class="{ cur: pubStep === i + 1, done: pubStep > i + 1 }">
                     <span class="dw-pstep__n">{{ pubStep > i + 1 ? '✓' : i + 1 }}</span>{{ st }}
@@ -1027,7 +1027,9 @@
                 <p class="dw-hint">{{ t('kg.dw.pubImmutable') }}</p>
             </div>
             <div class="dw-impnav">
-                <t-button size="small" variant="outline" :style="{ visibility: pubStep === 1 ? 'hidden' : 'visible' }" @click="pubStep--">{{ t('kg.common.cancel') }}</t-button>
+                <t-button v-if="pubStep > 1" size="small" variant="text" @click="pubStep--">{{ t('kg.common.back') }}</t-button>
+                <span class="dw-impnav__spacing" style="flex: 1 1 auto;"></span>
+                <t-button size="small" variant="outline" @click="closePub">{{ t('kg.common.cancel') }}</t-button>
                 <t-button size="small" theme="primary" :disabled="pubStep === 3 && !pubConforms && !pubValidating" @click="pubNext">
                     {{ pubStep === 4 ? t('kg.dw.publishConfirm') : t('kg.dw.pubNext') }}
                 </t-button>
@@ -1454,6 +1456,21 @@ const pubSuggestedVer = computed(() => {
     const [maj, min] = cur.split('.').map((x) => parseInt(x, 10) || 0)
     return pubBreaking.value.length ? `v${maj + 1}.0` : `v${maj}.${min + 1}`
 })
+function dedupePendingChanges(rows: Change[]) {
+    const seen = new Set<string>()
+    const out: Change[] = []
+    for (const row of rows) {
+        const isStructureRefresh = row.section === '连接' && row.op === '编辑' && row.description.includes('重新读取结构')
+        const key = isStructureRefresh
+            ? `structure:${row.description.split('重新读取结构')[0]}`
+            : row.id
+        if (seen.has(key)) continue
+        seen.add(key)
+        out.push(row)
+    }
+    return out
+}
+
 const manualChanges = computed(() => pendingChanges.value.filter((c) => c.origin === 'manual'))
 const extractChanges = computed(() => pendingChanges.value.filter((c) => c.origin !== 'manual'))
 // 近 7 日新增(全模块变更流水)
@@ -1466,6 +1483,11 @@ const pubCols = [
     { colKey: 'op', title: () => t('kg.common.status'), width: 80, cell: 'op' },
     { colKey: 'description', title: () => t('kg.common.desc') },
 ]
+function closePub() {
+    pubVisible.value = false
+    pubStep.value = 1
+}
+
 function openPub() {
     pubStep.value = 1
     changelog.value = ''
@@ -1732,7 +1754,7 @@ async function reload() {
     projection.value = projectionState
     grants.value = gr || []
     changesAll.value = chg || []
-    pendingChanges.value = (chg || []).filter((c) => c.status === 'pending' && (!c.domainId || c.domainId === props.domainId))
+    pendingChanges.value = dedupePendingChanges((chg || []).filter((c) => c.status === 'pending' && (!c.domainId || c.domainId === props.domainId)))
     currentVersion.value = versions.value[0]?.version || ''
     Object.assign(editForm, {
         name: domain.value?.name || '', description: domain.value?.description || '',

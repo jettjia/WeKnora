@@ -200,6 +200,19 @@ test('template uses disabled gates, safe targets and explicit frozen/live proven
   assert.match(objectWorkbench, /unknown: t\('kg\.gov\.runUnknown'\)/)
 })
 
+test('OntologyStudio exposes a single semantic nav target and the publish wizard closes deterministically', () => {
+  const studio = readFileSync(new URL('../OntologyStudio.vue', import.meta.url), 'utf8')
+  assert.match(studio, /:aria-label="t\(item\.label\) \+ \('experimental' in item && item\.experimental \? ' ' \+ t\('kg\.nav\.experimentalTag'\) : ''\)"/)
+  assert.match(studio, /<span v-if="'experimental' in item && item\.experimental" class="kg-nav__exp" aria-hidden="true">/)
+  const workbench = readFileSync(new URL('../components/DomainWorkbench.vue', import.meta.url), 'utf8')
+  assert.match(workbench, /@close="closePub"/)
+  assert.match(workbench, /function closePub\(\)/)
+  assert.match(workbench, /pubVisible\.value = false/)
+  assert.match(workbench, /pubStep\.value = 1/)
+  assert.match(workbench, /@click="closePub"/)
+  assert.match(workbench, /function dedupePendingChanges/)
+})
+
 test('OntologyStudio removes the platform sidebar on its dedicated full-screen route', () => {
   const platformSource = readFileSync(new URL('../../views/platform/index.vue', import.meta.url), 'utf8')
   assert.match(platformSource, /const isOntologyStudio = computed\(\(\) => route\.name === 'ontologyStudio'\)/)

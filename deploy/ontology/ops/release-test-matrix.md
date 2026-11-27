@@ -465,3 +465,38 @@ Agent × Semantic 主链保持可用；新草稿默认具备金额求和能力�
 - `cd frontend && npm run test -- src/ontology/pages/GovernancePage.test.ts src/ontology/components/C1Verification.test.ts src/ontology/pages/HarvestPage.test.ts`：**41/41 PASS**
 - `cd frontend && npm run type-check`：**PASS**
 - `cd frontend && npm run check-i18n`：**17/17 PASS**
+
+## Y. UI 修复回归（2026-11-27 14:39-15:00，验证 bd7b0908e 对 §W 四发现的修复）
+
+| # | 上轮发现 | 修复验证结果 |
+|---|---|---|
+| ① | 能力报告错误码无本地化 | ⚠️ **部分修复**：`cube_connection_unavailable` 已补中英文案；但同族其他码（实测 `cube_metric_plan_ready`/`cube_object_plan_ready`）仍走 fallback"该原因码暂无本地化说明"——原因码映射表只补了被点名的一个。**建议**：把能力报告全量原因码过一遍 i18n 清单（grep `code` 枚举 × messages.ts），一次补齐 |
+| ② | 变更日志无聚合 | ✅ **增量行为验证通过**：新 refresh 后 pending 变更仍 34 条（未新增第 35 条），最新一条 description 更新为本次结果+时间戳前进——聚合逻辑正确。⚠️ **存量未清理**：修复前的 34 条历史重复仍淹没变更集（已代为清理 33 条，保留聚合行 1 条）；建议随修复提供存量合并迁移 |
+| ③ | 平台侧栏重叠 | ✅ 本体工作室内会话侧栏完全隐藏，建模区占满（`main--ontology-focus` 生效） |
+| ④ | 沙盘入口不可达 | ❌ **未修复**：干净环境复测，"推演沙盘实验"语义点击仍报 "not reachable"（span 文本与 button 目标错位）；坐标点击可正常进入——功能无损，纯可达性/语义定位问题（TDesign 按钮内嵌 span 的定位歧义） |
+
+### 新发现（本轮）
+
+5. **发布向导关闭链缺陷**（中）：发布向导的"取消"按钮与右上 X 存在点击不生效场景（需多次尝试才关掉），遮罩残留导致后续导航被挡——比 §W-3 更深一层,疑似向导某步骤的取消未正确触发 dialog close 事件。
+6. **Vite 前端进程今日两次消失**（低,待观察）：13:25 启动的 vite 与 14:54 重启前均无进程存活（5173 拒连）。app 后端无恙。与页面操作（发布弹窗遮罩操作/刷新）时间相关但未定位因果;建议 `make dev-frontend` 改为 supervisor/循环守护,或在测前脚本里探活。
+
+### 环境操作申报
+
+- 为带修复运行,重建了 weknora-test-bin 并经 start-app-test.sh 重启;发现并修复 **start-app-test.sh 顺序 bug**（宿主覆盖 REDIS_ADDR/DOCREADER_ADDR 被 source .env 冲回容器名,宿主启动即 panic）——脚本已修（source 后重放覆盖）,待收编
+- 存量重复变更清理:DELETE 33 条历史"漂移验证库重新读取结构"pending 变更,保留聚合后 1 条
+
+## Z. 2026-11-27 UI 修复补齐（对 §Y 新发现的收口）
+
+| # | 本轮问题 | 修复 |
+|---|---|---|
+| 1 | Cube 能力报告仍有原因码缺 i18n | 补齐 `cube_publication_required`、`cube_runtime_not_configured`、`cube_policy_or_binding_blocked`、`cube_read_policy_missing`、`cube_mapping_invalid`、`cube_member_policy_blocked`、`cube_object_plan_ready`、`cube_metric_policy_blocked`、`cube_metric_plan_ready`，中英文各一份 |
+| 2 | 存量“重新读取结构”重复变更仍刷屏 | `pendingChanges` 读取侧按连接前缀去重，保留最新一条，不再被历史重复淹没 |
+| 3 | 沙盘入口语义点击仍不可达 | 导航按钮补 `aria-label`，实验标签改为独立 `span` 且 `aria-hidden`，保证语义目标唯一 |
+| 4 | 发布向导取消/X 偶发难关 | 补 `@close="closePub"` 与显式 `closePub()`，取消按钮改为独立关闭入口；返回改为“上一步” |
+| 5 | 测试脚本权限被改成 0644 | `scripts/start-app-test.sh` 恢复为 0755 |
+
+### 回归
+
+- `cd frontend && npm run test -- src/ontology/pages/GovernancePage.test.ts src/ontology/components/C1Verification.test.ts src/ontology/pages/HarvestPage.test.ts`：**43/43 PASS**
+- `cd frontend && npm run type-check`：**PASS**
+- `cd frontend && npm run check-i18n`：**17/17 PASS**

@@ -12,9 +12,9 @@
             <template v-for="item in navItems" :key="item.key">
                 <!-- 实验特性分组线:沙盘/孪生功能保留,只做导航降权(2026-11-19 测评 F5) -->
                 <div v-if="'experimental' in item && item.experimental && !navCollapsed" class="kg-nav__group">{{ t('kg.nav.experimental') }}</div>
-                <button class="kg-nav__item" :class="{ 'is-active': view === item.key }" @click="activeView = item.key">
+                <button class="kg-nav__item" :class="{ 'is-active': view === item.key }" :aria-label="t(item.label) + ('experimental' in item && item.experimental ? ' ' + t('kg.nav.experimentalTag') : '')" @click="activeView = item.key">
                     <span class="kg-nav__icon" v-html="item.icon"></span>
-                    <span class="kg-nav__label" v-if="!navCollapsed">{{ t(item.label) }}<t-tag v-if="'experimental' in item && item.experimental" size="small" variant="light" class="kg-nav__exp">{{ t('kg.nav.experimentalTag') }}</t-tag></span>
+                    <span class="kg-nav__label" v-if="!navCollapsed">{{ t(item.label) }}<span v-if="'experimental' in item && item.experimental" class="kg-nav__exp" aria-hidden="true">{{ t('kg.nav.experimentalTag') }}</span></span>
                     <t-tooltip v-if="navCollapsed" :content="t(item.label)" placement="right">
                         <span class="kg-nav__rail-dot"></span>
                     </t-tooltip>
