@@ -516,3 +516,23 @@ Agent × Semantic 主链保持可用；新草稿默认具备金额求和能力�
 
 - Vite 前端进程无告警消失（今日 2 次）：低优先级观察项，建议 dev 脚本加探活守护
 - 后端 `logStructureRefreshChange` 聚合仅覆盖增量（已上线），存量合并已完成一次（33 条清理）；后续环境若复现累积，可考虑随迁移合并
+
+## Z. 端到端全套复测（2026-11-27 15:40-16:00，三轮 UI 修复后 · 新 app 进程 go-run SEM 全开）
+
+> 目的：UI 大改 + 多次重启后重新证明核心链路无回归。前置修复：恢复被 compose 重建停掉的 odoo-erp-db/web。
+
+| 链路 | 结果 |
+|---|---|
+| 治理数据链路 | ✅ cube-query 200 (executor=cube) |
+| **指标对账（G6a）** | ✅ **8/8 基线一致**（销售额 75860.5/开票金额 138700/在产 4/在手 0…） |
+| **漂移注入四段循环 + 门禁 + 隔离** | ✅ **8/8**：漂移→恢复→再漂移→终恢复 active 1→0→1→0；门禁 400；明鸿域隔离 200；复通 200——#11 修复在新进程完好 |
+| **金丝雀（check.sh 4 项）** | ✅ 含端到端治理聚合 200 |
+| **治理负向抽查** | ✅ 撤 east 双授权即时 403 → 恢复 200 |
+| **核心验收 13 场景** | ⚠️ **首轮 12/13**：C7-relation-agg 失败（agent 构造的 kg_query 缺 relationIds → member_unknown，未跟随工具补救提示）；**判定为 LLM 轮次波动而非通道回归**——证据：①正确形状的 C7 查询（两跳 relationIds）实测 200 且 top3 与预期精确一致（47/40/30）；②C7 单场景重跑 **1/1 通过** |
+| 耗时 | p50=13.2s p95=57.6s（n=9，与基线一致） |
+
+### 本轮新观察
+
+- **C7 的波动模式值得记录**：失败时 agent 两次 kg_query 均为"Invalid or unauthorized"且未跟随错误提示的补救路径（kg_catalog includeRelations=true）。该提示文案已存在（relation_path_required），可考虑在 kg_query 的工具描述里前置"跨对象分组必须带 relationIds"的示例——属提示词工程优化（P1-A 范畴），非缺陷。
+- **已跟进 C7 提示词优化**：`kg_query` 工具描述现在显式要求“跨对象分组/过滤/排名必须携带 relationIds，并先用 kg_catalog(includeRelations=true) 获取关系 ID”；新增 `TestKgQueryPromptMandatesRelationIDsForCrossObjectQueries` 回归，防止后续工具提示被弱化。
+- 基础设施 compose 重建会顺带停掉 odoo 演示栈（非本项目 compose 管理）——start-test-stack.sh 可考虑加"演示源库探活+拉起"步骤，避免每次重建后端到端全挂。
