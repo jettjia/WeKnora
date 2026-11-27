@@ -194,6 +194,7 @@ func AvailableToolDefinitions() []AvailableTool {
 		{Name: ToolSimPreviewAction, Label: "沙盘行动预览", Description: "干跑已发布行动对沙盘世界的影响(零写入),含下游传导预估", Group: ToolGroupSim},
 		{Name: ToolSimApplyAction, Label: "沙盘应用行动", Description: "在沙盘世界内应用已发布行动(仅克隆体生效,不外呼不落决策链)", Danger: true, Group: ToolGroupSim},
 		{Name: ToolSimStepWorld, Label: "推进沙盘世界", Description: "推进沙盘世界 1..12 个 tick:到期事件执行、规则传导、态势/KPI 重算", Group: ToolGroupSim},
+		{Name: ToolSimRunScenario, Label: "沙盘一站式推演", Description: "一次工具调用完成建世界→注入假设→推进→对比,显著减少沙盘 what-if 的多轮 LLM 往返", Group: ToolGroupSim},
 		{Name: ToolSimCompare, Label: "沙盘前后对比", Description: "对比两个检查点/当前状态的实体差异、态势变化与 KPI 增减", Group: ToolGroupSim},
 		{Name: ToolSimReport, Label: "沙盘推演报告", Description: "导出沙盘世界的完整推演报告(Markdown):态势、KPI、行动与规则传导", Group: ToolGroupSim},
 	}

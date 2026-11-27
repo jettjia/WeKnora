@@ -51,7 +51,7 @@ func TestSimToolNamesSyncedWithDefinitions(t *testing.T) {
 		require.Equal(t, ToolGroupSim, d.Group, "sim tool %q must sit in the sim group", n)
 	}
 
-	require.Len(t, names, 9, "the sim group is a closed set; update both lists together")
+	require.Len(t, names, 10, "the sim group is a closed set; update both lists together")
 }
 
 func TestSimToolsToolWiring(t *testing.T) {

@@ -27,6 +27,7 @@ const (
 	ToolSimPreviewAction    = "sim_preview_action"
 	ToolSimApplyAction      = "sim_apply_action"
 	ToolSimStepWorld        = "sim_step_world"
+	ToolSimRunScenario      = "sim_run_scenario"
 	ToolSimCompare          = "sim_compare"
 	ToolSimReport           = "sim_report"
 )
@@ -42,6 +43,7 @@ func SimToolNames() []string {
 		ToolSimPreviewAction,
 		ToolSimApplyAction,
 		ToolSimStepWorld,
+		ToolSimRunScenario,
 		ToolSimCompare,
 		ToolSimReport,
 	}
@@ -141,6 +143,89 @@ func (t *SimTools) resolveCheckpointID(ctx context.Context, eng *ontology.Engine
 	return idOrName
 }
 
+// createScenarioWorld performs the same creation flow as sim_create_world,
+// but is kept separate so the new one-call tool cannot regress the old path.
+func (t *simTool) createScenarioWorld(ctx context.Context, eng *ontology.Engine, tenantID uint64, userID string, input SimCreateWorldInput) (*ontology.SimulationWorld, string, string, error) {
+	if strings.TrimSpace(input.DomainID) == "" {
+		return nil, "", "", fmt.Errorf("domain_id 不能为空:先用 kg_catalog 或域列表确认要模拟的业务域")
+	}
+	if !t.run.domainAllowed(input.DomainID) {
+		allowed, err := t.run.allowedDomainIDs(ctx, eng, tenantID)
+		if err != nil {
+			return nil, "", "", err
+		}
+		if allowed != nil && !allowed[input.DomainID] {
+			return nil, "", "", fmt.Errorf("该业务域不在本智能体绑定的业务域范围内,不能对它做沙盘推演;请如实说明范围边界")
+		}
+	}
+	scope, err := eng.AuthorizedDomainScope(ctx, tenantID, userID, []string{input.DomainID}, ontology.GrantViewer)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if len(scope) == 0 {
+		return nil, "", "", fmt.Errorf("当前用户对该业务域没有查看授权,无法克隆沙盘世界")
+	}
+	name := strings.TrimSpace(input.Name)
+	if name == "" {
+		name = fmt.Sprintf("%s-%s", simWorldNamePrefix, time.Now().Format("0102-1504"))
+	}
+	var (
+		world *ontology.SimulationWorld
+		note  string
+	)
+	if strings.TrimSpace(input.FromAuditID) != "" {
+		w, _, err := eng.CreateWorldFromDecision(ctx, tenantID, userID, input.FromAuditID, name)
+		if err != nil {
+			return nil, "", "", err
+		}
+		world, note = w, "世界从决策审计分叉而来,基线即决策时点"
+	} else {
+		wcfg := &ontology.WorldConfig{TickMinutes: 30, SamplePerObject: 20, Origin: "agent-sim"}
+		switch {
+		case input.SamplePerObject > 50:
+			wcfg.SamplePerObject = 50
+		case input.SamplePerObject > 0:
+			wcfg.SamplePerObject = input.SamplePerObject
+		}
+		if len(input.Kpis) > 0 {
+			kpis := make([]ontology.WorldKpi, 0, len(input.Kpis))
+			for _, k := range input.Kpis {
+				wk := ontology.WorldKpi{Name: k.Name, Object: k.Object,
+					Attr: k.Attr, Agg: k.Agg, Unit: k.Unit, Target: k.Target, Op: k.Op}
+				if k.Filter != nil {
+					wk.Filter = &ontology.WorldKpiFilter{Attr: k.Filter.Attr, Op: k.Filter.Op, Value: k.Filter.Value}
+				}
+				kpis = append(kpis, wk)
+			}
+			wcfg.Kpis = kpis
+		}
+		w, err := eng.CreateWorld(ctx, tenantID, userID, input.DomainID, name, wcfg)
+		if err != nil {
+			return nil, "", "", err
+		}
+		world, note = w, "世界为已发布对象的隔离克隆,源业务库零写入"
+	}
+	baseline := ""
+	if cp, err := eng.SaveCheckpoint(ctx, tenantID, userID, world.ID, "基线 T0"); err == nil && cp != nil {
+		baseline = cp.ID
+	}
+	if worlds, err := eng.ListWorlds(ctx, tenantID, userID); err == nil {
+		for i := range worlds {
+			old := &worlds[i]
+			if old.ID == world.ID || old.Status != ontology.WorldActive || old.DomainID != world.DomainID {
+				continue
+			}
+			if !isAgentSimWorld(old) {
+				continue
+			}
+			if err := eng.ArchiveWorld(ctx, tenantID, userID, old.ID); err != nil {
+				logger.Infof(ctx, "[Tool][SimRunScenario] 归档旧推演世界 %s 失败: %v", old.ID, err)
+			}
+		}
+	}
+	return world, baseline, note, nil
+}
+
 // Tool returns the shared implementation for one sim tool name.
 func (t *SimTools) Tool(name string) types.Tool {
 	switch name {
@@ -148,6 +233,9 @@ func (t *SimTools) Tool(name string) types.Tool {
 		return &simTool{BaseTool: simListWorldsTool, run: t}
 	case ToolSimCreateWorld:
 		return &simTool{BaseTool: simCreateWorldTool, run: t}
+	case ToolSimRunScenario:
+		return &simTool{BaseTool: simRunScenarioTool, run: t}
+
 	case ToolSimGetState:
 		return &simTool{BaseTool: simGetStateTool, run: t}
 	case ToolSimInjectHypothesis:
@@ -320,6 +408,40 @@ func (t *simTool) Execute(ctx context.Context, args json.RawMessage) (*types.Too
 			"tick": world.Tick, "baselineCheckpointId": baseline, "note": note,
 		}), nil
 
+	case ToolSimRunScenario:
+		var input SimRunScenarioInput
+		if err := json.Unmarshal(args, &input); err != nil {
+			return &types.ToolResult{Success: false, Error: fmt.Sprintf("parse args: %v", err)}, nil
+		}
+		world, baseline, note, err := t.createScenarioWorld(ctx, eng, tenantID, userID, input.SimCreateWorldInput)
+		if err != nil {
+			return simFail(err), nil
+		}
+		out := map[string]any{
+			"worldId": world.ID, "name": world.Name, "domainId": world.DomainID,
+			"baselineCheckpointId": baseline, "note": note,
+		}
+		if input.EntityID != "" && len(input.Changes) > 0 {
+			hypothesis, herr := eng.ApplyHypothesis(ctx, tenantID, userID, world.ID, input.EntityID, input.Changes)
+			if herr != nil {
+				return simFail(herr), nil
+			}
+			out["hypothesisResult"] = hypothesis
+		}
+		stepped, serr := eng.StepWorld(ctx, tenantID, userID, world.ID, simClampStep(input.Steps))
+		if serr != nil {
+			return simFail(serr), nil
+		}
+		out["steppedWorld"] = stepped
+		if baseline != "" {
+			compare, cerr := eng.CompareCheckpoints(ctx, tenantID, userID, world.ID, baseline, "current")
+			if cerr != nil {
+				return simFail(cerr), nil
+			}
+			out["compare"] = compare
+		}
+		return simResult(t.Name(), out), nil
+
 	case ToolSimGetState:
 		var input SimGetStateInput
 		if err := json.Unmarshal(args, &input); err != nil {
@@ -458,13 +580,13 @@ type SimWorldKpiFilterInput struct {
 }
 
 type SimWorldKpiInput struct {
-	Name   string                 `json:"name" jsonschema:"KPI display name, e.g. 签单金额"`
-	Object string                 `json:"object" jsonschema:"Object name the attribute belongs to, e.g. 销售订单"`
-	Attr   string                 `json:"attr" jsonschema:"Physical column name on the cloned entity, e.g. amount_untaxed"`
-	Agg    string                 `json:"agg" jsonschema:"sum|count|avg"`
-	Unit   string                 `json:"unit,omitempty" jsonschema:"Optional unit label, e.g. 元"`
-	Target float64                `json:"target,omitempty" jsonschema:"Optional target value (0 = unset)"`
-	Op     string                 `json:"op,omitempty" jsonschema:"gte = higher is better (default) | lte = lower is better"`
+	Name   string                  `json:"name" jsonschema:"KPI display name, e.g. 签单金额"`
+	Object string                  `json:"object" jsonschema:"Object name the attribute belongs to, e.g. 销售订单"`
+	Attr   string                  `json:"attr" jsonschema:"Physical column name on the cloned entity, e.g. amount_untaxed"`
+	Agg    string                  `json:"agg" jsonschema:"sum|count|avg"`
+	Unit   string                  `json:"unit,omitempty" jsonschema:"Optional unit label, e.g. 元"`
+	Target float64                 `json:"target,omitempty" jsonschema:"Optional target value (0 = unset)"`
+	Op     string                  `json:"op,omitempty" jsonschema:"gte = higher is better (default) | lte = lower is better"`
 	Filter *SimWorldKpiFilterInput `json:"filter,omitempty" jsonschema:"Optional row filter applied BEFORE aggregation, e.g. {attr: 状态, op: equals, value: sale} so cancel/void rows stop counting into the KPI"`
 }
 
@@ -519,6 +641,13 @@ type SimActionInput struct {
 type SimStepInput struct {
 	WorldID string `json:"world_id" jsonschema:"Sandbox world id"`
 	N       int    `json:"n,omitempty" jsonschema:"Ticks to advance 1..12 (default 1); due events execute, rules propagate"`
+}
+
+type SimRunScenarioInput struct {
+	SimCreateWorldInput
+	EntityID string         `json:"entity_id,omitempty" jsonschema:"Entity id to change; omit when the scenario only needs the baseline to advance"`
+	Changes  map[string]any `json:"changes,omitempty" jsonschema:"Attribute changes 1..10 entries (attribute name → new value); masked attributes are rejected"`
+	Steps    int            `json:"steps,omitempty" jsonschema:"Ticks to advance after the hypothesis (1..12, default 1)"`
 }
 
 type SimCompareInput struct {
@@ -588,6 +717,14 @@ var simStepWorldTool = BaseTool{
 - Returns the updated world plus posture/pendingEvents/recentEffects so you can narrate what happened at each stage.
 - If nothing changes across steps, the world likely has no pending events: schedule an action (sim_apply_action) or inject a hypothesis (sim_inject_hypothesis) instead of stepping blindly.`,
 	schema: utils.GenerateSchema[SimStepInput](),
+}
+
+var simRunScenarioTool = BaseTool{
+	name: ToolSimRunScenario,
+	description: `Run a complete what-if simulation in ONE tool call: create world → inject hypothesis → advance ticks → compare with baseline.
+- Prefer this for straightforward what-if questions; use the individual tools only when you need to inspect intermediate state or research entities.
+- The returned payload contains worldId, baselineCheckpointId, hypothesisResult, steppedWorld and compare, so the final answer can be written immediately.`,
+	schema: utils.GenerateSchema[SimRunScenarioInput](),
 }
 
 var simCompareTool = BaseTool{

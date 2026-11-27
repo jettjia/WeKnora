@@ -143,6 +143,7 @@ var toolHandlePolicies = map[string]toolHandlePolicy{
 	"sim_preview_action":    {},
 	"sim_apply_action":      {},
 	"sim_step_world":        {},
+	"sim_run_scenario":      {},
 	"sim_compare":           {},
 	"sim_report":            {},
 

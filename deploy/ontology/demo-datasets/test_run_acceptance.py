@@ -215,6 +215,20 @@ class ManifestTest(unittest.TestCase):
                         self.assertTrue(fu.get("question"), f"{scenario['id']} followup 缺问题")
                         self.assertIn("expect", fu)
 
+    def test_non_odoo_heterogeneous_dataset_is_present(self):
+        """P2-A:至少保留一个非 Odoo、异构 schema 的可自动验收数据集."""
+        name = "equipment-maintenance"
+        root = os.path.join(HERE, name)
+        with open(os.path.join(root, "manifest.json"), encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        odoo_like_tables = {"sale_order", "account_move", "res_partner", "ir_rule"}
+        self.assertEqual(manifest["id"], name)
+        self.assertGreaterEqual(len(manifest["objects"]), 5)
+        self.assertTrue(set(manifest["tables"]).isdisjoint(odoo_like_tables))
+        with open(os.path.join(root, "acceptance.json"), encoding="utf-8") as fh:
+            spec = json.load(fh)
+        self.assertGreaterEqual(len(spec["scenarios"]), 2)
+
     def test_vocab_parents_exist_and_precede_children(self):
         for name in self.DATASETS:
             with self.subTest(dataset=name):

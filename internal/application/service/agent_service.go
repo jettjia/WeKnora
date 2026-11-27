@@ -1596,7 +1596,7 @@ func (s *agentService) registerTools(
 			tools.ToolKgRelationFacts, tools.ToolKgGetSubgraph, tools.ToolKgEnhanceRAG, tools.ToolKgListActions, tools.ToolKgRunAction:
 			toolToRegister = kgPublished.Tool(toolName)
 		case tools.ToolSimListWorlds, tools.ToolSimCreateWorld, tools.ToolSimGetState, tools.ToolSimInjectHypothesis,
-			tools.ToolSimPreviewAction, tools.ToolSimApplyAction, tools.ToolSimStepWorld, tools.ToolSimCompare, tools.ToolSimReport:
+			tools.ToolSimPreviewAction, tools.ToolSimApplyAction, tools.ToolSimStepWorld, tools.ToolSimRunScenario, tools.ToolSimCompare, tools.ToolSimReport:
 			toolToRegister = simTools.Tool(toolName)
 		case tools.ToolOntologyModeling:
 			toolToRegister = tools.NewOntologyModelingTool()

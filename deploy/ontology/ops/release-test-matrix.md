@@ -390,3 +390,20 @@ Agent × Semantic 主链保持可用；新草稿默认具备金额求和能力�
 - 处理闭环：处理弹窗支持选择业务域、登记 CQ 草稿、跳转对象 / 词表 / 治理审计；中文建议标签与推荐操作文案已通过 i18n 校验
 - 建议队列：同一建议指纹幂等持久化，重放后保持 ID / 状态 / 处理人不丢失；更新为 accepted 后再次摘要返回 accepted
 - 非 Odoo 数据集离线一致性：`python3 -I test_run_acceptance.py ManifestTest ImporterCubeTest CoreQuestionsSchemaTest RefusalAndTagTest -v` 覆盖 `equipment-maintenance`、`warehouse-inventory`、`mock_system` 等非 Odoo schema，结果 **PASS**
+## U. P1-A 性能优化：sim_run_scenario 一站式沙盘（2026-11-27）
+
+> 目标：把 C9 沙盘推演从“新建世界 → 注入假设 → 推进 → 对比”四轮工具往返合并为一轮，减少一次问答内的 LLM 决策次数与总体耗时。
+
+| 项 | 处理 |
+|---|---|
+| 新工具 | 新增 `sim_run_scenario`，一次调用完成建世界、注放假设、推进 tick、基线对比 |
+| 输入契约 | 支持 `SimCreateWorldInput` + `entity_id` + `changes` + `steps`，保留既有分步工具不变 |
+| 注册链 | 已加入 `SimToolNames()`、`AvailableToolDefinitions()`、工具策略注册和 Agent 注册分支 |
+| 兼容性 | 不移除 `sim_create_world / sim_inject_hypothesis / sim_step_world / sim_compare`，复杂场景仍可分步执行 |
+| 自测 | `go test ./internal/agent/tools -run Sim -count=1` 通过 |
+
+### 预期收益
+
+- C9 what-if 场景从 4 次工具决策减少到 1 次
+- 由于沙盘 p95 主要受多轮 LLM 推理贡献，该工具应直接降低 C9 p95
+- 治理数据链路本身不受影响
