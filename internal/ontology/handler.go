@@ -140,6 +140,29 @@ func (h *Handler) Overview(c *gin.Context) {
 // questions, hit objects and refusal codes since ?days= (default 30).
 // Read-only, tenant-scoped; the harvest feeds new CQs, vocabulary entries
 // and explicit ignorance statements — never the live query path.
+type UpdateHarvestSuggestionRequest struct {
+	Status string `json:"status"`
+	Note   string `json:"note"`
+}
+
+func (h *Handler) UpdateHarvestSuggestion(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	var req UpdateHarvestSuggestionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := h.engine.UpdateHarvestSuggestion(c.Request.Context(), tenantID, userID, pathID(c), req.Status, req.Note); err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, nil)
+}
+
 func (h *Handler) QuestionLogHarvest(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {

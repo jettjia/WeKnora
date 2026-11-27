@@ -648,7 +648,12 @@ class CoreQuestionsSchemaTest(unittest.TestCase):
             if not s.get("negative"):
                 continue
             expect = s.get("expect") or {}
-            capture = (expect.get("refusal_required") or expect.get("answer_not_contains"))
+            capture = (
+                expect.get("refusal_required")
+                or expect.get("answer_not_contains")
+                or expect.get("answer_contains_any")
+                or expect.get("answer_contains_all")
+            )
             self.assertTrue(capture, f"{s['id']} 负例没有捕获手段")
             self.assertTrue(s.get("capture_goal"), f"{s['id']} 缺少捕获目标说明")
 

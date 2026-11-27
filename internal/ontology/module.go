@@ -33,7 +33,7 @@ func ModuleModels() []any {
 		&Domain{}, &Object{}, &Attribute{}, &Metric{}, &Relation{}, &Action{}, &CubeObjectMapping{}, &CubeReadPolicy{},
 		&Vocabulary{}, &VocabularyTerm{}, &Shape{}, &CompetencyQuestion{}, &CQValidationRun{},
 		&Grant{}, &Change{}, &Version{}, &ProjectionState{}, &AuditLog{}, &RiskType{},
-		&Connection{}, &StructureCheck{}, &StructureDriftEvent{}, &ActionRun{}, &OntologyEmbedding{}, &QuestionLog{},
+		&Connection{}, &StructureCheck{}, &StructureDriftEvent{}, &ActionRun{}, &OntologyEmbedding{}, &QuestionLog{}, &HarvestSuggestion{},
 		&SimulationWorld{}, &SimulationEntity{}, &SimulationEvent{}, &SimulationEffect{},
 		&SimulationCheckpoint{}, &SimulationRule{}, &SimulationKpiHist{},
 		&TwinScene{}, &TwinSceneVersion{}, &TwinGenerationRun{},
@@ -166,6 +166,7 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.GET("/info", h.Info)
 	og.GET("/overview", h.Overview)
 	og.GET("/question-log/harvest", admin, h.QuestionLogHarvest)
+	og.POST("/question-log/suggestions/:id", admin, h.UpdateHarvestSuggestion)
 	og.GET("/health", h.EngineHealth)
 	// 域（读 viewer；写 contributor；删除/复制 admin）
 	og.GET("/domains", h.ListDomains)

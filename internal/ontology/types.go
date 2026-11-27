@@ -651,6 +651,30 @@ type StructureDriftEvent struct {
 
 func (StructureDriftEvent) TableName() string { return "ontology_structure_drift_events" }
 
+// HarvestSuggestion 是问数回收建议队列的持久化记录。
+type HarvestSuggestion struct {
+	ID          string     `gorm:"type:varchar(36);primaryKey" json:"id"`
+	TenantID    uint64     `gorm:"index:idx_ont_harvest_suggestion_tenant_status,priority:1;uniqueIndex:idx_ont_harvest_suggestion_fingerprint,priority:1" json:"tenantId"`
+	Fingerprint string     `gorm:"type:varchar(64);uniqueIndex:idx_ont_harvest_suggestion_fingerprint,priority:2" json:"fingerprint"`
+	Type        string     `gorm:"type:varchar(32);index:idx_ont_harvest_suggestion_tenant_type,priority:2" json:"type"`
+	Question    string     `gorm:"type:text" json:"question"`
+	SearchTerm  string     `gorm:"type:text" json:"searchTerm"`
+	ObjectID    string     `gorm:"type:varchar(36)" json:"objectId"`
+	DomainIDs   string     `gorm:"type:text" json:"domainIds"`
+	ErrorCode   string     `gorm:"type:varchar(64)" json:"errorCode"`
+	Count       int64      `json:"count"`
+	Status      string     `gorm:"type:varchar(16);index:idx_ont_harvest_suggestion_tenant_status,priority:2" json:"status"`
+	Note        string     `gorm:"type:text" json:"note"`
+	FirstSeenAt time.Time  `json:"firstSeenAt"`
+	LastSeenAt  time.Time  `json:"lastSeenAt"`
+	HandledAt   *time.Time `json:"handledAt,omitempty"`
+	HandledBy   string     `gorm:"type:varchar(64)" json:"handledBy"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	UpdatedAt   time.Time  `json:"updatedAt"`
+}
+
+func (HarvestSuggestion) TableName() string { return "ontology_harvest_suggestions" }
+
 // QuestionLog 是提问遥测回流(进化#2)的原料行:用户怎么问、命中什么、拒在哪。
 // 只追加不改写;月度从这里长新 CQ、词表条目与"无知声明"。敏感面:question 是
 // 用户原文(仅 kg_search/enhance_rag 有原文,结构化工具记意图),回收查询按

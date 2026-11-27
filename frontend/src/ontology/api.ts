@@ -59,6 +59,7 @@ export interface QuestionLogFrequency {
 }
 
 export interface QuestionLogSuggestion {
+  id?: string
   type: 'semantic_mismatch' | 'missing_search_term' | 'coverage_gap' | 'refusal' | 'empty_result'
   question?: string
   searchTerm?: string
@@ -68,6 +69,10 @@ export interface QuestionLogSuggestion {
   count: number
   reason: string
   action: string
+  status?: 'pending' | 'in_progress' | 'accepted' | 'dismissed'
+  note?: string
+  handledAt?: string
+  handledBy?: string
 }
 
 export interface QuestionLogHarvest {
@@ -81,6 +86,9 @@ export interface QuestionLogHarvest {
 }
 
 export const getQuestionLogHarvest = (days = 30) => get<QuestionLogHarvest>(`${BASE}/question-log/harvest?days=${days}`)
+
+export const updateHarvestSuggestion = (id: string, body: { status: QuestionLogSuggestion['status']; note?: string }) =>
+  post<null>(`${BASE}/question-log/suggestions/${encodeURIComponent(id)}`, body)
 
 // ---- 域 ----
 

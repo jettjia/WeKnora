@@ -76,8 +76,16 @@ func TestQuestionLogRecordAndSummarize(t *testing.T) {
 	}
 	require.Contains(t, searchTermValues, "订单金额 销售订单")
 	require.NotEmpty(t, sum.Suggestions)
-	require.True(t, hasSuggestion(sum.Suggestions, "semantic_mismatch", "华东上月订单金额合计是多少"))
+	semID := suggestionOf(sum.Suggestions, "semantic_mismatch", "华东上月订单金额合计是多少").ID
+	require.NotEmpty(t, semID)
+	require.Equal(t, "pending", suggestionOf(sum.Suggestions, "semantic_mismatch", "华东上月订单金额合计是多少").Status)
 	require.Contains(t, suggestionOf(sum.Suggestions, "semantic_mismatch", "华东上月订单金额合计是多少").DomainIDs, "domain-sale")
+	require.NoError(t, eng.UpdateHarvestSuggestion(ctx, 10001, "u1", semID, "accepted", "登记 CQ"))
+	sum2, err := eng.SummarizeQuestionLog(ctx, 10001, time.Now().Add(-24*time.Hour))
+	require.NoError(t, err)
+	require.Equal(t, semID, suggestionOf(sum2.Suggestions, "semantic_mismatch", "华东上月订单金额合计是多少").ID)
+	require.Equal(t, "accepted", suggestionOf(sum2.Suggestions, "semantic_mismatch", "华东上月订单金额合计是多少").Status)
+	require.NotEmpty(t, suggestionOf(sum2.Suggestions, "semantic_mismatch", "华东上月订单金额合计是多少").HandledBy)
 	require.True(t, hasSuggestion(sum.Suggestions, "missing_search_term", truncateText(string(long), questionLogMaxText)))
 	require.True(t, hasSuggestion(sum.Suggestions, "refusal", "帮我查芝加哥空间的数据"))
 	require.True(t, hasSuggestion(sum.Suggestions, "coverage_gap", "查所有客户和产品"))
@@ -130,4 +138,13 @@ func TestParseDomainIDs(t *testing.T) {
 	require.Nil(t, parseDomainIDs(""))
 	require.Equal(t, []string{"domain-sale"}, parseDomainIDs(`["domain-sale"]`))
 	require.Nil(t, parseDomainIDs(`invalid-json`))
+}
+func TestHarvestSuggestionFingerprintAndJSON(t *testing.T) {
+	s := QuestionLogSuggestion{Type: "semantic_mismatch", Question: "q", SearchTerm: "st", DomainIDs: []string{"d2", "d1"}}
+	fp := harvestSuggestionFingerprint(s)
+	require.NotEmpty(t, fp)
+	require.Equal(t, fp, harvestSuggestionFingerprint(s))
+
+	ids := []string{"d2", "d1"}
+	require.JSONEq(t, `["d1","d2"]`, mustJSONList(ids))
 }

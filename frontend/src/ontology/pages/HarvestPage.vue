@@ -49,6 +49,11 @@
                 <template #count="{ row }">
                     <b>{{ row.count }}</b>
                 </template>
+                <template #status="{ row }">
+                    <t-tag size="small" variant="light" :theme="statusTheme(row.status || 'pending')">
+                        {{ statusLabel(row.status || 'pending') }}
+                    </t-tag>
+                </template>
                 <template #operation="{ row }">
                     <t-button variant="text" size="small" theme="primary" @click="openAction(row)">
                         {{ t('kg.harvest.handle') }}
@@ -84,6 +89,10 @@
                 </div>
 
                 <div class="harvest-action__domain">
+                    <span>{{ t('kg.harvest.note') }}</span>
+                    <t-input v-model="note" size="small" clearable :placeholder="t('kg.harvest.notePlaceholder')" />
+                </div>
+                <div class="harvest-action__domain">
                     <span>{{ t('kg.harvest.pickDomain') }}</span>
                     <t-select
                         v-model="selectedDomainId"
@@ -107,6 +116,9 @@
                     <t-button v-if="selectedSuggestion.type === 'refusal'" size="small" variant="outline" @click="goGovernance">
                         {{ t('kg.harvest.goGovernance') }}
                     </t-button>
+                    <t-button size="small" variant="outline" @click="dismissSuggestion">
+                        {{ t('kg.harvest.dismiss') }}
+                    </t-button>
                     <t-button size="small" variant="text" @click="actionVisible = false">
                         {{ t('common.cancel') }}
                     </t-button>
@@ -124,6 +136,7 @@ import {
     createCQ,
     getQuestionLogHarvest,
     listDomains,
+    updateHarvestSuggestion,
     type DomainView,
     type QuestionLogHarvest,
     type QuestionLogSuggestion,
@@ -143,6 +156,7 @@ const actionVisible = ref(false)
 const cqCreating = ref(false)
 const selectedSuggestion = ref<SuggestionRow | null>(null)
 const selectedDomainId = ref('')
+const note = ref('')
 
 const valueColumns = computed(() => [
     { colKey: 'value', title: () => t('kg.harvest.tableValue') },
@@ -158,6 +172,7 @@ const suggestionColumns = computed(() => [
     { colKey: 'question', title: () => t('kg.harvest.questions') },
     { colKey: 'searchTerm', title: () => t('kg.harvest.searchTerms') },
     { colKey: 'count', title: () => t('kg.harvest.tableCount'), width: 90, cell: 'count' },
+    { colKey: 'status', title: () => t('kg.harvest.status'), width: 100, cell: 'status' },
     { colKey: 'operation', title: () => t('kg.harvest.tableOperation'), width: 90, cell: 'operation' },
 ])
 
@@ -183,6 +198,20 @@ function actionTip(type: string) {
     return t('kg.harvest.tips.default')
 }
 
+function statusLabel(status: QuestionLogSuggestion['status']) {
+    if (status === 'in_progress') return t('kg.harvest.statusLabels.inProgress')
+    if (status === 'accepted') return t('kg.harvest.statusLabels.accepted')
+    if (status === 'dismissed') return t('kg.harvest.statusLabels.dismissed')
+    return t('kg.harvest.statusLabels.pending')
+}
+
+function statusTheme(status: QuestionLogSuggestion['status']) {
+    if (status === 'accepted') return 'success'
+    if (status === 'dismissed') return 'default'
+    if (status === 'in_progress') return 'warning'
+    return 'primary'
+}
+
 function tagTheme(type: string) {
     if (type === 'semantic_mismatch') return 'warning'
     if (type === 'refusal') return 'danger'
@@ -192,16 +221,34 @@ function tagTheme(type: string) {
 
 function openAction(row: SuggestionRow) {
     selectedSuggestion.value = row
+    note.value = row.note || ''
     const preferredDomainID = row.domainIds?.[0] || domains.value[0]?.id || ''
     selectedDomainId.value = preferredDomainID
     actionVisible.value = true
 }
 
 function jumpToDomain(tab: string) {
+    const suggestion = selectedSuggestion.value
+    if (suggestion?.id) {
+        void updateHarvestSuggestion(suggestion.id, { status: 'in_progress', note: note.value })
+    }
     const domainID = selectedDomainId.value
     if (!domainID) return
     emit('goto', { view: 'domains', domainId: domainID, tab })
     actionVisible.value = false
+}
+
+async function dismissSuggestion() {
+    const suggestion = selectedSuggestion.value
+    if (!suggestion?.id) return
+    try {
+        await updateHarvestSuggestion(suggestion.id, { status: 'dismissed', note: note.value })
+        MessagePlugin.success(t('kg.harvest.dismissed'))
+        actionVisible.value = false
+        await load()
+    } catch (error) {
+        MessagePlugin.error(`${t('kg.harvest.dismissFailed')}: ${error instanceof Error ? error.message : String(error)}`)
+    }
 }
 
 async function registerCQ() {
@@ -211,6 +258,7 @@ async function registerCQ() {
 
     cqCreating.value = true
     try {
+        if (suggestion.id) await updateHarvestSuggestion(suggestion.id, { status: 'accepted', note: note.value })
         await createCQ({
             domainId: domainID,
             question: suggestion.question,
@@ -242,6 +290,10 @@ onMounted(async () => {
 })
 
 function goGovernance() {
+    const suggestion = selectedSuggestion.value
+    if (suggestion?.id) {
+        void updateHarvestSuggestion(suggestion.id, { status: 'in_progress', note: note.value })
+    }
     emit('goto', { view: 'governance' })
     actionVisible.value = false
 }

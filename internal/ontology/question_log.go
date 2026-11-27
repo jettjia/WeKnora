@@ -91,15 +91,20 @@ type QuestionLogSummary struct {
 
 // QuestionLogSuggestion is a lightweight, rule-derived harvest recommendation.
 type QuestionLogSuggestion struct {
-	Type       string   `json:"type"`
-	Question   string   `json:"question,omitempty"`
-	SearchTerm string   `json:"searchTerm,omitempty"`
-	ObjectID   string   `json:"objectId,omitempty"`
-	DomainIDs  []string `json:"domainIds,omitempty"`
-	ErrorCode  string   `json:"errorCode,omitempty"`
-	Count      int64    `json:"count"`
-	Reason     string   `json:"reason"`
-	Action     string   `json:"action"`
+	ID         string     `json:"id,omitempty"`
+	Type       string     `json:"type"`
+	Question   string     `json:"question,omitempty"`
+	SearchTerm string     `json:"searchTerm,omitempty"`
+	ObjectID   string     `json:"objectId,omitempty"`
+	DomainIDs  []string   `json:"domainIds,omitempty"`
+	ErrorCode  string     `json:"errorCode,omitempty"`
+	Count      int64      `json:"count"`
+	Reason     string     `json:"reason"`
+	Action     string     `json:"action"`
+	Status     string     `json:"status,omitempty"`
+	Note       string     `json:"note,omitempty"`
+	HandledAt  *time.Time `json:"handledAt,omitempty"`
+	HandledBy  string     `json:"handledBy,omitempty"`
 }
 
 type qLogFrequency struct {
@@ -131,7 +136,14 @@ func (e *Engine) SummarizeQuestionLog(ctx context.Context, tenantID uint64, sinc
 		"object_id <> ''", "object_id", 20)
 	out.Refusals = groupQuestionLog(db, tenantID, since,
 		"error_code <> ''", "error_code", 20, gormWhere{clause: "ok = ?", args: []any{false}})
-	out.Suggestions = harvestSuggestions(ctx, db, tenantID, since)
+	suggestions := harvestSuggestions(ctx, db, tenantID, since)
+	if err := e.persistHarvestSuggestions(ctx, tenantID, suggestions); err != nil {
+		return nil, err
+	}
+	if err := e.attachHarvestSuggestionState(ctx, tenantID, suggestions); err != nil {
+		return nil, err
+	}
+	out.Suggestions = suggestions
 	return out, nil
 }
 
