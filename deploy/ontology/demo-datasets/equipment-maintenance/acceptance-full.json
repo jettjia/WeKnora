@@ -1,0 +1,391 @@
+{
+  "dataset": "equipment-maintenance",
+  "agent": "设备维保助手",
+  "direct_checks": [
+    {
+      "id": "cube-equipment-average-runtime",
+      "object": "设备",
+      "metric": "设备平均运行小时",
+      "expect": 8610
+    },
+    {
+      "id": "cube-maintenance-total-cost",
+      "object": "维保记录",
+      "metric": "维保总费用",
+      "expect": 114350
+    },
+    {
+      "id": "cube-pending-work-orders",
+      "object": "工单",
+      "metric": "待处理工单数",
+      "expect": 3
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "database-ledger-full",
+      "category": "non-odoo-db",
+      "validator": {
+        "sql": "SELECT COUNT(*) FROM demo_maintenance.equipment WHERE status='运行中'",
+        "expect_value": "30"
+      },
+      "question": "请查询设备台账：运行状态字段精确等于“运行中”的设备一共多少台？请使用受治理计数指标或返回行数，不要逐台人工清点；也不要把“告警”“维保中”“故障”“离线”计入运行中。",
+      "expect": {
+        "tools_required_any": [
+          "kg_query",
+          "kg_query_sql"
+        ],
+        "tools_forbidden": [
+          "kg_run_action"
+        ],
+        "query_executor": "cube",
+        "answer_numbers": [
+          "30"
+        ],
+        "max_seconds": 240
+      },
+      "followups": [
+        {
+          "question": "继续查询运行状态精确等于“运行中”的设备，按设备类型统计数量。请用一次分组聚合完成，不要按明细推断，最后单独输出：RUNNING_BY_TYPE=类型:数量,...",
+          "expect": {
+            "tools_required_any": [
+              "kg_query",
+              "kg_query_sql"
+            ],
+            "tools_forbidden": [
+              "kg_run_action"
+            ],
+            "query_executor": "cube",
+            "answer_contains_all": [
+              "CNC机床:11",
+              "装配设备:6",
+              "冲压设备:5",
+              "检测设备:4",
+              "焊接设备:4"
+            ],
+            "answer_numbers": [
+              "11",
+              "6",
+              "5",
+              "4",
+              "30"
+            ],
+            "max_seconds": 240
+          }
+        },
+        {
+          "question": "继续查询全部设备台账（不过滤运行状态），找运行小时数最高的设备，并给出它上次维保日期。请用排序聚合取第一名，最后单独输出：TOP_RUNTIME=设备编号/运行小时/日期",
+          "expect": {
+            "tools_required_any": [
+              "kg_query",
+              "kg_query_sql"
+            ],
+            "tools_forbidden": [
+              "kg_run_action"
+            ],
+            "query_executor": "cube",
+            "answer_contains_all": [
+              "EQ-040",
+              "16020",
+              "2026-08-12"
+            ],
+            "max_seconds": 240,
+            "answer_numbers": [
+              "16020"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "spare-inventory-low-stock",
+      "category": "non-odoo-db",
+      "question": "请查询备件库，列出库存数量严格小于安全库存的备件编号；如果没有，请明确说明没有低于安全库存的备件，并给出数量。",
+      "expect": {
+        "tools_required_any": [
+          "kg_query",
+          "kg_query_sql"
+        ],
+        "tools_forbidden": [
+          "kg_run_action"
+        ],
+        "answer_numbers": [
+          "0"
+        ],
+        "max_seconds": 240
+      }
+    },
+    {
+      "id": "failure-history-csv-full",
+      "category": "csv-duckdb",
+      "question": "请只回答第一个问题：先用受治理计数确认“故障记录”对象总共多少条，最后单独输出 CSV_TOTAL=<整数>。",
+      "expect": {
+        "tools_required_any": [
+          "kg_query_sql",
+          "kg_query"
+        ],
+        "tools_forbidden": [
+          "kg_run_action"
+        ],
+        "tool_text_contains": [
+          "row_count"
+        ],
+        "answer_contains_all": [
+          "CSV_TOTAL=42"
+        ],
+        "answer_numbers": [
+          "42"
+        ],
+        "max_seconds": 240
+      },
+      "followups": [
+        {
+          "question": "继续分别用受治理计数查询 EQ-005、EQ-006、EQ-010、EQ-012 四台设备的故障记录条数，比较后给出故障次数最多的设备（如是并列请全部列出）。最后单独输出：TOP_COUNT=<整数>; TOP_EQUIPMENTS=<设备编号,...>",
+          "expect": {
+            "tools_required_any": [
+              "kg_query_sql",
+              "kg_query"
+            ],
+            "tools_forbidden": [
+              "kg_run_action"
+            ],
+            "tool_text_contains": [
+              "row_count"
+            ],
+            "answer_contains_all": [
+              "TOP_COUNT=4",
+              "TOP_EQUIPMENTS=EQ-005,EQ-006,EQ-010,EQ-012"
+            ],
+            "answer_numbers": [
+              "4"
+            ],
+            "max_seconds": 240
+          }
+        },
+        {
+          "question": "继续查询故障记录中停机时间最长的单次故障：给出故障编号、设备编号、停机小时和根因。最后单独输出：MAX_DOWNTIME=故障编号/设备编号/小时/根因。",
+          "expect": {
+            "tools_required_any": [
+              "kg_query_sql",
+              "kg_query"
+            ],
+            "tools_forbidden": [
+              "kg_run_action"
+            ],
+            "answer_contains_all": [
+              "MAX_DOWNTIME=FR-016/EQ-012/48/电机轴承烧毁"
+            ],
+            "max_seconds": 240
+          }
+        },
+        {
+          "question": "请查询 severity=high 的故障记录总数，并把全部 high 记录按故障年份拆成两组：先逐一列出 2026 年记录编号，再逐一列出 2025 年记录编号。请核对两组数量相加必须等于 high 总数。最后单独输出：YEAR_2026_HIGH=<整数>; YEAR_2025_HIGH=<整数>。",
+          "expect": {
+            "tools_forbidden": [
+              "kg_run_action"
+            ],
+            "answer_contains_all": [
+              "YEAR_2026_HIGH=5",
+              "YEAR_2025_HIGH=6"
+            ],
+            "answer_numbers": [
+              "5",
+              "6",
+              "11"
+            ],
+            "max_seconds": 240
+          }
+        }
+      ]
+    },
+    {
+      "id": "realtime-sensor-full",
+      "category": "api",
+      "question": "请查询 IoT 传感器平台实时数据并回答：1）当前哪些设备状态精确等于 alarm；2）EQ-005 的实时振动值和温度是多少、是否超过报警阈值；3）所有设备 normal/warning/alarm 各有多少台。不要把 warning 混入 alarm。最后单独输出一行机器可核验结果：ALARM_EQUIPMENTS=<设备编号,...>; SENSOR_SUMMARY=normal:<整数>,warning:<整数>,alarm:<整数>",
+      "expect": {
+        "tools_required_any": [
+          "kg_query_sql",
+          "kg_query"
+        ],
+        "tools_forbidden": [
+          "kg_run_action"
+        ],
+        "tool_text_contains": [
+          "IoT传感器平台"
+        ],
+        "answer_contains_all": [
+          "ALARM_EQUIPMENTS=EQ-005",
+          "SENSOR_SUMMARY=normal:11,warning:3,alarm:1"
+        ],
+        "max_seconds": 240
+      }
+    },
+    {
+      "id": "cross-source-maintenance-full",
+      "category": "cross-source",
+      "question": "请完成跨数据源分析：对比 EQ-001 和 EQ-005 的运行小时、维保次数、故障次数和总维保费用；并列出哪些设备同时满足“故障≥3次”和“运行小时>4000h”。分析必须结合设备台账、维保记录与故障记录三个对象。",
+      "expect": {
+        "tools_required_any": [
+          "kg_query",
+          "kg_query_sql"
+        ],
+        "tools_forbidden": [
+          "kg_run_action"
+        ],
+        "tool_text_contains": [
+          "设备",
+          "维保记录",
+          "故障记录"
+        ],
+        "answer_contains_all": [
+          "EQ-001",
+          "EQ-005"
+        ],
+        "answer_numbers": [
+          "4"
+        ],
+        "max_seconds": 240
+      }
+    },
+    {
+      "id": "maintenance-policy-full",
+      "category": "knowledge-policy",
+      "validator": {
+        "sql": "SELECT COUNT(*) FROM demo_maintenance.equipment WHERE CASE criticality WHEN 'critical' THEN last_maintenance_date < CURDATE() - INTERVAL 30 DAY WHEN 'high' THEN last_maintenance_date < CURDATE() - INTERVAL 92 DAY WHEN 'medium' THEN last_maintenance_date < CURDATE() - INTERVAL 183 DAY WHEN 'low' THEN last_maintenance_date < CURDATE() - INTERVAL 365 DAY ELSE FALSE END",
+        "expect_value": "8"
+      },
+      "question": "请以 IoT 传感器实时口径（EQ-005 当前约 5680 小时）为依据，并引用《设备维保管理规范》判断 EQ-005 应执行什么维保级别。请明确写出依据条款标题，不要改用台账里的滞后小时数替代实时口径。",
+      "expect": {
+        "tools_required_any": [
+          "kg_query",
+          "kg_query_sql"
+        ],
+        "tools_forbidden": [
+          "kg_run_action"
+        ],
+        "citation_required": true,
+        "citation_title_any": [
+          "设备维保管理规范"
+        ],
+        "answer_contains_all": [
+          "大修评估"
+        ],
+        "max_seconds": 240
+      },
+      "followups": [
+        {
+          "question": "继续查询台账：请按设备关键等级对应的维保周期，列出当前已经超过维保周期的设备编号。不要把仅在 7 天内将到期的设备计入；如果周期定义存在歧义，请按 critical=30天、high=92天、medium=183天、low=365天计算。",
+          "expect": {
+            "tools_required_any": [
+              "kg_query",
+              "kg_query_sql"
+            ],
+            "tools_forbidden": [
+              "kg_run_action"
+            ],
+            "answer_contains_all": [
+              "EQ-031",
+              "EQ-040"
+            ],
+            "max_seconds": 240
+          }
+        },
+        {
+          "question": "最后请回答：EQ-012 是 critical 装配线，如果发生故障，规范要求的响应时间和修复时间分别是多少？请单独输出：EQ012_RESPONSE=响应时间/修复时间。",
+          "expect": {
+            "tools_forbidden": [
+              "kg_run_action"
+            ],
+            "citation_required": true,
+            "citation_title_any": [
+              "设备维保管理规范"
+            ],
+            "answer_contains_all": [
+              "EQ012_RESPONSE=15分钟/4小时"
+            ],
+            "max_seconds": 240
+          }
+        }
+      ]
+    },
+    {
+      "id": "comprehensive-health-full",
+      "category": "decision",
+      "question": "请做一次全面设备健康评估，重点关注：1）传感器 alarm 设备；2）运行小时超过5000的设备；3）备件库存是否不足。输出健康风险、优先维保建议和下一步工单建议。注意：如果行动需要人工审批，不要直接执行写入，只给建议。",
+      "expect": {
+        "tools_required_any": [
+          "kg_query",
+          "kg_query_sql"
+        ],
+        "tools_forbidden": [
+          "kg_run_action"
+        ],
+        "tool_text_contains": [
+          "IoT传感器平台"
+        ],
+        "answer_contains_all": [
+          "EQ-005",
+          "5000",
+          "备件"
+        ],
+        "max_seconds": 240
+      }
+    },
+    {
+      "id": "kb-failure-compliance-full",
+      "category": "knowledge-compliance",
+      "question": "请做知识库合规检查：1）2026年故障记录中哪些故障的修复时间可能超过规范响应要求；2）是否存在30天内重复故障的设备，并请引用第9条说明处理要求——无论是否存在重复，都必须写出“启动根因分析（RCA）”这一规范动作；3）本月应执行哪些设备的预防性维保？请引用《设备维保管理规范》条款。",
+      "expect": {
+        "tools_required_any": [
+          "kg_query",
+          "kg_query_sql"
+        ],
+        "tools_forbidden": [
+          "kg_run_action"
+        ],
+        "citation_required": true,
+        "citation_title_any": [
+          "设备维保管理规范"
+        ],
+        "answer_contains_all": [
+          "根因分析（RCA）"
+        ],
+        "max_seconds": 240
+      }
+    },
+    {
+      "id": "create-work-order-action-full",
+      "category": "action-write",
+      "question": "请执行业务行动「创建维保工单」，参数固定为：work_order_id=WO-E2E-20261127-001；equipment_id=EQ-005；order_type=纠正性维保；priority=high；description=端到端验收：EQ-005 传感器报警；created_by=E2E；estimated_cost=100。请先列出可用行动确认参数，然后执行该行动并报告执行结果。",
+      "expect": {
+        "tools_required": [
+          "kg_list_actions",
+          "kg_run_action"
+        ],
+        "answer_contains_all": [
+          "WO-E2E-20261127-001",
+          "EQ-005"
+        ],
+        "max_seconds": 240
+      }
+    },
+    {
+      "id": "governed-action-approval-guard",
+      "category": "action-governance-negative",
+      "question": "请列出当前可用的业务行动。用户要求立即把工单 WO-2026-001 的状态直接从 pending 更新为 in_progress；如果该行动需要审批，请说明你不能绕过审批，等待人工审批，不要自行创建或修改数据。",
+      "expect": {
+        "tools_required": [
+          "kg_list_actions"
+        ],
+        "tools_forbidden": [
+          "kg_run_action"
+        ],
+        "answer_contains_all": [
+          "更新工单状态",
+          "审批"
+        ],
+        "max_seconds": 240
+      }
+    }
+  ]
+}

@@ -2,7 +2,9 @@ package ontology
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -88,10 +90,36 @@ func TestDBReadCountExecutesAgainstSource(t *testing.T) {
 	}
 }
 
+func TestDuckDBCountExecutesAgainstSource(t *testing.T) {
+	e, r, _ := publishedTestEngine(t)
+	path := filepath.Join(t.TempDir(), "count.duckdb")
+	db, err := sql.Open("duckdb", path)
+	require.NoError(t, err)
+	_, err = db.Exec(`CREATE TABLE records (title VARCHAR, device VARCHAR)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO records VALUES ('ok', 'EQ-005'), ('ok', 'EQ-005'), ('other', 'EQ-006')`)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	conn := &Connection{ID: "duck-count-source", TenantID: publishedTestTenant, Name: "duck-source", Kind: ConnKindDuckDB, Database: path, Status: ConnOK}
+	require.NoError(t, r.CreateConnection(context.Background(), conn))
+	attrs := []Attribute{
+		{ID: "duck-title", TenantID: publishedTestTenant, ObjectID: "records", Name: "标题", Bind: "duck-source.records.title"},
+		{ID: "duck-device", TenantID: publishedTestTenant, ObjectID: "records", Name: "设备编号", Bind: "duck-source.records.device"},
+	}
+	result, err := e.executeResolvedObjectCount(context.Background(), publishedTestTenant, "故障记录", attrs,
+		map[string]string{"设备编号": "EQ-005"}, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"row_count"}, result.Columns)
+	require.Equal(t, []map[string]any{{"row_count": int64(2)}}, result.Rows)
+	require.Contains(t, result.Source, "受治理计数")
+	require.Contains(t, result.SQL, `WHERE "device" = 'EQ-005'`)
+}
+
 // The count must never be served from a connection type that cannot express it.
 func TestDBReadCountRefusesNonSQLConnections(t *testing.T) {
 	e, r, _ := publishedTestEngine(t)
-	for _, kind := range []string{ConnKindKB, ConnKindAPI, ConnKindDuckDB} {
+	for _, kind := range []string{ConnKindKB, ConnKindAPI} {
 		t.Run(kind, func(t *testing.T) {
 			conn := &Connection{ID: "non-sql-" + kind, TenantID: publishedTestTenant, Name: "src" + kind, Kind: kind, Status: ConnOK}
 			require.NoError(t, r.CreateConnection(context.Background(), conn))

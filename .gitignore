@@ -34,6 +34,7 @@ logs/
 
 WeKnora
 WeKnora-lite
+weknora-test-bin
 cmd/desktop/build/bin/
 /models/
 test/data/mswag.txt

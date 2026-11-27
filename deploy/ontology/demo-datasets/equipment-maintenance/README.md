@@ -15,7 +15,7 @@
 
 ## 数据规模
 
-- 15 台设备（CNC机床/冲压/焊接/装配/检测）
+- 40 台设备台账（CNC机床/冲压/焊接/装配/检测），其中 15 台接入实时传感器数据
 - 60 条维保记录
 - 40 种备件
 - 42 条故障记录
@@ -32,14 +32,24 @@ python3 main.py &
 docker build -t weknora-sensor-api . && docker run -d -p 18778:18778 --name WeKnora-sensor-api weknora-sensor-api
 ```
 
-### 2. 一键导入数据集
+### 2. 启动完整验收（可选，会重建演示表）
+
+```bash
+python3 run_acceptance.py equipment-maintenance --spec acceptance-full.json \
+  --user <admin-email> --pass <password> --reseed \
+  --mysql-container cube-erp-test-mysql --mysql-password cube123
+```
+
+该命令执行 3 个 Cube 直连指标对账 + 10 个真实 Agent 场景，覆盖 MySQL/Cube、CSV/DuckDB、IoT API、知识库与 Action 写入。`--reseed` 会先恢复 work_order 基线，避免上一轮 Action 工单影响待处理工单数基线。
+
+### 3. 一键导入数据集
 ```bash
 cd WeKnora
 python3 deploy/ontology/demo-datasets/import_dataset.py equipment-maintenance \
-  --user 928721730@qq.com --pass 360e0efa
+  --user <admin-email> --pass <password>
 ```
 
-### 3. 验证
+### 4. 验证
 - 前端：业务建模 → 连接管理 → 应看到"设备维保演示库"和"IoT传感器平台"
 - 知识库：应看到"设备维保管理规范"
 - 智能体：应看到"设备维保助手"

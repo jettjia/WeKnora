@@ -243,6 +243,35 @@ class ManifestTest(unittest.TestCase):
                             self.assertIn(parent, seen, f"{name}/{vocab['name']}: {t['name']} 父级 {parent} 未先声明")
                         seen.add(t.get("name"))
 
+    def test_equipment_full_acceptance_schema_is_locked(self):
+        """P2-A 最终非 Odoo 验收必须是 3 个 Cube 直连 + 10 个真实 Agent 场景."""
+        root = os.path.join(HERE, "equipment-maintenance")
+        with open(os.path.join(root, "manifest.json"), encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        with open(os.path.join(root, "acceptance-full.json"), encoding="utf-8") as fh:
+            spec = json.load(fh)
+        self.assertEqual(len(spec.get("direct_checks", [])), 3)
+        self.assertEqual(len(spec.get("scenarios", [])), 10)
+        ids = [s["id"] for s in spec["scenarios"]]
+        self.assertEqual(len(ids), len(set(ids)), "full acceptance scenario ids must be unique")
+        categories = {s["category"] for s in spec["scenarios"]}
+        self.assertTrue({"non-odoo-db", "csv-duckdb", "api", "cross-source", "action-write"} <= categories)
+        objects = {o["name"] for o in manifest["objects"]}
+        metrics = {(m["object"], m["name"]) for m in manifest["metrics"]}
+        for check in spec["direct_checks"]:
+            self.assertIn(check["object"], objects)
+            self.assertIn((check["object"], check["metric"]), metrics)
+        action = next(s for s in spec["scenarios"] if s["id"] == "create-work-order-action-full")
+        self.assertIn("kg_run_action", action["expect"]["tools_required"])
+        guard = next(s for s in spec["scenarios"] if s["id"] == "governed-action-approval-guard")
+        self.assertIn("kg_run_action", guard["expect"]["tools_forbidden"])
+        for scenario in spec["scenarios"]:
+            self.assertTrue(scenario["question"])
+            self.assertIn("expect", scenario)
+            for fu in scenario.get("followups") or []:
+                self.assertTrue(fu.get("question"))
+                self.assertIn("expect", fu)
+
     def test_seed_csv_headers_match_manifest(self):
         for name in self.DATASETS:
             with self.subTest(dataset=name):

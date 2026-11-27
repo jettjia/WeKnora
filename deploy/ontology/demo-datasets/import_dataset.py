@@ -336,6 +336,47 @@ def ensure_viewer_role_grant(domain_id):
         print(f"  ⚠ viewer 角色授权写入失败(空间成员将无法读取域): {e}")
 
 
+def upsert_csv_imports(manifest, domain_id, args):
+    """按 manifest.csv_imports 直接调用真实 CSV 导入端点。
+
+    连接按 tableName 幂等复用：DuckDB 文件由平台托管，重复上传同名表会导致
+    行重复。清洗域时对象级联删除但连接保留，下次导入会复用既有 CSV 数据。
+    """
+    specs = manifest.get("csv_imports") or []
+    if not specs:
+        return
+    conns = unwrap(api("GET", "/ontology/connections")) or []
+    for spec in specs:
+        table = spec["tableName"]
+        if find_by(conns, "name", table):
+            print(f"[1/6] CSV 数据源已存在，复用: {table}")
+            continue
+        path = os.path.join(args.dataset_dir, spec["file"])
+        if not os.path.isfile(path):
+            raise SystemExit(f"CSV 文件不存在: {path}")
+        boundary = "----weknora-demo-csv-" + str(int(time.time() * 1000))
+        with open(path, "rb") as fh:
+            payload = fh.read()
+        pre = (f"--{boundary}\r\n"
+               f"Content-Disposition: form-data; name=\"domainId\"\r\n\r\n{domain_id}\r\n"
+               f"--{boundary}\r\n"
+               f"Content-Disposition: form-data; name=\"tableName\"\r\n\r\n{table}\r\n"
+               f"--{boundary}\r\n"
+               f"Content-Disposition: form-data; name=\"file\"; filename=\"{os.path.basename(path)}\"\r\n"
+               "Content-Type: text/csv\r\n\r\n").encode()
+        body = pre + payload + f"\r\n--{boundary}--\r\n".encode()
+        d = unwrap(api("POST", "/ontology/connections/csv-import", body,
+                       headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})) or {}
+        if not d.get("connectionId") or not d.get("objectId"):
+            raise SystemExit(f"CSV 导入失败: {table}")
+        obj = next((o for o in manifest["objects"] if o.get("csvImport") == table), None)
+        if obj:
+            api("PUT", f"/ontology/objects/{d['objectId']}", {
+                "domainId": domain_id, "name": obj["name"],
+                "description": obj.get("description", ""), "status": "draft"})
+        print(f"[1/6] CSV 导入完成: {table}({d.get('rowCount')}行/{d.get('columnCount')}列)")
+
+
 def upsert_objects(manifest, domain_id, conn_name, schema, api_conn_ids=None):
     objects = unwrap(api("GET", f"/ontology/domains/{domain_id}/objects")) or []
     name2id = {o["name"]: o["id"] for o in objects}
@@ -351,8 +392,11 @@ def upsert_objects(manifest, domain_id, conn_name, schema, api_conn_ids=None):
         else:
             api("PUT", f"/ontology/objects/{oid}", {"domainId": domain_id, "name": name,
                                                     "description": desc, "status": spec.get("status", "draft")})
-        # API 对象属性绑定到 API 连接,避免同一对象同时挂 db+api 两种连接(readVia=mixed 不可读)
-        bind_conn = spec["api_connection"] if spec.get("api_connection") else conn_name
+        # API/CSV 对象必须显式绑定各自连接；普通数据库对象仍绑定主连接。
+        if spec.get("api_connection"):
+            bind_conn = spec["api_connection"]
+        else:
+            bind_conn = spec.get("connection") or conn_name
         # 属性(幂等:按名字 upsert,PUT 需全量)
         detail = unwrap(api("GET", f"/ontology/objects/{oid}")) or {}
         existing = {a["name"]: a for a in (detail.get("attributes") or [])}
@@ -744,10 +788,24 @@ def publish(manifest, strict=False):
     # 新空间首发布必然携带语义警告(对象从未画像,G2c)——按指纹逐轮确认重试,
     # 与门禁的 WarningAck 机制一致;机械 blocker 仍会显式失败。
     acks = []
-    for attempt in range(3):
-        d = unwrap(api("POST", "/ontology/versions/publish",
-                       {"changelog": f"演示数据集导入: {manifest['title']}",
-                        "acknowledgedWarnings": acks})) or {}
+    for attempt in range(12):
+        try:
+            d = unwrap(api("POST", "/ontology/versions/publish",
+                           {"changelog": f"演示数据集导入: {manifest['title']}",
+                            "acknowledgedWarnings": acks})) or {}
+        except SystemExit as e:
+            # 发布失败可能以 422 返回结构化 blockers;必须从错误文本里取指纹重试,
+            # 不能让首轮语义警告挡住一键导入。
+            msg = str(e)
+            fps = re.findall(r"\b[0-9a-f]{16}\b", msg)
+            if "语义口径警告" in msg and fps:
+                acks = sorted(set(acks) | set(fps))
+                print(f"  发布门禁:确认语义警告 {len(fps)} 个指纹后重试({attempt + 1}/12)")
+                continue
+            if strict:
+                raise SystemExit(f"发布被阻塞(验收失败): {msg[:400]}")
+            print("  ⚠ 发布门禁拦截:", msg[:400])
+            return False
         if d.get("published"):
             print(f"[6/6] 发布: {d.get('version')} published=True")
             return True
@@ -755,13 +813,15 @@ def publish(manifest, strict=False):
         fps = re.findall(r"\b[0-9a-f]{16}\b", msg)
         if "语义口径警告" in msg and fps:
             acks = sorted(set(acks) | set(fps))
-            print(f"  发布门禁:确认语义警告 {len(acks)} 个指纹后重试({attempt + 1}/3)")
+            print(f"  发布门禁:确认语义警告 {len(fps)} 个指纹后重试({attempt + 1}/12)")
             continue
         blockers = msg[:400]
         print("  ⚠ 发布门禁拦截:", blockers)
         if strict:
             raise SystemExit(f"发布被阻塞(验收失败): {blockers}")
         return False
+    if strict:
+        raise SystemExit("发布未完成(确认轮次用尽)")
     print("  ⚠ 发布未完成(确认轮次用尽)")
     return False
 
@@ -849,6 +909,7 @@ def main():
     conn_id = upsert_connection(manifest, args)
     api_conn_ids = upsert_api_connections(manifest, args)
     domain_id = upsert_domain(manifest)
+    upsert_csv_imports(manifest, domain_id, args)
     object_ids = upsert_objects(manifest, domain_id, manifest["connection"]["name"], manifest["mysql_schema"], api_conn_ids)
     relation_ids = upsert_relations(manifest, domain_id, object_ids)
     upsert_metrics(manifest, domain_id, object_ids, state)

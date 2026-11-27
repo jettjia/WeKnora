@@ -586,7 +586,7 @@ func (e *Engine) runResolvedObjectQuery(ctx context.Context, tenantID uint64, ob
 	// DuckDB 连接:直接查询 DuckDB 文件
 	if conn.Kind == ConnKindDuckDB {
 		if count {
-			return nil, invalidInput("对象「%s」绑定的是 DuckDB 连接，暂不支持受治理计数", objectName)
+			return e.DuckDBCount(ctx, tenantID, conn, boundAttrs, physicalFilters)
 		}
 		return e.DuckDBQuery(ctx, tenantID, conn, boundAttrs, physicalFilters, limit)
 	}
@@ -943,6 +943,70 @@ func (e *Engine) DuckDBQuery(ctx context.Context, tenantID uint64, conn *Connect
 		Rows:    resultRows,
 		Elapsed: fmt.Sprintf("%.2fms", float64(time.Since(start).Microseconds())/1000.0),
 		Source:  fmt.Sprintf("%s · duckdb · 下推", conn.Name),
+	}, nil
+}
+
+// DuckDBCount answers the governed row count for a CSV-imported object.
+// It synthesizes COUNT(*) from the same frozen bindings and filters as the
+// detail reader; a count must never describe rows the caller cannot read.
+func (e *Engine) DuckDBCount(ctx context.Context, tenantID uint64, conn *Connection, attrs []Attribute, filters map[string]string) (*QueryResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if conn == nil || conn.Kind != ConnKindDuckDB || conn.TenantID != tenantID || conn.Status == ConnOff {
+		return nil, invalidInput("取数连接不可用")
+	}
+	if len(attrs) == 0 {
+		return nil, fmt.Errorf("对象没有绑定任何属性")
+	}
+	masked := newMaskedAttrPlan(attrs)
+	if err := masked.checkFilters(filters); err != nil {
+		return nil, err
+	}
+	bindParts := strings.SplitN(attrs[0].Bind, ".", 3)
+	if len(bindParts) != 3 {
+		return nil, fmt.Errorf("属性绑定格式错误: %s", attrs[0].Bind)
+	}
+	tableName := bindParts[1]
+	for _, attr := range attrs {
+		parts := strings.SplitN(attr.Bind, ".", 3)
+		if len(parts) != 3 || parts[0] != bindParts[0] || parts[1] != tableName {
+			return nil, fmt.Errorf("对象绑定的 DuckDB 表不一致，不支持跨表计数")
+		}
+	}
+	whereClauses := make([]string, 0, len(filters))
+	for key, value := range filters {
+		whereClauses = append(whereClauses, fmt.Sprintf("\"%s\" = '%s'",
+			sanitizeColumnName(key), strings.ReplaceAll(value, "'", "''")))
+	}
+	whereSQL := ""
+	if len(whereClauses) > 0 {
+		whereSQL = " WHERE " + strings.Join(whereClauses, " AND ")
+	}
+	querySQL := "SELECT COUNT(*) AS row_count FROM \"" + sanitizeColumnName(tableName) + "\"" + whereSQL
+	duckdbPath := conn.Database
+	if duckdbPath == "" {
+		duckdbPath = "data/duckdb/weknora.db"
+	}
+	start := time.Now()
+	db, err := sql.Open("duckdb", duckdbPath)
+	if err != nil {
+		return nil, fmt.Errorf("打开 DuckDB 失败: %w", err)
+	}
+	defer db.Close()
+	var rowCount int64
+	if err := db.QueryRowContext(ctx, querySQL).Scan(&rowCount); err != nil {
+		return nil, invalidInput("DuckDB 计数失败（数据源不可用或源库执行失败）")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return &QueryResult{
+		SQL:     querySQL,
+		Columns: []string{"row_count"},
+		Rows:    []map[string]any{{"row_count": rowCount}},
+		Elapsed: fmt.Sprintf("%.2fms", float64(time.Since(start).Microseconds())/1000.0),
+		Source:  fmt.Sprintf("%s · duckdb · 受治理计数", conn.Name),
 	}, nil
 }
 

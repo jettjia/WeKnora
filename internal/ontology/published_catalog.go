@@ -29,7 +29,7 @@ const (
 	ReadViaDB     = "db"     // 数据库连接：kg_query_sql（可计数）
 	ReadViaAPI    = "api"    // API 连接：kg_query_sql 采样（不可计数）
 	ReadViaKB     = "kb"     // 知识库挂载：kg_query_sql 读文档元数据
-	ReadViaDuckDB = "duckdb" // DuckDB 连接：kg_query_sql 采样（不可计数）
+	ReadViaDuckDB = "duckdb" // DuckDB 连接：kg_query_sql 采样与受治理计数
 	ReadViaFile   = "file"   // 文件连接：没有受治理行读取通道
 	ReadViaMixed  = "mixed"  // 绑定跨多种连接：只能逐对象确认
 	ReadViaNone   = "none"   // 没有可用绑定（或绑定本身不可用）

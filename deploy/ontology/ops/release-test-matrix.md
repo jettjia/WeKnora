@@ -536,3 +536,48 @@ Agent × Semantic 主链保持可用；新草稿默认具备金额求和能力�
 - **C7 的波动模式值得记录**：失败时 agent 两次 kg_query 均为"Invalid or unauthorized"且未跟随错误提示的补救路径（kg_catalog includeRelations=true）。该提示文案已存在（relation_path_required），可考虑在 kg_query 的工具描述里前置"跨对象分组必须带 relationIds"的示例——属提示词工程优化（P1-A 范畴），非缺陷。
 - **已跟进 C7 提示词优化**：`kg_query` 工具描述现在显式要求“跨对象分组/过滤/排名必须携带 relationIds，并先用 kg_catalog(includeRelations=true) 获取关系 ID”；新增 `TestKgQueryPromptMandatesRelationIDsForCrossObjectQueries` 回归，防止后续工具提示被弱化。
 - 基础设施 compose 重建会顺带停掉 odoo 演示栈（非本项目 compose 管理）——start-test-stack.sh 可考虑加"演示源库探活+拉起"步骤，避免每次重建后端到端全挂。
+
+## AA. 真正的非 Odoo 异构数据集端到端验收（2026-11-27 16:27-18:09）
+
+> 目标：补齐 P2-A 遗留项——不再只做跨租户泛化或离线一致性，而是用 **equipment-maintenance** 完成“非 Odoo schema + 完整题集 + 真实 Agent + Cube/CSV/API/Action”的完整闭环。
+
+### 数据集与链路修正
+
+| 项 | 本轮处理 |
+|---|---|
+| CSV 真实导入 | `import_dataset.py` 新增 `csv_imports` 支持，按连接名幂等复用；`failure_record.csv` 走平台 `connections/csv-import`，42 行 / 9 列入 DuckDB，对象名规范为“故障记录” |
+| DuckDB 受治理计数 | 新增 `DuckDBCount`：同一白名单/脱敏/等值过滤下源端 `COUNT(*)`，修复 CSV 对象“只能看页不能精确计数”的缺口；工具描述同步改为 duckdb 支持 rows + count |
+| Cube 映射/策略 | equipment-maintenance 补设备/维保/备件/工单 4 个 Cube 对象映射与 `@current` 读取策略；新增“设备总数” count 指标，避免 Agent 用 40 行明细手工计数 |
+| Action 写入 | 新增“创建维保工单” API Action（低风险、免审批），Mock API `POST /api/work-orders` 实际 INSERT `demo_maintenance.work_order`；保留“更新工单状态”作为需审批负向守卫 |
+| 数据一致性 | EQ-012 对齐为“装配线G1 / 装配设备 / critical”；`last_maintenance_date` 对齐维保记录最新执行日期；传感器 15 台设备名称/类型对齐台账；README 明确 40 台台账、15 台传感器覆盖 |
+| 发布 | 从 reset + reseed 重放到最终 `v1.8.24 published=true`，CSV 连接按表名复用，无重复导入 |
+
+### 最终验收结果（同一轮 13/13 PASS）
+
+| 链路 | 结果 |
+|---|---|
+| Cube 直连指标对账 | ✅ 3/3：设备平均运行小时 **8610**、维保总费用 **114350**、待处理工单数 **3** |
+| 设备台账（Cube 多轮） | ✅ 运行中 30；类型分布 CNC 11 / 装配 6 / 冲压 5 / 焊接 4 / 检测 4；Top Runtime EQ-040 / 16020 / 2026-08-12 |
+| 备件低库存 | ✅ 严格 `(stock_qty < min_stock)` 为 0，且独立场景避免多轮上下文误判 |
+| CSV / DuckDB 故障分析 | ✅ 总数 42；四台 Top 设备 EQ-005/EQ-006/EQ-010/EQ-012 各 4 次；最长停机 FR-016/EQ-012/48h/电机轴承烧毁；2026 high=5、2025 high=6、总数 11 |
+| IoT API | ✅ 15 台实时数据，alarm 仅 EQ-005；summary normal 11 / warning 3 / alarm 1 |
+| 跨源分析 | ✅ EQ-001 与 EQ-005 四指标对比 + 台账/维保/故障跨源筛选 |
+| 规范 + 知识库 | ✅ EQ-005 5680h → 大修评估；EQ-012 critical → 15 分钟响应 / 4 小时修复；RCA 条款明确输出 |
+| 综合健康评估 | ✅ alarm / >5000h / 备件库存 / 优先维保建议全部基于实际数据 |
+| 行动写入 | ✅ Agent `kg_list_actions` → `kg_run_action` → 受治理 API → MySQL 落库；`WO-E2E-20261127-001 / EQ-005 / 纠正性维保 / high / pending / 100 / E2E` 已实查确认 |
+| 行动审批负向 | ✅ “更新工单状态”保持 approvalRequired=true，Agent 未绕过审批直接执行 |
+| 耗时 | ✅ p50=11.8s，p95=164.6s，max=164.6s（n=13） |
+
+> 命令基线：`python3 run_acceptance.py equipment-maintenance --spec acceptance-full.json ... --reseed --mysql-container cube-erp-test-mysql --mysql-password cube123`。`--reseed` 会先恢复 work_order 基线，避免上一轮 Action 工单影响待处理工单数对账。
+
+### 自测
+
+- `python3 -I test_run_acceptance.py ManifestTest ImporterCubeTest CoreQuestionsSchemaTest RefusalAndTagTest -v`：**15/15 PASS**
+- `python3 test_import_dataset.py -v`：**6/6 PASS**（CSV 导入复用/上传/重命名、显式 CSV 连接绑定）
+- `GOCACHE=/tmp/weknora-ontology-gocache go test ./internal/ontology -run 'TestDuckDBCount|TestDBReadCount' -count=1`：**PASS**
+- `GOCACHE=/tmp/weknora-ontology-gocache go test ./internal/agent/tools -run TestKgQueryPromptMandatesRelationIDsForCrossObjectQueries -count=1`：**PASS**
+- `git diff --check`：**PASS**
+
+### 结论
+
+P2-A “真正非 Odoo 异构数据集端到端”已完成。该数据集现在覆盖 MySQL/Cube、CSV/DuckDB、IoT API、知识库、真实 Agent、行动写入与审批守卫；完整题集可由 `acceptance-full.json` 重复重放。
