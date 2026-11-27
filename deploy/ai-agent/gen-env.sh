@@ -21,10 +21,11 @@ if [ -f .env ] && [ "$FORCE" != "--force" ]; then
       echo "  补充 $key"
     fi
   }
-  ensure_key WEKNORA_APP_IMAGE "jettjia/weknora-app:v0.9.1.1"
-  ensure_key WEKNORA_UI_IMAGE "jettjia/weknora-ui:v0.9.1.1"
-  ensure_key WEKNORA_DOCREADER_IMAGE "wechatopenai/weknora-docreader:v0.9.1.1"
+  ensure_key WEKNORA_APP_IMAGE "jettjia/weknora-app:v0.9.1.2"
+  ensure_key WEKNORA_UI_IMAGE "jettjia/weknora-ui:v0.9.1.2"
+  ensure_key WEKNORA_DOCREADER_IMAGE "wechatopenai/weknora-docreader:v0.9.1.2"
   ensure_key WEKNORA_SANDBOX_IMAGE "wechatopenai/weknora-sandbox:main-zh"
+  ensure_key ONTOLOGY_QUESTION_LOG_TTL_HOURS "4320"
   echo ".env 已存在，保留密钥并补充缺失的非密钥配置"
   exit 0
 fi

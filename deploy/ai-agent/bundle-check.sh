@@ -76,6 +76,14 @@ if grep -q "\${WEKNORA_VERSION" docker-compose.yml; then
 fi
 echo "OK image manifest: $app_image / $ui_image / $docreader_image / $sandbox_image"
 
+# Question telemetry contains raw user text; deployments must explicitly own the
+# retention horizon rather than relying on an invisible code default.
+if ! grep -Eq '^ONTOLOGY_QUESTION_LOG_TTL_HOURS=[1-9][0-9]*$' "$env_file"; then
+  echo "FAIL ONTOLOGY_QUESTION_LOG_TTL_HOURS must be a positive integer in $env_file" >&2
+  exit 1
+fi
+echo "OK question telemetry retention configured"
+
 if [[ -f .env ]]; then
   if grep -R 'CHANGE_ME__' .env .env.local .env.docker >/dev/null 2>&1; then
     echo "FAIL generated env still contains CHANGE_ME placeholders" >&2

@@ -9,9 +9,9 @@
 # 其余             : 官方第三方固定版本
 #
 # ==== 核心栈（必选）====
-jettjia/weknora-app:v0.9.1.1
-jettjia/weknora-ui:v0.9.1.1
-wechatopenai/weknora-docreader:v0.9.1.1
+jettjia/weknora-app:v0.9.1.2
+jettjia/weknora-ui:v0.9.1.2
+wechatopenai/weknora-docreader:v0.9.1.2
 paradedb/paradedb:v0.25.11-pg17
 redis:7.0-alpine
 # ==== 检索引擎（TB 级方案，必选）====

@@ -342,3 +342,30 @@ Agent × Semantic 主链保持可用；新草稿默认具备金额求和能力�
 - 干净模板目录：`gen-env.sh` + `bundle-check.sh`：`PASS`。
 - compose 插值结果：app/UI/docreader 均为 `v0.9.1.1`，sandbox 为 `main-zh`。
 - 跟踪文件中已无 `v0.9.0.*` 引用。
+
+## S. v0.9.1.2 Ontology Evolution #2 收口（2026-11-27）
+
+> 基线：已交付 tag `v0.9.1.1`（`1c8b32153`）。开发分支 `feat/ontology-evolution` 在该基线上新增 `ffad4347b`：原问/搜索词分离落库、admin 月度 harvest、180 天保留 worker。本节记录 `v0.9.1.2` 的发版收口与自测，不改变 `v0.9.1.1` 历史结论。
+
+| 项 | 处理 |
+|---|---|
+| 版本事实源 | `VERSION` 升至 `0.9.1.2`；`.env.ai-agent`、`gen-env.sh`、`images.txt`、README、主 compose 与 qdrant override 的 app/UI/docreader 全部对齐 `v0.9.1.2` |
+| 提问遥测保留期 | `.env.ai-agent` 显式增加 `ONTOLOGY_QUESTION_LOG_TTL_HOURS=4320`（180 天）；`gen-env.sh` 对已有 `.env` 只追加缺失键，不覆盖客户值 |
+| 隐私门禁 | `bundle-check.sh` 校验 `ONTOLOGY_QUESTION_LOG_TTL_HOURS` 必须为正整数；未显式确认保留期时包校验失败 |
+| 运营文档 | `internal/ontology/README.md` 新增月度 harvest 端点、字段语义、TTL、admin/租户隔离、CQ/词表/拒答回流流程与“不自动改本体”边界 |
+| 老环境升级 | `deploy/ai-agent/README.md` 明确沿用旧 `.env` 时必须合并 `ONTOLOGY_QUESTION_LOG_TTL_HOURS`；该键进入 app 容器 env，而不是 compose 插值配置 |
+
+### 自测记录
+
+| 验证 | 结果 |
+|---|---|
+| `go test ./internal/ontology -run 'QuestionLog' -count=1` | ✅ PASS（`ok ... 2.843s`） |
+| `go test ./internal/agent/tools -run 'Telemetry' -count=1` | ✅ PASS（`ok ... 0.961s`） |
+| 临时旧 `.env` 执行 `gen-env.sh` | ✅ 仅追加一次 `ONTOLOGY_QUESTION_LOG_TTL_HOURS=4320`，不覆盖已有镜像键 |
+| `bash deploy/ai-agent/bundle-check.sh` | ✅ PASS；镜像清单 app/UI/docreader 为 `v0.9.1.2`，Cube legacy 修复在位，遥测保留期配置在位，compose 插值校验通过 |
+| `bash -n deploy/ai-agent/gen-env.sh deploy/ai-agent/bundle-check.sh` | ✅ PASS |
+| `git diff --check` | ✅ PASS |
+
+### 结论
+
+`v0.9.1.2` 已完成本体进化#2 的发版收口：代码、隐私配置、部署模板、版本事实源、升级路径和运营说明一致。当前自测为定向回归 + 包结构校验；未重复运行全量 549 秒 ontology 回归，上一轮实现提交已记录全量通过。
