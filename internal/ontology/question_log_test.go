@@ -2,6 +2,8 @@ package ontology
 
 import (
 	"context"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,6 +136,19 @@ func TestQuestionLogRetentionSweep(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 0, sum.TotalCalls)
 }
+func TestHarvestSuggestionTypeUsesPhysicalColumnName(t *testing.T) {
+	found := false
+	for i := 0; i < 20; i++ {
+		f := reflect.TypeOf(HarvestSuggestion{}).Field(i)
+		if f.Name != "Type" {
+			continue
+		}
+		found = strings.Contains(f.Tag.Get("gorm"), "column:suggestion_type")
+		break
+	}
+	require.True(t, found, "HarvestSuggestion.Type must map to suggestion_type, not type")
+}
+
 func TestParseDomainIDs(t *testing.T) {
 	require.Nil(t, parseDomainIDs(""))
 	require.Equal(t, []string{"domain-sale"}, parseDomainIDs(`["domain-sale"]`))

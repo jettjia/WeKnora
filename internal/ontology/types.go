@@ -656,7 +656,7 @@ type HarvestSuggestion struct {
 	ID          string     `gorm:"type:varchar(36);primaryKey" json:"id"`
 	TenantID    uint64     `gorm:"index:idx_ont_harvest_suggestion_tenant_status,priority:1;uniqueIndex:idx_ont_harvest_suggestion_fingerprint,priority:1" json:"tenantId"`
 	Fingerprint string     `gorm:"type:varchar(64);uniqueIndex:idx_ont_harvest_suggestion_fingerprint,priority:2" json:"fingerprint"`
-	Type        string     `gorm:"type:varchar(32);index:idx_ont_harvest_suggestion_tenant_type,priority:2" json:"type"`
+	Type        string     `gorm:"column:suggestion_type;type:varchar(32);index:idx_ont_harvest_suggestion_tenant_type,priority:2" json:"type"`
 	Question    string     `gorm:"type:text" json:"question"`
 	SearchTerm  string     `gorm:"type:text" json:"searchTerm"`
 	ObjectID    string     `gorm:"type:varchar(36)" json:"objectId"`
