@@ -19,7 +19,8 @@ func TestQuestionLogRecordAndSummarize(t *testing.T) {
 	ctx := context.Background()
 
 	eng.RecordQuestionLog(ctx, 10001, "u1", "s1", "v1", QuestionLogEntry{
-		Tool: "kg_search", Question: "华东上月订单金额合计是多少", SearchTerm: "订单金额 销售订单", OK: true, Rows: 20, DurationMs: 120,
+		Tool: "kg_search", Question: "华东上月订单金额合计是多少", SearchTerm: "订单金额 销售订单",
+		DomainIDs: []string{"domain-sale"}, OK: true, Rows: 20, DurationMs: 120,
 	})
 	eng.RecordQuestionLog(ctx, 10001, "u1", "s1", "v1", QuestionLogEntry{
 		Tool: "kg_query", Question: "华东上月订单金额合计是多少", Kind: "aggregate",
@@ -76,6 +77,7 @@ func TestQuestionLogRecordAndSummarize(t *testing.T) {
 	require.Contains(t, searchTermValues, "订单金额 销售订单")
 	require.NotEmpty(t, sum.Suggestions)
 	require.True(t, hasSuggestion(sum.Suggestions, "semantic_mismatch", "华东上月订单金额合计是多少"))
+	require.Contains(t, suggestionOf(sum.Suggestions, "semantic_mismatch", "华东上月订单金额合计是多少").DomainIDs, "domain-sale")
 	require.True(t, hasSuggestion(sum.Suggestions, "missing_search_term", truncateText(string(long), questionLogMaxText)))
 	require.True(t, hasSuggestion(sum.Suggestions, "refusal", "帮我查芝加哥空间的数据"))
 	require.True(t, hasSuggestion(sum.Suggestions, "coverage_gap", "查所有客户和产品"))
@@ -100,6 +102,15 @@ func hasSuggestion(suggestions []QuestionLogSuggestion, typ, question string) bo
 	return false
 }
 
+func suggestionOf(suggestions []QuestionLogSuggestion, typ, question string) QuestionLogSuggestion {
+	for _, s := range suggestions {
+		if s.Type == typ && s.Question == question {
+			return s
+		}
+	}
+	return QuestionLogSuggestion{}
+}
+
 func TestQuestionLogRetentionSweep(t *testing.T) {
 	eng, repo := newTestEngine(t)
 	ctx := context.Background()
@@ -114,4 +125,9 @@ func TestQuestionLogRetentionSweep(t *testing.T) {
 	sum, err := eng.SummarizeQuestionLog(ctx, 10001, time.Now().Add(-24*time.Hour))
 	require.NoError(t, err)
 	require.EqualValues(t, 0, sum.TotalCalls)
+}
+func TestParseDomainIDs(t *testing.T) {
+	require.Nil(t, parseDomainIDs(""))
+	require.Equal(t, []string{"domain-sale"}, parseDomainIDs(`["domain-sale"]`))
+	require.Nil(t, parseDomainIDs(`invalid-json`))
 }

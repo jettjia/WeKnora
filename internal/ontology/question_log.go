@@ -91,14 +91,15 @@ type QuestionLogSummary struct {
 
 // QuestionLogSuggestion is a lightweight, rule-derived harvest recommendation.
 type QuestionLogSuggestion struct {
-	Type       string `json:"type"`
-	Question   string `json:"question,omitempty"`
-	SearchTerm string `json:"searchTerm,omitempty"`
-	ObjectID   string `json:"objectId,omitempty"`
-	ErrorCode  string `json:"errorCode,omitempty"`
-	Count      int64  `json:"count"`
-	Reason     string `json:"reason"`
-	Action     string `json:"action"`
+	Type       string   `json:"type"`
+	Question   string   `json:"question,omitempty"`
+	SearchTerm string   `json:"searchTerm,omitempty"`
+	ObjectID   string   `json:"objectId,omitempty"`
+	DomainIDs  []string `json:"domainIds,omitempty"`
+	ErrorCode  string   `json:"errorCode,omitempty"`
+	Count      int64    `json:"count"`
+	Reason     string   `json:"reason"`
+	Action     string   `json:"action"`
 }
 
 type qLogFrequency struct {
@@ -184,6 +185,17 @@ func NewTelemetryStub(sink func(entry QuestionLogEntry)) *Engine {
 // harvestSuggestions selects a bounded sample of recent telemetry and derives
 // advisory categories from it. It is intentionally conservative: no suggestion
 // mutates ontology elements, vocabulary entries or prompts directly.
+func parseDomainIDs(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var ids []string
+	if err := json.Unmarshal([]byte(raw), &ids); err != nil {
+		return nil
+	}
+	return ids
+}
+
 func harvestSuggestions(ctx context.Context, db *gorm.DB, tenantID uint64, since time.Time) []QuestionLogSuggestion {
 	var rows []QuestionLog
 	if err := db.WithContext(ctx).
@@ -200,6 +212,7 @@ func harvestSuggestions(ctx context.Context, db *gorm.DB, tenantID uint64, since
 		searchTerm     string
 		objectID       string
 		errorCode      string
+		domainJSON     string
 	}
 	type bucket struct {
 		count int64
@@ -223,7 +236,7 @@ func harvestSuggestions(ctx context.Context, db *gorm.DB, tenantID uint64, since
 		default:
 			continue
 		}
-		k := key{suggestionType: typ, question: q, searchTerm: term, objectID: row.ObjectID, errorCode: row.ErrorCode}
+		k := key{suggestionType: typ, question: q, searchTerm: term, objectID: row.ObjectID, errorCode: row.ErrorCode, domainJSON: row.DomainIDs}
 		if _, ok := out[k]; !ok {
 			out[k] = &bucket{}
 		}
@@ -238,6 +251,7 @@ func harvestSuggestions(ctx context.Context, db *gorm.DB, tenantID uint64, since
 			Question:   k.question,
 			SearchTerm: k.searchTerm,
 			ObjectID:   k.objectID,
+			DomainIDs:  parseDomainIDs(k.domainJSON),
 			ErrorCode:  k.errorCode,
 			Count:      v.count,
 			Reason:     reason,

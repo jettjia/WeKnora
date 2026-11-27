@@ -378,7 +378,7 @@ Agent × Semantic 主链保持可用；新草稿默认具备金额求和能力�
 | Harvest API | `QuestionLogSummary` 新增 `topSearchTerms` 与 `suggestions`，保留既有 `topQuestions`、`topObjects`、`refusals` |
 | 建议规则 | 从最近样本导出 `semantic_mismatch`、`missing_search_term`、`coverage_gap`、`refusal`、`empty_result`；仅做建议，不持久化、不自动修改模型 |
 | 前端入口 | Ontology Studio 新增“问数回收”页面；仅 admin 可见 |
-| 管理页 | 提供总调用数、Top 原问、Top 搜索词、Top 命中对象、Top 拒绝码和建议表，未接入实时查询 |
+| 管理页 | 提供总调用数、Top 原问、Top 搜索词、Top 命中对象、Top 拒绝码和建议表；每条建议可打开处理弹窗，按建议类型跳到对象 / 词表 / 治理审计，或选择业务域后登记 CQ 草稿，未接入实时查询 |
 | 测试 | 定向引擎测试 + 前端 `vue-tsc --build` |
 
 ### 自测记录
@@ -386,3 +386,4 @@ Agent × Semantic 主链保持可用；新草稿默认具备金额求和能力�
 - `go test ./internal/ontology -run 'QuestionLog' -count=1`：**PASS**
 - `cd frontend && npm run type-check`：**PASS**
 - 建议规则覆盖：`semantic_mismatch`、`missing_search_term`、`refusal`、`empty_result`、`coverage_gap` 的 SQLite 路径已由单测覆盖
+- 处理闭环：处理弹窗支持选择业务域、登记 CQ 草稿、跳转对象 / 词表 / 治理审计；中文建议标签与推荐操作文案已通过 i18n 校验

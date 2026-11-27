@@ -49,7 +49,7 @@
                 :initial-tab="jumpTab" />
             <ConnectionsPage v-else-if="view === 'connections'" @mapped="switchView('domains')" />
             <GovernancePage v-else-if="view === 'governance'" @jump="onGovernanceJump" />
-            <HarvestPage v-else-if="view === 'harvest'" />
+            <HarvestPage v-else-if="view === 'harvest'" @goto="onOverviewGoto" />
             <SandboxPage v-else-if="view === 'sandbox'" />
             <TwinPage v-else-if="view === 'twin'" />
         </section>

@@ -39,48 +39,193 @@
 
         <div class="harvest__panel harvest__panel--wide">
             <h4>{{ t('kg.harvest.suggestions') }}</h4>
+            <p class="harvest__hint">{{ t('kg.harvest.suggestionHint') }}</p>
             <t-table size="small" row-key="_key" :data="suggestionRows" :columns="suggestionColumns" max-height="360">
                 <template #type="{ row }">
-                    <t-tag size="small" variant="light" :theme="tagTheme(row.type)">{{ row.type }}</t-tag>
+                    <t-tag size="small" variant="light" :theme="tagTheme(row.type)">
+                        {{ typeLabel(row.type) }}
+                    </t-tag>
                 </template>
                 <template #count="{ row }">
                     <b>{{ row.count }}</b>
                 </template>
+                <template #operation="{ row }">
+                    <t-button variant="text" size="small" theme="primary" @click="openAction(row)">
+                        {{ t('kg.harvest.handle') }}
+                    </t-button>
+                </template>
             </t-table>
         </div>
+
+        <t-dialog v-model:visible="actionVisible" :header="t('kg.harvest.actionTitle')" width="640px" :footer="false">
+            <div v-if="selectedSuggestion" class="harvest-action">
+                <div class="harvest-action__meta">
+                    <t-tag size="small" variant="light" :theme="tagTheme(selectedSuggestion.type)">
+                        {{ typeLabel(selectedSuggestion.type) }}
+                    </t-tag>
+                    <span> {{ selectedSuggestion.count }} </span>
+                </div>
+
+                <div class="harvest-action__row">
+                    <span>{{ t('kg.harvest.questions') }}</span>
+                    <b>{{ selectedSuggestion.question || '—' }}</b>
+                </div>
+                <div class="harvest-action__row">
+                    <span>{{ t('kg.harvest.searchTerms') }}</span>
+                    <b>{{ selectedSuggestion.searchTerm || '—' }}</b>
+                </div>
+                <div v-if="selectedSuggestion.errorCode" class="harvest-action__row">
+                    <span>{{ t('kg.harvest.refusals') }}</span>
+                    <b>{{ selectedSuggestion.errorCode }}</b>
+                </div>
+
+                <div class="harvest-action__tip">
+                    {{ actionTip(selectedSuggestion.type) }}
+                </div>
+
+                <div class="harvest-action__domain">
+                    <span>{{ t('kg.harvest.pickDomain') }}</span>
+                    <t-select
+                        v-model="selectedDomainId"
+                        size="small"
+                        clearable
+                        :placeholder="t('kg.harvest.pickDomainPlaceholder')"
+                        :options="domainOptions"
+                    />
+                </div>
+
+                <div class="harvest-action__ops">
+                    <t-button size="small" theme="primary" :disabled="!selectedDomainId" :loading="cqCreating" @click="registerCQ">
+                        {{ t('kg.harvest.registerCQ') }}
+                    </t-button>
+                    <t-button size="small" variant="outline" :disabled="!selectedDomainId" @click="jumpToDomain('objects')">
+                        {{ t('kg.harvest.goObjects') }}
+                    </t-button>
+                    <t-button size="small" variant="outline" :disabled="!selectedDomainId" @click="jumpToDomain('vocab')">
+                        {{ t('kg.harvest.goVocabulary') }}
+                    </t-button>
+                    <t-button v-if="selectedSuggestion.type === 'refusal'" size="small" variant="outline" @click="goGovernance">
+                        {{ t('kg.harvest.goGovernance') }}
+                    </t-button>
+                    <t-button size="small" variant="text" @click="actionVisible = false">
+                        {{ t('common.cancel') }}
+                    </t-button>
+                </div>
+            </div>
+        </t-dialog>
     </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getQuestionLogHarvest, type QuestionLogHarvest } from '../api'
+import { MessagePlugin } from 'tdesign-vue-next'
+import {
+    createCQ,
+    getQuestionLogHarvest,
+    listDomains,
+    type DomainView,
+    type QuestionLogHarvest,
+    type QuestionLogSuggestion,
+} from '../api'
+
+type SuggestionRow = QuestionLogSuggestion & { _key: string }
+
+const emit = defineEmits<{
+    (event: 'goto', payload: { view: string; domainId?: string; tab?: string }): void
+}>()
 
 const { t } = useI18n()
 const data = ref<QuestionLogHarvest | null>(null)
+const domains = ref<DomainView[]>([])
 const loading = ref(false)
+const actionVisible = ref(false)
+const cqCreating = ref(false)
+const selectedSuggestion = ref<SuggestionRow | null>(null)
+const selectedDomainId = ref('')
 
 const valueColumns = computed(() => [
     { colKey: 'value', title: () => t('kg.harvest.tableValue') },
     { colKey: 'count', title: () => t('kg.harvest.tableCount'), width: 90 },
 ])
 
-const suggestionRows = computed(() => (data.value?.suggestions || []).map((s, i) => ({ ...s, _key: `${s.type}-${i}` })))
+const suggestionRows = computed<SuggestionRow[]>(() =>
+    (data.value?.suggestions || []).map((s, i) => ({ ...s, _key: `${s.type}-${i}` })),
+)
 
 const suggestionColumns = computed(() => [
-    { colKey: 'type', title: 'Type', width: 140, cell: 'type' },
+    { colKey: 'type', title: () => t('kg.harvest.suggestionType'), width: 150, cell: 'type' },
     { colKey: 'question', title: () => t('kg.harvest.questions') },
     { colKey: 'searchTerm', title: () => t('kg.harvest.searchTerms') },
     { colKey: 'count', title: () => t('kg.harvest.tableCount'), width: 90, cell: 'count' },
-    { colKey: 'reason', title: () => t('kg.harvest.tableReason') },
-    { colKey: 'action', title: () => t('kg.harvest.tableAction') },
+    { colKey: 'operation', title: () => t('kg.harvest.tableOperation'), width: 90, cell: 'operation' },
 ])
+
+const domainOptions = computed(() =>
+    domains.value.map((d) => ({ value: d.id, label: d.name })),
+)
+
+function typeLabel(type: string) {
+    if (type === 'semantic_mismatch') return t('kg.harvest.types.semanticMismatch')
+    if (type === 'missing_search_term') return t('kg.harvest.types.missingSearchTerm')
+    if (type === 'coverage_gap') return t('kg.harvest.types.coverageGap')
+    if (type === 'refusal') return t('kg.harvest.types.refusal')
+    if (type === 'empty_result') return t('kg.harvest.types.emptyResult')
+    return type
+}
+
+function actionTip(type: string) {
+    if (type === 'semantic_mismatch') return t('kg.harvest.tips.semanticMismatch')
+    if (type === 'missing_search_term') return t('kg.harvest.tips.missingSearchTerm')
+    if (type === 'coverage_gap') return t('kg.harvest.tips.coverageGap')
+    if (type === 'refusal') return t('kg.harvest.tips.refusal')
+    if (type === 'empty_result') return t('kg.harvest.tips.emptyResult')
+    return t('kg.harvest.tips.default')
+}
 
 function tagTheme(type: string) {
     if (type === 'semantic_mismatch') return 'warning'
     if (type === 'refusal') return 'danger'
     if (type === 'coverage_gap' || type === 'empty_result') return 'primary'
     return 'default'
+}
+
+function openAction(row: SuggestionRow) {
+    selectedSuggestion.value = row
+    const preferredDomainID = row.domainIds?.[0] || domains.value[0]?.id || ''
+    selectedDomainId.value = preferredDomainID
+    actionVisible.value = true
+}
+
+function jumpToDomain(tab: string) {
+    const domainID = selectedDomainId.value
+    if (!domainID) return
+    emit('goto', { view: 'domains', domainId: domainID, tab })
+    actionVisible.value = false
+}
+
+async function registerCQ() {
+    const domainID = selectedDomainId.value
+    const suggestion = selectedSuggestion.value
+    if (!domainID || !suggestion?.question) return
+
+    cqCreating.value = true
+    try {
+        await createCQ({
+            domainId: domainID,
+            question: suggestion.question,
+            priority: 'P2',
+            category: 'value',
+            note: `来自问数回收建议：${suggestion.type}`,
+        })
+        MessagePlugin.success(t('kg.harvest.registeredCQ'))
+        emit('goto', { view: 'domains', domainId: domainID, tab: 'cqs' })
+        actionVisible.value = false
+    } catch (error) {
+        MessagePlugin.error(`${t('kg.harvest.registerFailed')}: ${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+        cqCreating.value = false
+    }
 }
 
 async function load() {
@@ -92,7 +237,22 @@ async function load() {
     }
 }
 
-onMounted(load)
+onMounted(async () => {
+    await Promise.all([load(), loadDomains()])
+})
+
+function goGovernance() {
+    emit('goto', { view: 'governance' })
+    actionVisible.value = false
+}
+
+async function loadDomains() {
+    try {
+        domains.value = await listDomains()
+    } catch {
+        domains.value = []
+    }
+}
 </script>
 
 <style lang="less" scoped>
@@ -151,5 +311,58 @@ onMounted(load)
 
 .harvest__panel--wide {
     grid-column: 1 / -1;
+}
+
+.harvest__hint {
+    margin: 0 0 10px;
+    color: var(--td-text-color-secondary);
+    font-size: 12px;
+}
+
+.harvest-action {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+
+    &__meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    &__row {
+        display: flex;
+        gap: 10px;
+        font-size: 13px;
+
+        span {
+            min-width: 70px;
+            color: var(--td-text-color-secondary);
+        }
+    }
+
+    &__tip {
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: var(--td-bg-color-secondarycontainer);
+        font-size: 13px;
+    }
+
+    &__domain {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+
+        span {
+            min-width: 70px;
+            color: var(--td-text-color-secondary);
+        }
+    }
+
+    &__ops {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+    }
 }
 </style>

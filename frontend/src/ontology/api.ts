@@ -63,6 +63,7 @@ export interface QuestionLogSuggestion {
   question?: string
   searchTerm?: string
   objectId?: string
+  domainIds?: string[]
   errorCode?: string
   count: number
   reason: string

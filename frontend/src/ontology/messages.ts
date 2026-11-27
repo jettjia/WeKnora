@@ -5,7 +5,20 @@ const zhCN = {
   menu: { knowledgeGraph: '业务建模' },
   kg: {
     nav: { overview: '总览', domains: '本体建模', connections: '数据连接', governance: '治理审计', harvest: '问数回收', sandbox: '推演沙盘', twin: 'AI 数字孪生', experimental: '实验特性', experimentalTag: '实验' },
-    harvest: { title: '问数回收', subtitle: '从真实提问回收本体资产，不参与实时查询，也不自动改模型。', totalCalls: '调用总数', refresh: '刷新', empty: '暂无数据', questions: 'Top 原问', searchTerms: 'Top 搜索词', objects: 'Top 命中对象', refusals: 'Top 拒绝码', suggestions: '改进建议', tableValue: '内容', tableCount: '次数', tableReason: '判断', tableAction: '建议动作' },
+    harvest: { title: '问数回收', subtitle: '从真实提问沉淀本体资产，不参与实时查询，也不自动改模型。', totalCalls: '调用总数', refresh: '刷新', empty: '暂无数据', questions: 'Top 原问', searchTerms: 'Top 搜索词', objects: 'Top 命中对象', refusals: 'Top 拒绝码', suggestions: '改进建议', suggestionHint: '建议只作为运营参考，不会自动改本体；你可以在处理弹窗里登记 CQ，或跳到对象 / 词表去补', suggestionType: '建议类型', tableValue: '内容', tableCount: '次数', tableReason: '判断', tableAction: '建议动作', tableOperation: '操作', handle: '处理', actionTitle: '处理建议', pickDomain: '选择业务域', pickDomainPlaceholder: '请选择要处理的业务域', registerCQ: '登记能力问题', goObjects: '去补对象', goVocabulary: '去补词表', goGovernance: '去治理审计', registeredCQ: '能力问题已登记', registerFailed: '能力问题登记失败', types: {
+      semanticMismatch: '语义不一致',
+      missingSearchTerm: '缺少搜索词',
+      coverageGap: '能力覆盖缺口',
+      refusal: '被拒调用',
+      emptyResult: '返回空结果',
+    }, tips: {
+      semanticMismatch: '优先补对象别名或词表；如果这个问题值得成为能力问题，请登记 CQ。',
+      missingSearchTerm: '请检查 Agent 工具提示词，确保 kg_search / kg_enhance_rag 明确传入非空搜索词。',
+      coverageGap: '如果这是稳定业务问题，请登记能力问题；如果只是叫法不同，可去补对象或词表。',
+      refusal: '按拒绝码排查权限、行范围或字段绑定；如仍无法解决，再登记能力问题。',
+      emptyResult: '请先检查对象别名、行范围和数据条件；如果这是能力边界，登记能力问题。',
+      default: '请结合业务问题判断是否补对象、补词表或登记能力问题。',
+    } },
     mention: { domain: '业务域' },
     cube: {
       title: 'Cube 受治理问数', mapping: '对象映射（编辑者）', policy: '用户读取策略（所有者）', query: '业务查询',
@@ -525,7 +538,20 @@ const enUS: typeof zhCN = {
   menu: { knowledgeGraph: 'Business Modeling' },
   kg: {
     nav: { overview: 'Overview', domains: 'Ontology', connections: 'Connections', governance: 'Governance', harvest: 'Question harvest', sandbox: 'Simulation sandbox', twin: 'AI Digital Twin', experimental: 'Experimental', experimentalTag: 'Beta' },
-    harvest: { title: 'Question harvest', subtitle: 'Turn real questions into ontology assets without joining live queries or auto-editing the model.', totalCalls: 'Total calls', refresh: 'Refresh', empty: 'No data', questions: 'Top questions', searchTerms: 'Top search terms', objects: 'Top objects', refusals: 'Top refusal codes', suggestions: 'Suggestions', tableValue: 'Value', tableCount: 'Count', tableReason: 'Reason', tableAction: 'Recommended action' },
+    harvest: { title: 'Question harvest', subtitle: 'Turn real questions into ontology assets without joining live queries or auto-editing the model.', totalCalls: 'Total calls', refresh: 'Refresh', empty: 'No data', questions: 'Top questions', searchTerms: 'Top search terms', objects: 'Top objects', refusals: 'Top refusal codes', suggestions: 'Suggestions', suggestionHint: 'Suggestions are operational hints only. They never modify the ontology automatically.', suggestionType: 'Suggestion type', tableValue: 'Value', tableCount: 'Count', tableReason: 'Reason', tableAction: 'Recommended action', tableOperation: 'Action', handle: 'Handle', actionTitle: 'Handle suggestion', pickDomain: 'Select domain', pickDomainPlaceholder: 'Select a domain to handle this suggestion in', registerCQ: 'Register competency question', goObjects: 'Go to objects', goVocabulary: 'Go to vocabulary', goGovernance: 'Go to governance', registeredCQ: 'Competency question registered', registerFailed: 'Failed to register competency question', types: {
+      semanticMismatch: 'Semantic mismatch',
+      missingSearchTerm: 'Missing search term',
+      coverageGap: 'Coverage gap',
+      refusal: 'Refusal',
+      emptyResult: 'Empty result',
+    }, tips: {
+      semanticMismatch: 'Prefer fixing object aliases or vocabulary first; register a competency question if this question is worth tracking.',
+      missingSearchTerm: 'Check the Agent tool prompt and make sure kg_search / kg_enhance_rag receive a non-empty search term.',
+      coverageGap: 'If this is a stable business question, register a competency question; otherwise fix object or vocabulary wording.',
+      refusal: 'Diagnose permission, row scope, or binding by refusal code; register a competency question only if it stays unresolved.',
+      emptyResult: 'Check object aliases, row scope, and data conditions first; register a competency question if this is a capability boundary.',
+      default: 'Decide whether to fix the object, vocabulary, or competency-question coverage.',
+    } },
     mention: { domain: 'Business domain' },
     cube: {
       title: 'Governed Cube queries', mapping: 'Object mapping (editor)', policy: 'User read policy (owner)', query: 'Business query',
