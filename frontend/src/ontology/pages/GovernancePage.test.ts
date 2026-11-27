@@ -213,11 +213,10 @@ test('OntologyStudio exposes a single semantic nav target and the publish wizard
   assert.match(workbench, /function dedupePendingChanges/)
 })
 
-test('OntologyStudio removes the platform sidebar on its dedicated full-screen route', () => {
+test('OntologyStudio keeps the platform navigation shell visible on its route', () => {
   const platformSource = readFileSync(new URL('../../views/platform/index.vue', import.meta.url), 'utf8')
-  assert.match(platformSource, /const isOntologyStudio = computed\(\(\) => route\.name === 'ontologyStudio'\)/)
-  assert.match(platformSource, /main--ontology-focus/)
-  assert.match(platformSource, /\.main--ontology-focus \.aside_box/)
+  assert.doesNotMatch(platformSource, /main--ontology-focus/)
+  assert.doesNotMatch(platformSource, /isOntologyStudio/)
 })
 
 test('run read APIs address run IDs, not action IDs or posted client parameters', t => {

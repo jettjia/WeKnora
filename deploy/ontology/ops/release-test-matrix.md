@@ -455,7 +455,7 @@ Agent × Semantic 主链保持可用；新草稿默认具备金额求和能力�
 |---|---|---|
 | 1 | `cube_connection_unavailable` 缺少本地化文案 | 新增中英文提示，UI 不再显示“暂无本地化说明” |
 | 2 | 同一连接重复“重新读取结构”导致变更集刷屏 | 新增 `logStructureRefreshChange`，同连接仅保留一条待处理记录，审计仍保留逐次痕迹 |
-| 3 | 本体工作区被平台侧栏挤压 | `ontologyStudio` 路由启用全屏模式，自动隐藏平台侧栏 |
+| 3 | 本体工作区被平台侧栏挤压 | 保留最左侧 WeKnora 主导航，不做整页侧栏隐藏；后续如需减少拥挤，再单独收敛会话列表，不再隐藏导航 |
 | 4 | 实验特性标签参与点击命中 | 导航实验标签改为 `pointer-events: none`，避免误吞点击 |
 | 5 | 文档出现两个 `O` 节 | W 节改名为 `W`，避免引用混淆 |
 
@@ -500,3 +500,19 @@ Agent × Semantic 主链保持可用；新草稿默认具备金额求和能力�
 - `cd frontend && npm run test -- src/ontology/pages/GovernancePage.test.ts src/ontology/components/C1Verification.test.ts src/ontology/pages/HarvestPage.test.ts`：**43/43 PASS**
 - `cd frontend && npm run type-check`：**PASS**
 - `cd frontend && npm run check-i18n`：**17/17 PASS**
+
+## Y. UI 修复再回归（2026-11-27 15:29-15:55，验证 54c35d0e6「finish UI regression fixes」）
+
+| # | 遗留项 | 再验证结果 |
+|---|---|---|
+| ① | 原因码本地化只补一个 | ✅ **全量补齐**：发票能力报告实测 `cube_metric_plan_ready`/`cube_object_plan_ready` 显示新文案（"指标聚合计划已通过 Cube 静态检查；未执行表达式，不代表实际取数成功"），fallback 文案 **0 处**；本次共补 10+ 原因码中英文案 |
+| ② | 发布向导关闭链 + 变更集淹没 | ✅ **双修复验证通过**：a) 第 2 步点"取消"一次即关、关闭后导航可达（上轮需多次尝试）；b) 前端 `dedupePendingChanges` 兜底：变更集摘要从 39 条/34 条重复 → **6 条、结构刷新仅 2 条**（每连接一条）；按钮语义分离（第 1 步无"上一步"、取消常驻） |
+| ③ | 平台侧栏"回退" | 🔄 **改判：非缺陷**。经产品负责人确认为**有意设计**——业务建模工作区内保留平台侧栏导航。撤回 §X-③ 的"回归"定性；§W-4 的原始建议（隐藏侧栏）按此决策作废 |
+| ④ | 沙盘入口不可达 | ✅ **修复验证通过**：导航按钮补 `aria-label`，语义定位+点击+沙盘加载全链成功（dsh 工具的纯 text 匹配仍可能命中内层 span 文本，属工具侧歧义，页面本身语义与几何均已正确） |
+
+前端测试 43/43 通过（C1Verification/GovernancePage/HarvestPage）。
+
+### 再回归后仍开放的事项
+
+- Vite 前端进程无告警消失（今日 2 次）：低优先级观察项，建议 dev 脚本加探活守护
+- 后端 `logStructureRefreshChange` 聚合仅覆盖增量（已上线），存量合并已完成一次（33 条清理）；后续环境若复现累积，可考虑随迁移合并
