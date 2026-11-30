@@ -56,6 +56,17 @@ To run a subset:
 scripts/equipment-maintenance-e2e-nightly.sh --phase=chat --only=database-ledger-full,realtime-sensor-full
 ```
 
-The script always writes a single `summary.json` and `e2e.log` under `test-results/equipment-maintenance-nightly/<run-id>/`, so it can be used as a stable nightly artifact.
+The script always writes a single `summary.json` and `e2e.log` under `test-results/equipment-maintenance-nightly/<run-id>/`, so it can be used as a stable nightly artifact. Add `--repeat=3` to run the chat suite three independent times for LLM stability regression.
 
 The GitHub Actions entry is `Equipment Maintenance UI E2E`. It requires the repo secrets `WEKNORA_E2E_USER`, `WEKNORA_E2E_PASSWORD`, and `WEKNORA_E2E_UI_ORIGIN`; `WEKNORA_E2E_TENANT_ID` and `WEKNORA_E2E_TENANT_NAME` are optional. The scheduled run skips cleanly when the required secrets are absent.
+
+## Stability regression
+
+To run three independent repeats of the chat suite:
+
+```bash
+cd frontend
+npm run test:equipment-maintenance-stability
+```
+
+Each repeat creates its own `test-results/equipment-maintenance/<run-id>/repeat-<n>/` directory and its own `repeat-summary.json`. The outer `summary.json` contains the aggregated pass count for all repeats.

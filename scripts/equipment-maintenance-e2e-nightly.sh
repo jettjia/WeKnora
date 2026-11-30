@@ -20,6 +20,28 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 PHASE="all"
 ONLY=""
+REPEAT=""
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --phase=*)
+      PHASE="${1#*=}"
+      shift
+      ;;
+    --only=*)
+      ONLY="${1#*=}"
+      shift
+      ;;
+    --repeat=*)
+      REPEAT="${1#*=}"
+      shift
+      ;;
+    *)
+      echo "unknown option: $1" >&2
+      exit 2
+      ;;
+  esac
+done
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -70,7 +92,7 @@ echo "output : $OUT_DIR"
 set +e
 (
   cd frontend
-  env "${E2E_ENV[@]}" npm run test:equipment-maintenance-browser -- "--phase=$PHASE" ${ONLY:+--only="$ONLY"}
+  env "${E2E_ENV[@]}" npm run test:equipment-maintenance-browser -- "--phase=$PHASE" ${REPEAT:+--repeat="$REPEAT"} ${ONLY:+--only="$ONLY"}
 ) 2>&1 | tee "$OUT_DIR/e2e.log"
 STATUS=$?
 set -e

@@ -645,3 +645,13 @@ AA 只证明了“真实 Agent + 后端/数据链路”；AB 补上了用户视�
 | 健康等待 | ✅ 脚本等待 `odoo-erp-db` 变为 `healthy`；超过 60 秒才失败并输出容器日志，避免 cube 已就绪但查询仍不可达 |
 | 实测 | ✅ `docker compose --project-directory /home/jett/ai/bkn/odoo-erp up -d` 实测恢复：`odoo-erp-db` → `healthy`，`odoo-erp-web` → `running` |
 | 自测 | ✅ `bash -n scripts/start-test-stack.sh`、`git diff --check` 通过 |
+
+## AE. LLM stability regression（2026-11-30）
+
+| 项 | 结果 |
+|---|---|
+| 入口 | ✅ `npm run test:equipment-maintenance-stability`新增；等价于 `--phase=chat --repeat=3` |
+| 隔离 | ✅ 每次重复写入独立 `repeat-<n>/repeat-summary.json`，避免只看一次成功 |
+| 动作安全 | ✅ 重复时每次生成独立 `WO-UI-*-r<n>`，避免同一 Action ID 重复合成；无固定 ID 污染 |
+| 实测 | ✅ `database-ledger-full --repeat=2` 通过 **6/6**，两个 repeat summary 均为 **3/3** |
+| 自测 | ✅ `node --check`、`bash -n`、`git diff --check` 通过 |

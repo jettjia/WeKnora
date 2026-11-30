@@ -22,6 +22,7 @@ const args = new Map(process.argv.slice(2).map((arg) => {
 }))
 const phase = args.get('phase') || 'chat'
 const only = args.get('only') ? args.get('only').split(',') : null
+const repeatCount = Math.max(1, Number.parseInt(args.get('repeat') || '1', 10))
 
 if (!userEmail || !userPassword) {
   console.error('Set WEKNORA_USER and WEKNORA_PASSWORD before running this UI e2e test.')
@@ -279,7 +280,7 @@ async function openCitationPanel(page) {
   return true
 }
 
-async function runChatSuite(page) {
+async function runChatSuite(page, runOutputDir, repeatIndex) {
   const results = []
   const manifestScenarios = [...manifest.scenarios]
   if (only) {
@@ -287,10 +288,11 @@ async function runChatSuite(page) {
     if (selected.length !== only.length) throw new Error(`Unknown --only scenario(s): ${only.join(',')}`)
   }
   const scenarios = only ? manifestScenarios.filter(scenario => only.includes(scenario.id)) : manifestScenarios
-  const actionId = process.env.WEKNORA_ACTION_ID || `WO-UI-20261130-${String(Date.now()).slice(-6)}`
+  const actionIdBase = process.env.WEKNORA_ACTION_ID || `WO-UI-20261130-${String(Date.now()).slice(-6)}`
+  const actionId = repeatIndex > 1 ? `${actionIdBase}-r${repeatIndex}` : `${actionIdBase}`
 
   for (const scenario of scenarios) {
-    log(`scenario ${scenario.id}: start`)
+    log(`scenario ${scenario.id} repeat ${repeatIndex}: start`)
     await page.goto(`${origin}/platform/creatChat`, { waitUntil: 'domcontentloaded' })
     await closeGuide(page)
     await selectAgent(page)
@@ -316,11 +318,12 @@ async function runChatSuite(page) {
       let citationOpened = null
       if (round.expect.citation_required) citationOpened = await openCitationPanel(page)
       const errors = checkExpectation(round.expect, message.content, tools, message, uiAnswer)
-      const screenshot = `${outputDir}/${round.id}.png`
+      const screenshot = `${runOutputDir}/${round.id}.png`
       await page.screenshot({ path: screenshot, fullPage: true })
       const result = {
         scenario: scenario.id,
         round: round.id,
+        repeatIndex,
         sessionId,
         messageId: message.id,
         elapsedMs,
@@ -334,8 +337,8 @@ async function runChatSuite(page) {
         request: round.question,
       }
       results.push(result)
-      await writeFile(`${outputDir}/${round.id}.json`, JSON.stringify(result, null, 2))
-      log(`round ${round.id}: ${result.passed ? 'PASS' : 'FAIL'} in ${(elapsedMs / 1000).toFixed(1)}s${errors.length ? ` (${errors.join('; ')})` : ''}`)
+      await writeFile(`${runOutputDir}/${round.id}.json`, JSON.stringify(result, null, 2))
+      log(`repeat ${repeatIndex} round ${round.id}: ${result.passed ? 'PASS' : 'FAIL'} in ${(elapsedMs / 1000).toFixed(1)}s${errors.length ? ` (${errors.join('; ')})` : ''}`)
       if (!result.passed) break
     }
   }
@@ -473,7 +476,26 @@ let exitCode = 0
 try {
   await login(page)
   await switchTenant(page)
-  const chatResults = phase === 'chat' || phase === 'all' ? await runChatSuite(page) : []
+  const chatResults = []
+  if (phase === 'chat' || phase === 'all') {
+    if (repeatCount > 1) {
+      mkdir(outputDir, { recursive: true })
+    }
+    for (let repeatIndex = 1; repeatIndex <= repeatCount; repeatIndex++) {
+      const runOutputDir = repeatCount > 1 ? `${outputDir}/repeat-${repeatIndex}` : outputDir
+      await mkdir(runOutputDir, { recursive: true })
+      const repeatResults = await runChatSuite(page, runOutputDir, repeatIndex)
+      chatResults.push(...repeatResults)
+      const repeatSummary = {
+        repeatIndex,
+        total: repeatResults.length,
+        passed: repeatResults.filter(result => result.passed).length,
+        failed: repeatResults.filter(result => !result.passed).length,
+      }
+      await writeFile(`${runOutputDir}/repeat-summary.json`, JSON.stringify(repeatSummary, null, 2))
+      log(`repeat ${repeatIndex} summary: ${repeatSummary.passed}/${repeatSummary.total} passed`)
+    }
+  }
   const pageResults = phase === 'pages' || phase === 'all' ? await runPagesSuite(page) : []
   const allResults = [...chatResults, ...pageResults]
   const summary = {
@@ -482,6 +504,7 @@ try {
     tenant: tenantName,
     tenantId,
     phase,
+    repeatCount,
     scenarios: only,
     total: allResults.length,
     passed: allResults.filter(result => result.passed).length,

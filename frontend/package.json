@@ -13,6 +13,7 @@
     "test": "tsx --test",
     "test:ontology-browser": "node e2e/ontology/run.mjs",
     "test:equipment-maintenance-browser": "node e2e/equipment-maintenance/run.mjs",
+    "test:equipment-maintenance-stability": "node e2e/equipment-maintenance/run.mjs --phase=chat --repeat=3",
     "check-i18n": "tsx --test src/i18n/localeKeyAudit.test.ts",
     "scan-i18n-gaps": "tsx src/i18n/localeGapScan.ts",
     "regenerate-i18n-locales": "tsx src/i18n/regeneratePrunedLocales.ts"
