@@ -76,6 +76,9 @@ export const zhCN = {
     publishHint: '发布后 Cube 编译失败时, 文件会自动移除以保护线上查询; 按错误信息修改后重试。',
     fromTable: '从表生成',
     blank: '空白创建',
+    createName: '模型名称',
+    createNamePh: '如 sales_order',
+    createNameHint: '发布名全局唯一, 创建后可改, 发布后不可改',
     chooseConn: '选择数据源',
     chooseTable: '选择表',
     editor: {
@@ -234,6 +237,9 @@ export const enUS = {
     publishHint: 'If Cube fails to compile after publish, the file is removed automatically to protect live queries; fix and retry.',
     fromTable: 'From table',
     blank: 'Start blank',
+    createName: 'Model name',
+    createNamePh: 'e.g. sales_order',
+    createNameHint: 'unique per workspace; editable until published',
     chooseConn: 'Choose data source',
     chooseTable: 'Choose table',
     editor: {
@@ -394,6 +400,9 @@ export const ruRU = {
     publishHint: 'Если Cube не сможет скомпилировать модель после публикации, файл удаляется автоматически, чтобы не ломать рабочие запросы; исправьте и повторите.',
     fromTable: 'Из таблицы',
     blank: 'Начать с нуля',
+    createName: 'Название модели',
+    createNamePh: 'напр. sales_order',
+    createNameHint: 'уникально в пространстве; можно изменить до публикации',
     chooseConn: 'Выберите источник данных',
     chooseTable: 'Выберите таблицу',
     editor: {
@@ -552,6 +561,9 @@ export const jaJP = {
     publishHint: '公開後に Cube のコンパイルが失敗した場合、本番クエリを守るためファイルは自動削除されます。エラー内容を修正して再試行してください。',
     fromTable: 'テーブルから生成',
     blank: '空白から作成',
+    createName: 'モデル名',
+    createNamePh: '例: sales_order',
+    createNameHint: 'ワークスペース内で一意。公開後は変更不可',
     chooseConn: 'データソースを選択',
     chooseTable: 'テーブルを選択',
     editor: {
@@ -710,6 +722,9 @@ export const koKR = {
     publishHint: '게시 후 Cube 컴파일이 실패하면 운영 쿼리 보호를 위해 파일이 자동 제거됩니다. 오류를 수정한 뒤 다시 시도하세요.',
     fromTable: '테이블에서 생성',
     blank: '빈 상태로 시작',
+    createName: '모델 이름',
+    createNamePh: '예: sales_order',
+    createNameHint: '워크스페이스 내 고유. 게시 후 변경 불가',
     chooseConn: '데이터 소스 선택',
     chooseTable: '테이블 선택',
     editor: {

@@ -505,3 +505,75 @@ func TestReconcileDeployedFiles(t *testing.T) {
 	_, err = os.Stat(filepath.Join(auto, "ghost.yaml"))
 	assert.NoError(t, err, "non-colliding files are left alone")
 }
+
+// CreateModel 必须在入口拒绝重名:命中 (tenant, name) 唯一约束时返回
+// ErrConflict(409 + 可读消息),而不是让唯一索引把 SQLSTATE 23505 泄成 500。
+// 实战触发:空白模板硬编码 new_cube,第二个模型创建必撞。
+func TestCreateModelDuplicateNameIsConflict(t *testing.T) {
+	e := newOfflineTestEngine(t)
+	ctx := context.Background()
+	seedConnectionAndModel(t, e, 7, testDraftYAML, nil, "") // name: orders
+
+	_, err := e.CreateModel(ctx, "u2", 7, &SaveModelInput{DraftYAML: testDraftYAML})
+	require.Error(t, err)
+	require.ErrorIs(t, err, ErrConflict)
+	assert.Contains(t, err.Error(), "orders")
+	assert.Contains(t, err.Error(), "已存在")
+
+	// 别的租户同名不受影响(唯一索引按 tenant 隔离)。
+	other, err := e.CreateModel(ctx, "u2", 8, &SaveModelInput{DraftYAML: testDraftYAML})
+	require.NoError(t, err)
+	assert.Equal(t, "orders", other.Name)
+}
+
+// UpdateModel 改名撞已有模型同样 409;未改名不受影响。
+func TestUpdateModelRenameCollisionIsConflict(t *testing.T) {
+	e := newOfflineTestEngine(t)
+	ctx := context.Background()
+	m1 := seedConnectionAndModel(t, e, 7, testDraftYAML, nil, "")
+	seedModel(t, e, 7, `cubes:
+  - name: invoices
+    title: Invoices
+    sql: SELECT * FROM public.invoices
+    data_source: sales_db
+    measures:
+      - name: count
+        type: count
+    dimensions: []
+`)
+
+	// m1 改成 invoices → 撞。
+	_, err := e.UpdateModel(ctx, "u1", 7, m1.ID, &SaveModelInput{DraftYAML: `cubes:
+  - name: invoices
+    title: Renamed Orders
+    sql: SELECT * FROM public.orders
+    data_source: sales_db
+    measures:
+      - name: count
+        type: count
+    dimensions: []
+`})
+	require.Error(t, err)
+	require.ErrorIs(t, err, ErrConflict)
+
+	// 未改名(仅改 title 的 YAML)不触发查重拒绝。
+	_, err = e.UpdateModel(ctx, "u1", 7, m1.ID, &SaveModelInput{DraftYAML: `cubes:
+  - name: orders
+    title: Orders v2
+    sql: SELECT * FROM public.orders
+    data_source: sales_db
+    measures:
+      - name: count
+        type: count
+    dimensions: []
+`})
+	require.NoError(t, err)
+}
+
+// seedModel 建一个最小 cube 模型(用于制造重名目标)。
+func seedModel(t *testing.T, e *Engine, tenant uint64, draftYAML string) *SemanticModel {
+	t.Helper()
+	m, err := e.CreateModel(context.Background(), "u1", tenant, &SaveModelInput{DraftYAML: draftYAML})
+	require.NoError(t, err)
+	return m
+}

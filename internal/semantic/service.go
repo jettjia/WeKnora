@@ -564,6 +564,14 @@ func (e *Engine) CreateModel(
 		return nil, err
 	}
 	_, name, _ := doc.Identity()
+	// 入口查重(与 uidx_semantic_models_tenant_name 唯一索引同口径):
+	// 命中即 409 带具体名字,别让唯一索引把裸 SQLSTATE 泄成 500。
+	if existing, err := e.repo.FindModelByName(ctx, tenant, name); err == nil && existing != nil {
+		return nil, &ConflictError{Msg: fmt.Sprintf(
+			"模型名 %q 在本空间已存在(发布名必须唯一);请换一个名称,或直接编辑已有模型", name)}
+	} else if !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
 	if in.ConnectionID != "" {
 		if _, err := e.repo.FindConnection(ctx, tenant, in.ConnectionID); err != nil {
 			return nil, invalidInput("data source not found: %v", err)
@@ -619,6 +627,15 @@ func (e *Engine) UpdateModel(
 	_, name, _ := doc.Identity()
 	if name != m.Name && m.Status == ModelStatusPublished {
 		return nil, &ConflictError{Msg: "model name cannot change while published; unpublish first"}
+	}
+	// 改名查重:与 CreateModel 同口径,命中 409 而非唯一索引的 500。
+	if name != m.Name {
+		if existing, err := e.repo.FindModelByName(ctx, tenant, name); err == nil && existing != nil {
+			return nil, &ConflictError{Msg: fmt.Sprintf(
+				"模型名 %q 在本空间已存在(发布名必须唯一);请换一个名称", name)}
+		} else if !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
 	}
 	m.Name = name
 	if in.Title != "" {

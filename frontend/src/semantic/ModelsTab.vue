@@ -118,6 +118,12 @@
         <t-form-item :label="t('semantic.model.blank')">
           <t-switch v-model="createForm.blank" />
         </t-form-item>
+        <t-form-item :label="t('semantic.model.createName')">
+          <div>
+            <t-input v-model="createForm.name" :placeholder="t('semantic.model.createNamePh')" />
+            <div class="create-hint-inline">{{ t('semantic.model.createNameHint') }}</div>
+          </div>
+        </t-form-item>
       </t-form>
       <div class="create-hint">{{ t('semantic.model.publishHint') }}</div>
     </t-dialog>
@@ -203,10 +209,11 @@ const authStore = useAuthStore()
 const models = ref<SemanticModel[]>([])
 const loading = ref(true)
 const createVisible = ref(false)
-const createForm = ref<{ connection_id: string; tableRef: string[]; blank: boolean }>({
+const createForm = ref<{ connection_id: string; tableRef: string[]; blank: boolean; name: string }>({
   connection_id: '',
   tableRef: [],
-  blank: false
+  blank: false,
+  name: ''
 })
 const tableOptions = ref<{ label: string; value: string; children?: { label: string; value: string }[] }[]>([])
 const generating = ref(false)
@@ -331,7 +338,7 @@ watch(
 )
 
 function openCreate() {
-  createForm.value = { connection_id: props.connections[0]?.id || '', tableRef: [], blank: false }
+  createForm.value = { connection_id: props.connections[0]?.id || '', tableRef: [], blank: false, name: '' }
   createVisible.value = true
   if (createForm.value.connection_id) onConnChange(createForm.value.connection_id)
 }
@@ -374,7 +381,7 @@ async function create() {
       draftYaml = resp.yaml
     } else {
       draftYaml = `cubes:
-  - name: new_cube
+  - name: ${createModelName()}
     title: ''
     sql: SELECT * FROM schema.table
     data_source: ${props.connections.find(c => c.id === createForm.value.connection_id)?.name || ''}
@@ -384,6 +391,10 @@ async function create() {
     dimensions: []
 `
     }
+    // 用户在对话框填了名字(或改名)时覆盖 YAML 里的 name——暴露原本埋在
+    // YAML 里不可见的发布名;生成草稿路径同样允许覆盖。
+    const wanted = createForm.value.name.trim()
+    if (wanted) draftYaml = replaceCubeName(draftYaml, wanted)
     const created = await createModel({
       connection_id: createForm.value.connection_id,
       kind: 'cube',
@@ -399,6 +410,23 @@ async function create() {
   } finally {
     generating.value = false
   }
+}
+
+// 空白创建的默认名:不再硬编码 new_cube(第二次创建必撞唯一索引),
+// 按连接 slug 生成并自动避让已有模型名。
+function createModelName() {
+  const conn = props.connections.find(c => c.id === createForm.value.connection_id)
+  const base = (conn?.name || 'model').replace(/[^a-z0-9_]/g, '_').replace(/^([0-9_])/, 'm$1')
+  const taken = new Set(models.value.map(m => m.name))
+  if (!taken.has(base)) return base
+  let n = 2
+  while (taken.has(`${base}_${n}`)) n++
+  return `${base}_${n}`
+}
+
+// 把 YAML 首个 cube 的 name 行替换为指定名(轻量文本替换;保存时后端还会校验)。
+function replaceCubeName(yaml: string, name: string) {
+  return yaml.replace(/^(cubes:\s*\n\s*-\s*name:\s*)[^\n]*/m, `$1${name}`)
 }
 
 function openEditor(m: SemanticModel) {
@@ -496,6 +524,11 @@ function onSaved(updated: SemanticModel) {
 <style scoped lang="less">
 @import (reference) '@/components/css/resource-card.less';
 .create-hint {
+  font-size: 12px;
+  color: var(--td-text-color-placeholder);
+}
+.create-hint-inline {
+  margin-top: 4px;
   font-size: 12px;
   color: var(--td-text-color-placeholder);
 }

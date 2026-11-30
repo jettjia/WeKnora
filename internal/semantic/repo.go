@@ -3,9 +3,24 @@ package semantic
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
 	"gorm.io/gorm"
 )
+
+// isUniqueViolation reports a DB unique-constraint violation in a
+// driver-agnostic way (Postgres SQLSTATE 23505; SQLite keeps "UNIQUE"
+// in the message).
+func isUniqueViolation(err error) bool {
+	if err == nil {
+		return false
+	}
+	if strings.Contains(err.Error(), "23505") || strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		return true
+	}
+	return false
+}
 
 // Repository provides data access for the semantic module. All queries are
 // tenant-scoped unless explicitly noted (publish verification needs the
@@ -142,11 +157,30 @@ var saveModelColumns = []string{
 
 // SaveModel upserts a model: Create for a fresh struct (ID assigned by the
 // BeforeCreate hook), column-selected Updates for an existing row.
+// SaveModel upserts by ID. A name collision on the (tenant_id, name)
+// partial unique index (uidx_semantic_models_tenant_name, soft-deleted rows
+// exempt) is translated to ErrConflict so callers surface a friendly 409
+// instead of a raw SQLSTATE 23505 leaking as 500.
 func (r *Repository) SaveModel(ctx context.Context, m *SemanticModel) error {
+	var err error
 	if m.ID == "" {
-		return r.db.WithContext(ctx).Create(m).Error
+		err = r.db.WithContext(ctx).Create(m).Error
+	} else {
+		err = r.db.WithContext(ctx).Select(saveModelColumns).Updates(m).Error
 	}
-	return r.db.WithContext(ctx).Select(saveModelColumns).Updates(m).Error
+	if err != nil && isUniqueViolation(err) {
+		return &ConflictError{Msg: fmt.Sprintf("model name %q already exists in this workspace; pick another name", m.Name)}
+	}
+	return err
+}
+
+// FindModelByName retrieves one live model by slug within a tenant.
+func (r *Repository) FindModelByName(ctx context.Context, tenantID uint64, name string) (*SemanticModel, error) {
+	var m SemanticModel
+	if err := r.db.WithContext(ctx).Where("tenant_id = ? AND name = ?", tenantID, name).First(&m).Error; err != nil {
+		return nil, translateNotFound(err)
+	}
+	return &m, nil
 }
 
 // DeleteModel soft-deletes a model and its version history.
