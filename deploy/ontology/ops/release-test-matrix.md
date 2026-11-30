@@ -636,3 +636,12 @@ AA 只证明了“真实 Agent + 后端/数据链路”；AB 补上了用户视�
 | 双模式验证 | ✅ `database-ledger-full` 夜跑入口实测 **3/3 PASS**；`--phase=pages` 实测 **6/6 PASS**，均生成 outer-level `summary.json` |
 | 调度 | ✅ 新增 Workflow `Equipment Maintenance UI E2E`，支持 `workflow_dispatch` 与每日 schedule，凭据缺失时跳过，不误报 |
 | 自测 | ✅ `bash -n` 与 YAML 解析通过；`git diff --check` 通过 |
+
+## AD. Test-stack self-healing（2026-11-30）
+
+| 项 | 结果 |
+|---|---|
+| 外部源库 | ✅ `scripts/start-test-stack.sh` 现在会自动探测并拉起 `../odoo-erp/docker-compose.yml`，把这层源库从“手动忘启动”变成栈自愈 |
+| 健康等待 | ✅ 脚本等待 `odoo-erp-db` 变为 `healthy`；超过 60 秒才失败并输出容器日志，避免 cube 已就绪但查询仍不可达 |
+| 实测 | ✅ `docker compose --project-directory /home/jett/ai/bkn/odoo-erp up -d` 实测恢复：`odoo-erp-db` → `healthy`，`odoo-erp-web` → `running` |
+| 自测 | ✅ `bash -n scripts/start-test-stack.sh`、`git diff --check` 通过 |

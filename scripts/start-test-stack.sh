@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 独立测试栈一键启动:基础设施(dev compose) + Cube + 演示 API + 宿主机 app + Vite 前端。
+# 独立测试栈一键启动:基础设施(dev compose) + 外部 Odoo 演示源库 + Cube + 演示 API + 宿主机 app + Vite 前端。
 # 用法: scripts/start-test-stack.sh [--minimal] [--no-frontend]
 #   --minimal: 只起 postgres/redis + cube + mysql(本体验收够用,免去 1GB+ 镜像下载)
 # 停止: scripts/start-test-stack.sh --stop
@@ -37,6 +37,27 @@ if [ "${1:-}" = "--minimal" ] || [ "${2:-}" = "--minimal" ]; then
 else
   echo "== [1/6] 基础设施 (postgres/redis/searxng/minio/qdrant/docreader...) =="
   docker compose -f docker-compose.dev.yml up -d
+fi
+
+# The local Odoo demo fixture is intentionally outside this repository. When
+# its compose project exists, bring it back up before Cube is recreated: a
+# previous WeKnora stack rebuild must not leave the governed source DB dead.
+ODOO_DEMO_DIR="${WEKNORA_TEST_ODOO_DEMO_DIR:-$ROOT/../odoo-erp}"
+if [ -f "$ODOO_DEMO_DIR/docker-compose.yml" ]; then
+  echo "== 外部演示源库自愈 =="
+  docker compose --project-directory "$ODOO_DEMO_DIR" up -d
+  for i in $(seq 1 60); do
+    status="$(docker inspect --format '{{.State.Health.Status}}' odoo-erp-db 2>/dev/null || true)"
+    if [ "$status" = "healthy" ]; then
+      echo "  odoo-erp 源库就绪 (${i}s)"
+      break
+    fi
+    [ "$i" = 60 ] && { echo "FATAL: odoo-erp 源库 60s 未变 healthy"; docker logs odoo-erp-db --tail 30; exit 1; }
+    sleep 1
+  done
+  echo "  odoo-erp 已恢复/保持运行"
+else
+  echo "** 跳过外部演示源库: 未找到 $ODOO_DEMO_DIR/docker-compose.yml **"
 fi
 
 # Odoo fixture lives on its own compose network; Cube must join it to execute
