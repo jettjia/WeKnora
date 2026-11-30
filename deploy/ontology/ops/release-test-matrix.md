@@ -626,3 +626,13 @@ P2-A “真正非 Odoo 异构数据集端到端”已完成。该数据集现在
 ### 结论
 
 AA 只证明了“真实 Agent + 后端/数据链路”；AB 补上了用户视角的真实浏览器证据。非 Odoo 数据集当前已经具备可重复的前端 E2E 验收入口，`npm run test:equipment-maintenance-browser -- --phase=all` 可覆盖问答与页面。
+
+## AC. Non-Odoo UI E2E nightly entry（2026-11-30）
+
+| 项 | 结果 |
+|---|---|
+| 入口 | ✅ `scripts/equipment-maintenance-e2e-nightly.sh` 新增为固定回归脚本，支持 `--phase=chat/pages/all` 与 `--only=<ids>` |
+| 汇总 | ✅ 每次运行在 `test-results/equipment-maintenance-nightly/<run-id>/` 生成统一 `summary.json` 和 `e2e.log`，适合作为 nightly artifact |
+| 双模式验证 | ✅ `database-ledger-full` 夜跑入口实测 **3/3 PASS**；`--phase=pages` 实测 **6/6 PASS**，均生成 outer-level `summary.json` |
+| 调度 | ✅ 新增 Workflow `Equipment Maintenance UI E2E`，支持 `workflow_dispatch` 与每日 schedule，凭据缺失时跳过，不误报 |
+| 自测 | ✅ `bash -n` 与 YAML 解析通过；`git diff --check` 通过 |

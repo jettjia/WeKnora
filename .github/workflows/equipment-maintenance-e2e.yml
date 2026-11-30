@@ -1,0 +1,89 @@
+name: Equipment Maintenance UI E2E
+
+# Runs the real-browser equipment-maintenance regression against an already
+# available WeKnora deployment. Because this suite needs real credentials and a
+# reachable UI stack, the scheduled run is secret-gated and will skip cleanly
+# when the required secrets are not configured.
+on:
+  schedule:
+    # 21:30 Beijing time (13:30 UTC) every day.
+    - cron: "30 13 * * *"
+  workflow_dispatch:
+    inputs:
+      phase:
+        description: "chat | pages | all"
+        required: true
+        default: "all"
+      only:
+        description: "Comma-separated scenario IDs; blank means the full suite."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "24"
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  e2e:
+    name: Real browser regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Secrets present
+        id: secrets
+        env:
+          WEKNORA_USER: ${{ secrets.WEKNORA_E2E_USER }}
+          WEKNORA_PASSWORD: ${{ secrets.WEKNORA_E2E_PASSWORD }}
+          WEKNORA_UI_ORIGIN: ${{ secrets.WEKNORA_E2E_UI_ORIGIN }}
+        run: |
+          if [ -z "$WEKNORA_USER" ] || [ -z "$WEKNORA_PASSWORD" ] || [ -z "$WEKNORA_UI_ORIGIN" ]; then
+            echo "::warning::WEKNORA_E2E_USER, WEKNORA_E2E_PASSWORD, or WEKNORA_E2E_UI_ORIGIN not set; skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run equipment-maintenance E2E
+        if: steps.secrets.outputs.skip == 'false'
+        env:
+          WEKNORA_USER: ${{ secrets.WEKNORA_E2E_USER }}
+          WEKNORA_PASSWORD: ${{ secrets.WEKNORA_E2E_PASSWORD }}
+          WEKNORA_UI_ORIGIN: ${{ secrets.WEKNORA_E2E_UI_ORIGIN }}
+          WEKNORA_TENANT_ID: ${{ secrets.WEKNORA_E2E_TENANT_ID }}
+          WEKNORA_TENANT_NAME: ${{ secrets.WEKNORA_E2E_TENANT_NAME }}
+        run: |
+          ../scripts/equipment-maintenance-e2e-nightly.sh \
+            --phase="${{ github.event.inputs.phase || 'all' }}" \
+            ${{ github.event.inputs.only && format('--only={0}', github.event.inputs.only) || '' }}
+
+      - name: Upload E2E artifacts
+        if: always() && steps.secrets.outputs.skip == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: equipment-maintenance-e2e
+          path: |
+            test-results/equipment-maintenance-nightly/**/*.json
+            test-results/equipment-maintenance-nightly/**/*.log
+            test-results/equipment-maintenance-nightly/**/*.png
+          if-no-files-found: warn

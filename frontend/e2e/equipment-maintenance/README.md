@@ -39,3 +39,23 @@ Use `--phase=all` for both. For a repair/retest run, select scenario IDs with `-
 The write-action scenario intentionally creates one unique maintenance work order. Without `WEKNORA_ACTION_ID`, the script generates a `WO-UI-…` ID; repeated runs create additional work orders rather than reusing the fixed manifest ID.
 
 The command exits non-zero on any failed assertion. Screenshots, per-round JSON, and `summary.json` are written to the output directory.
+
+## Nightly entry
+
+The same suite is exposed through a shell entry for scheduled or local regression:
+
+```bash
+cd /home/jett/ai/bkn/WeKnora
+WEKNORA_USER='user@example.com' WEKNORA_PASSWORD='secret' \
+  scripts/equipment-maintenance-e2e-nightly.sh --phase=all --only=''
+```
+
+To run a subset:
+
+```bash
+scripts/equipment-maintenance-e2e-nightly.sh --phase=chat --only=database-ledger-full,realtime-sensor-full
+```
+
+The script always writes a single `summary.json` and `e2e.log` under `test-results/equipment-maintenance-nightly/<run-id>/`, so it can be used as a stable nightly artifact.
+
+The GitHub Actions entry is `Equipment Maintenance UI E2E`. It requires the repo secrets `WEKNORA_E2E_USER`, `WEKNORA_E2E_PASSWORD`, and `WEKNORA_E2E_UI_ORIGIN`; `WEKNORA_E2E_TENANT_ID` and `WEKNORA_E2E_TENANT_NAME` are optional. The scheduled run skips cleanly when the required secrets are absent.
