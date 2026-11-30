@@ -3,6 +3,7 @@ package semantic
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -82,10 +83,40 @@ func (h *Handler) respondError(c *gin.Context, err error) {
 	case errors.Is(err, ErrInvalid):
 		// Lifecycle and validation errors are safe, actionable client errors.
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	case classifyClientError(err) != "":
+		// 兜底启发式:dbinspector/引擎层以裸 fmt.Errorf 抛出的用户可行动
+		// 错误(连不上、表不存在、类型不支持、被发布模型占用)——消息特征
+		// 明确且可读,按 400 透出;不再让它们滑成 500(2026-11-30 实战:
+		// "table .a not found" 报了 internal server error)。
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 	default:
 		logger.Errorf(c.Request.Context(), "[semantic] internal error: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
 	}
+}
+
+// classifyClientError 识别"裸错误里用户可行动"的特征;命中返回 400 的理由
+// (调用方直接用错误消息),否则空串走 500。宁可漏判(保守 500)不可误判
+// (把内部故障暴露为可重试的客户端输入错误)。
+func classifyClientError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	for _, pattern := range []string{
+		"not found in the connected database",
+		"does not support guided",
+		"连接失败",
+		"读取表清单失败",
+		"读取表结构失败",
+		"is used by a published model",
+		"暂不支持",
+	} {
+		if strings.Contains(msg, pattern) {
+			return pattern
+		}
+	}
+	return ""
 }
 
 func unauthorized(c *gin.Context) {
@@ -397,7 +428,7 @@ func (h *Handler) ListModels(c *gin.Context) {
 	}
 	list, err := h.engine.ListModels(c.Request.Context(), tenant)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		h.respondError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"models": list})
@@ -420,7 +451,7 @@ func (h *Handler) GetModel(c *gin.Context) {
 	}
 	m, err := h.engine.GetModel(c.Request.Context(), tenant, c.Param("id"))
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "model not found"})
+		h.respondError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, m)

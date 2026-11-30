@@ -202,7 +202,7 @@ func (d *ModelDoc) Validate(knownModelNames map[string]bool) error {
 		return err
 	}
 	if !ValidSlug(name) {
-		return fmt.Errorf("name %q is invalid: must match ^[a-z][a-z0-9_]*$", name)
+		return fmt.Errorf("模型名 %q 不合法:只能用小写字母、数字、下划线,并以小写字母开头", name)
 	}
 	if kind != ModelKindCube {
 		return nil // views are YAML-source-only in v1, no further checks

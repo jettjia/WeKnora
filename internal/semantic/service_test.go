@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/sqlite"
@@ -576,4 +577,52 @@ func seedModel(t *testing.T, e *Engine, tenant uint64, draftYAML string) *Semant
 	m, err := e.CreateModel(context.Background(), "u1", tenant, &SaveModelInput{DraftYAML: draftYAML})
 	require.NoError(t, err)
 	return m
+}
+
+// respondError 分类兜底:裸错误里"用户可行动"的特征(表不存在/连接失败/
+// 被发布模型占用)必须 400 透出,不再 500;未知错误保持 500(内部细节不泄)。
+func TestRespondErrorClassifiesActionableClientErrors(t *testing.T) {
+	cases := []struct {
+		name   string
+		err    error
+		status int
+	}{
+		{"table-not-found", fmt.Errorf("table .a not found in the connected database"), http.StatusBadRequest},
+		{"connect-failed", fmt.Errorf("连接失败: dial tcp 127.0.0.1:5432: connection refused"), http.StatusBadRequest},
+		{"used-by-published", fmt.Errorf("connection is used by a published model; unpublish first"), http.StatusBadRequest},
+		{"unsupported-type", fmt.Errorf("type oracle does not support guided connection testing"), http.StatusBadRequest},
+		{"conflict", &ConflictError{Msg: "taken"}, http.StatusConflict},
+		{"invalid", invalidInput("bad slug"), http.StatusBadRequest},
+		{"not-found", ErrNotFound, http.StatusNotFound},
+		{"internal-stays-500", fmt.Errorf("dial tcp: some internal pool leak"), http.StatusInternalServerError},
+	}
+	h := &Handler{}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(w)
+			c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+			h.respondError(c, tc.err)
+			assert.Equal(t, tc.status, w.Code, "err: %v", tc.err)
+		})
+	}
+}
+
+// ListTables/DraftCube 的连接类错误必须包成 ErrInvalid(400 可行动),
+// 而非 500(2026-11-30 实战:table .a not found / 连接失败都报了
+// internal server error)。用不可达的假凭据触发连接失败路径。
+func TestDraftCubeConnectionFailureIsInvalid(t *testing.T) {
+	e := newOfflineTestEngine(t)
+	ctx := context.Background()
+	_, err := e.CreateConnection(ctx, "u1", 7, &ConnectionInput{
+		Name: "sales_db", Title: "Sales DB", Type: "postgres",
+		Host: "127.0.0.1", Port: 15439, Database: "sales", Username: "ro", Password: "pw", // 无人监听的端口
+	})
+	require.NoError(t, err)
+	conns, err := e.repo.ListConnections(ctx, 7)
+	require.NoError(t, err)
+
+	_, err = e.ListTables(ctx, 7, conns[0].ID)
+	require.Error(t, err)
+	require.ErrorIs(t, err, ErrInvalid, "连接失败必须是 400 可行动错误,不是 500")
 }

@@ -232,10 +232,10 @@ func (e *Engine) CreateConnection(
 	in *ConnectionInput,
 ) (*CubeConnection, error) {
 	if !ValidSlug(in.Name) {
-		return nil, fmt.Errorf("connection slug must match ^[a-z][a-z0-9_]*$")
+		return nil, invalidInput("连接标识(slug)只能用小写字母、数字、下划线,并以字母开头")
 	}
 	if in.Type == "" {
-		return nil, fmt.Errorf("database type is required")
+		return nil, invalidInput("数据库类型不能为空")
 	}
 	if _, err := e.repo.FindConnectionByName(ctx, tenant, in.Name); err == nil {
 		return nil, &ConflictError{Msg: fmt.Sprintf("connection slug %s already exists", in.Name)}
@@ -282,8 +282,7 @@ func (e *Engine) UpdateConnection(
 		if models, _ := e.repo.ListModels(ctx, tenant); len(models) > 0 {
 			for _, m := range models {
 				if m.ConnectionID == conn.ID && m.Status == ModelStatusPublished {
-					return nil, fmt.Errorf("connection is used by a published model; " +
-						"unpublish the relevant models before changing its type")
+					return nil, invalidInput("该数据源正被已发布的模型使用;请先下线相关模型,再修改数据源类型")
 				}
 			}
 		}
@@ -361,7 +360,7 @@ func (e *Engine) GetConnection(ctx context.Context, tenant uint64, id string) (*
 func (e *Engine) TestConnectionRaw(ctx context.Context, in *ConnectionInput) (map[string]interface{}, error) {
 	cfg := in.toConfig()
 	if in.Type == "" {
-		return nil, fmt.Errorf("database type is required")
+		return nil, invalidInput("数据库类型不能为空")
 	}
 	if _, ok := dbinspector.Get(in.Type); !ok {
 		return nil, fmt.Errorf("type %s does not support guided connection testing; "+
@@ -466,13 +465,19 @@ func (e *Engine) syncDatasources(ctx context.Context) error {
 
 // ---- schema browsing / draft generation ----
 
-// ListTables browses user tables of a guided connection.
+// ListTables browses user tables of a guided connection. Connection-level
+// failures (dial/auth/unsupported type) are user-actionable → ErrInvalid(400),
+// not internal 500s.
 func (e *Engine) ListTables(ctx context.Context, tenant uint64, id string) ([]dbinspector.TableRef, error) {
 	conn, err := e.repo.FindConnection(ctx, tenant, id)
 	if err != nil {
 		return nil, err
 	}
-	return dbinspector.ListTables(ctx, conn.Type, decryptConfig(conn))
+	tables, err := dbinspector.ListTables(ctx, conn.Type, decryptConfig(conn))
+	if err != nil {
+		return nil, invalidInput("%v", err)
+	}
+	return tables, nil
 }
 
 // ListColumns inspects one table's columns.
@@ -485,7 +490,11 @@ func (e *Engine) ListColumns(
 	if err != nil {
 		return nil, err
 	}
-	return dbinspector.ListColumns(ctx, conn.Type, decryptConfig(conn), schema, table)
+	cols, err := dbinspector.ListColumns(ctx, conn.Type, decryptConfig(conn), schema, table)
+	if err != nil {
+		return nil, invalidInput("%v", err)
+	}
+	return cols, nil
 }
 
 // DraftCube generates a starting-point cube YAML from an inspected table.
@@ -507,7 +516,7 @@ func (e *Engine) DraftCube(ctx context.Context, tenant uint64, id, schema, table
 		}
 	}
 	if !found {
-		return "", fmt.Errorf("table %s.%s not found in the connected database", schema, table)
+		return "", invalidInput("table %s.%s not found in the connected database; pick a table from the browser list", schema, table)
 	}
 	cols, err := e.ListColumns(ctx, tenant, id, schema, table)
 	if err != nil {
