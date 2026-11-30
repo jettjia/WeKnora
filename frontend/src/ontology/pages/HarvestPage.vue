@@ -84,6 +84,21 @@
                     <b>{{ selectedSuggestion.errorCode }}</b>
                 </div>
 
+                <div class="harvest-action__diagnosis">
+                    <div class="harvest-action__diag-item">
+                        <span>{{ t('kg.harvest.tableReason') }}</span>
+                        <p>{{ selectedSuggestion.reason || t('kg.harvest.empty') }}</p>
+                    </div>
+                    <div class="harvest-action__diag-item">
+                        <span>{{ t('kg.harvest.tableAction') }}</span>
+                        <p>{{ selectedSuggestion.action || t('kg.harvest.empty') }}</p>
+                    </div>
+                    <div v-if="selectedSuggestion.objectId" class="harvest-action__diag-item">
+                        <span>{{ t('kg.harvest.objects') }}</span>
+                        <p>{{ selectedSuggestion.objectId }}</p>
+                    </div>
+                </div>
+
                 <div class="harvest-action__tip">
                     {{ actionTip(selectedSuggestion.type) }}
                 </div>
@@ -390,6 +405,34 @@ async function loadDomains() {
         span {
             min-width: 70px;
             color: var(--td-text-color-secondary);
+        }
+    }
+
+    &__diagnosis {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: var(--td-bg-color-secondarycontainer);
+    }
+
+    &__diag-item {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+
+        span {
+            color: var(--td-text-color-secondary);
+            font-size: 12px;
+        }
+
+        p {
+            margin: 0;
+            font-size: 13px;
+            line-height: 1.5;
+            overflow-wrap: anywhere;
         }
     }
 

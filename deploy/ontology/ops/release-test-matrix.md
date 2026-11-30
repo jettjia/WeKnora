@@ -655,3 +655,13 @@ AA 只证明了“真实 Agent + 后端/数据链路”；AB 补上了用户视�
 | 动作安全 | ✅ 重复时每次生成独立 `WO-UI-*-r<n>`，避免同一 Action ID 重复合成；无固定 ID 污染 |
 | 实测 | ✅ `database-ledger-full --repeat=2` 通过 **6/6**，两个 repeat summary 均为 **3/3** |
 | 自测 | ✅ `node --check`、`bash -n`、`git diff --check` 通过 |
+
+## AF. 问数回收 UX 打磨（2026-11-30）
+
+| 项 | 结果 |
+|---|---|
+| 诊断面板 | ✅ 处理弹窗新增“判断 / 建议动作”卡片，把后端已返回的 `reason` / `action` 直接呈现给建模人员 |
+| 对象定位 | ✅ 保留对象 ID / 拒绝码显示，便于判断该去补对象、补词表还是走治理审计 |
+| 样式 | ✅ 双列浅底卡片，长文案可换行，不挤压操作按钮 |
+| 实测 | ✅ 真实浏览器截图显示：判断 = `question did not bind to a declared object`，建议动作 = `add_cq_alias_or_object`，无 Console 错误 |
+| 自测 | ✅ `HarvestPage.test.ts` 8/8 PASS；`npm run type-check` PASS；`git diff --check` PASS |
