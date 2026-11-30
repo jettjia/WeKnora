@@ -665,3 +665,15 @@ AA 只证明了“真实 Agent + 后端/数据链路”；AB 补上了用户视�
 | 样式 | ✅ 双列浅底卡片，长文案可换行，不挤压操作按钮 |
 | 实测 | ✅ 真实浏览器截图显示：判断 = `question did not bind to a declared object`，建议动作 = `add_cq_alias_or_object`，无 Console 错误 |
 | 自测 | ✅ `HarvestPage.test.ts` 8/8 PASS；`npm run type-check` PASS；`git diff --check` PASS |
+
+## AG. 发布向导 UX 与安全门禁（2026-11-30）
+
+| 项 | 结果 |
+|---|---|
+| 空变更拦截 | ✅ 变更集为 0 时，步骤 1 直接禁用“下一步”，并显示可读原因，避免空发布误操作 |
+| 校验中防误点 | ✅ 步骤 3 在校验运行中禁用“下一步”；未通过只有在校验完成后才可继续 |
+| 失败重试 | ✅ 步骤 3 增加“重新校验”按钮，避免只能后退重进 |
+| 发布前检查 | ✅ 步骤 4 增加“变更数 / breaking 数 / 模型校验”汇总标签，形成最终可解释确认页 |
+| BLOCKER 诊断 | ✅ 发布被拦截时，向导不再只弹一条提示；会保留 BLOCKER 明细，并按 `objects`/`relations` 提供定位入口 |
+| 实测 | ✅ 真实浏览器打开设备维保域发布向导，步骤 1 显示 0 条变更 + 禁止继续文案，无 Console 错误 |
+| 自测 | ✅ `DomainWorkbench.projection.test.ts` + `GovernancePage.test.ts` 29/29 PASS；`messages.test.ts` 2/2 PASS；`npm run type-check` PASS |

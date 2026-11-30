@@ -11,7 +11,7 @@ const state = (status: ProjectionState['status']): ProjectionState => ({
   confirmedGeneration: status === 'synced' ? 3 : 2, confirmedVersionId: 'v2', status,
   errorCode: 'SECRET-never-render', updatedAt: '2026-11-04T00:00:00Z',
 })
-function workbench(t: TestContext, status: ProjectionState['status'], failStatus = false) {
+function workbench(t: TestContext, status: ProjectionState['status'], failStatus = false, blocked = false) {
   const notices: [string, string][] = []
   const api = {
     listDomains: async () => [{ id: 'domain', name: 'Domain' }], domainStats: async () => ({}),
@@ -21,7 +21,17 @@ function workbench(t: TestContext, status: ProjectionState['status'], failStatus
     projectionStatus: async () => { if (failStatus) throw new Error('SECRET'); return state(status) },
     retryProjection: async () => state('synced'),
     domainGraph: async () => ({ nodes: [], edges: [] }),
-    publishVersion: async () => ({ version: 'v1.2.0', projected: status === 'synced', projectionStatus: status, projectionError: 'SECRET' }),
+    publishVersion: async () => {
+      if (blocked) {
+        return {
+          version: 'v2.0.0', projected: false, projectionStatus: status, projectionError: '',
+          published: false, blockers: [
+            { section: '对象', name: '订单', reason: '必填属性「客户」尚未绑定物理字段', goTo: 'objects', id: 'object-1' },
+          ],
+        }
+      }
+      return { version: 'v1.2.0', projected: status === 'synced', projectionStatus: status, projectionError: 'SECRET' }
+    },
     validateDomain: async () => ({ conforms: true, source: 'builtin', validationMode: 'model_only' }),
   }
   const { vm } = fixture(t).component(page, {
@@ -36,7 +46,20 @@ function workbench(t: TestContext, status: ProjectionState['status'], failStatus
     '@/stores/auth': { useAuthStore: () => ({}) },
     '../assistant/state': { setOntologyAssistantContext() {} },
   }, { domainId: 'domain', myRole: 'admin', engineMode: 'engine' })
-  return { vm: vm as { projectionLabel: string; projectionMeta: string; currentVersion: string; canRetryProjection: boolean; retryProjection(): Promise<void>; publish(): Promise<void>; validate(): Promise<void>; ttlText: string }, notices }
+  return { vm: vm as {
+    projectionLabel: string
+    projectionMeta: string
+    currentVersion: string
+    canRetryProjection: boolean
+    pubVisible: boolean
+    publishBlockers: Array<{ id: string; reason: string; goTo: string }>
+    publishError: string
+    retryProjection(): Promise<void>
+    publish(): Promise<void>
+    validate(): Promise<void>
+    gotoPublishBlocker(blocker: { goTo: string }): void
+    ttlText: string
+  }, notices }
 }
 
 test('publish keeps database release success distinct from projection synchronization', async t => {
@@ -53,6 +76,21 @@ test('publish keeps database release success distinct from projection synchroniz
       assert.equal(h.vm.projectionLabel.includes('SECRET'), false)
     })
   }
+})
+
+test('publish blockers stay visible in the wizard and can be located safely', async t => {
+  const h = workbench(t, 'synced', false, true)
+  await flush()
+  h.vm.pubVisible = true
+  await h.vm.publish()
+  assert.equal(h.vm.pubVisible, true)
+  assert.equal(h.vm.publishBlockers.length, 1)
+  assert.equal(h.vm.publishBlockers[0].reason, '必填属性「客户」尚未绑定物理字段')
+  assert.equal(h.vm.publishBlockers[0].goTo, 'objects')
+  assert.equal(h.vm.publishError, 'kg.dw.publishBlockedDetail{"n":1}')
+  assert.equal(h.notices[0][0], 'warning')
+  h.vm.gotoPublishBlocker(h.vm.publishBlockers[0])
+  assert.equal(h.vm.pubVisible, false)
 })
 
 test('missing projection metadata cannot claim sync or prevent workspace loading', async t => {

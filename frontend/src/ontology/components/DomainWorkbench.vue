@@ -979,6 +979,7 @@
 
                         </t-table>
                         <p v-if="!pendingChanges.length" class="dw-empty">{{ t('kg.common.empty') }}</p>
+                        <p v-if="!pendingChanges.length" class="dw-pubblock">{{ t('kg.dw.publishEmptyBlocked') }}</p>
                     </div>
                 </div>
             </div>
@@ -1012,6 +1013,11 @@
                     </div>
                     <div class="dw-panel__bd">
                         <pre class="dw-ttl" style="max-height: 180px">{{ pubValidateMsg || t('kg.dw.pubChecking') }}</pre>
+                        <div class="dw-pubactions">
+                            <t-button v-if="!pubValidating && !pubConforms" size="small" variant="outline" @click="runPublishValidation">
+                                {{ t('kg.dw.publishRetryValidation') }}
+                            </t-button>
+                        </div>
                         <p class="dw-hint">{{ t('kg.dw.pubCompatTip') }}</p>
                     </div>
                 </div>
@@ -1022,6 +1028,34 @@
                         <t-textarea v-model="changelog" :placeholder="t('kg.dw.changeLog')" :autosize="{ minRows: 2 }" />
                     </t-form-item>
                 </t-form>
+                <div class="dw-pubchecks">
+                    <div class="dw-pubchecks__title">{{ t('kg.dw.publishReadyTitle') }}</div>
+                    <t-tag size="small" variant="light" :theme="pendingChanges.length ? 'primary' : 'danger'">
+                        {{ t('kg.dw.publishReadyChanges', { n: pendingChanges.length }) }}
+                    </t-tag>
+                    <t-tag size="small" variant="light" :theme="pubBreaking.length ? 'danger' : 'success'">
+                        {{ t('kg.dw.publishReadyBreaking', { n: pubBreaking.length }) }}
+                    </t-tag>
+                    <t-tag size="small" variant="light" :theme="pubConforms ? 'success' : 'danger'">
+                        {{ pubConforms ? t('kg.dw.publishReadyValidation') : t('kg.dw.pubNotPass') }}
+                    </t-tag>
+                </div>
+                <div v-if="publishBlockers.length" class="dw-pubresult dw-pubresult--blocked">
+                    <div class="dw-pubresult__title">{{ t('kg.dw.publishBlockedDetail', { n: publishBlockers.length }) }}</div>
+                    <div v-for="(blocker, i) in publishBlockers" :key="`${blocker.id}-${i}`" class="dw-pubresult__row">
+                        <div>
+                            <b>{{ blocker.section }} · {{ blocker.name }}</b>
+                            <p>{{ t('kg.dw.publishBlockerReason') }}：{{ blocker.reason }}</p>
+                        </div>
+                        <t-button v-if="blocker.goTo === 'objects' || blocker.goTo === 'relations'" size="small" variant="outline" @click="gotoPublishBlocker(blocker)">
+                            {{ t('kg.dw.publishBlockerGoTo') }}
+                        </t-button>
+                    </div>
+                </div>
+                <div v-else-if="publishError" class="dw-pubresult dw-pubresult--error">
+                    <div class="dw-pubresult__title">{{ t('kg.dw.publishServerError') }}</div>
+                    <p>{{ publishError }}</p>
+                </div>
                 <div class="dw-kvrow"><span class="k">{{ t('kg.dw.version') }}</span><span class="v"><b>{{ pubSuggestedVer }}</b>（{{ pubSemver }}<template v-if="pubBreaking.length"> · breaking {{ pubBreaking.length }}</template>）</span></div>
                 <div class="dw-kvrow"><span class="k">{{ t('kg.dw.pubAfter') }}</span><span class="v">{{ t('kg.dw.pubAfterNote') }}</span></div>
                 <p class="dw-hint">{{ t('kg.dw.pubImmutable') }}</p>
@@ -1030,7 +1064,7 @@
                 <t-button v-if="pubStep > 1" size="small" variant="text" @click="pubStep--">{{ t('kg.common.back') }}</t-button>
                 <span class="dw-impnav__spacing" style="flex: 1 1 auto;"></span>
                 <t-button size="small" variant="outline" @click="closePub">{{ t('kg.common.cancel') }}</t-button>
-                <t-button size="small" theme="primary" :disabled="pubStep === 3 && !pubConforms && !pubValidating" @click="pubNext">
+                <t-button size="small" theme="primary" :disabled="!pubCanEnterNextStep" @click="pubNext">
                     {{ pubStep === 4 ? t('kg.dw.publishConfirm') : t('kg.dw.pubNext') }}
                 </t-button>
             </div>
@@ -1444,6 +1478,8 @@ const pubStep = ref(1)
 const pubValidating = ref(false)
 const pubConforms = ref(false)
 const pubValidateMsg = ref('')
+const publishBlockers = ref<api.PublishBlocker[]>([])
+const publishError = ref('')
 const changesAll = ref<Change[]>([])
 // 发布四步向导(§13):变更集 → 破坏性检测(§13.4 规则的确定性词面判定) → 引擎 SHACL 重放 → 确认
 const pubSteps = computed(() => [t('kg.dw.pubStep1'), t('kg.dw.pubStep2'), t('kg.dw.pubStep3'), t('kg.dw.pubStep4')])
@@ -1455,6 +1491,14 @@ const pubSuggestedVer = computed(() => {
     const cur = currentVersion.value.replace(/^v/, '')
     const [maj, min] = cur.split('.').map((x) => parseInt(x, 10) || 0)
     return pubBreaking.value.length ? `v${maj + 1}.0` : `v${maj}.${min + 1}`
+})
+const pubCanEnterNextStep = computed(() => {
+    if (pubStep.value === 1) return pendingChanges.value.length > 0
+    if (pubStep.value === 3) return pubConforms.value && !pubValidating.value
+    if (pubStep.value === 4) {
+        return pendingChanges.value.length > 0 && pubConforms.value && !publishBlockers.value.length && !publishError.value
+    }
+    return true
 })
 function dedupePendingChanges(rows: Change[]) {
     const seen = new Set<string>()
@@ -1491,28 +1535,48 @@ function closePub() {
 function openPub() {
     pubStep.value = 1
     changelog.value = ''
+    pubConforms.value = false
+    pubValidateMsg.value = ''
+    publishBlockers.value = []
+    publishError.value = ''
     pubVisible.value = true
 }
+async function runPublishValidation() {
+    pubValidating.value = true
+    pubConforms.value = false
+    pubValidateMsg.value = ''
+    publishBlockers.value = []
+    publishError.value = ''
+    try {
+        const r = await api.validateDomain(props.domainId)
+        pubConforms.value = !!r.conforms
+        pubValidateMsg.value = (r.conforms ? t('kg.shape.conforms') : t('kg.shape.notConforms')) + '\n' + t(r.validationMode === 'data' ? 'kg.dw.validationData' : 'kg.dw.validationModelOnly') + '\n\n' + (r.message || '') + '\n[' + (r.source === 'engine' ? t('kg.shape.srcEngine') : t('kg.shape.srcBuiltin')) + ']'
+    } catch {
+        pubValidateMsg.value = t('kg.dw.validationUnavailable')
+    } finally {
+        pubValidating.value = false
+    }
+}
+
 async function pubNext() {
+    if (!pubCanEnterNextStep.value) return
     if (pubStep.value < 4) {
-        pubStep.value++
-        if (pubStep.value === 3) {
-            pubValidating.value = true
-            pubConforms.value = false
-            pubValidateMsg.value = ''
-            try {
-                const r = await api.validateDomain(props.domainId)
-                pubConforms.value = !!r.conforms
-                pubValidateMsg.value = (r.conforms ? t('kg.shape.conforms') : t('kg.shape.notConforms')) + '\n' + t(r.validationMode === 'data' ? 'kg.dw.validationData' : 'kg.dw.validationModelOnly') + '\n\n' + (r.message || '') + '\n[' + (r.source === 'engine' ? t('kg.shape.srcEngine') : t('kg.shape.srcBuiltin')) + ']'
-            } catch (e: any) {
-                pubValidateMsg.value = t('kg.dw.validationUnavailable')
-            } finally {
-                pubValidating.value = false
-            }
+        if (pubStep.value === 2) {
+            pubStep.value = 3
+            await runPublishValidation()
+            return
         }
+        pubStep.value++
         return
     }
     await publish()
+}
+
+function gotoPublishBlocker(blocker: api.PublishBlocker) {
+    if (blocker.goTo === 'objects' || blocker.goTo === 'relations') {
+        tab.value = blocker.goTo
+        pubVisible.value = false
+    }
 }
 function downloadSnap(v: Version) {
     api.downloadVersionSnapshot(v)
@@ -2342,8 +2406,16 @@ async function removeGrant(g: Grant) {
 
 // ---- 版本 ----
 async function publish() {
+    publishBlockers.value = []
+    publishError.value = ''
     try {
         const r = await api.publishVersion(changelog.value)
+        if (r.published === false || r.blockers?.length) {
+            publishBlockers.value = r.blockers || []
+            publishError.value = t('kg.dw.publishBlockedDetail', { n: publishBlockers.value.length })
+            MessagePlugin.warning(publishError.value)
+            return
+        }
         pubVisible.value = false
         changelog.value = ''
         if (r.projectionStatus === 'synced' && r.projected) {
@@ -2352,9 +2424,16 @@ async function publish() {
             MessagePlugin.warning(t(r.projectionStatus === 'unsupported' ? 'kg.dw.publishUnsupported' : 'kg.dw.publishDegraded', { v: r.version }))
         }
     } catch (e: unknown) {
-        const payload = (e as { response?: { data?: { blockers?: unknown[] } } })?.response?.data
-        if (payload?.blockers) MessagePlugin.warning(t('kg.dw.publishBlocked'))
-        else throw e
+        const error = e as { response?: { data?: { blockers?: api.PublishBlocker[]; message?: string } }; message?: string }
+        const payload = error.response?.data
+        if (Array.isArray(payload?.blockers) && payload.blockers.length) {
+            publishBlockers.value = payload.blockers
+            publishError.value = t('kg.dw.publishBlockedDetail', { n: payload.blockers.length })
+            MessagePlugin.warning(publishError.value)
+        } else {
+            publishError.value = payload?.message || error.message || String(e)
+            MessagePlugin.error(publishError.value)
+        }
     }
     await reload()
 }
@@ -2798,6 +2877,81 @@ async function rollback(v: Version) {
 .dw-pubbody {
     max-height: 52vh;
     overflow: auto;
+}
+
+.dw-pubblock {
+    margin: 8px 0 0;
+    color: var(--td-error-color);
+    font-size: 12px;
+}
+
+.dw-pubactions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 8px;
+}
+
+.dw-pubchecks {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    border: 1px solid var(--td-component-stroke);
+    border-radius: 8px;
+    margin-bottom: 10px;
+
+    &__title {
+        font-size: 13px;
+        font-weight: 600;
+        margin-right: 4px;
+    }
+}
+
+.dw-pubresult {
+    padding: 8px 10px;
+    border-radius: 8px;
+    margin-bottom: 10px;
+    font-size: 12px;
+
+    &--blocked {
+        border: 1px solid color-mix(in srgb, var(--td-error-color) 45%, transparent);
+        background: color-mix(in srgb, var(--td-error-color) 8%, transparent);
+    }
+
+    &--error {
+        border: 1px solid var(--td-component-stroke);
+        background: var(--td-bg-color-secondarycontainer);
+    }
+
+    &__title {
+        color: var(--td-error-color);
+        font-weight: 600;
+        margin-bottom: 6px;
+    }
+
+    &__row {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 6px 0;
+
+        &:not(:first-child) {
+            border-top: 1px solid color-mix(in srgb, var(--td-error-color) 18%, transparent);
+        }
+
+        b {
+            display: block;
+            font-size: 13px;
+        }
+
+        p {
+            margin: 2px 0 0;
+            color: var(--td-text-color-secondary);
+            line-height: 1.5;
+        }
+    }
 }
 
 .dw-verhead {

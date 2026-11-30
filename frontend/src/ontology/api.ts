@@ -697,11 +697,19 @@ export interface ProjectionState {
   errorCode?: string
   updatedAt: string
 }
+export interface PublishBlocker {
+  section: string
+  name: string
+  reason: string
+  goTo: string
+  id: string
+}
+
 export interface PublishResult {
   version: string
   semverKind: string
   contentHash: string
-  blockers: unknown[]
+  blockers: PublishBlocker[]
   published: boolean
   projected: boolean
   projectionStatus?: ProjectionState['status']
