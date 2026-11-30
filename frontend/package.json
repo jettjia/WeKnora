@@ -12,6 +12,7 @@
     "type-check": "vue-tsc --build",
     "test": "tsx --test",
     "test:ontology-browser": "node e2e/ontology/run.mjs",
+    "test:equipment-maintenance-browser": "node e2e/equipment-maintenance/run.mjs",
     "check-i18n": "tsx --test src/i18n/localeKeyAudit.test.ts",
     "scan-i18n-gaps": "tsx src/i18n/localeGapScan.ts",
     "regenerate-i18n-locales": "tsx src/i18n/regeneratePrunedLocales.ts"

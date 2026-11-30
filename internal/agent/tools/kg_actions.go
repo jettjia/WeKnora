@@ -78,7 +78,8 @@ var kgRunActionTool = BaseTool{
 	description: `Execute a published business action from the ontology modeling hub (governed write path).
 - Pick actionId from kg_list_actions; supply params exactly as its schema requires (enum values must match).
 - The platform validates the action is published, refuses approval-required actions, performs the bound call (API endpoint with injected credentials) and records the run to the decision ledger.
-- URL template placeholders (e.g. {shipment_no}) must be provided via params.`,
+- URL template placeholders (e.g. {shipment_no}) must be provided via params.
+- In the final answer, echo the action result and its business keys (including identifiers passed in params or returned by the target system) so the user can audit the executed record.`,
 	schema: utils.GenerateSchema[KgRunActionInput](),
 }
 

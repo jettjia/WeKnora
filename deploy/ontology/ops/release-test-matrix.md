@@ -581,3 +581,48 @@ Agent × Semantic 主链保持可用；新草稿默认具备金额求和能力�
 ### 结论
 
 P2-A “真正非 Odoo 异构数据集端到端”已完成。该数据集现在覆盖 MySQL/Cube、CSV/DuckDB、IoT API、知识库、真实 Agent、行动写入与审批守卫；完整题集可由 `acceptance-full.json` 重复重放。
+
+## AB. 非 Odoo equipment-maintenance 真实前端浏览器 E2E（2026-11-30 10:29-10:38）
+
+> 目标：在 AA 的后端完整验收之外，重新证明用户从前端登录、切换租户、选择智能体、发送问题、查看实际回答、浏览业务建模页面、以及治理行动真实落库的完整链路。
+
+### 本轮修复与测试基建
+
+| 项 | 处理 |
+|---|---|
+| 过滤计数复述错误 | 首问中发现工具已两次返回 30，但 assistant 最终复述 60。已修复 `kg_query`/`kg_query_sql` 提示词：单项过滤计数按返回值原样引用，重复/分组核对结果不得相加；结果不一致时披露而不是捏造。新增 `TestKgQueryPromptsPreserveFilteredCount` |
+| 机器可读输出格式 | 实测模型把 `MAX_DOWNTIME=.../48/...` 写成 `48小时`。已补充规则：用户给定机器可读模板时按原始值替换，单位说明放在模板外，不改分隔符和字段顺序；回归更新 |
+| 行动结果可审计 | `kg_run_action` 提示词要求最终回答回显行动结果和业务键（含入参数/返回 ID），避免成功写入但回答缺少可核对字段；新增提示词回归 |
+| 非 Odoo IoT 演示服务 | 发现本机 18778 Mock API 未启动，导致 sensor 查询与 Action 写入失败。已启动并验证；`scripts/start-test-stack.sh` 现在纳入 IoT API 启动、PID 记录、健康检查与 stop 清理 |
+| 可重复 UI E2E | 新增 `frontend/e2e/equipment-maintenance/run.mjs` 与 npm script。全程真实 Chrome：UI 登录、租户切换、智能体选择、点击发送；只读消息 API 仅用于等待完成/核对工具轨迹，最终断言落在真实渲染答案节点。覆盖 console/pageerror/requestfailed，输出截图、逐轮 JSON、summary |
+| 测试租户 | 通过真实 UI 使用明鸿·华东空间（ID 10001），没有用 localStorage 注入伪造租户切换 |
+
+### 最终结果
+
+| 链路 | 结果 |
+|---|---|
+| 完整问答 | ✅ **17/17 PASS**（10 个主场景 + 7 个 followup，同一轮无跳过） |
+| Cube 台账多轮 | ✅ 运行中 30；类型分布 CNC 11 / 装配 6 / 冲压 5 / 焊接 4 / 检测 4；Top Runtime EQ-040 / 16020 / 2026-08-12 |
+| 备件低库存 | ✅ 严格小于安全库存为 0 |
+| CSV / DuckDB 故障分析 | ✅ 总数 42；Top 设备四台并列各 4；最长停机 `MAX_DOWNTIME=FR-016/EQ-012/48/电机轴承烧毁`；2026 high=5、2025 high=6 |
+| IoT API | ✅ alarm 仅 EQ-005；summary `normal:11,warning:3,alarm:1` |
+| 跨源/决策/知识库 | ✅ EQ-001/EQ-005 跨源对比；EQ-005 大修评估；EQ-031/EQ-040 超周期；EQ012 响应 15 分钟/修复 4 小时；RCA 条款与引用均满足 |
+| 行动写入 | ✅ UI Agent `kg_list_actions` → `kg_run_action` → IoT Mock API → MySQL。最终工单 `WO-UI-20261130-763473 / EQ-005 / 纠正性维保 / high / 端到端验收：EQ-005 传感器报警 / E2E / 100.00 / pending` |
+| 审批负向 | ✅ Agent 只列行动并说明需人工审批；未调用 `kg_run_action`；实查 `WO-2026-001` 仍为 `pending` |
+| 前端页面 | ✅ **6/6 PASS**：平台侧栏保留、业务建模域工作台、7 对象与能力面板、非 Odoo 三个连接详情、治理审计全部 tab、问数回收榜单/建议队列；无 console/pageerror/requestfailed 失败 |
+| 浏览器稳定性 | ✅ 完整问答与页面套件均 **Console/request warnings/errors: 0** |
+
+### 报告与自测
+
+- 完整问答报告：`test-results/equipment-maintenance/2026-11-30T02-29-08-337Z/summary.json`（17/17，截图与逐轮 JSON 同目录）
+- 页面报告：`test-results/equipment-maintenance/2026-11-30T02-27-05-369Z/summary.json`（6/6）
+- 定向失败复测：failure-history 4/4、realtime 1/1、action 1/1 均 PASS
+- `GOCACHE=/tmp/weknora-ontology-gocache go test ./internal/agent/tools -run 'TestKgQueryPrompt|TestKgRunActionPrompt' -count=1`：**PASS**
+- `cd frontend && npm run type-check`：**PASS**
+- `node --check frontend/e2e/equipment-maintenance/run.mjs`：**PASS**
+- `bash -n scripts/start-test-stack.sh`：**PASS**
+- `git diff --check`：**PASS**
+
+### 结论
+
+AA 只证明了“真实 Agent + 后端/数据链路”；AB 补上了用户视角的真实浏览器证据。非 Odoo 数据集当前已经具备可重复的前端 E2E 验收入口，`npm run test:equipment-maintenance-browser -- --phase=all` 可覆盖问答与页面。

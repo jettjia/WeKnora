@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 独立测试栈一键启动:基础设施(dev compose) + Cube + 宿主机 app + Vite 前端。
+# 独立测试栈一键启动:基础设施(dev compose) + Cube + 演示 API + 宿主机 app + Vite 前端。
 # 用法: scripts/start-test-stack.sh [--minimal] [--no-frontend]
 #   --minimal: 只起 postgres/redis + cube + mysql(本体验收够用,免去 1GB+ 镜像下载)
 # 停止: scripts/start-test-stack.sh --stop
@@ -19,6 +19,8 @@ set +a
 if [ "${1:-}" = "--stop" ]; then
   pkill -f 'weknora-test-app' 2>/dev/null || true
   pkill -f 'vite' 2>/dev/null || true
+  if [ -f "$LOG_DIR/mock-sensor-api.pid" ]; then kill "$(cat "$LOG_DIR/mock-sensor-api.pid")" 2>/dev/null || true; rm -f "$LOG_DIR/mock-sensor-api.pid"; fi
+  pkill -f 'mock-sensor-api/main.py' 2>/dev/null || true
   docker compose -f docker-compose.yml -f docker-compose.cube.yml stop cube 2>/dev/null || true
   docker compose -f docker-compose.dev.yml stop 2>/dev/null || true
   echo "已停止。"
@@ -27,13 +29,13 @@ fi
 
 if [ "${1:-}" = "--minimal" ] || [ "${2:-}" = "--minimal" ]; then
   if docker ps --format '{{.Names}}' | grep -qx 'WeKnora-postgres'      && docker ps --format '{{.Names}}' | grep -qx 'WeKnora-redis'; then
-    echo "== [1/5] 基础设施(精简): 复用运行中的 WeKnora-postgres / WeKnora-redis =="
+    echo "== [1/6] 基础设施(精简): 复用运行中的 WeKnora-postgres / WeKnora-redis =="
   else
-    echo "== [1/5] 基础设施(精简: 仅 postgres/redis,跳过 docreader/searxng/milvus 等) =="
+    echo "== [1/6] 基础设施(精简: 仅 postgres/redis,跳过 docreader/searxng/milvus 等) =="
     docker compose -f docker-compose.dev.yml up -d postgres redis
   fi
 else
-  echo "== [1/5] 基础设施 (postgres/redis/searxng/minio/qdrant/docreader...) =="
+  echo "== [1/6] 基础设施 (postgres/redis/searxng/minio/qdrant/docreader...) =="
   docker compose -f docker-compose.dev.yml up -d
 fi
 
@@ -41,7 +43,7 @@ fi
 # governed queries against 172.31.50.10. Recreating Cube loses ad-hoc network
 # connects, so this is made explicit here.
 docker network inspect odoo-erp_default >/dev/null 2>&1 || docker network create odoo-erp_default >/dev/null
-echo "== [2/5] Cube 语义层 =="
+echo "== [2/6] Cube 语义层 =="
 docker compose -f docker-compose.yml -f docker-compose.cube.yml up -d --force-recreate cube
 # Only the local Odoo fixture uses this test network; production deployments
 # do not create it. Connect after recreation because ad-hoc networks do not
@@ -50,7 +52,7 @@ if docker network inspect odoo-erp_default >/dev/null 2>&1; then
   docker network connect odoo-erp_default WeKnora-cube >/dev/null 2>&1 || true
 fi
 
-echo "== [3/5] 演示 MySQL fixture (验证器/部分数据集) =="
+echo "== [3/6] 演示 MySQL fixture (验证器/部分数据集) =="
 if ! docker ps --format '{{.Names}}' | grep -qx 'cube-erp-test-mysql'; then
   docker run -d --name cube-erp-test-mysql -p 3306:3306 \
     -e MYSQL_ROOT_PASSWORD=cube123 -e MYSQL_DATABASE=odoo_demo mysql:8.0 \
@@ -59,7 +61,18 @@ else
   echo "  已在运行"
 fi
 
-echo "== [4/5] 等待基础设施健康 =="
+echo "== [4/6] 设备维保演示 IoT API =="
+SENSOR_API_SCRIPT="$ROOT/deploy/ontology/demo-datasets/equipment-maintenance/mock-sensor-api/main.py"
+if curl -sf -m 2 http://127.0.0.1:18778/api/sensors/summary >/dev/null 2>&1; then
+  echo "  已在运行"
+else
+  pkill -f 'mock-sensor-api/main.py' 2>/dev/null || true
+  setsid nohup python3 "$SENSOR_API_SCRIPT" > "$LOG_DIR/mock-sensor-api.log" 2>&1 < /dev/null &
+  echo $! > "$LOG_DIR/mock-sensor-api.pid"
+  echo "  IoT API PID=$(cat "$LOG_DIR/mock-sensor-api.pid") 日志=$LOG_DIR/mock-sensor-api.log"
+fi
+
+echo "== [5/6] 等待基础设施健康 =="
 PG_CONTAINER=WeKnora-postgres-dev
 REDIS_CONTAINER=WeKnora-redis-dev
 if docker ps --format '{{.Names}}' | grep -qx 'WeKnora-postgres'; then PG_CONTAINER=WeKnora-postgres; fi
@@ -78,7 +91,7 @@ for i in $(seq 1 60); do
   sleep 1
 done
 
-echo "== [5/5] app + 前端 =="
+echo "== [6/6] app + 前端 =="
 if docker ps --format '{{.Names}}' | grep -qx 'weknora-test-app'; then
   echo "  复用 daemon 托管 app 容器: weknora-test-app"
 else
@@ -109,6 +122,14 @@ if [ "${1:-}" != "--no-frontend" ]; then
 fi
 
 echo "== 健康检查 =="
+for i in $(seq 1 30); do
+  if curl -sf -m 2 http://127.0.0.1:18778/api/sensors/summary >/dev/null 2>&1; then
+    echo "✅ IoT API: http://127.0.0.1:18778"
+    break
+  fi
+  [ "$i" = 30 ] && { echo "FATAL: IoT API 30s 未就绪,日志尾部:"; tail -30 "$LOG_DIR/mock-sensor-api.log"; exit 1; }
+  sleep 1
+done
 for i in $(seq 1 45); do
   if curl -sf -m 2 http://127.0.0.1:8080/health >/dev/null 2>&1; then
     echo "✅ app: http://127.0.0.1:8080 (healthz OK)"
@@ -119,3 +140,5 @@ for i in $(seq 1 45); do
 done
 echo "完成。验收凭据: export WEKNORA_USER=... WEKNORA_PASSWORD=... 后运行"
 echo "  cd deploy/ontology/demo-datasets && python3 run_acceptance.py odoo-erp --spec core-questions.json --no-import"
+echo "非 Odoo 设备维保 UI 验收:"
+echo "  cd frontend && WEKNORA_USER=... WEKNORA_PASSWORD=... npm run test:equipment-maintenance-browser -- --phase=all"
