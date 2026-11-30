@@ -3,6 +3,7 @@
     v-model:visible="visible"
     :header="t('semantic.model.publish')"
     width="460px"
+    attach="body"
     :z-index="3000"
     :confirm-btn="{ content: t('semantic.model.publish'), theme: 'primary', loading: loading }"
     @confirm="confirm"

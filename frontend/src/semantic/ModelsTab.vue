@@ -123,7 +123,7 @@
     </t-dialog>
 
     <!-- 版本历史 -->
-    <t-drawer v-model:visible="versionsVisible" :header="t('semantic.model.versions')" size="480px" :footer="false">
+    <t-drawer v-model:visible="versionsVisible" :header="t('semantic.model.versions')" size="480px" attach="body" :z-index="3000" :footer="false">
       <t-list v-if="versions.length">
         <t-list-item v-for="v in versions" :key="v.id">
           <div class="version-row">

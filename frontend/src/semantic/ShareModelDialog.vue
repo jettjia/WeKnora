@@ -3,6 +3,8 @@
     v-model:visible="visible"
     :header="`${t('semantic.model.share')} · ${target?.title || target?.name || ''}`"
     width="520px"
+    attach="body"
+    :z-index="3000"
     :footer="false"
   >
     <div v-if="target?.status !== 'published'" class="share-hint">
