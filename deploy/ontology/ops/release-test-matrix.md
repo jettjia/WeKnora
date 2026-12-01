@@ -700,3 +700,14 @@ AA 只证明了“真实 Agent + 后端/数据链路”；AB 补上了用户视�
 | 无主键建议 | ✅ 业务唯一列、多列组合主键、或在 SQL 中生成稳定代理键 |
 | UI 实测 | ✅ 真实浏览器输入中文 slug：显示明确中文错误，POST 请求数 = 0，Console 错误 = 0 |
 | 自测 | ✅ 相关语义前后端测试 9/9 PASS；`npm run type-check` PASS；`go test ./internal/semantic/...` PASS |
+
+## AK. 语义模型错误可读性与发布刷新（2026-12-01）
+
+| 项 | 结果 |
+|---|---|
+| 发布后列表刷新 | ✅ 编辑器发布事件改为 `reloadAfterPublish()`：先重新拉取模型列表，再通知父组件；卡片状态和版本不再停留在旧值 |
+| 发布失败可见 | ✅ `publish_failed` 模型卡片直接展示 `last_error`，不要求用户重新打开编辑器才发现原因 |
+| 错误统一提取 | ✅ 语义模型、数据源、数据组、共享对话框统一使用 `semanticErrorText`，修正此前错误读取 `response.data.error` 导致只显示 `save/create/delete failed` 的问题 |
+| 常见错误翻译 | ✅ 字段/指标标识非法、缺少 SQL、缺少数据源、YAML 格式错误、Cube 编译超时、重复 datasource、未发布预览等转换为可操作中文 |
+| 字段级校验 | ✅ 维度/指标/关联标识非法时输入框标红，保存前拦截并提示正确命名规则 |
+| 自测 | ✅ semantic 前端相关测试 12/12 PASS；`npm run type-check` PASS；`git diff --check` PASS |

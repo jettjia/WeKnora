@@ -1,5 +1,9 @@
 <template>
   <div class="models-tab">
+    <div v-if="loadError" class="load-error" role="alert">
+      <span>{{ t('semantic.model.loadFailed', { err: loadError }) }}</span>
+      <t-button size="small" variant="outline" :loading="loading" @click="load">{{ t('common.refresh') }}</t-button>
+    </div>
     <!-- 卡片网格: 对齐知识库/智能体列表的卡片语言 -->
     <div v-if="loading" class="card-grid">
       <div v-for="n in 6" :key="'skel-' + n" class="kb-style-card is-skeleton">
@@ -59,6 +63,9 @@
         <div class="card-content">
           <div class="card-description">
             {{ m.description || t('semantic.model.noDescription') }}
+          </div>
+          <div v-if="m.status === 'publish_failed' && m.last_error" class="card-error" :title="m.last_error">
+            {{ humanizeSemanticError(m.last_error) }}
           </div>
         </div>
 
@@ -160,7 +167,7 @@
       :can-publish="canPublish"
       :current-user-id="currentUserId"
       @saved="onSaved"
-      @published="emit('changed')"
+      @published="reloadAfterPublish"
     />
       <ShareModelDialog ref="shareDialogRef" :orgs="shareOrgs" />
 
@@ -188,6 +195,7 @@ import {
   type TableRef, shareModel, unshareModel, listModelShares } from './api'
 import { listMyOrganizations } from '@/api/organization'
 import { isValidModelSlug } from './modelSlug'
+import { humanizeSemanticError, semanticErrorText } from './semanticError'
 import ShareModelDialog from './ShareModelDialog.vue'
 import ModelEditor from './ModelEditor.vue'
 import PublishNoteDialog from './PublishNoteDialog.vue'
@@ -213,6 +221,7 @@ const authStore = useAuthStore()
 
 const models = ref<SemanticModel[]>([])
 const loading = ref(true)
+const loadError = ref('')
 const createVisible = ref(false)
 const createForm = ref<{ connection_id: string; tableRef: string[]; blank: boolean; title: string; name: string }>({
   connection_id: '',
@@ -260,7 +269,7 @@ async function toggleFavorite(m: SemanticModel, ev: Event) {
     }
     favoriteIds.value = new Set(favoriteIds.value)
   } catch (e: any) {
-    MessagePlugin.error(e?.response?.data?.error || 'favorite failed')
+    MessagePlugin.error(semanticErrorText(e, t('semantic.operationFailed')))
   }
 }
 
@@ -329,9 +338,12 @@ function shortTime(ts: string) {
 
 async function load() {
   loading.value = true
+  loadError.value = ''
   try {
     const resp = await listModels()
     models.value = resp.models || []
+  } catch (e: any) {
+    loadError.value = semanticErrorText(e, t('semantic.operationFailed'))
   } finally {
     loading.value = false
   }
@@ -366,7 +378,7 @@ async function onConnChange(connId: string) {
       children: tables.map(tb => ({ label: tb.name, value: tb.name }))
     }))
   } catch (e: any) {
-    MessagePlugin.error(e?.response?.data?.error || 'load tables failed')
+    MessagePlugin.error(semanticErrorText(e, t('semantic.operationFailed')))
   } finally {
     generating.value = false
   }
@@ -421,7 +433,7 @@ async function create() {
     editing.value = created
     editorVisible.value = true
   } catch (e: any) {
-    const detail = e?.message || e?.response?.data?.error || e?.response?.data?.message || String(e)
+    const detail = semanticErrorText(e, t('semantic.operationFailed'))
     MessagePlugin.error(t('semantic.model.createFailed', { err: detail }))
   } finally {
     generating.value = false
@@ -472,7 +484,7 @@ async function doPublish(note: string) {
     MessagePlugin.success(t('semantic.model.publishOk', { n: resp.version }))
     await load()
   } catch (e: any) {
-    MessagePlugin.error(t('semantic.model.publishFail', { err: e?.response?.data?.error || '' }))
+    MessagePlugin.error(t('semantic.model.publishFail', { err: semanticErrorText(e, t('semantic.operationFailed')) }))
     await load()
   }
 }
@@ -482,7 +494,7 @@ async function unpublish(m: SemanticModel) {
     await unpublishModel(m.id)
     await load()
   } catch (e: any) {
-    MessagePlugin.error(e?.response?.data?.error || 'unpublish failed')
+    MessagePlugin.error(semanticErrorText(e, t('semantic.operationFailed')))
   }
 }
 
@@ -512,7 +524,7 @@ function confirmDelete(m: SemanticModel) {
         models.value = models.value.filter(x => x.id !== m.id)
         emit('changed')
       } catch (e: any) {
-        MessagePlugin.error(e?.response?.data?.error || 'delete failed')
+        MessagePlugin.error(semanticErrorText(e, t('semantic.operationFailed')))
       }
       dialog.destroy()
     },
@@ -528,20 +540,52 @@ async function rollback(v: ModelVersion) {
     versionsVisible.value = false
     await load()
   } catch (e: any) {
-    MessagePlugin.error(e?.response?.data?.error || 'rollback failed')
+    MessagePlugin.error(semanticErrorText(e, t('semantic.operationFailed')))
   }
 }
 
 function onSaved(updated: SemanticModel) {
   models.value = models.value.map(m => (m.id === updated.id ? updated : m))
 }
+
+async function reloadAfterPublish() {
+  await load()
+  emit('changed')
+}
 </script>
 
 <style scoped lang="less">
 @import (reference) '@/components/css/resource-card.less';
+.load-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--td-error-color-2);
+  border-radius: 8px;
+  color: var(--td-error-color);
+  background: var(--td-error-color-1);
+  font-size: var(--app-text-sm);
+}
+
 .create-hint {
   font-size: 12px;
   color: var(--td-text-color-placeholder);
+}
+.card-error {
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--td-error-color);
+  background: var(--td-error-color-1);
+  font-size: var(--app-text-sm);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .create-error {
   margin-top: 4px;

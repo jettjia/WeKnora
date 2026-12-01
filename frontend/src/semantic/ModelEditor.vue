@@ -81,7 +81,7 @@
           <p v-if="parseDimensionError" class="parse-error">{{ parseDimensionError }}</p>
         </div>
         <t-table row-key="_rowKey" :data="dimensionRows" :columns="memberColumns" size="small" max-height="420">
-          <template #name="{ row }"><t-input v-model="row.name" size="small" :disabled="!canEdit" /></template>
+          <template #name="{ row }"><t-input v-model="row.name" size="small" :status="!isValidModelSlug(row.name) ? 'error' : undefined" :disabled="!canEdit" /></template>
           <template #sql="{ row }"><t-input v-model="row.sql" size="small" :disabled="!canEdit" /></template>
           <template #type="{ row }">
             <t-select v-model="row.type" size="small" :disabled="!canEdit">
@@ -113,7 +113,7 @@
           </t-alert>
         </div>
         <t-table row-key="_rowKey" :data="measureRows" :columns="memberColumns" size="small" max-height="420">
-          <template #name="{ row }"><t-input v-model="row.name" size="small" :disabled="!canEdit" /></template>
+          <template #name="{ row }"><t-input v-model="row.name" size="small" :status="!isValidModelSlug(row.name) ? 'error' : undefined" :disabled="!canEdit" /></template>
           <template #sql="{ row }"><t-input v-model="row.sql" size="small" :disabled="!canEdit" /></template>
           <template #type="{ row }">
             <t-select v-model="row.type" size="small" :disabled="!canEdit">
@@ -142,7 +142,7 @@
           <p class="section-description">{{ t('semantic.model.editor.joinsDesc') }}</p>
         </div>
         <t-table row-key="_rowKey" :data="joinRows" :columns="joinColumns" size="small" max-height="420">
-          <template #name="{ row }"><t-input v-model="row.name" size="small" :disabled="!canEdit" /></template>
+          <template #name="{ row }"><t-input v-model="row.name" size="small" :status="!isValidModelSlug(row.name) ? 'error' : undefined" :disabled="!canEdit" /></template>
           <template #sql="{ row }"><t-input v-model="row.sql" size="small" :disabled="!canEdit" /></template>
           <template #relationship="{ row }">
             <t-select v-model="row.relationship" size="small" :disabled="!canEdit">
@@ -268,6 +268,8 @@ import {
   type SemanticModel
 } from './api'
 import { columnsToDimensions, parseSourceTable } from './draftFields'
+import { semanticErrorText } from './semanticError'
+import { isValidModelSlug } from './modelSlug'
 
 interface MemberRow {
   _rowKey: number
@@ -569,7 +571,7 @@ async function autoParseDimensions() {
     dimensionRows.value = dimensions.map(item => ({ _rowKey: nextKey(), ...item }))
     MessagePlugin.success(t('semantic.model.editor.parseFieldsSuccess', { n: dimensions.length }))
   } catch (e: any) {
-    const detail = e?.response?.data?.error || e?.message || e
+    const detail = semanticErrorText(e, t('semantic.operationFailed'))
     parseDimensionError.value = t('semantic.model.editor.parseFieldsFailed', { err: detail })
     MessagePlugin.error(parseDimensionError.value)
   } finally {
@@ -599,6 +601,18 @@ async function save(): Promise<SemanticModel | null> {
   saving.value = true
   saveError.value = ''
   try {
+    const invalidMember = [...dimensionRows.value, ...measureRows.value].find(row => !isValidModelSlug(row.name))
+    if (invalidMember) {
+      currentSection.value = dimensionRows.value.includes(invalidMember) ? 'dimensions' : 'measures'
+      saveError.value = t('semantic.model.editor.memberNameInvalid', { name: invalidMember.name || '—' })
+      return null
+    }
+    const invalidJoin = joinRows.value.find(row => !isValidModelSlug(row.name))
+    if (invalidJoin) {
+      currentSection.value = 'joins'
+      saveError.value = t('semantic.model.editor.joinNameInvalid', { name: invalidJoin.name || '—' })
+      return null
+    }
     const updated = await updateModel(model.value!.id, {
       title: form.value.title,
       description: form.value.description,
@@ -615,8 +629,7 @@ async function save(): Promise<SemanticModel | null> {
     MessagePlugin.success(t('semantic.model.editor.saved'))
     return updated
   } catch (e: any) {
-    const detail = e?.message || e?.response?.data?.error || e?.response?.data?.message || String(e)
-    saveError.value = t('semantic.model.editor.saveFailed', { err: detail })
+    saveError.value = t('semantic.model.editor.saveFailed', { err: semanticErrorText(e, t('semantic.operationFailed')) })
     return null
   } finally {
     saving.value = false
@@ -634,8 +647,7 @@ async function publish(note: string) {
     model.value = { ...model.value!, status: 'published', version: resp.version }
     emit('published')
   } catch (e: any) {
-    const detail = e?.message || e?.response?.data?.error || e?.response?.data?.message || String(e)
-    saveError.value = t('semantic.model.publishFail', { err: detail })
+    saveError.value = t('semantic.model.publishFail', { err: semanticErrorText(e, t('semantic.operationFailed')) })
     emit('published')
   } finally {
     publishing.value = false
@@ -661,8 +673,7 @@ async function runPreview() {
     previewRan.value = true
     if (resp.hint) previewHint.value = resp.hint
   } catch (e: any) {
-    const detail = e?.message || e?.response?.data?.error || e?.response?.data?.message || String(e)
-    previewHint.value = t('semantic.model.editor.previewFailed', { err: detail })
+    previewHint.value = t('semantic.model.editor.previewFailed', { err: semanticErrorText(e, t('semantic.operationFailed')) })
     previewRan.value = true
   } finally {
     previewing.value = false

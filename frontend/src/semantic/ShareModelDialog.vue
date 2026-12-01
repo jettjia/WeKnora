@@ -39,6 +39,7 @@ import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { shareModel, unshareModel, listModelShares, type SemanticModel, type ModelShare } from './api'
+import { semanticErrorText } from './semanticError'
 
 const props = defineProps<{ orgs: { id: string; name: string }[] }>()
 const { t } = useI18n()
@@ -76,7 +77,7 @@ async function share() {
     shares.value = resp.shares || []
     MessagePlugin.success(t('semantic.model.shareDone'))
   } catch (e: any) {
-    MessagePlugin.error(e?.response?.data?.error || 'share failed')
+    MessagePlugin.error(semanticErrorText(e, t('semantic.operationFailed')))
   } finally {
     sharing.value = false
   }
@@ -88,7 +89,7 @@ async function unshare(sh: ModelShare) {
     await unshareModel(target.value.id, sh.organization_id)
     shares.value = shares.value.filter(x => x.id !== sh.id)
   } catch (e: any) {
-    MessagePlugin.error(e?.response?.data?.error || 'unshare failed')
+    MessagePlugin.error(semanticErrorText(e, t('semantic.operationFailed')))
   }
 }
 
