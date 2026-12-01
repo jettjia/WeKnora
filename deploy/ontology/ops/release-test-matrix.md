@@ -677,3 +677,14 @@ AA 只证明了“真实 Agent + 后端/数据链路”；AB 补上了用户视�
 | BLOCKER 诊断 | ✅ 发布被拦截时，向导不再只弹一条提示；会保留 BLOCKER 明细，并按 `objects`/`relations` 提供定位入口 |
 | 实测 | ✅ 真实浏览器打开设备维保域发布向导，步骤 1 显示 0 条变更 + 禁止继续文案，无 Console 错误 |
 | 自测 | ✅ `DomainWorkbench.projection.test.ts` + `GovernancePage.test.ts` 29/29 PASS；`messages.test.ts` 2/2 PASS；`npm run type-check` PASS |
+
+## AI. 语义建模维度自动解析（2026-12-01）
+
+| 项 | 结果 |
+|---|---|
+| 入口 | ✅ 模型编辑器「维度」页新增“自动解析字段”按钮 |
+| 数据来源 | ✅ 从当前 Cube SQL 的 `FROM schema.table` 解析源表，再走既有 `/semantic/connections/:id/columns` 元数据接口 |
+| 生成规则 | ✅ 自动生成名称、SQL 列名、Cube 类型、显示名和主键标记；跳过 `deleted_at`，处理重名 |
+| 安全边界 | ✅ 只读取表结构元数据，不执行源表数据查询 |
+| 错误反馈 | ✅ SQL 无法识别源表、无字段或接口失败时，页面内显示原因并弹出提示 |
+| 自测 | ✅ `draftFields.test.ts` + `semantic/messages.test.ts` 共 6/6 PASS；`npm run type-check` PASS |

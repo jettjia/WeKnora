@@ -42,6 +42,13 @@ export interface TableRef {
   name: string
 }
 
+export interface ColumnInfo {
+  name: string
+  data_type: string
+  primary_key: boolean
+  nullable: boolean
+}
+
 export type ModelStatus = 'draft' | 'published' | 'publish_failed'
 
 export interface SemanticModel {
@@ -182,6 +189,11 @@ export function listTables(id: string) {
   return get<{ tables: TableRef[] }>(`/api/v1/semantic/connections/${id}/tables`)
 }
 
+export function listColumns(id: string, schema: string, table: string) {
+  return get<{ columns: ColumnInfo[] }>(
+    `/api/v1/semantic/connections/${id}/columns?schema=${encodeURIComponent(schema)}&table=${encodeURIComponent(table)}`
+  )
+}
 
 export function generateDraft(id: string, schema: string, table: string) {
   return get<{ yaml: string }>(

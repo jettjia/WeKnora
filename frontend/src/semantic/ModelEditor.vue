@@ -64,8 +64,17 @@
       <!-- 维度 -->
       <div v-show="currentSection === 'dimensions'" class="section">
         <div class="section-header">
-          <h2>{{ t('semantic.model.editor.dimensions') }}</h2>
-          <p class="section-description">{{ t('semantic.model.editor.dimensionsDesc') }}</p>
+          <div class="section-header-row">
+            <div>
+              <h2>{{ t('semantic.model.editor.dimensions') }}</h2>
+              <p class="section-description">{{ t('semantic.model.editor.dimensionsDesc') }}</p>
+            </div>
+            <t-button v-if="isCube" size="small" variant="outline" :loading="parsingDimensions" :disabled="!canEdit" @click="autoParseDimensions">
+              {{ t('semantic.model.editor.autoParseFields') }}
+            </t-button>
+          </div>
+          <p class="parse-hint">{{ t('semantic.model.editor.parseDimensionHint') }}</p>
+          <p v-if="parseDimensionError" class="parse-error">{{ parseDimensionError }}</p>
         </div>
         <t-table row-key="_rowKey" :data="dimensionRows" :columns="memberColumns" size="small" max-height="420">
           <template #name="{ row }"><t-input v-model="row.name" size="small" :disabled="!canEdit" /></template>
@@ -249,10 +258,12 @@ import {
   updateModel,
   publishModel,
   previewModel,
+  listColumns,
   type ConnectionInfo,
   type DataGroup,
   type SemanticModel
 } from './api'
+import { columnsToDimensions, parseSourceTable } from './draftFields'
 
 interface MemberRow {
   _rowKey: number
@@ -294,6 +305,8 @@ const visible = computed({
 
 const rowKeySeq = ref(0)
 const currentSection = ref('basic')
+const parsingDimensions = ref(false)
+const parseDimensionError = ref('')
 const dimensionTypes = ['string', 'number', 'time', 'boolean']
 const measureTypes = ['count', 'sum', 'avg', 'min', 'max', 'count_distinct', 'number']
 
@@ -487,6 +500,7 @@ watch(
     previewHint.value = ''
     previewMeasures.value = []
     previewDimensions.value = []
+    parseDimensionError.value = ''
     currentSection.value = 'basic'
     loading.value = true
     try {
@@ -530,6 +544,34 @@ function removeMember(key: 'dimensions' | 'measures', row: MemberRow) {
     key === 'dimensions' ? dimensionRows : measureRows
   ).value.filter(r => r._rowKey !== row._rowKey)
 }
+async function autoParseDimensions() {
+  parseDimensionError.value = ''
+  const source = parseSourceTable(cube.value?.sql || '')
+  if (!form.value.connection_id || !source) {
+    parseDimensionError.value = t('semantic.model.editor.parseSourceMissing')
+    MessagePlugin.warning(parseDimensionError.value)
+    return
+  }
+  parsingDimensions.value = true
+  try {
+    const response = await listColumns(form.value.connection_id, source.schema, source.table)
+    const dimensions = columnsToDimensions(response.columns || [])
+    if (!dimensions.length) {
+      parseDimensionError.value = t('semantic.model.editor.parseFieldsEmpty')
+      MessagePlugin.warning(parseDimensionError.value)
+      return
+    }
+    dimensionRows.value = dimensions.map(item => ({ _rowKey: nextKey(), ...item }))
+    MessagePlugin.success(t('semantic.model.editor.parseFieldsSuccess', { n: dimensions.length }))
+  } catch (e: any) {
+    const detail = e?.response?.data?.error || e?.message || e
+    parseDimensionError.value = t('semantic.model.editor.parseFieldsFailed', { err: detail })
+    MessagePlugin.error(parseDimensionError.value)
+  } finally {
+    parsingDimensions.value = false
+  }
+}
+
 function addJoin() {
   joinRows.value.push({ _rowKey: nextKey(), name: '', sql: '', relationship: 'many_to_one' })
 }
@@ -651,6 +693,25 @@ async function runPreview() {
   font-size: var(--app-text-base);
   color: var(--td-text-color-secondary);
   line-height: 1.5;
+}
+
+.section-header-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.parse-hint {
+  margin: 8px 0 0;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+}
+
+.parse-error {
+  margin: 8px 0 0;
+  color: var(--td-error-color);
+  font-size: var(--app-text-sm);
 }
 
 /* 新增按钮放在列表下方（与智能体编辑器的"添加"惯例一致），
