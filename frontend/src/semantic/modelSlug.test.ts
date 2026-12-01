@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { isValidModelSlug } from './modelSlug'
+
+test('model slugs reject Chinese and unsafe publication ids', () => {
+  assert.equal(isValidModelSlug('sales_order'), true)
+  assert.equal(isValidModelSlug('a1'), true)
+  assert.equal(isValidModelSlug('订单'), false)
+  assert.equal(isValidModelSlug('SalesOrder'), false)
+  assert.equal(isValidModelSlug('1_sales'), false)
+  assert.equal(isValidModelSlug('sales-order'), false)
+  assert.equal(isValidModelSlug(''), false)
+})
+
+import { readFileSync } from 'node:fs'
+import { compileTemplate, parse } from '@vue/compiler-sfc'
+
+test('create dialog separates Chinese display title from English model slug', () => {
+  const page = new URL('./ModelsTab.vue', import.meta.url)
+  const source = readFileSync(page, 'utf8')
+  const { descriptor } = parse(source)
+  const compiled = compileTemplate({ source: descriptor.template!.content, filename: page.pathname, id: 'semantic-models-tab' })
+  assert.deepEqual(compiled.errors, [])
+  assert.match(source, /createForm\.title/)
+  assert.match(source, /createNameInvalid/)
+  assert.match(source, /isValidModelSlug/)
+  assert.match(source, /createFailed/)
+})
+
+test('dimension editor explains primary-key trade-offs and exposes real save errors', () => {
+  const page = new URL('./ModelEditor.vue', import.meta.url)
+  const source = readFileSync(page, 'utf8')
+  const { descriptor } = parse(source)
+  const compiled = compileTemplate({ source: descriptor.template!.content, filename: page.pathname, id: 'semantic-model-editor' })
+  assert.deepEqual(compiled.errors, [])
+  assert.match(source, /noPrimaryKeyWarn/)
+  assert.match(source, /primaryKeyHint/)
+  assert.match(source, /saveFailed/)
+  assert.match(source, /e\?\.message/)
+})

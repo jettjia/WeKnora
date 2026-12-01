@@ -118,10 +118,14 @@
         <t-form-item :label="t('semantic.model.blank')">
           <t-switch v-model="createForm.blank" />
         </t-form-item>
+        <t-form-item :label="t('semantic.model.titleField')">
+          <t-input v-model="createForm.title" :placeholder="t('semantic.model.titleFieldPh')" />
+        </t-form-item>
         <t-form-item :label="t('semantic.model.createName')">
           <div>
-            <t-input v-model="createForm.name" :placeholder="t('semantic.model.createNamePh')" />
+            <t-input v-model="createForm.name" :placeholder="t('semantic.model.createNamePh')" :status="createNameError ? 'error' : undefined" />
             <div class="create-hint-inline">{{ t('semantic.model.createNameHint') }}</div>
+            <div v-if="createNameError" class="create-error">{{ createNameError }}</div>
           </div>
         </t-form-item>
       </t-form>
@@ -183,6 +187,7 @@ import {
   type SemanticModel,
   type TableRef, shareModel, unshareModel, listModelShares } from './api'
 import { listMyOrganizations } from '@/api/organization'
+import { isValidModelSlug } from './modelSlug'
 import ShareModelDialog from './ShareModelDialog.vue'
 import ModelEditor from './ModelEditor.vue'
 import PublishNoteDialog from './PublishNoteDialog.vue'
@@ -209,12 +214,14 @@ const authStore = useAuthStore()
 const models = ref<SemanticModel[]>([])
 const loading = ref(true)
 const createVisible = ref(false)
-const createForm = ref<{ connection_id: string; tableRef: string[]; blank: boolean; name: string }>({
+const createForm = ref<{ connection_id: string; tableRef: string[]; blank: boolean; title: string; name: string }>({
   connection_id: '',
   tableRef: [],
   blank: false,
+  title: '',
   name: ''
 })
+const createNameError = ref('')
 const tableOptions = ref<{ label: string; value: string; children?: { label: string; value: string }[] }[]>([])
 const generating = ref(false)
 const editorVisible = ref(false)
@@ -338,7 +345,8 @@ watch(
 )
 
 function openCreate() {
-  createForm.value = { connection_id: props.connections[0]?.id || '', tableRef: [], blank: false, name: '' }
+  createForm.value = { connection_id: props.connections[0]?.id || '', tableRef: [], blank: false, title: '', name: '' }
+  createNameError.value = ''
   createVisible.value = true
   if (createForm.value.connection_id) onConnChange(createForm.value.connection_id)
 }
@@ -369,6 +377,13 @@ async function create() {
     MessagePlugin.warning(t('semantic.model.chooseConn'))
     return
   }
+  const wanted = createForm.value.name.trim()
+  createNameError.value = ''
+  if (wanted && !isValidModelSlug(wanted)) {
+    createNameError.value = t('semantic.model.createNameInvalid')
+    MessagePlugin.warning(createNameError.value)
+    return
+  }
   generating.value = true
   try {
     let draftYaml = ''
@@ -393,11 +408,11 @@ async function create() {
     }
     // 用户在对话框填了名字(或改名)时覆盖 YAML 里的 name——暴露原本埋在
     // YAML 里不可见的发布名;生成草稿路径同样允许覆盖。
-    const wanted = createForm.value.name.trim()
     if (wanted) draftYaml = replaceCubeName(draftYaml, wanted)
     const created = await createModel({
       connection_id: createForm.value.connection_id,
       kind: 'cube',
+      title: createForm.value.title.trim(),
       draft_yaml: draftYaml,
       allowed_groups: []
     })
@@ -406,7 +421,8 @@ async function create() {
     editing.value = created
     editorVisible.value = true
   } catch (e: any) {
-    MessagePlugin.error(e?.response?.data?.error || 'create failed')
+    const detail = e?.message || e?.response?.data?.error || e?.response?.data?.message || String(e)
+    MessagePlugin.error(t('semantic.model.createFailed', { err: detail }))
   } finally {
     generating.value = false
   }
@@ -527,6 +543,12 @@ function onSaved(updated: SemanticModel) {
   font-size: 12px;
   color: var(--td-text-color-placeholder);
 }
+.create-error {
+  margin-top: 4px;
+  color: var(--td-error-color);
+  font-size: var(--app-text-sm);
+}
+
 .create-hint-inline {
   margin-top: 4px;
   font-size: 12px;

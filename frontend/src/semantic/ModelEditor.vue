@@ -74,6 +74,10 @@
             </t-button>
           </div>
           <p class="parse-hint">{{ t('semantic.model.editor.parseDimensionHint') }}</p>
+          <p class="pk-hint">{{ t('semantic.model.editor.primaryKeyHint') }}</p>
+          <t-alert v-if="isCube && dimensionRows.length && !hasPrimaryKey" theme="warning" class="section-warning pk-warning">
+            {{ t('semantic.model.editor.noPrimaryKeyWarn') }}
+          </t-alert>
           <p v-if="parseDimensionError" class="parse-error">{{ parseDimensionError }}</p>
         </div>
         <t-table row-key="_rowKey" :data="dimensionRows" :columns="memberColumns" size="small" max-height="420">
@@ -385,6 +389,7 @@ const statusLabel = computed(() => {
 })
 
 const dimensionRows = ref<MemberRow[]>([])
+const hasPrimaryKey = computed(() => dimensionRows.value.some(row => row.primaryKey))
 const measureRows = ref<MemberRow[]>([])
 const joinRows = ref<JoinRow[]>([])
 const relationships = ['one_to_one', 'one_to_many', 'many_to_one', 'many_to_many']
@@ -610,7 +615,8 @@ async function save(): Promise<SemanticModel | null> {
     MessagePlugin.success(t('semantic.model.editor.saved'))
     return updated
   } catch (e: any) {
-    saveError.value = e?.response?.data?.error || 'save failed'
+    const detail = e?.message || e?.response?.data?.error || e?.response?.data?.message || String(e)
+    saveError.value = t('semantic.model.editor.saveFailed', { err: detail })
     return null
   } finally {
     saving.value = false
@@ -628,7 +634,8 @@ async function publish(note: string) {
     model.value = { ...model.value!, status: 'published', version: resp.version }
     emit('published')
   } catch (e: any) {
-    saveError.value = t('semantic.model.publishFail', { err: e?.response?.data?.error || '' })
+    const detail = e?.message || e?.response?.data?.error || e?.response?.data?.message || String(e)
+    saveError.value = t('semantic.model.publishFail', { err: detail })
     emit('published')
   } finally {
     publishing.value = false
@@ -654,7 +661,8 @@ async function runPreview() {
     previewRan.value = true
     if (resp.hint) previewHint.value = resp.hint
   } catch (e: any) {
-    previewHint.value = e?.response?.data?.error || 'preview failed'
+    const detail = e?.message || e?.response?.data?.error || e?.response?.data?.message || String(e)
+    previewHint.value = t('semantic.model.editor.previewFailed', { err: detail })
     previewRan.value = true
   } finally {
     previewing.value = false
@@ -712,6 +720,16 @@ async function runPreview() {
   margin: 8px 0 0;
   color: var(--td-error-color);
   font-size: var(--app-text-sm);
+}
+
+.pk-hint {
+  margin: 6px 0 0;
+  color: var(--td-text-color-secondary);
+  font-size: var(--app-text-sm);
+}
+
+.pk-warning {
+  margin-top: 10px;
 }
 
 /* 新增按钮放在列表下方（与智能体编辑器的"添加"惯例一致），
