@@ -51,6 +51,7 @@ function workbench(t: TestContext, status: ProjectionState['status'], failStatus
     projectionMeta: string
     currentVersion: string
     canRetryProjection: boolean
+    publishing: boolean
     pubVisible: boolean
     publishBlockers: Array<{ id: string; reason: string; goTo: string }>
     publishError: string
@@ -69,6 +70,7 @@ test('publish keeps database release success distinct from projection synchroniz
       await flush()
       await h.vm.publish()
       assert.equal(h.notices[0][0], status === 'synced' ? 'success' : 'warning')
+      assert.equal(h.vm.publishing, false)
       assert.match(h.notices[0][1], new RegExp(status === 'synced' ? 'publishOK' : status === 'unsupported' ? 'publishUnsupported' : 'publishDegraded'))
       assert.match(h.vm.projectionMeta, /v1.2.0/)
       assert.match(h.vm.projectionMeta, /"g":3/)

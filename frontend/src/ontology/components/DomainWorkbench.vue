@@ -1056,6 +1056,9 @@
                     <div class="dw-pubresult__title">{{ t('kg.dw.publishServerError') }}</div>
                     <p>{{ publishError }}</p>
                 </div>
+                <div v-if="publishing" class="dw-pubrunning">
+                    {{ t('kg.dw.publishRunning') }}
+                </div>
                 <div class="dw-kvrow"><span class="k">{{ t('kg.dw.version') }}</span><span class="v"><b>{{ pubSuggestedVer }}</b>（{{ pubSemver }}<template v-if="pubBreaking.length"> · breaking {{ pubBreaking.length }}</template>）</span></div>
                 <div class="dw-kvrow"><span class="k">{{ t('kg.dw.pubAfter') }}</span><span class="v">{{ t('kg.dw.pubAfterNote') }}</span></div>
                 <p class="dw-hint">{{ t('kg.dw.pubImmutable') }}</p>
@@ -1064,7 +1067,7 @@
                 <t-button v-if="pubStep > 1" size="small" variant="text" @click="pubStep--">{{ t('kg.common.back') }}</t-button>
                 <span class="dw-impnav__spacing" style="flex: 1 1 auto;"></span>
                 <t-button size="small" variant="outline" @click="closePub">{{ t('kg.common.cancel') }}</t-button>
-                <t-button size="small" theme="primary" :disabled="!pubCanEnterNextStep" @click="pubNext">
+                <t-button size="small" theme="primary" :loading="publishing" :disabled="!pubCanEnterNextStep" @click="pubNext">
                     {{ pubStep === 4 ? t('kg.dw.publishConfirm') : t('kg.dw.pubNext') }}
                 </t-button>
             </div>
@@ -1480,6 +1483,7 @@ const pubConforms = ref(false)
 const pubValidateMsg = ref('')
 const publishBlockers = ref<api.PublishBlocker[]>([])
 const publishError = ref('')
+const publishing = ref(false)
 const changesAll = ref<Change[]>([])
 // 发布四步向导(§13):变更集 → 破坏性检测(§13.4 规则的确定性词面判定) → 引擎 SHACL 重放 → 确认
 const pubSteps = computed(() => [t('kg.dw.pubStep1'), t('kg.dw.pubStep2'), t('kg.dw.pubStep3'), t('kg.dw.pubStep4')])
@@ -1496,7 +1500,7 @@ const pubCanEnterNextStep = computed(() => {
     if (pubStep.value === 1) return pendingChanges.value.length > 0
     if (pubStep.value === 3) return pubConforms.value && !pubValidating.value
     if (pubStep.value === 4) {
-        return pendingChanges.value.length > 0 && pubConforms.value && !publishBlockers.value.length && !publishError.value
+        return pendingChanges.value.length > 0 && pubConforms.value && !publishing.value && !publishBlockers.value.length && !publishError.value
     }
     return true
 })
@@ -1551,8 +1555,9 @@ async function runPublishValidation() {
         const r = await api.validateDomain(props.domainId)
         pubConforms.value = !!r.conforms
         pubValidateMsg.value = (r.conforms ? t('kg.shape.conforms') : t('kg.shape.notConforms')) + '\n' + t(r.validationMode === 'data' ? 'kg.dw.validationData' : 'kg.dw.validationModelOnly') + '\n\n' + (r.message || '') + '\n[' + (r.source === 'engine' ? t('kg.shape.srcEngine') : t('kg.shape.srcBuiltin')) + ']'
-    } catch {
-        pubValidateMsg.value = t('kg.dw.validationUnavailable')
+    } catch (e: any) {
+        const detail = e?.response?.data?.message || e?.response?.data?.error || e?.message || e
+        pubValidateMsg.value = `${t('kg.dw.validationUnavailable')}：${detail}`
     } finally {
         pubValidating.value = false
     }
@@ -2406,6 +2411,8 @@ async function removeGrant(g: Grant) {
 
 // ---- 版本 ----
 async function publish() {
+    if (publishing.value) return
+    publishing.value = true
     publishBlockers.value = []
     publishError.value = ''
     try {
@@ -2424,16 +2431,21 @@ async function publish() {
             MessagePlugin.warning(t(r.projectionStatus === 'unsupported' ? 'kg.dw.publishUnsupported' : 'kg.dw.publishDegraded', { v: r.version }))
         }
     } catch (e: unknown) {
-        const error = e as { response?: { data?: { blockers?: api.PublishBlocker[]; message?: string } }; message?: string }
+        const error = e as { response?: { data?: { blockers?: api.PublishBlocker[]; message?: string; error?: string } }; message?: string }
         const payload = error.response?.data
         if (Array.isArray(payload?.blockers) && payload.blockers.length) {
             publishBlockers.value = payload.blockers
             publishError.value = t('kg.dw.publishBlockedDetail', { n: payload.blockers.length })
             MessagePlugin.warning(publishError.value)
         } else {
-            publishError.value = payload?.message || error.message || String(e)
+            const detail = typeof payload === 'string'
+                ? payload
+                : payload?.message || payload?.error || error.message || String(e)
+            publishError.value = detail
             MessagePlugin.error(publishError.value)
         }
+    } finally {
+        publishing.value = false
     }
     await reload()
 }
@@ -2906,6 +2918,18 @@ async function rollback(v: Version) {
         font-weight: 600;
         margin-right: 4px;
     }
+}
+
+.dw-pubrunning {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--td-bg-color-secondarycontainer);
+    color: var(--td-text-color-secondary);
+    font-size: 12px;
+    margin-bottom: 10px;
 }
 
 .dw-pubresult {
