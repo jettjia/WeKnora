@@ -107,11 +107,31 @@ func (d *Deployer) CleanupLegacyAutoFiles(names map[string]bool) error {
 
 // DatasourceEntry is one connection serialized into datasources.yaml.
 type DatasourceEntry struct {
-	ID     string
+	TenantID uint64
+	// Name is the tenant-scoped connection slug as entered by the user. The id
+	// written to Cube is DatasourceID(TenantID, Name); see DatasourceID.
+	Name   string
 	Title  string
 	Type   string
 	Config *ConnectionConfig
 }
+
+// DatasourceID is the id Cube sees in datasources.yaml for one tenant's
+// connection. datasources.yaml is a single file shared by every tenant on the
+// deployment, so the per-tenant connection slug must be namespaced: two
+// tenants may each legitimately own a connection called "erp", and writing
+// both as id "erp" makes Cube fail every compile with "Duplicate datasource
+// ID" (which in turn fails every publish with a compile-poll timeout).
+//
+// The format mirrors the t<tenantID>_<model>.yaml model file naming so a
+// model's data_source and the file that defines it agree.
+func DatasourceID(tenantID uint64, name string) string {
+	return fmt.Sprintf("t%d_%s", tenantID, name)
+}
+
+// datasourceIDPattern bounds the internal datasource id. It is deliberately
+// wider than slugPattern (63) because the tenant prefix adds up to ~21 chars.
+var datasourceIDPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,127}$`)
 
 // datasourcesDoc mirrors deploy/cube/cube.js loadDatasources().
 type datasourcesDoc struct {
@@ -126,12 +146,21 @@ var extraKeyPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]*$`)
 // mtime change, so credential updates apply without any restart.
 func (d *Deployer) SyncDatasources(entries []DatasourceEntry) error {
 	doc := datasourcesDoc{Datasources: make([]map[string]interface{}, 0, len(entries))}
+	seen := make(map[string]bool, len(entries))
 	for _, e := range entries {
-		if !ValidSlug(e.ID) {
-			return fmt.Errorf("connection slug %q is invalid", e.ID)
+		id := DatasourceID(e.TenantID, e.Name)
+		if !datasourceIDPattern.MatchString(id) {
+			return fmt.Errorf("connection slug %q is invalid", e.Name)
 		}
+		// Tenant namespacing makes this unreachable in normal operation, but
+		// a duplicate id poisons Cube's global compile, so fail loudly here
+		// instead of writing a file that breaks every model.
+		if seen[id] {
+			return fmt.Errorf("duplicate datasource id %q: datasources.yaml is shared by all workspaces", id)
+		}
+		seen[id] = true
 		entry := map[string]interface{}{
-			"id":    e.ID,
+			"id":    id,
 			"title": e.Title,
 			"type":  e.Type,
 		}

@@ -29,7 +29,8 @@ services:
       # CUBEJS_CUBESTORE_HOST/PORT 并让每次查询报错 (无 Store 的部署本就如此)。
       CUBEJS_CACHE_AND_QUEUE_DRIVER: ${CUBEJS_CACHE_AND_QUEUE_DRIVER:-memory}
       CUBEJS_API_SECRET: ${CUBEJS_API_SECRET:?CUBEJS_API_SECRET is required}
-      # 只用于 legacy 内部 default 编译调用; 必须精确匹配已有连接 ID。
+      # 只用于 legacy 内部 default 编译调用; 必须精确匹配已有连接 ID
+      # (格式 t<租户ID>_<连接slug>, 例如 t10001_erp_test)。
       CUBE_DEFAULT_DATASOURCE: ${CUBE_DEFAULT_DATASOURCE:-}
       # 单容器双模式: 同一 Cube 同时服务语义模型 (legacy workspace) 与本体受控
       # 执行 (governed admission)。按 token 形状分流, 两种 token 互不降级;

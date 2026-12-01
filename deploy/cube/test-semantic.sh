@@ -50,9 +50,9 @@ else
   fail=$((fail+1)); echo "FAIL  sn_list model missing (skipped preview)"
 fi
 
-# 6 datasources.yaml 与库同步 (erp_test 存在)
-check "datasources.yaml has erp_test" \
-  "grep -q erp_test \"$WS_DIR/datasources.yaml\""
+# 6 datasources.yaml 与库同步 (tenant 10001 的 erp_test, id 带租户前缀)
+check "datasources.yaml has t10001_erp_test" \
+  "grep -q t10001_erp_test \"$WS_DIR/datasources.yaml\""
 
 # 7 审计有记录
 check "audit non-empty" \

@@ -83,11 +83,11 @@ func TestSyncDatasources(t *testing.T) {
 	d, _ := NewDeployer(filepath.Join(dir, "model"), dsFile)
 
 	entries := []DatasourceEntry{
-		{ID: "primary_db", Title: "Primary", Type: "postgres", Config: &ConnectionConfig{
+		{TenantID: 10001, Name: "primary_db", Title: "Primary", Type: "postgres", Config: &ConnectionConfig{
 			Host: "10.0.0.1", Port: 5432, Database: "app", Username: "reader", Password: "secret",
 			Extra: map[string]interface{}{"sslmode": "require"},
 		}},
-		{ID: "analytics", Title: "Analytics", Type: "clickhouse", Config: &ConnectionConfig{
+		{TenantID: 10001, Name: "analytics", Title: "Analytics", Type: "clickhouse", Config: &ConnectionConfig{
 			Host: "10.0.0.2", Port: 8123, Database: "events", Username: "analyst",
 		}},
 	}
@@ -102,7 +102,7 @@ func TestSyncDatasources(t *testing.T) {
 	if len(doc.Datasources) != 2 {
 		t.Fatalf("expected 2 datasources, got %d", len(doc.Datasources))
 	}
-	if doc.Datasources[0]["id"] != "primary_db" || doc.Datasources[0]["type"] != "postgres" {
+	if doc.Datasources[0]["id"] != "t10001_primary_db" || doc.Datasources[0]["type"] != "postgres" {
 		t.Errorf("first entry wrong: %+v", doc.Datasources[0])
 	}
 	if doc.Datasources[0]["password"] != "secret" {
@@ -128,7 +128,7 @@ func TestSyncDatasourcesRejectsBadExtraKey(t *testing.T) {
 	dir := t.TempDir()
 	d, _ := NewDeployer(filepath.Join(dir, "model"), filepath.Join(dir, "ds.yaml"))
 	entries := []DatasourceEntry{
-		{ID: "db1", Type: "mysql", Config: &ConnectionConfig{
+		{TenantID: 7, Name: "db1", Type: "mysql", Config: &ConnectionConfig{
 			Extra: map[string]interface{}{"bad key!": "value"},
 		}},
 	}
@@ -159,5 +159,55 @@ func TestAtomicWrite(t *testing.T) {
 	matches, _ := filepath.Glob(filepath.Join(dir, ".semantic-*"))
 	if len(matches) > 0 {
 		t.Errorf("temp files left behind: %v", matches)
+	}
+}
+
+// datasources.yaml is shared by every workspace, so two tenants owning a
+// connection with the same slug must not produce duplicate ids (Cube rejects
+// the whole schema with "Duplicate datasource ID").
+func TestSyncDatasourcesNamespacesTenants(t *testing.T) {
+	dir := t.TempDir()
+	dsFile := filepath.Join(dir, "datasources.yaml")
+	d, _ := NewDeployer(filepath.Join(dir, "model"), dsFile)
+
+	entries := []DatasourceEntry{
+		{TenantID: 10001, Name: "scp", Title: "SCP", Type: "mysql", Config: &ConnectionConfig{
+			Host: "10.0.0.1", Port: 3306, Database: "a", Username: "u",
+		}},
+		{TenantID: 10002, Name: "scp", Title: "SCP", Type: "mysql", Config: &ConnectionConfig{
+			Host: "10.0.0.1", Port: 3306, Database: "a", Username: "u",
+		}},
+	}
+	if err := d.SyncDatasources(entries); err != nil {
+		t.Fatalf("SyncDatasources: %v", err)
+	}
+	data, _ := os.ReadFile(dsFile)
+	var doc datasourcesDoc
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(doc.Datasources) != 2 {
+		t.Fatalf("expected 2 datasources, got %d", len(doc.Datasources))
+	}
+	if got, want := doc.Datasources[0]["id"], DatasourceID(10001, "scp"); got != want {
+		t.Errorf("first id = %v, want %v", got, want)
+	}
+	if got, want := doc.Datasources[1]["id"], DatasourceID(10002, "scp"); got != want {
+		t.Errorf("second id = %v, want %v", got, want)
+	}
+	if doc.Datasources[0]["id"] == doc.Datasources[1]["id"] {
+		t.Errorf("ids collide: %v", doc.Datasources[0]["id"])
+	}
+}
+
+func TestSyncDatasourcesRejectsDuplicateIDs(t *testing.T) {
+	dir := t.TempDir()
+	d, _ := NewDeployer(filepath.Join(dir, "model"), filepath.Join(dir, "ds.yaml"))
+	entries := []DatasourceEntry{
+		{TenantID: 7, Name: "db1", Type: "mysql"},
+		{TenantID: 7, Name: "db1", Type: "mysql"},
+	}
+	if err := d.SyncDatasources(entries); err == nil {
+		t.Error("duplicate datasource ids must be rejected, not written")
 	}
 }

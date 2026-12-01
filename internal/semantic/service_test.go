@@ -201,9 +201,9 @@ func TestPublishFullFlowForcesOverridesAndSnapshots(t *testing.T) {
 	// Publish re-reads the row; reload to observe persisted state.
 	reloaded, err := e.GetModel(ctx, 7, m.ID)
 	require.NoError(t, err)
-	// data_source was force-overridden with the bound connection slug
-	// (a contributor must not be able to point at another database).
-	assert.Contains(t, reloaded.PublishedYAML, "data_source: sales_db")
+	// data_source was force-overridden with the bound connection's namespaced
+	// id (a contributor must not be able to point at another database).
+	assert.Contains(t, reloaded.PublishedYAML, "data_source: t7_sales_db")
 	assert.NotContains(t, reloaded.PublishedYAML, "some_other_tenant_db")
 	// access_policy was injected with the default-deny rule.
 	assert.Contains(t, reloaded.PublishedYAML, "access_policy")
@@ -235,7 +235,9 @@ func TestUnpublishWaitsUntilCubeStopsServing(t *testing.T) {
 	// the schema. Unpublish must fail closed rather than mark the DB draft.
 	err = e.Unpublish(ctx, "u1", 7, m.ID)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unpublish poll timeout")
+	// Any fail-closed error is acceptable here; the inner text depends on
+	// whether the poll deadline or the wrapping context wins the race.
+	assert.Contains(t, err.Error(), "unpublish not confirmed")
 
 	reloaded, err := e.GetModel(ctx, 7, m.ID)
 	require.NoError(t, err)
@@ -318,7 +320,7 @@ func TestRollbackRestoresGroupsAndVisibility(t *testing.T) {
 	// Groups and member-level visibility must be restored, not just the YAML.
 	assert.Equal(t, []string{"sales"}, StringList(rolled.AllowedGroups))
 	assert.JSONEq(t, `{"sales":["count"]}`, string(rolled.MemberVisibility))
-	assert.Contains(t, rolled.PublishedYAML, "data_source: sales_db")
+	assert.Contains(t, rolled.PublishedYAML, "data_source: t7_sales_db")
 }
 
 func TestUpdateModelOptimisticLockConflict(t *testing.T) {
@@ -625,4 +627,48 @@ func TestDraftCubeConnectionFailureIsInvalid(t *testing.T) {
 	_, err = e.ListTables(ctx, 7, conns[0].ID)
 	require.Error(t, err)
 	require.ErrorIs(t, err, ErrInvalid, "连接失败必须是 400 可行动错误,不是 500")
+}
+
+// Snapshots written before datasource ids were tenant-namespaced carry the
+// bare slug. ReconcileDeployedFiles must rewrite both the DB snapshot and the
+// deployed file so the next Cube compile does not hit "Duplicate datasource
+// ID" when another tenant owns the same slug.
+func TestReconcileMigratesLegacyDataSourceIDs(t *testing.T) {
+	e, _ := newTestEngine(t)
+	ctx := context.Background()
+	m := seedConnectionAndModel(t, e, 7, testDraftYAML, nil, "")
+
+	legacyDatasources := `datasources:
+  - id: sales_db
+    title: Sales DB
+    type: postgres
+    host: 127.0.0.1
+    port: 5432
+    database: sales
+    user: ro
+    password: pw
+`
+	require.NoError(t, os.WriteFile(e.cfg.DatasourcesFile, []byte(legacyDatasources), 0o600))
+
+	legacy := strings.Replace(testDraftYAML, "some_other_tenant_db", "sales_db", 1)
+	m.Status = ModelStatusPublished
+	m.PublishedYAML = legacy
+	require.NoError(t, e.repo.SaveModel(ctx, m))
+
+	require.NoError(t, e.ReconcileDeployedFiles(ctx))
+
+	reloaded, err := e.GetModel(ctx, 7, m.ID)
+	require.NoError(t, err)
+	assert.Contains(t, reloaded.PublishedYAML, "data_source: t7_sales_db")
+	assert.NotContains(t, reloaded.PublishedYAML, "data_source: sales_db")
+
+	path := filepath.Join(e.cfg.ModelDir, "auto", "t7_orders.yaml")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "data_source: t7_sales_db")
+
+	datasources, err := os.ReadFile(e.cfg.DatasourcesFile)
+	require.NoError(t, err)
+	assert.Contains(t, string(datasources), "id: t7_sales_db")
+	assert.NotContains(t, string(datasources), "id: sales_db")
 }

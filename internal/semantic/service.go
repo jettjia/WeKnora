@@ -457,7 +457,8 @@ func (e *Engine) syncDatasources(ctx context.Context) error {
 	entries := make([]DatasourceEntry, 0, len(conns))
 	for _, c := range conns {
 		entries = append(entries, DatasourceEntry{
-			ID: c.Name, Title: c.Title, Type: c.Type, Config: decryptConfig(c),
+			TenantID: c.TenantID, Name: c.Name,
+			Title: c.Title, Type: c.Type, Config: decryptConfig(c),
 		})
 	}
 	return e.deployer.SyncDatasources(entries)
@@ -522,7 +523,7 @@ func (e *Engine) DraftCube(ctx context.Context, tenant uint64, id, schema, table
 	if err != nil {
 		return "", err
 	}
-	doc, err := BuildDraftCube(conn.Name, TableSchema{Schema: schema, Name: table, Columns: cols})
+	doc, err := BuildDraftCube(DatasourceID(tenant, conn.Name), TableSchema{Schema: schema, Name: table, Columns: cols})
 	if err != nil {
 		return "", err
 	}
@@ -756,7 +757,7 @@ func (e *Engine) Publish(
 		e.markPublishFailed(ctx, m, err.Error())
 		return nil, invalidInput("%v", err)
 	}
-	// Force-override data_source with the bound connection slug.
+	// Force-override data_source with the bound connection's namespaced id.
 	// Prevents a contributor from writing another tenant's connection slug
 	// in YAML to query cross-tenant databases.
 	boundConn, err := e.repo.FindConnection(ctx, tenant, m.ConnectionID)
@@ -769,8 +770,8 @@ func (e *Engine) Publish(
 	}
 	switch kind {
 	case ModelKindCube:
-		// Force data_source to the bound connection slug.
-		doc.Cubes[0].DataSource = boundConn.Name
+		// Force data_source to the bound connection's namespaced id.
+		doc.Cubes[0].DataSource = DatasourceID(m.TenantID, boundConn.Name)
 		// Force-inject access_policy with member-level visibility if configured.
 		groups := StringList(m.AllowedGroups)
 		vis := parseMemberVisibility(m.MemberVisibility)
@@ -962,7 +963,17 @@ func (e *Engine) Rollback(
 // which fails Cube's compile with "duplicate cube name" for every caller).
 // Files without a prefixed twin are left alone — a publish_failed model's
 // file can still be referenced by joins in other published models.
+//
+// It also upgrades snapshots written before datasource ids were namespaced:
+// those carry the bare per-tenant slug, which collides across tenants in the
+// shared datasources.yaml.
 func (e *Engine) ReconcileDeployedFiles(ctx context.Context) error {
+	// Rebuild datasources.yaml from the DB first. This upgrades installations
+	// whose file still contains bare tenant-local slugs before model files are
+	// rewritten to reference tenant-namespaced ids.
+	if err := e.syncDatasources(ctx); err != nil {
+		return fmt.Errorf("sync datasources during reconcile: %w", err)
+	}
 	models, err := e.repo.ListPublishedModelsAllTenants(ctx)
 	if err != nil {
 		return err
@@ -972,12 +983,51 @@ func (e *Engine) ReconcileDeployedFiles(ctx context.Context) error {
 		if m.PublishedYAML == "" {
 			continue // nothing to deploy from; cannot reconcile this model
 		}
-		if err := e.deployer.PublishModel(m.TenantID, m.Name, m.PublishedYAML); err != nil {
+		yamlText, err := e.migratePublishedDataSource(ctx, m)
+		if err != nil {
+			logger.Warnf(ctx, "[semantic] datasource id migration for model %s failed: %v", m.Name, err)
+		}
+		if err := e.deployer.PublishModel(m.TenantID, m.Name, yamlText); err != nil {
 			return fmt.Errorf("redeploy model %s: %w", m.Name, err)
 		}
 		legacyTwins[m.Name+".yaml"] = true
 	}
 	return e.deployer.CleanupLegacyAutoFiles(legacyTwins)
+}
+
+// migratePublishedDataSource rewrites a published cube's data_source to the
+// tenant-namespaced id and persists the snapshot when it changed. Older
+// releases wrote the bare per-tenant connection slug; two tenants sharing a
+// slug then caused Cube's global compile to fail with "Duplicate datasource
+// ID". Views carry no data_source and snapshots whose value is not this
+// connection's legacy slug are left untouched (the next publish force-
+// overrides them).
+func (e *Engine) migratePublishedDataSource(ctx context.Context, m *SemanticModel) (string, error) {
+	doc, err := ParseModelYAML(m.PublishedYAML)
+	if err != nil || len(doc.Cubes) == 0 {
+		return m.PublishedYAML, nil
+	}
+	conn, err := e.repo.FindConnection(ctx, m.TenantID, m.ConnectionID)
+	if err != nil {
+		return m.PublishedYAML, nil
+	}
+	want := DatasourceID(m.TenantID, conn.Name)
+	if doc.Cubes[0].DataSource == want {
+		return m.PublishedYAML, nil
+	}
+	if doc.Cubes[0].DataSource != conn.Name {
+		return m.PublishedYAML, nil
+	}
+	doc.Cubes[0].DataSource = want
+	out, err := GenerateModelYAML(doc)
+	if err != nil {
+		return m.PublishedYAML, err
+	}
+	m.PublishedYAML = out
+	if err := e.repo.SaveModel(ctx, m); err != nil {
+		return out, err
+	}
+	return out, nil
 }
 
 // ---- query paths (preview + agent tools) ----

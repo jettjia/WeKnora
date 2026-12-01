@@ -27,11 +27,14 @@ func TestPublishForcesDataSourceOverride(t *testing.T) {
 	}
 
 	// Simulate the override logic (same as in Publish)
-	boundSlug := "primary_db"
-	doc.Cubes[0].DataSource = boundSlug
+	boundID := DatasourceID(10001, "primary_db")
+	doc.Cubes[0].DataSource = boundID
 
-	if doc.Cubes[0].DataSource != boundSlug {
-		t.Errorf("data_source should be overridden to %q, got %q", boundSlug, doc.Cubes[0].DataSource)
+	if doc.Cubes[0].DataSource != boundID {
+		t.Errorf("data_source should be overridden to %q, got %q", boundID, doc.Cubes[0].DataSource)
+	}
+	if doc.Cubes[0].DataSource == "other_tenant_db" {
+		t.Error("foreign data_source must never survive publish")
 	}
 }
 
