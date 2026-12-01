@@ -458,3 +458,30 @@ Thanks to everyone who has contributed:
 ## License
 
 This project is licensed under the [MIT License](./LICENSE). You are free to use, modify, and distribute the code with proper attribution.
+
+## Personal repository and AI-agent workflow
+
+This working copy uses three remotes:
+
+- `upstream` → `git@github.com:Tencent/WeKnora.git`
+- `origin` → `git@github.com:jettjia/WeKnora.git`
+- `private` → `git@github.com:jettjia/X-WeKnora.git`
+
+The **private** remote is the delivery target for customer-related work. Feature branches are pushed with:
+
+```bash
+git push private feat/ontology-evolution
+```
+
+For release and customer fixes:
+
+- keep the tag pattern aligned with the current release line, for example `v0.9.1.x`
+- create a hotfix branch from the release tag when fixing a delivered customer version
+- push the fix branch and tag to `private`, not to `upstream`
+
+AI-agent collaboration notes:
+
+- the active repository is `WeKnora`; work in this checkout, not the surrounding `bkn` directory
+- never commit credentials, API keys, or test passwords
+- code and tests are the responsibility of the AI agent; image building and customer delivery are handled separately by the repository owner
+- before handing over code changes, run the focused unit tests and, for affected UI flows, the real-browser E2E suite under `frontend/e2e/equipment-maintenance/`
