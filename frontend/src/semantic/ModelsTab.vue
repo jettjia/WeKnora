@@ -194,7 +194,7 @@ import {
   type SemanticModel,
   type TableRef, shareModel, unshareModel, listModelShares } from './api'
 import { listMyOrganizations } from '@/api/organization'
-import { isValidModelSlug } from './modelSlug'
+import { isReservedModelSlug, isValidModelSlug } from './modelSlug'
 import ShareModelDialog from './ShareModelDialog.vue'
 import ModelEditor from './ModelEditor.vue'
 import PublishNoteDialog from './PublishNoteDialog.vue'
@@ -390,6 +390,11 @@ async function create() {
   }
   const wanted = createForm.value.name.trim()
   createNameError.value = ''
+  if (wanted && isReservedModelSlug(wanted)) {
+    createNameError.value = t('semantic.model.createNameReserved')
+    MessagePlugin.warning(createNameError.value)
+    return
+  }
   if (wanted && !isValidModelSlug(wanted)) {
     createNameError.value = t('semantic.model.createNameInvalid')
     MessagePlugin.warning(createNameError.value)

@@ -28,7 +28,8 @@
               <p class="desc">{{ t('semantic.model.nameHint') }}</p>
             </div>
             <div class="setting-control">
-              <t-input v-model="form.name" :disabled="!canEdit || isPublished" @change="syncNameToDoc" />
+              <t-input v-model="form.name" :status="modelNameError ? 'error' : undefined" :disabled="!canEdit || isPublished" @change="syncNameToDoc" />
+              <div v-if="modelNameError" class="model-id-error">{{ modelNameError }}</div>
             </div>
           </div>
           <div class="setting-row">
@@ -268,7 +269,7 @@ import {
   type SemanticModel
 } from './api'
 import { columnsToDimensions, parseSourceTable } from './draftFields'
-import { isValidModelSlug } from './modelSlug'
+import { isReservedModelSlug, isValidModelSlug } from './modelSlug'
 
 interface MemberRow {
   _rowKey: number
@@ -387,6 +388,14 @@ const statusLabel = computed(() => {
   if (s === 'published') return t('semantic.model.statusPublished')
   if (s === 'publish_failed') return t('semantic.model.statusFailed')
   return t('semantic.model.statusDraft')
+})
+
+const modelNameError = computed(() => {
+  const name = (form.value.name || '').trim()
+  if (!name || isPublished.value) return ''
+  if (isReservedModelSlug(name)) return t('semantic.model.createNameReserved')
+  if (!isValidModelSlug(name)) return t('semantic.model.createNameInvalid')
+  return ''
 })
 
 const dimensionRows = ref<MemberRow[]>([])
@@ -600,6 +609,11 @@ async function save(): Promise<SemanticModel | null> {
   saving.value = true
   saveError.value = ''
   try {
+    if (modelNameError.value) {
+      currentSection.value = 'basic'
+      saveError.value = modelNameError.value
+      return null
+    }
     const invalidMember = [...dimensionRows.value, ...measureRows.value].find(row => !isValidModelSlug(row.name))
     if (invalidMember) {
       currentSection.value = dimensionRows.value.includes(invalidMember) ? 'dimensions' : 'measures'
@@ -646,7 +660,9 @@ async function publish(note: string) {
     model.value = { ...model.value!, status: 'published', version: resp.version }
     emit('published')
   } catch (e: any) {
-    saveError.value = t('semantic.model.publishFail', { err: e?.message || t('semantic.operationFailed') })
+    const message = t('semantic.model.publishFail', { err: e?.message || t('semantic.operationFailed') })
+    saveError.value = message
+    MessagePlugin.error(message)
     emit('published')
   } finally {
     publishing.value = false
@@ -878,6 +894,13 @@ async function runPreview() {
 
 .preview-hint.denied {
   color: var(--td-error-color);
+}
+
+.model-id-error {
+  margin-top: 6px;
+  color: var(--td-error-color);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .editor-error {

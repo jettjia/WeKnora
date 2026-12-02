@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { isValidModelSlug } from './modelSlug'
+import { isReservedModelSlug, isValidModelSlug } from './modelSlug'
 
 test('model slugs reject Chinese and unsafe publication ids', () => {
   assert.equal(isValidModelSlug('sales_order'), true)
@@ -10,6 +10,13 @@ test('model slugs reject Chinese and unsafe publication ids', () => {
   assert.equal(isValidModelSlug('1_sales'), false)
   assert.equal(isValidModelSlug('sales-order'), false)
   assert.equal(isValidModelSlug(''), false)
+})
+
+test('model slugs reserve the global tenant namespace prefix', () => {
+  assert.equal(isReservedModelSlug('t1_orders'), true)
+  assert.equal(isReservedModelSlug('t100001_orders'), true)
+  assert.equal(isReservedModelSlug('t_orders'), false)
+  assert.equal(isReservedModelSlug('orders'), false)
 })
 
 import { readFileSync } from 'node:fs'
@@ -26,6 +33,7 @@ test('create dialog separates Chinese display title from English model slug', ()
   assert.match(source, /isValidModelSlug/)
   assert.match(source, /createFailed/)
   assert.match(source, /createNameDuplicate/)
+  assert.match(source, /createNameReserved/)
   assert.match(source, /models\.value\.some\(model => model\.name === wanted\)/)
   assert.match(source, /@published="reloadAfterPublish"/)
   assert.match(source, /async function reloadAfterPublish/)
@@ -44,5 +52,7 @@ test('dimension editor explains primary-key trade-offs and exposes real save err
   assert.match(source, /saveFailed/)
   assert.match(source, /memberNameInvalid/)
   assert.match(source, /isValidModelSlug\(row\.name\)/)
+  assert.match(source, /modelNameError/)
+  assert.match(source, /MessagePlugin\.error\(message\)/)
   assert.match(source, /e\?\.message \|\| t\('semantic\.operationFailed'\)/)
 })
