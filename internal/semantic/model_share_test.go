@@ -52,7 +52,7 @@ func TestShareModelLifecycle(t *testing.T) {
 
 	m := seedConnectionAndModel(t, e, 1, testDraftYAML, []string{"sales"}, "")
 	seedShareTopology(t, e, m)
-	fake.setMeasures(m.Name, 1)
+	fake.setMeasures(CubeName(1, m.Name), 1)
 
 	// 发布后才能共享
 	_, err := e.Publish(ctx, "u1", 1, m.ID, "test")
@@ -82,14 +82,18 @@ func TestShareModelLifecycle(t *testing.T) {
 	// ④ meta 可见性: 空间 2 用户可见共享模型 (数据组未授权也能看 — 共享即开放);
 	//    空间 3 用户不可见。u2/u3 属于空间 2/3 (seedTenantTopology 里 u1→1)。
 	//    这里直接验证过滤逻辑: 用合成组构造 allowed 集合。
-	meta := &cubeclient.MetaResponse{Cubes: []cubeclient.MetaCube{{Name: m.Name}}}
-	meta.Cubes = append(meta.Cubes, cubeclient.MetaCube{Name: "other_tenant_model"})
+	sharedCube := CubeName(1, m.Name)
+	ownCube := CubeName(2, "other_tenant_model")
+	meta := &cubeclient.MetaResponse{Cubes: []cubeclient.MetaCube{{Name: sharedCube}}}
+	meta.Cubes = append(meta.Cubes, cubeclient.MetaCube{Name: ownCube})
 	// 空间 2 视角: allowed = {org-shared:org-1} → 仅共享的模型可见
-	filtered := e.FilterMetaForUserWithGroups(ctx, meta, map[string]bool{OrgSharedGroup("org-1"): true})
+	filtered := e.FilterMetaForUserWithGroups(ctx, 2, meta, map[string]bool{OrgSharedGroup("org-1"): true})
 	require.Len(t, filtered.Cubes, 1)
-	assert.Equal(t, m.Name, filtered.Cubes[0].Name)
+	assert.Equal(t, sharedCube, filtered.Cubes[0].Name)
 	// 空间 3 视角: allowed 不含 org-shared:org-1 → 共享模型不可见
-	filtered = e.FilterMetaForUserWithGroups(ctx, meta, map[string]bool{})
+	meta = &cubeclient.MetaResponse{Cubes: []cubeclient.MetaCube{{Name: sharedCube}}}
+	meta.Cubes = append(meta.Cubes, cubeclient.MetaCube{Name: ownCube})
+	filtered = e.FilterMetaForUserWithGroups(ctx, 2, meta, map[string]bool{})
 	assert.Empty(t, filtered.Cubes)
 
 	// ⑤ 取消共享 → 规则移除

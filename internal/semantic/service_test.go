@@ -192,7 +192,7 @@ func TestPublishFullFlowForcesOverridesAndSnapshots(t *testing.T) {
 	ctx := context.Background()
 	m := seedConnectionAndModel(t, e, 7, testDraftYAML, []string{"sales"}, "")
 
-	f.setMeasures("orders", 1)
+	f.setMeasures(CubeName(7, "orders"), 1)
 	res, err := e.Publish(ctx, "u1", 7, m.ID, "first release")
 	require.NoError(t, err)
 	assert.Equal(t, 1, res.Version)
@@ -227,7 +227,7 @@ func TestUnpublishWaitsUntilCubeStopsServing(t *testing.T) {
 	ctx := context.Background()
 	m := seedConnectionAndModel(t, e, 7, testDraftYAML, nil, "")
 
-	f.setMeasures("orders", 1)
+	f.setMeasures(CubeName(7, "orders"), 1)
 	_, err := e.Publish(ctx, "u1", 7, m.ID, "publish")
 	require.NoError(t, err)
 
@@ -244,7 +244,7 @@ func TestUnpublishWaitsUntilCubeStopsServing(t *testing.T) {
 	assert.Equal(t, ModelStatusPublished, reloaded.Status)
 	assert.NotEmpty(t, reloaded.PublishedYAML)
 
-	f.deleteModel("orders")
+	f.deleteModel(CubeName(7, "orders"))
 	require.NoError(t, e.Unpublish(ctx, "u1", 7, m.ID))
 	reloaded, err = e.GetModel(ctx, 7, m.ID)
 	require.NoError(t, err)
@@ -281,12 +281,12 @@ func TestRollbackRestoresGroupsAndVisibility(t *testing.T) {
 	ctx := context.Background()
 	m := seedConnectionAndModel(t, e, 7, testDraftYAML, []string{"sales"}, `{"sales":["count"]}`)
 
-	f.setMeasures("orders", 1)
+	f.setMeasures(CubeName(7, "orders"), 1)
 	_, err := e.Publish(ctx, "u1", 7, m.ID, "v1")
 	require.NoError(t, err)
 
 	// v2: different groups and member visibility.
-	f.setMeasures("orders", 2)
+	f.setMeasures(CubeName(7, "orders"), 2)
 	_, err = e.UpdateModel(ctx, "u1", 7, m.ID, &SaveModelInput{
 		DraftYAML:        testDraftYAMLTwoMeasures,
 		AllowedGroups:    []string{"finance"},
@@ -303,7 +303,7 @@ func TestRollbackRestoresGroupsAndVisibility(t *testing.T) {
 
 	// The fake schema goes back to v1's shape, otherwise the rollback's
 	// compile verification would legitimately fail.
-	f.setMeasures("orders", 1)
+	f.setMeasures(CubeName(7, "orders"), 1)
 	versions, err := e.ListVersions(ctx, 7, m.ID)
 	require.NoError(t, err)
 	require.Len(t, versions, 2)
@@ -449,7 +449,7 @@ func TestAuditRecordsPublish(t *testing.T) {
 	e, f := newTestEngine(t)
 	ctx := context.Background()
 	m := seedConnectionAndModel(t, e, 7, testDraftYAML, nil, "")
-	f.setMeasures("orders", 1)
+	f.setMeasures(CubeName(7, "orders"), 1)
 	_, err := e.Publish(ctx, "u1", 7, m.ID, "")
 	require.NoError(t, err)
 
@@ -499,7 +499,7 @@ func TestReconcileDeployedFiles(t *testing.T) {
 
 	b, err := os.ReadFile(filepath.Join(auto, "t1_orders.yaml"))
 	require.NoError(t, err)
-	assert.Equal(t, "cubes:\n  - name: orders\n", string(b))
+	assert.Equal(t, "cubes:\n    - name: t1_orders\n", string(b))
 
 	_, err = os.Stat(filepath.Join(auto, "orders.yaml"))
 	assert.True(t, os.IsNotExist(err), "colliding legacy file should be removed")

@@ -141,7 +141,9 @@ CUBE_ENABLE 时, 智能体编排绑定语义模型后自动注册 (不走工具�
 
 ## 已知限制 (v1)
 
-- 多租户共享一个 Cube 实例时模型文件全局生效; v1 面向单组织自部署,
-  跨租户隔离 (per-tenant orchestrator 或多实例) 留二期
+- 多租户共享一个 Cube 实例时, Cube 模型名已按空间全局命名空间化:
+  工作区各自保存自己的模型名, 发布时在 Cube 里呈现 `t<空间ID>_<模型名>`,
+  两个空间同名的模型不会再互相冲突; 旧部署启动时 `ReconcileDeployedFiles`
+  会自动迁移既有 published YAML 和模型文件
 - view 类型与预聚合 (pre_aggregations) 通过 YAML 源码模式编辑, 表单暂不覆盖
 - 拖拽画布编辑器留二期

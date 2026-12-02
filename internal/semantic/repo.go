@@ -117,12 +117,31 @@ func (r *Repository) ListPublishedModelsAllTenants(ctx context.Context) ([]*Sema
 }
 
 // AllModelNames returns every non-deleted model name of the deployment
-// (any status). Publish-time join validation uses this: mutually-joined
-// model pairs must be publishable in any order — compile verification via
-// /v1/meta remains the authoritative check.
+// (any status). Pre-flight compile checks use it; joins must now be
+// validated tenant-locally (TenantModelNames) because generated Cube names
+// are tenant-scoped.
 func (r *Repository) AllModelNames(ctx context.Context, excludeID string) (map[string]bool, error) {
 	var names []string
 	q := r.db.WithContext(ctx).Model(&SemanticModel{}).Select("name").Where("deleted_at IS NULL")
+	if excludeID != "" {
+		q = q.Where("id <> ?", excludeID)
+	}
+	err := q.Pluck("name", &names).Error
+	out := make(map[string]bool, len(names))
+	for _, n := range names {
+		out[n] = true
+	}
+	return out, err
+}
+
+// TenantModelNames returns the model names one workspace can join to. Joining
+// across tenants would leak another workspace's model and make the generated
+// Cube name ambiguous, so validation is workspace-scoped.
+func (r *Repository) TenantModelNames(ctx context.Context, tenantID uint64, excludeID string) (map[string]bool, error) {
+	var names []string
+	q := r.db.WithContext(ctx).Model(&SemanticModel{}).
+		Select("name").
+		Where("tenant_id = ? AND deleted_at IS NULL", tenantID)
 	if excludeID != "" {
 		q = q.Where("id <> ?", excludeID)
 	}
@@ -366,19 +385,22 @@ func (r *Repository) OrgIDsForTenant(ctx context.Context, tenantID uint64) ([]st
 	return ids, err
 }
 
-// ShareExistsForOrgs reports whether the model (by cube name) is shared to
-// any of the given organizations.
-func (r *Repository) ShareExistsForOrgs(ctx context.Context, modelName string, orgIDs []string) (bool, error) {
+// ShareExistsForOrgs reports whether the concrete model is shared to any of
+// the given organizations. The model is identified by its unique ID: the
+// tenant-local model slug can repeat across workspaces, so a name-only query
+// could authorize one tenant's share for another tenant's model.
+func (r *Repository) ShareExistsForOrgs(ctx context.Context, modelID string, orgIDs []string) (bool, error) {
 	if len(orgIDs) == 0 {
 		return false, nil
 	}
 	var found bool
 	err := r.db.WithContext(ctx).Raw(
 		`SELECT EXISTS(
-			SELECT 1 FROM semantic_model_shares s
-			JOIN semantic_models sm ON sm.id = s.model_id
-			WHERE sm.name = ? AND s.organization_id IN ?)`,
-		modelName, orgIDs).Scan(&found).Error
+			SELECT 1
+			FROM semantic_models sm
+			JOIN semantic_model_shares s ON s.model_id = sm.id
+			WHERE sm.id = ? AND sm.deleted_at IS NULL AND s.organization_id IN ?)`,
+		modelID, orgIDs).Scan(&found).Error
 	return found, err
 }
 

@@ -572,12 +572,28 @@ type SaveModelInput struct {
 }
 
 // validateModelYAML parses + validates a draft against published model names.
-func (e *Engine) validateModelYAML(ctx context.Context, draftYAML string, selfName string) (*ModelDoc, error) {
+func (e *Engine) validateModelYAML(
+	ctx context.Context,
+	tenantID uint64,
+	draftYAML string,
+	selfName string,
+) (*ModelDoc, error) {
 	doc, err := ParseModelYAML(draftYAML)
 	if err != nil {
 		return nil, invalidInput("%v", err)
 	}
-	known, err := e.repo.AllModelNames(ctx, "")
+	identity, name, err := doc.Identity()
+	if err != nil {
+		return nil, err
+	}
+	if identity != ModelKindCube && identity != ModelKindView {
+		return nil, invalidInput("模型 YAML 必须且只能定义一个 cube 或 view")
+	}
+	if ReservedCubeName(name) {
+		return nil, invalidInput(
+			"模型名 %q 不可用：t<空间ID>_ 前缀是 Cube 全局命名空间，请换一个名称", name)
+	}
+	known, err := e.repo.TenantModelNames(ctx, tenantID, "")
 	if err != nil {
 		return nil, err
 	}
@@ -595,7 +611,7 @@ func (e *Engine) CreateModel(
 	tenant uint64,
 	in *SaveModelInput,
 ) (*SemanticModel, error) {
-	doc, err := e.validateModelYAML(ctx, in.DraftYAML, "")
+	doc, err := e.validateModelYAML(ctx, tenant, in.DraftYAML, "")
 	if err != nil {
 		return nil, err
 	}
@@ -656,7 +672,7 @@ func (e *Engine) UpdateModel(
 	if in.DraftYAML == "" {
 		in.DraftYAML = m.DraftYAML
 	}
-	doc, err := e.validateModelYAML(ctx, in.DraftYAML, m.Name)
+	doc, err := e.validateModelYAML(ctx, tenant, in.DraftYAML, m.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -775,7 +791,7 @@ func (e *Engine) Publish(
 	// join target validation: the target model just needs to exist (including
 	// unpublished ones) — interrelated model pairs must be publishable in any
 	// order; compile-time problems are caught later by post-publish /v1/meta polling
-	otherNames, err := e.repo.AllModelNames(ctx, m.ID)
+	otherNames, err := e.repo.TenantModelNames(ctx, tenant, m.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -794,6 +810,10 @@ func (e *Engine) Publish(
 	if idErr != nil {
 		return nil, idErr
 	}
+	if name != m.Name {
+		return nil, invalidInput("模型 YAML 中的模型名(%q)与模型(%q)不一致，请用编辑器重试", name, m.Name)
+	}
+	cubeName := CubeName(tenant, m.Name)
 	switch kind {
 	case ModelKindCube:
 		// Force data_source to the bound connection's namespaced id.
@@ -801,6 +821,7 @@ func (e *Engine) Publish(
 		// Force-inject access_policy with member-level visibility if configured.
 		groups := StringList(m.AllowedGroups)
 		vis := parseMemberVisibility(m.MemberVisibility)
+		vis = NamespaceMemberVisibility(vis, name, cubeName)
 		doc.Cubes[0].AccessPolicy = BuildPolicyWithVisibility(vis, groups)
 	case ModelKindView:
 		// Views also get forced access_policy (Cube member-level rules
@@ -808,6 +829,9 @@ func (e *Engine) Publish(
 		if len(doc.Views) > 0 {
 			doc.Views[0].Extra = setViewPolicy(doc.Views[0].Extra, BuildPolicy(StringList(m.AllowedGroups)))
 		}
+	}
+	if err := NamespaceModelDoc(doc, tenant); err != nil {
+		return nil, err
 	}
 	yamlText, err := GenerateModelYAML(doc)
 	if err != nil {
@@ -841,13 +865,13 @@ func (e *Engine) Publish(
 	}
 	verifyFn := func(meta *cubeclient.MetaResponse) bool {
 		for _, cb := range meta.Cubes {
-			if cb.Name == name {
+			if cb.Name == cubeName {
 				return len(cb.Measures) == expectedMeasures
 			}
 		}
 		return false
 	}
-	if err := e.client.WaitUntilCompiledVerify(pubCtx, name, verifyFn, e.cfg.PublishTimeout); err != nil {
+	if err := e.client.WaitUntilCompiledVerify(pubCtx, cubeName, verifyFn, e.cfg.PublishTimeout); err != nil {
 		_ = e.deployer.UnpublishModel(m.TenantID, name) // self-heal: do not serve a broken schema
 		e.markPublishFailed(ctx, m, err.Error())
 		return nil, err
@@ -929,7 +953,7 @@ func (e *Engine) Unpublish(ctx context.Context, userID string, tenant uint64, id
 		})
 		unpubCtx, cancel := context.WithTimeout(verifyCtx, e.cfg.PublishTimeout)
 		defer cancel()
-		if err := e.client.WaitUntilRemoved(unpubCtx, m.Name, e.cfg.PublishTimeout); err != nil {
+		if err := e.client.WaitUntilRemoved(unpubCtx, CubeName(m.TenantID, m.Name), e.cfg.PublishTimeout); err != nil {
 			return invalidInput("unpublish not confirmed: %v", err)
 		}
 	}
@@ -968,7 +992,19 @@ func (e *Engine) Rollback(
 	if !e.canManageModel(ctx, m, userID) {
 		return nil, &ConflictError{Msg: "只有模型创建者或管理员可以回滚该模型"}
 	}
-	m.DraftYAML = v.YAML
+	if doc, err := ParseModelYAML(v.YAML); err == nil {
+		if err := UnnamespaceModelDoc(doc, m.TenantID); err == nil {
+			if out, genErr := GenerateModelYAML(doc); genErr == nil {
+				m.DraftYAML = out
+			} else {
+				m.DraftYAML = v.YAML
+			}
+		} else {
+			m.DraftYAML = v.YAML
+		}
+	} else {
+		m.DraftYAML = v.YAML
+	}
 	m.AllowedGroups = v.AllowedGroups
 	m.MemberVisibility = v.MemberVisibility
 	if err := e.repo.SaveModel(ctx, m); err != nil {
@@ -990,9 +1026,11 @@ func (e *Engine) Rollback(
 // Files without a prefixed twin are left alone — a publish_failed model's
 // file can still be referenced by joins in other published models.
 //
-// It also upgrades snapshots written before datasource ids were namespaced:
-// those carry the bare per-tenant slug, which collides across tenants in the
-// shared datasources.yaml.
+// It also upgrades snapshots written before Cube names were namespaced:
+// legacy models use the tenant-local slug as Cube's global model name, so
+// two workspaces publishing "orders" produced two /v1/meta entries named
+// "orders" and failed the whole deployment's compile. Datasource ids get the
+// same one-time migration (they previously had the same cross-tenant bug).
 func (e *Engine) ReconcileDeployedFiles(ctx context.Context) error {
 	// Rebuild datasources.yaml from the DB first. This upgrades installations
 	// whose file still contains bare tenant-local slugs before model files are
@@ -1009,9 +1047,10 @@ func (e *Engine) ReconcileDeployedFiles(ctx context.Context) error {
 		if m.PublishedYAML == "" {
 			continue // nothing to deploy from; cannot reconcile this model
 		}
-		yamlText, err := e.migratePublishedDataSource(ctx, m)
+		yamlText, err := e.migratePublishedDoc(ctx, m)
 		if err != nil {
-			logger.Warnf(ctx, "[semantic] datasource id migration for model %s failed: %v", m.Name, err)
+			logger.Warnf(ctx, "[semantic] published model migration failed (model %s tenant %d): %v",
+				m.Name, m.TenantID, err)
 		}
 		if err := e.deployer.PublishModel(m.TenantID, m.Name, yamlText); err != nil {
 			return fmt.Errorf("redeploy model %s: %w", m.Name, err)
@@ -1028,26 +1067,46 @@ func (e *Engine) ReconcileDeployedFiles(ctx context.Context) error {
 // ID". Views carry no data_source and snapshots whose value is not this
 // connection's legacy slug are left untouched (the next publish force-
 // overrides them).
-func (e *Engine) migratePublishedDataSource(ctx context.Context, m *SemanticModel) (string, error) {
+func (e *Engine) migratePublishedDoc(ctx context.Context, m *SemanticModel) (string, error) {
 	doc, err := ParseModelYAML(m.PublishedYAML)
-	if err != nil || len(doc.Cubes) == 0 {
-		return m.PublishedYAML, nil
-	}
-	conn, err := e.repo.FindConnection(ctx, m.TenantID, m.ConnectionID)
 	if err != nil {
 		return m.PublishedYAML, nil
 	}
-	want := DatasourceID(m.TenantID, conn.Name)
-	if doc.Cubes[0].DataSource == want {
+	// A snapshot claiming another workspace's generated namespace cannot be
+	// safely auto-repaired; keep it out of Cube rather than double-name it.
+	identity := ""
+	if len(doc.Cubes) == 1 {
+		identity = doc.Cubes[0].Name
+	} else if len(doc.Views) == 1 {
+		identity = doc.Views[0].Name
+	}
+	if tenant, _, ok := SplitCubeName(identity); ok && tenant != m.TenantID {
+		return m.PublishedYAML, invalidInput(
+			"模型 %q (空间 %d) 的 Cube 名 %q 指向空间 %d，已跳过迁移",
+			m.Name, m.TenantID, identity, tenant)
+	}
+	if err := UnnamespaceModelDoc(doc, m.TenantID); err != nil {
 		return m.PublishedYAML, nil
 	}
-	if doc.Cubes[0].DataSource != conn.Name {
-		return m.PublishedYAML, nil
+	if err := NamespaceModelDoc(doc, m.TenantID); err != nil {
+		return m.PublishedYAML, err
 	}
-	doc.Cubes[0].DataSource = want
+	if len(doc.Cubes) > 0 && doc.Cubes[0].DataSource != "" {
+		conn, err := e.repo.FindConnection(ctx, m.TenantID, m.ConnectionID)
+		if err != nil {
+			return m.PublishedYAML, nil
+		}
+		want := DatasourceID(m.TenantID, conn.Name)
+		if doc.Cubes[0].DataSource == conn.Name || doc.Cubes[0].DataSource == want {
+			doc.Cubes[0].DataSource = want
+		}
+	}
 	out, err := GenerateModelYAML(doc)
 	if err != nil {
 		return m.PublishedYAML, err
+	}
+	if out == m.PublishedYAML {
+		return out, nil
 	}
 	m.PublishedYAML = out
 	if err := e.repo.SaveModel(ctx, m); err != nil {
@@ -1072,13 +1131,15 @@ func (e *Engine) MetaForUser(ctx context.Context, tenantID uint64, userID string
 	}
 	// filtering depends on the caller identity, so pass the uctx that
 	// carries the securityContext
-	return e.filterMetaForUser(uctx, tenantID, userID, meta), nil
+	filtered := e.filterMetaForUser(uctx, tenantID, userID, meta)
+	MapMetaForTenant(filtered, tenantID)
+	return filtered, nil
 }
 
 // filterMetaForUser drops models whose accessPolicy excludes the caller.
 func (e *Engine) filterMetaForUser(
 	ctx context.Context,
-	_ uint64, // tenantID: unused (identity from ctx)
+	tenantID uint64,
 	_ string, // userID: unused (identity from ctx)
 	meta *cubeclient.MetaResponse,
 ) *cubeclient.MetaResponse {
@@ -1087,15 +1148,38 @@ func (e *Engine) filterMetaForUser(
 	for _, g := range sec.Groups {
 		allowed[g] = true
 	}
-	return e.FilterMetaForUserWithGroups(ctx, meta, allowed)
+	return e.FilterMetaForUserWithGroups(ctx, tenantID, meta, allowed)
 }
 
 // FilterMetaForUserWithGroups is the testable core of filterMetaForUser:
-// visible = system admin ∨ 数据组命中 ∨ 共享给调用方所属组织的模型。
-func (e *Engine) FilterMetaForUserWithGroups(ctx context.Context, meta *cubeclient.MetaResponse, allowed map[string]bool) *cubeclient.MetaResponse {
+// visible = system admin ∨ own-workspace group hit ∨ shared to the caller's
+// organization. Models owned by another workspace are visible only through
+// that exact model's share row; the workspace-local slug alone is no longer
+// enough (two workspaces may both use "orders").
+func (e *Engine) FilterMetaForUserWithGroups(
+	ctx context.Context,
+	callerTenantID uint64,
+	meta *cubeclient.MetaResponse,
+	allowed map[string]bool,
+) *cubeclient.MetaResponse {
 	out := make([]cubeclient.MetaCube, 0, len(meta.Cubes))
 	for _, cb := range meta.Cubes {
-		if allowed[AdminGroup] || e.modelAllowsGroup(ctx, cb.Name, allowed) || e.modelSharedToCaller(ctx, cb.Name, allowed) {
+		ownerTenantID, slug, namespaced := SplitCubeName(cb.Name)
+		if !namespaced {
+			// Pre-namespace deployments keep the tenant-local slug; treat it
+			// as owned by the caller's workspace. Reconcile upgrades files
+			// before requests reach this branch in a normal boot.
+			ownerTenantID, slug = callerTenantID, cb.Name
+		}
+		if ownerTenantID != callerTenantID {
+			if allowed[AdminGroup] || e.modelSharedToCaller(ctx, ownerTenantID, slug, allowed) {
+				out = append(out, cb)
+			}
+			continue
+		}
+		if allowed[AdminGroup] ||
+			e.modelAllowsGroup(ctx, ownerTenantID, slug, allowed) ||
+			e.modelSharedToCaller(ctx, ownerTenantID, slug, allowed) {
 			out = append(out, cb)
 		}
 	}
@@ -1103,10 +1187,9 @@ func (e *Engine) FilterMetaForUserWithGroups(ctx context.Context, meta *cubeclie
 	return meta
 }
 
-// modelSharedToCaller reports whether the model was shared to an
-// organization the caller's workspace belongs to (synthetic groups in the
-// security context carry the org-shared:{orgID} names).
-func (e *Engine) modelSharedToCaller(ctx context.Context, modelName string, allowed map[string]bool) bool {
+// modelSharedToCaller reports whether the concrete model in the owning
+// workspace was shared to an organization the caller's workspace belongs to.
+func (e *Engine) modelSharedToCaller(ctx context.Context, ownerTenantID uint64, slug string, allowed map[string]bool) bool {
 	orgIDs := make([]string, 0, len(allowed))
 	for g := range allowed {
 		if orgID, ok := strings.CutPrefix(g, OrgSharedGroupPrefix); ok {
@@ -1116,7 +1199,11 @@ func (e *Engine) modelSharedToCaller(ctx context.Context, modelName string, allo
 	if len(orgIDs) == 0 {
 		return false
 	}
-	shared, err := e.repo.ShareExistsForOrgs(ctx, modelName, orgIDs)
+	m, err := e.repo.FindModelByName(ctx, ownerTenantID, slug)
+	if err != nil || m.Status != ModelStatusPublished {
+		return false
+	}
+	shared, err := e.repo.ShareExistsForOrgs(ctx, m.ID, orgIDs)
 	if err != nil {
 		logger.Warnf(ctx, "[semantic] share visibility check failed: %v", err)
 		return false
@@ -1125,10 +1212,10 @@ func (e *Engine) modelSharedToCaller(ctx context.Context, modelName string, allo
 }
 
 // modelAllowsGroup resolves a published model's group policy from the DB.
-func (e *Engine) modelAllowsGroup(ctx context.Context, modelName string, groups map[string]bool) bool {
+func (e *Engine) modelAllowsGroup(ctx context.Context, tenantID uint64, slug string, groups map[string]bool) bool {
 	var m SemanticModel
 	err := e.repo.db.WithContext(ctx).
-		Where("name = ? AND status = ?", modelName, ModelStatusPublished).
+		Where("tenant_id = ? AND name = ? AND status = ?", tenantID, slug, ModelStatusPublished).
 		First(&m).Error
 	if err != nil {
 		return false // unpublished names must not surface
@@ -1261,7 +1348,10 @@ func (e *Engine) Preview(
 	if err != nil {
 		return nil, err
 	}
-	resp, err := e.client.Load(uctx, q.toCubeQuery(e.cfg.MaxPreviewRows))
+	cubeQuery := TranslatePreviewQuery(q, map[string]string{
+		m.Name: CubeName(tenant, m.Name),
+	})
+	resp, err := e.client.Load(uctx, cubeQuery.toCubeQuery(e.cfg.MaxPreviewRows))
 	if err != nil {
 		return nil, err
 	}
@@ -1281,17 +1371,39 @@ func (e *Engine) QueryForUser(
 	if err != nil {
 		return nil, err
 	}
-	resp, err := e.client.Load(uctx, q.toCubeQuery(e.cfg.MaxPreviewRows))
+	cubeQuery, err := e.translateQueryForTenant(ctx, tenantID, q)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := e.client.Load(uctx, cubeQuery.toCubeQuery(e.cfg.MaxPreviewRows))
 	if err != nil {
 		return nil, err
 	}
 	e.audit(ctx, tenantID, userID, AuditModelQuery, "model:query",
 		map[string]interface{}{"rows": len(resp.Data), "measures": q.Measures, "dimensions": q.Dimensions})
 	// Attach the generated SQL for transparency (dry-run, no extra DB cost).
-	if sqlResp, sqlErr := e.client.SQL(uctx, q.toCubeQuery(e.cfg.MaxPreviewRows)); sqlErr == nil && len(sqlResp.SQL) > 0 { //nolint:lll // long but readable
+	if sqlResp, sqlErr := e.client.SQL(uctx, cubeQuery.toCubeQuery(e.cfg.MaxPreviewRows)); sqlErr == nil && len(sqlResp.SQL) > 0 { //nolint:lll // long but readable
 		resp.GeneratedSQL = sqlResp.SQL
 	}
 	return resp, nil
+}
+
+// translateQueryForTenant converts user-facing model prefixes ("orders.")
+// to the generated Cube prefixes ("t10001_orders."). Published models owned
+// by other workspaces and shared with this caller keep their generated names,
+// so they are left untouched.
+func (e *Engine) translateQueryForTenant(ctx context.Context, tenantID uint64, q *PreviewQuery) (*PreviewQuery, error) {
+	models, err := e.repo.ListModels(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	mapping := make(map[string]string, len(models))
+	for _, m := range models {
+		if m.Status == ModelStatusPublished {
+			mapping[m.Name] = CubeName(tenantID, m.Name)
+		}
+	}
+	return TranslatePreviewQuery(q, mapping), nil
 }
 
 // SQLForUser dry-runs a query under the caller's identity (agent tools).
@@ -1305,7 +1417,11 @@ func (e *Engine) SQLForUser(
 	if err != nil {
 		return nil, err
 	}
-	return e.client.SQL(uctx, q.toCubeQuery(e.cfg.MaxPreviewRows))
+	cubeQuery, err := e.translateQueryForTenant(ctx, tenantID, q)
+	if err != nil {
+		return nil, err
+	}
+	return e.client.SQL(uctx, cubeQuery.toCubeQuery(e.cfg.MaxPreviewRows))
 }
 
 // ---- data groups ----
