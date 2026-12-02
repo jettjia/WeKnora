@@ -396,6 +396,11 @@ async function create() {
     MessagePlugin.warning(createNameError.value)
     return
   }
+  if (wanted && models.value.some(model => model.name === wanted)) {
+    createNameError.value = t('semantic.model.createNameDuplicate', { name: wanted })
+    MessagePlugin.warning(createNameError.value)
+    return
+  }
   generating.value = true
   try {
     let draftYaml = ''
