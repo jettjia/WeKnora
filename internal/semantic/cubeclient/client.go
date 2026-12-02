@@ -75,7 +75,7 @@ func (c *Client) sign(secCtx SecurityContext) (string, error) {
 // do performs an authenticated request and decodes the JSON response.
 func (c *Client) do(ctx context.Context, _, path string, query url.Values, body any, out any) error {
 	if c.endpoint == "" {
-		return fmt.Errorf("cube not configured (CUBE_API_URL / CUBEJS_API_SECRET)")
+		return fmt.Errorf("Cube 服务未配置（缺少 CUBE_API_URL 或 CUBEJS_API_SECRET）")
 	}
 	var rdr io.Reader
 	if body != nil {
@@ -275,8 +275,7 @@ func (c *Client) WaitUntilCompiledVerify(
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("model %s compile poll timeout (%s); "+
-				"the model may have failed to update, check Cube logs", modelName, timeout)
+			return fmt.Errorf("模型 %s 发布后等待 Cube 编译超时（%s）；请检查字段定义、SQL、数据源连接和 Cube 日志", modelName, timeout)
 		}
 		select {
 		case <-ctx.Done():
@@ -306,7 +305,7 @@ func (c *Client) WaitUntilRemoved(ctx context.Context, modelName string, timeout
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("model %s unpublish poll timeout (%s); Cube still serves a stale schema", modelName, timeout)
+			return fmt.Errorf("模型 %s 下线后等待 Cube 生效超时（%s）；Cube 仍在提供旧结构", modelName, timeout)
 		}
 		select {
 		case <-ctx.Done():

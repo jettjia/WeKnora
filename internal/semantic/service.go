@@ -333,7 +333,7 @@ func (e *Engine) DeleteConnection(ctx context.Context, userID string, tenant uin
 		return err
 	}
 	if n > 0 {
-		return &ConflictError{Msg: fmt.Sprintf("connection is still referenced by %d model(s); delete or re-point those models first", n)}
+		return &ConflictError{Msg: fmt.Sprintf("数据源仍被 %d 个模型引用；请先删除这些模型或改用其他数据源", n)}
 	}
 	if err := e.repo.DeleteConnection(ctx, conn); err != nil {
 		return err
@@ -356,6 +356,28 @@ func (e *Engine) GetConnection(ctx context.Context, tenant uint64, id string) (*
 	return e.repo.FindConnection(ctx, tenant, id)
 }
 
+// connectionFailureMessage turns a driver-level dial/auth error into a
+// user-actionable sentence while keeping the technical detail for diagnosis.
+func connectionFailureMessage(err error) string {
+	seen := map[string]bool{}
+	parts := make([]string, 0, 2)
+	for _, line := range strings.Split(err.Error(), "\n") {
+		line = strings.TrimSpace(line)
+		line = strings.TrimPrefix(line, "连接失败:")
+		line = strings.TrimPrefix(line, "连接失败：")
+		line = strings.TrimSpace(line)
+		if line == "" || seen[line] {
+			continue
+		}
+		seen[line] = true
+		parts = append(parts, line)
+	}
+	if len(parts) == 0 {
+		parts = []string{err.Error()}
+	}
+	return fmt.Sprintf("连接失败，请检查主机、端口、账号密码和网络可达性：%s", strings.Join(parts, "；"))
+}
+
 // TestConnectionRaw tests a not-yet-saved config straight from the request.
 func (e *Engine) TestConnectionRaw(ctx context.Context, in *ConnectionInput) (map[string]interface{}, error) {
 	cfg := in.toConfig()
@@ -363,15 +385,15 @@ func (e *Engine) TestConnectionRaw(ctx context.Context, in *ConnectionInput) (ma
 		return nil, invalidInput("数据库类型不能为空")
 	}
 	if _, ok := dbinspector.Get(in.Type); !ok {
-		return nil, fmt.Errorf("type %s does not support guided connection testing; "+
-			"for passthrough types, save it and verify through the publish flow", in.Type)
+		return nil, fmt.Errorf("数据库类型 %s 不支持引导式连接测试；透传类型请先保存，再通过发布流程验证连接", in.Type)
 	}
 	latency, err := dbinspector.TestConnection(ctx, in.Type, cfg)
 	result := map[string]interface{}{"latency_ms": latency}
 	if err != nil {
+		msg := connectionFailureMessage(err)
 		result["ok"] = false
-		result["error"] = err.Error()
-		return result, err
+		result["error"] = msg
+		return result, invalidInput("%s", msg)
 	}
 	result["ok"] = true
 	return result, nil
@@ -391,7 +413,7 @@ func (e *Engine) TestConnectionDraft(
 		return nil, err
 	}
 	if _, ok := dbinspector.Get(conn.Type); !ok {
-		return nil, fmt.Errorf("type %s does not support guided connection testing", conn.Type)
+		return nil, fmt.Errorf("数据库类型 %s 不支持引导式连接测试", conn.Type)
 	}
 	cfg := decryptConfig(conn)
 	if in.Host != "" {
@@ -415,9 +437,10 @@ func (e *Engine) TestConnectionDraft(
 	latency, testErr := dbinspector.TestConnection(ctx, conn.Type, cfg)
 	result := map[string]interface{}{"latency_ms": latency}
 	if testErr != nil {
+		msg := connectionFailureMessage(testErr)
 		result["ok"] = false
-		result["error"] = testErr.Error()
-		return result, testErr
+		result["error"] = msg
+		return result, invalidInput("%s", msg)
 	}
 	result["ok"] = true
 	return result, nil
@@ -432,9 +455,12 @@ func (e *Engine) TestConnectionByID(ctx context.Context, tenant uint64, id strin
 	cfg := decryptConfig(conn)
 	latency, testErr := dbinspector.TestConnection(ctx, conn.Type, cfg)
 	result := map[string]interface{}{"latency_ms": latency}
+	var userErr error
 	if testErr != nil {
+		msg := connectionFailureMessage(testErr)
 		result["ok"] = false
-		result["error"] = testErr.Error()
+		result["error"] = msg
+		userErr = invalidInput("%s", msg)
 		conn.Status = "error"
 	} else {
 		result["ok"] = true
@@ -445,7 +471,7 @@ func (e *Engine) TestConnectionByID(ctx context.Context, tenant uint64, id strin
 	if err := e.repo.SaveConnection(ctx, conn); err != nil {
 		return result, err
 	}
-	return result, testErr
+	return result, userErr
 }
 
 // syncDatasources rewrites datasources.yaml from all stored connections.
@@ -476,7 +502,7 @@ func (e *Engine) ListTables(ctx context.Context, tenant uint64, id string) ([]db
 	}
 	tables, err := dbinspector.ListTables(ctx, conn.Type, decryptConfig(conn))
 	if err != nil {
-		return nil, invalidInput("%v", err)
+		return nil, invalidInput("读取表清单失败，请检查数据源连接、账号权限和网络可达性：%v", err)
 	}
 	return tables, nil
 }
@@ -493,7 +519,7 @@ func (e *Engine) ListColumns(
 	}
 	cols, err := dbinspector.ListColumns(ctx, conn.Type, decryptConfig(conn), schema, table)
 	if err != nil {
-		return nil, invalidInput("%v", err)
+		return nil, invalidInput("读取表结构失败，请检查数据源连接和表名：%v", err)
 	}
 	return cols, nil
 }
@@ -517,7 +543,7 @@ func (e *Engine) DraftCube(ctx context.Context, tenant uint64, id, schema, table
 		}
 	}
 	if !found {
-		return "", invalidInput("table %s.%s not found in the connected database; pick a table from the browser list", schema, table)
+		return "", invalidInput("数据源中找不到表 %s.%s，请从表列表中选择", schema, table)
 	}
 	cols, err := e.ListColumns(ctx, tenant, id, schema, table)
 	if err != nil {
@@ -584,7 +610,7 @@ func (e *Engine) CreateModel(
 	}
 	if in.ConnectionID != "" {
 		if _, err := e.repo.FindConnection(ctx, tenant, in.ConnectionID); err != nil {
-			return nil, invalidInput("data source not found: %v", err)
+			return nil, invalidInput("数据源不存在：%v", err)
 		}
 	}
 	m := &SemanticModel{
@@ -656,7 +682,7 @@ func (e *Engine) UpdateModel(
 	}
 	if in.ConnectionID != "" {
 		if _, err := e.repo.FindConnection(ctx, tenant, in.ConnectionID); err != nil {
-			return nil, invalidInput("data source not found: %v", err)
+			return nil, invalidInput("数据源不存在：%v", err)
 		}
 		m.ConnectionID = in.ConnectionID
 	}
@@ -685,7 +711,7 @@ func (e *Engine) DeleteModel(ctx context.Context, userID string, tenant uint64, 
 		return err
 	}
 	if !e.canManageModel(ctx, m, userID) {
-		return &ConflictError{Msg: "only the creator or an admin can delete this model"}
+		return &ConflictError{Msg: "只有模型创建者或管理员可以删除该模型"}
 	}
 	if m.Status == ModelStatusPublished {
 		if err := e.deployer.UnpublishModel(m.TenantID, m.Name); err != nil {
@@ -736,10 +762,10 @@ func (e *Engine) Publish(
 		return nil, err
 	}
 	if m.ConnectionID == "" {
-		return nil, fmt.Errorf("model is not bound to a data source; pick one in the editor first")
+		return nil, invalidInput("模型尚未绑定数据源，请先在编辑器中配置数据源")
 	}
 	if _, err := e.repo.FindConnection(ctx, tenant, m.ConnectionID); err != nil {
-		return nil, invalidInput("bound data source not found: %v", err)
+		return nil, invalidInput("模型绑定的数据源不存在：%v", err)
 	}
 	doc, err := ParseModelYAML(m.DraftYAML)
 	if err != nil {
@@ -762,7 +788,7 @@ func (e *Engine) Publish(
 	// in YAML to query cross-tenant databases.
 	boundConn, err := e.repo.FindConnection(ctx, tenant, m.ConnectionID)
 	if err != nil {
-		return nil, invalidInput("bound data source not found: %v", err)
+		return nil, invalidInput("模型绑定的数据源不存在：%v", err)
 	}
 	kind, name, idErr := doc.Identity()
 	if idErr != nil {
@@ -803,8 +829,8 @@ func (e *Engine) Publish(
 	pubCtx, cancel := context.WithTimeout(verifyCtx, e.cfg.PublishTimeout)
 	defer cancel()
 	if e.client == nil {
-		e.markPublishFailed(ctx, m, "cube client not configured")
-		return nil, fmt.Errorf("cube client not configured (CUBE_API_URL / CUBEJS_API_SECRET)")
+		e.markPublishFailed(ctx, m, "Cube 服务未配置（缺少 CUBE_API_URL 或 CUBEJS_API_SECRET）")
+		return nil, invalidInput("Cube 服务未配置（缺少 CUBE_API_URL 或 CUBEJS_API_SECRET）")
 	}
 	// Wait for the model to appear in /v1/meta. Additionally verify that the
 	// measure count matches the new definition (catches stale schema from a
@@ -940,7 +966,7 @@ func (e *Engine) Rollback(
 		return nil, fmt.Errorf("version does not match the model")
 	}
 	if !e.canManageModel(ctx, m, userID) {
-		return nil, &ConflictError{Msg: "only the creator or an admin can roll back this model"}
+		return nil, &ConflictError{Msg: "只有模型创建者或管理员可以回滚该模型"}
 	}
 	m.DraftYAML = v.YAML
 	m.AllowedGroups = v.AllowedGroups
@@ -1365,7 +1391,7 @@ func (e *Engine) DeleteGroup(ctx context.Context, userID string, tenant uint64, 
 	}
 	if usage.ModelCount > 0 {
 		return &ConflictError{Msg: fmt.Sprintf(
-			"data group is still referenced by %d model(s) (%s); remove it from those models and republish first",
+			"数据组仍被 %d 个模型引用（%s）；请先从这些模型中移除并重新发布",
 			usage.ModelCount, strings.Join(usage.ModelNames, ", "),
 		)}
 	}

@@ -65,7 +65,7 @@
             {{ m.description || t('semantic.model.noDescription') }}
           </div>
           <div v-if="m.status === 'publish_failed' && m.last_error" class="card-error" :title="m.last_error">
-            {{ humanizeSemanticError(m.last_error) }}
+            {{ m.last_error }}
           </div>
         </div>
 
@@ -195,7 +195,6 @@ import {
   type TableRef, shareModel, unshareModel, listModelShares } from './api'
 import { listMyOrganizations } from '@/api/organization'
 import { isValidModelSlug } from './modelSlug'
-import { humanizeSemanticError, semanticErrorText } from './semanticError'
 import ShareModelDialog from './ShareModelDialog.vue'
 import ModelEditor from './ModelEditor.vue'
 import PublishNoteDialog from './PublishNoteDialog.vue'
@@ -269,7 +268,7 @@ async function toggleFavorite(m: SemanticModel, ev: Event) {
     }
     favoriteIds.value = new Set(favoriteIds.value)
   } catch (e: any) {
-    MessagePlugin.error(semanticErrorText(e, t('semantic.operationFailed')))
+    MessagePlugin.error(e?.message || t('semantic.operationFailed'))
   }
 }
 
@@ -343,7 +342,7 @@ async function load() {
     const resp = await listModels()
     models.value = resp.models || []
   } catch (e: any) {
-    loadError.value = semanticErrorText(e, t('semantic.operationFailed'))
+    loadError.value = e?.message || t('semantic.operationFailed')
   } finally {
     loading.value = false
   }
@@ -378,7 +377,7 @@ async function onConnChange(connId: string) {
       children: tables.map(tb => ({ label: tb.name, value: tb.name }))
     }))
   } catch (e: any) {
-    MessagePlugin.error(semanticErrorText(e, t('semantic.operationFailed')))
+    MessagePlugin.error(e?.message || t('semantic.operationFailed'))
   } finally {
     generating.value = false
   }
@@ -438,7 +437,7 @@ async function create() {
     editing.value = created
     editorVisible.value = true
   } catch (e: any) {
-    const detail = semanticErrorText(e, t('semantic.operationFailed'))
+    const detail = e?.message || t('semantic.operationFailed')
     MessagePlugin.error(t('semantic.model.createFailed', { err: detail }))
   } finally {
     generating.value = false
@@ -489,7 +488,7 @@ async function doPublish(note: string) {
     MessagePlugin.success(t('semantic.model.publishOk', { n: resp.version }))
     await load()
   } catch (e: any) {
-    MessagePlugin.error(t('semantic.model.publishFail', { err: semanticErrorText(e, t('semantic.operationFailed')) }))
+    MessagePlugin.error(t('semantic.model.publishFail', { err: e?.message || t('semantic.operationFailed') }))
     await load()
   }
 }
@@ -499,7 +498,7 @@ async function unpublish(m: SemanticModel) {
     await unpublishModel(m.id)
     await load()
   } catch (e: any) {
-    MessagePlugin.error(semanticErrorText(e, t('semantic.operationFailed')))
+    MessagePlugin.error(e?.message || t('semantic.operationFailed'))
   }
 }
 
@@ -529,7 +528,7 @@ function confirmDelete(m: SemanticModel) {
         models.value = models.value.filter(x => x.id !== m.id)
         emit('changed')
       } catch (e: any) {
-        MessagePlugin.error(semanticErrorText(e, t('semantic.operationFailed')))
+        MessagePlugin.error(e?.message || t('semantic.operationFailed'))
       }
       dialog.destroy()
     },
@@ -545,7 +544,7 @@ async function rollback(v: ModelVersion) {
     versionsVisible.value = false
     await load()
   } catch (e: any) {
-    MessagePlugin.error(semanticErrorText(e, t('semantic.operationFailed')))
+    MessagePlugin.error(e?.message || t('semantic.operationFailed'))
   }
 }
 

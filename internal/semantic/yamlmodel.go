@@ -96,15 +96,15 @@ type MemberLevel struct {
 func ParseModelYAML(text string) (*ModelDoc, error) {
 	var doc ModelDoc
 	if err := yaml.Unmarshal([]byte(text), &doc); err != nil {
-		return nil, fmt.Errorf("YAML parse failed: %w", err)
+		return nil, fmt.Errorf("模型 YAML 解析失败：%w", err)
 	}
 	nCubes := len(doc.Cubes)
 	nViews := len(doc.Views)
 	if nCubes+nViews == 0 {
-		return nil, fmt.Errorf("YAML defines no cube or view")
+		return nil, fmt.Errorf("模型 YAML 中没有定义 cube 或 view")
 	}
 	if nCubes+nViews > 1 {
-		return nil, fmt.Errorf("a model file may define only one cube or view")
+		return nil, fmt.Errorf("一个模型文件只能定义一个 cube 或 view")
 	}
 	return &doc, nil
 }
@@ -113,7 +113,7 @@ func ParseModelYAML(text string) (*ModelDoc, error) {
 func GenerateModelYAML(doc *ModelDoc) (string, error) {
 	out, err := yaml.Marshal(doc)
 	if err != nil {
-		return "", fmt.Errorf("YAML generation failed: %w", err)
+		return "", fmt.Errorf("模型 YAML 生成失败：%w", err)
 	}
 	return string(out), nil
 }
@@ -190,7 +190,7 @@ func (d *ModelDoc) Identity() (kind, name string, err error) {
 	case len(d.Views) == 1:
 		return ModelKindView, d.Views[0].Name, nil
 	default:
-		return "", "", fmt.Errorf("YAML has no unique primary object")
+		return "", "", fmt.Errorf("模型 YAML 必须且只能定义一个 cube 或 view")
 	}
 }
 
@@ -209,10 +209,10 @@ func (d *ModelDoc) Validate(knownModelNames map[string]bool) error {
 	}
 	cube := d.Cubes[0]
 	if strings.TrimSpace(cube.SQL) == "" {
-		return fmt.Errorf("cube must provide sql (the source table/subquery for the model)")
+		return fmt.Errorf("模型缺少 sql（来源表或 SELECT 子查询）")
 	}
 	if cube.DataSource == "" {
-		return fmt.Errorf("cube must specify data_source (the database connection)")
+		return fmt.Errorf("模型缺少 data_source（数据库连接）")
 	}
 	if err := validateMembers(cube.Measures, "measure"); err != nil {
 		return err
@@ -225,38 +225,50 @@ func (d *ModelDoc) Validate(knownModelNames map[string]bool) error {
 	}
 	for _, j := range cube.Joins {
 		if !ValidSlug(j.Name) {
-			return fmt.Errorf("join name %q is invalid", j.Name)
+			return fmt.Errorf("关联名 %q 不合法：只能使用小写字母、数字、下划线，并以小写字母开头", j.Name)
 		}
 		if strings.TrimSpace(j.SQL) == "" {
-			return fmt.Errorf("join %s is missing its sql condition", j.Name)
+			return fmt.Errorf("关联 %s 缺少 SQL 条件", j.Name)
 		}
 		rel := j.Relationship
 		if rel == "" {
-			return fmt.Errorf("join %s is missing its relationship", j.Name)
+			return fmt.Errorf("关联 %s 缺少关系类型", j.Name)
 		}
 		switch rel {
 		case "one_to_one", "one_to_many", "many_to_one", "many_to_many":
 		default:
-			return fmt.Errorf("join %s relationship %q is invalid "+
-				"(one_to_one/one_to_many/many_to_many/many_to_one)", j.Name, rel)
+			return fmt.Errorf("关联 %s 的关系类型 %q 不合法（可选：one_to_one / one_to_many / many_to_many / many_to_one）", j.Name, rel)
 		}
 		if !knownModelNames[j.Name] {
-			return fmt.Errorf("join %s references model %s which does not exist or is not published", j.Name, j.Name)
+			return fmt.Errorf("关联 %s 引用的模型 %s 不存在或尚未发布", j.Name, j.Name)
 		}
 	}
 	return nil
 }
 
+func memberKindLabel(kind string) string {
+	switch kind {
+	case "measure":
+		return "指标"
+	case "dimension":
+		return "维度"
+	case "segment":
+		return "分段"
+	default:
+		return "成员"
+	}
+}
+
 func validateMembers(members []MemberDef, kind string) error {
 	for _, m := range members {
 		if !ValidSlug(m.Name) {
-			return fmt.Errorf("%s name %q is invalid", kind, m.Name)
+			return fmt.Errorf("%s名 %q 不合法：只能使用小写字母、数字、下划线，并以小写字母开头", memberKindLabel(kind), m.Name)
 		}
 		if kind == "segment" {
 			continue // segments are boolean expressions, no type
 		}
 		if m.Type == "" {
-			return fmt.Errorf("%s %s is missing its type", kind, m.Name)
+			return fmt.Errorf("%s %s 缺少类型", memberKindLabel(kind), m.Name)
 		}
 	}
 	return nil
@@ -335,7 +347,7 @@ func BuildDraftCube(connSlug string, table TableSchema) (*ModelDoc, error) {
 	}
 	name := Slugify(strings.TrimPrefix(table.Name, table.Schema+"_"))
 	if name == "" {
-		return nil, fmt.Errorf("cannot derive a cube name from table %s", table.Name)
+		return nil, fmt.Errorf("无法从表 %s 推导出模型标识，请手动指定模型名", table.Name)
 	}
 
 	sqlText := "SELECT * FROM " + tableRef

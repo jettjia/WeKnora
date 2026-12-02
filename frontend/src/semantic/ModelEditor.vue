@@ -268,7 +268,6 @@ import {
   type SemanticModel
 } from './api'
 import { columnsToDimensions, parseSourceTable } from './draftFields'
-import { semanticErrorText } from './semanticError'
 import { isValidModelSlug } from './modelSlug'
 
 interface MemberRow {
@@ -571,7 +570,7 @@ async function autoParseDimensions() {
     dimensionRows.value = dimensions.map(item => ({ _rowKey: nextKey(), ...item }))
     MessagePlugin.success(t('semantic.model.editor.parseFieldsSuccess', { n: dimensions.length }))
   } catch (e: any) {
-    const detail = semanticErrorText(e, t('semantic.operationFailed'))
+    const detail = e?.message || t('semantic.operationFailed')
     parseDimensionError.value = t('semantic.model.editor.parseFieldsFailed', { err: detail })
     MessagePlugin.error(parseDimensionError.value)
   } finally {
@@ -629,7 +628,7 @@ async function save(): Promise<SemanticModel | null> {
     MessagePlugin.success(t('semantic.model.editor.saved'))
     return updated
   } catch (e: any) {
-    saveError.value = t('semantic.model.editor.saveFailed', { err: semanticErrorText(e, t('semantic.operationFailed')) })
+    saveError.value = t('semantic.model.editor.saveFailed', { err: e?.message || t('semantic.operationFailed') })
     return null
   } finally {
     saving.value = false
@@ -647,7 +646,7 @@ async function publish(note: string) {
     model.value = { ...model.value!, status: 'published', version: resp.version }
     emit('published')
   } catch (e: any) {
-    saveError.value = t('semantic.model.publishFail', { err: semanticErrorText(e, t('semantic.operationFailed')) })
+    saveError.value = t('semantic.model.publishFail', { err: e?.message || t('semantic.operationFailed') })
     emit('published')
   } finally {
     publishing.value = false
@@ -673,7 +672,7 @@ async function runPreview() {
     previewRan.value = true
     if (resp.hint) previewHint.value = resp.hint
   } catch (e: any) {
-    previewHint.value = t('semantic.model.editor.previewFailed', { err: semanticErrorText(e, t('semantic.operationFailed')) })
+    previewHint.value = t('semantic.model.editor.previewFailed', { err: e?.message || t('semantic.operationFailed') })
     previewRan.value = true
   } finally {
     previewing.value = false

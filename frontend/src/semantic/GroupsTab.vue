@@ -117,7 +117,6 @@ import { MessagePlugin, DialogPlugin } from 'tdesign-vue-next'
 import { SearchIcon } from 'tdesign-icons-vue-next'
 import { createGroup, deleteGroup, getGroupUsage, listGroupMembers, setGroupMembers, updateGroup, type DataGroup } from './api'
 import { listMemberCandidates } from './api'
-import { semanticErrorText } from './semanticError'
 import { useAuthStore } from '@/stores/auth'
 import { useRouter } from 'vue-router'
 import EmptyState from '@/components/EmptyState.vue'
@@ -249,7 +248,7 @@ async function save() {
     }
     dialogVisible.value = false
   } catch (e: any) {
-    MessagePlugin.error(semanticErrorText(e, t('semantic.operationFailed')))
+    MessagePlugin.error(e?.message || t('semantic.operationFailed'))
   } finally {
     saving.value = false
   }
@@ -279,7 +278,7 @@ async function confirmDelete(g: DataGroup) {
           props.modelValue.filter(x => x.id !== g.id)
         )
       } catch (e: any) {
-        MessagePlugin.error(semanticErrorText(e, t('semantic.operationFailed')))
+        MessagePlugin.error(e?.message || t('semantic.operationFailed'))
       }
       dialog.destroy()
     },
@@ -321,7 +320,7 @@ async function saveMembers() {
     MessagePlugin.success(t('semantic.group.save'))
     membersVisible.value = false
   } catch (e: any) {
-    MessagePlugin.error(semanticErrorText(e, t('semantic.operationFailed')))
+    MessagePlugin.error(e?.message || t('semantic.operationFailed'))
   } finally {
     savingMembers.value = false
   }

@@ -30,7 +30,7 @@ test('create dialog separates Chinese display title from English model slug', ()
   assert.match(source, /@published="reloadAfterPublish"/)
   assert.match(source, /async function reloadAfterPublish/)
   assert.match(source, /m\.status === 'publish_failed' && m\.last_error/)
-  assert.match(source, /humanizeSemanticError\(m\.last_error\)/)
+  assert.match(source, /m\.last_error/)
 })
 
 test('dimension editor explains primary-key trade-offs and exposes real save errors', () => {
@@ -44,5 +44,5 @@ test('dimension editor explains primary-key trade-offs and exposes real save err
   assert.match(source, /saveFailed/)
   assert.match(source, /memberNameInvalid/)
   assert.match(source, /isValidModelSlug\(row\.name\)/)
-  assert.match(source, /semanticErrorText\(e/)
+  assert.match(source, /e\?\.message \|\| t\('semantic\.operationFailed'\)/)
 })

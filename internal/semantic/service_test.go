@@ -434,7 +434,7 @@ func TestDeleteGroupReferenceProtection(t *testing.T) {
 	require.Error(t, err)
 	var conflict *ConflictError
 	require.True(t, errors.As(err, &conflict), "expected ConflictError, got %T: %v", err, err)
-	assert.Contains(t, err.Error(), "referenced by 1 model(s) (orders)")
+	assert.Contains(t, err.Error(), "仍被 1 个模型引用（orders）")
 
 	// Clear the reference, then deletion succeeds.
 	_, err = e.UpdateModel(ctx, "u1", 7, m.ID, &SaveModelInput{AllowedGroups: []string{}})
@@ -606,6 +606,19 @@ func TestRespondErrorClassifiesActionableClientErrors(t *testing.T) {
 			c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
 			h.respondError(c, tc.err)
 			assert.Equal(t, tc.status, w.Code, "err: %v", tc.err)
+
+			var body struct {
+				Success bool `json:"success"`
+				Error   struct {
+					Code    int    `json:"code"`
+					Message string `json:"message"`
+				} `json:"error"`
+			}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+			assert.False(t, body.Success, "semantic errors must use the platform success:false envelope")
+			assert.NotZero(t, body.Error.Code)
+			assert.NotEmpty(t, body.Error.Message)
+			assert.NotContains(t, body.Error.Message, "semantic: invalid input", "internal sentinel must not leak")
 		})
 	}
 }

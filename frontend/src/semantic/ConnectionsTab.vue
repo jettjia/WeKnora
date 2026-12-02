@@ -138,7 +138,6 @@ import {
   type ConnectionInfo,
   type ConnectionInput
 } from './api'
-import { semanticErrorText } from './semanticError'
 import EmptyState from '@/components/EmptyState.vue'
 import uploadImg from '@/assets/img/upload.svg'
 
@@ -248,7 +247,7 @@ async function testRaw() {
       : resp.test?.error || t('semantic.conn.testFail')
   } catch (e: any) {
     testOk.value = false
-    testMessage.value = semanticErrorText(e, t('semantic.conn.testFail'))
+    testMessage.value = e?.message || t('semantic.conn.testFail')
   } finally {
     testing.value = false
   }
@@ -266,7 +265,7 @@ async function testSaved(c: ConnectionInfo) {
       MessagePlugin.warning(resp.test?.error || t('semantic.conn.testFail'))
     }
   } catch (e: any) {
-    MessagePlugin.error(semanticErrorText(e, t('semantic.conn.testFail')))
+    MessagePlugin.error(e?.message || t('semantic.conn.testFail'))
   } finally {
     testingId.value = ''
   }
@@ -304,7 +303,7 @@ async function save() {
     dialogVisible.value = false
     emit('changed')
   } catch (e: any) {
-    MessagePlugin.error(semanticErrorText(e, t('semantic.operationFailed')))
+    MessagePlugin.error(e?.message || t('semantic.operationFailed'))
   } finally {
     saving.value = false
   }
@@ -324,7 +323,7 @@ function confirmDelete(c: ConnectionInfo) {
         )
         emit('changed')
       } catch (e: any) {
-        MessagePlugin.error(semanticErrorText(e, t('semantic.conn.deleteBlocked')))
+        MessagePlugin.error(e?.message || t('semantic.conn.deleteBlocked'))
       }
       dialog.destroy()
     },

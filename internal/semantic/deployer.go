@@ -62,7 +62,7 @@ func (d *Deployer) tenantFile(tenantID uint64, name string) string {
 // PublishModel writes one model file atomically.
 func (d *Deployer) PublishModel(tenantID uint64, name, yamlText string) error {
 	if !ValidSlug(name) {
-		return fmt.Errorf("model name %q is invalid", name)
+		return fmt.Errorf("模型标识 %q 不合法：只能使用小写字母、数字、下划线，并以小写字母开头", name)
 	}
 	if err := os.MkdirAll(d.autoDir(), 0o755); err != nil {
 		return err
@@ -150,13 +150,13 @@ func (d *Deployer) SyncDatasources(entries []DatasourceEntry) error {
 	for _, e := range entries {
 		id := DatasourceID(e.TenantID, e.Name)
 		if !datasourceIDPattern.MatchString(id) {
-			return fmt.Errorf("connection slug %q is invalid", e.Name)
+			return fmt.Errorf("数据源标识(slug) %q 不合法：只能使用小写字母、数字、下划线，并以小写字母开头", e.Name)
 		}
 		// Tenant namespacing makes this unreachable in normal operation, but
 		// a duplicate id poisons Cube's global compile, so fail loudly here
 		// instead of writing a file that breaks every model.
 		if seen[id] {
-			return fmt.Errorf("duplicate datasource id %q: datasources.yaml is shared by all workspaces", id)
+			return fmt.Errorf("数据源标识 %q 重复：所有空间共用 datasources.yaml，请更换连接标识", id)
 		}
 		seen[id] = true
 		entry := map[string]interface{}{
@@ -183,7 +183,7 @@ func (d *Deployer) SyncDatasources(entries []DatasourceEntry) error {
 			}
 			for k, v := range c.Extra {
 				if !extraKeyPattern.MatchString(k) {
-					return fmt.Errorf("extra parameter name %q is invalid", k)
+					return fmt.Errorf("扩展参数名 %q 不合法", k)
 				}
 				if _, taken := entry[k]; taken {
 					continue // fixed fields win over passthrough

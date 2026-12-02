@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -69,30 +70,78 @@ func (h *Handler) tenantOf(c *gin.Context) (uint64, string, bool) {
 	return tenantID, uid, true
 }
 
-// respondError maps engine errors to appropriate HTTP status codes.
-// ErrNotFound → 404; everything else → 500 with a generic message
-// (the original error is logged server-side only, preventing internal
-// details like hosts, usernames, or SQL fragments from reaching the client).
+// writeError emits the platform-wide API error envelope:
+//
+//	{"success": false, "error": {"code": ..., "message": ..., "details": null}}
+//
+// It mirrors middleware.ErrorHandler so semantic endpoints can be consumed by
+// the same frontend/SDK error handling as the rest of WeKnora.
+func writeError(c *gin.Context, status int, code apperrors.ErrorCode, message string) {
+	c.AbortWithStatusJSON(status, gin.H{
+		"success": false,
+		"error": gin.H{
+			"code":    code,
+			"message": message,
+			"details": nil,
+		},
+	})
+}
+
+// writeErrorWith emits the standard error envelope plus extra fields that are
+// part of the endpoint's business result (e.g. a failed connection test still
+// carries its "test" payload).
+func writeErrorWith(c *gin.Context, status int, code apperrors.ErrorCode, message string, extra gin.H) {
+	body := gin.H{
+		"success": false,
+		"error": gin.H{
+			"code":    code,
+			"message": message,
+			"details": nil,
+		},
+	}
+	for k, v := range extra {
+		body[k] = v
+	}
+	c.AbortWithStatusJSON(status, body)
+}
+
+// userFacingError strips the internal sentinel prefix so clients see the
+// actionable sentence, not "semantic: invalid input: ...".
+func userFacingError(err error) string {
+	msg := strings.TrimSpace(err.Error())
+	prefix := ErrInvalid.Error() + ": "
+	msg = strings.TrimPrefix(msg, prefix)
+	if msg == ErrInvalid.Error() {
+		return "请求参数不正确"
+	}
+	return msg
+}
+
+// respondError maps engine errors to appropriate HTTP status codes and the
+// platform error envelope. Unknown errors stay 500 and log server-side detail;
+// user-actionable errors (validation/conflict) keep their message.
 func (h *Handler) respondError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
-		c.JSON(http.StatusNotFound, gin.H{"error": "resource not found"})
+		writeError(c, http.StatusNotFound, apperrors.ErrNotFound, "资源不存在或已被删除")
 	case errors.Is(err, ErrConflict):
-		// ConflictError 的具体消息是业务可读的，安全透出
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		writeError(c, http.StatusConflict, apperrors.ErrConflict, userFacingError(err))
 	case errors.Is(err, ErrInvalid):
-		// Lifecycle and validation errors are safe, actionable client errors.
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, apperrors.ErrValidation, userFacingError(err))
 	case classifyClientError(err) != "":
-		// 兜底启发式:dbinspector/引擎层以裸 fmt.Errorf 抛出的用户可行动
-		// 错误(连不上、表不存在、类型不支持、被发布模型占用)——消息特征
-		// 明确且可读,按 400 透出;不再让它们滑成 500(2026-11-30 实战:
-		// "table .a not found" 报了 internal server error)。
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		// 兜底:dbinspector/引擎层仍有少量裸 fmt.Errorf 抛出的用户可行动错误
+		// (连不上、表不存在、类型不支持、被发布模型占用)。特征明确时按 400
+		// 透出,不让它们滑成 500。
+		writeError(c, http.StatusBadRequest, apperrors.ErrValidation, userFacingError(err))
 	default:
 		logger.Errorf(c.Request.Context(), "[semantic] internal error: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal server error"})
+		writeError(c, http.StatusInternalServerError, apperrors.ErrInternalServer, "服务器内部错误，请稍后重试")
 	}
+}
+
+func respondInternal(c *gin.Context, err error) {
+	logger.Errorf(c.Request.Context(), "[semantic] internal error: %v", err)
+	writeError(c, http.StatusInternalServerError, apperrors.ErrInternalServer, "服务器内部错误，请稍后重试")
 }
 
 // classifyClientError 识别"裸错误里用户可行动"的特征;命中返回 400 的理由
@@ -106,9 +155,12 @@ func classifyClientError(err error) string {
 	for _, pattern := range []string{
 		"not found in the connected database",
 		"does not support guided",
+		"不支持引导式连接测试",
+		"数据源中找不到表",
 		"连接失败",
 		"读取表清单失败",
 		"读取表结构失败",
+		"该数据源正被已发布的模型使用",
 		"is used by a published model",
 		"暂不支持",
 	} {
@@ -120,7 +172,7 @@ func classifyClientError(err error) string {
 }
 
 func unauthorized(c *gin.Context) {
-	c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized: workspace context missing"})
+	writeError(c, http.StatusUnauthorized, apperrors.ErrUnauthorized, "未登录或空间上下文缺失，请重新登录")
 }
 
 // Info godoc
@@ -151,7 +203,7 @@ func (h *Handler) ListConnections(c *gin.Context) {
 	}
 	list, err := h.engine.ListConnections(c.Request.Context(), tenant)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err)
 		return
 	}
 	out := make([]*ConnectionResponse, 0, len(list))
@@ -178,7 +230,7 @@ func (h *Handler) GetConnection(c *gin.Context) {
 	}
 	conn, err := h.engine.GetConnection(c.Request.Context(), tenant, c.Param("id"))
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "connection not found"})
+		writeError(c, http.StatusNotFound, apperrors.ErrNotFound, "数据源不存在或已被删除")
 		return
 	}
 	c.JSON(http.StatusOK, newConnectionResponse(conn))
@@ -202,7 +254,7 @@ func (h *Handler) CreateConnection(c *gin.Context) {
 	}
 	var in ConnectionInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		writeError(c, http.StatusBadRequest, apperrors.ErrValidation, "请求格式不正确，请检查后重试")
 		return
 	}
 	conn, err := h.engine.CreateConnection(c.Request.Context(), uid, tenant, &in)
@@ -232,7 +284,7 @@ func (h *Handler) UpdateConnection(c *gin.Context) {
 	}
 	var in ConnectionInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		writeError(c, http.StatusBadRequest, apperrors.ErrValidation, "请求格式不正确，请检查后重试")
 		return
 	}
 	conn, err := h.engine.UpdateConnection(c.Request.Context(), uid, tenant, c.Param("id"), &in)
@@ -278,15 +330,15 @@ func (h *Handler) DeleteConnection(c *gin.Context) {
 func (h *Handler) TestConnectionRaw(c *gin.Context) {
 	var in ConnectionInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		writeError(c, http.StatusBadRequest, apperrors.ErrValidation, "请求格式不正确，请检查后重试")
 		return
 	}
 	result, err := h.engine.TestConnectionRaw(c.Request.Context(), &in)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"test": result, "error": err.Error()})
+		writeErrorWith(c, http.StatusOK, apperrors.ErrValidation, userFacingError(err), gin.H{"test": result})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"test": result})
+	c.JSON(http.StatusOK, gin.H{"success": true, "test": result})
 }
 
 // TestConnectionDraftByID POST /semantic/connections/:id/test-draft
@@ -299,7 +351,7 @@ func (h *Handler) TestConnectionDraftByID(c *gin.Context) {
 	}
 	var in ConnectionInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		writeError(c, http.StatusBadRequest, apperrors.ErrValidation, "请求格式不正确，请检查后重试")
 		return
 	}
 	result, err := h.engine.TestConnectionDraft(c.Request.Context(), tenant, c.Param("id"), &in)
@@ -307,11 +359,11 @@ func (h *Handler) TestConnectionDraftByID(c *gin.Context) {
 		h.respondError(c, err)
 		return
 	}
-	status := http.StatusOK
 	if err != nil {
-		status = http.StatusBadRequest
+		writeErrorWith(c, http.StatusOK, apperrors.ErrValidation, userFacingError(err), gin.H{"test": result})
+		return
 	}
-	c.JSON(status, gin.H{"test": result})
+	c.JSON(http.StatusOK, gin.H{"success": true, "test": result})
 }
 
 // TestConnectionByID godoc
@@ -331,14 +383,14 @@ func (h *Handler) TestConnectionByID(c *gin.Context) {
 	}
 	result, err := h.engine.TestConnectionByID(c.Request.Context(), tenant, c.Param("id"))
 	if err != nil && result == nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "connection not found"})
+		writeError(c, http.StatusNotFound, apperrors.ErrNotFound, "数据源不存在或已被删除")
 		return
 	}
-	status := http.StatusOK
 	if err != nil {
-		status = http.StatusBadRequest
+		writeErrorWith(c, http.StatusOK, apperrors.ErrValidation, userFacingError(err), gin.H{"test": result})
+		return
 	}
-	c.JSON(status, gin.H{"test": result})
+	c.JSON(http.StatusOK, gin.H{"success": true, "test": result})
 }
 
 // ListTables godoc
@@ -475,7 +527,7 @@ func (h *Handler) CreateModel(c *gin.Context) {
 	}
 	var in SaveModelInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		writeError(c, http.StatusBadRequest, apperrors.ErrValidation, "请求格式不正确，请检查后重试")
 		return
 	}
 	m, err := h.engine.CreateModel(c.Request.Context(), uid, tenant, &in)
@@ -505,7 +557,7 @@ func (h *Handler) UpdateModel(c *gin.Context) {
 	}
 	var in SaveModelInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		writeError(c, http.StatusBadRequest, apperrors.ErrValidation, "请求格式不正确，请检查后重试")
 		return
 	}
 	m, err := h.engine.UpdateModel(c.Request.Context(), uid, tenant, c.Param("id"), &in)
@@ -561,12 +613,15 @@ func (h *Handler) PublishModel(c *gin.Context) {
 	_ = c.ShouldBindJSON(&body)
 	res, err := h.engine.Publish(c.Request.Context(), uid, tenant, c.Param("id"), body.Note)
 	if err != nil {
-		status := http.StatusBadRequest
+		code := apperrors.ErrValidation
+		if errors.Is(err, ErrConflict) {
+			code = apperrors.ErrConflict
+		}
 		if res != nil {
-			c.JSON(status, gin.H{"error": err.Error(), "result": res})
+			writeErrorWith(c, http.StatusBadRequest, code, userFacingError(err), gin.H{"result": res})
 			return
 		}
-		c.JSON(status, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, code, userFacingError(err))
 		return
 	}
 	c.JSON(http.StatusOK, res)
@@ -638,7 +693,7 @@ func (h *Handler) RollbackModel(c *gin.Context) {
 		VersionID string `json:"version_id"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil || body.VersionID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "version_id is required"})
+		writeError(c, http.StatusBadRequest, apperrors.ErrValidation, "请选择要回滚的版本")
 		return
 	}
 	res, err := h.engine.Rollback(c.Request.Context(), uid, tenant, c.Param("id"), body.VersionID)
@@ -668,7 +723,7 @@ func (h *Handler) PreviewModel(c *gin.Context) {
 	}
 	var q PreviewQuery
 	if err := c.ShouldBindJSON(&q); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid query"})
+		writeError(c, http.StatusBadRequest, apperrors.ErrValidation, "查询参数格式不正确，请检查后重试")
 		return
 	}
 	resp, err := h.engine.Preview(c.Request.Context(), uid, tenant, c.Param("id"), &q)
@@ -719,7 +774,7 @@ func (h *Handler) ListGroups(c *gin.Context) {
 	}
 	list, err := h.engine.ListGroups(c.Request.Context(), tenant)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"groups": list})
@@ -743,7 +798,7 @@ func (h *Handler) CreateGroup(c *gin.Context) {
 	}
 	var g DataGroup
 	if err := c.ShouldBindJSON(&g); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		writeError(c, http.StatusBadRequest, apperrors.ErrValidation, "请求格式不正确，请检查后重试")
 		return
 	}
 	created, err := h.engine.CreateGroup(c.Request.Context(), uid, tenant, &g)
@@ -773,7 +828,7 @@ func (h *Handler) UpdateGroup(c *gin.Context) {
 	}
 	var in DataGroup
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		writeError(c, http.StatusBadRequest, apperrors.ErrValidation, "请求格式不正确，请检查后重试")
 		return
 	}
 	g, err := h.engine.UpdateGroup(c.Request.Context(), uid, tenant, c.Param("id"), &in)
@@ -801,7 +856,7 @@ func (h *Handler) GroupUsage(c *gin.Context) {
 	}
 	usage, err := h.engine.GetGroupUsage(c.Request.Context(), tenant, c.Param("id"))
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "group not found"})
+		writeError(c, http.StatusNotFound, apperrors.ErrNotFound, "数据组不存在或已被删除")
 		return
 	}
 	c.JSON(http.StatusOK, usage)
@@ -850,7 +905,7 @@ func (h *Handler) SetGroupMembers(c *gin.Context) {
 		UserIDs []string `json:"user_ids"`
 	}
 	if err := c.ShouldBindJSON(&body); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		writeError(c, http.StatusBadRequest, apperrors.ErrValidation, "请求格式不正确，请检查后重试")
 		return
 	}
 	if err := h.engine.SetGroupMembers(c.Request.Context(), uid, tenant, c.Param("id"), body.UserIDs); err != nil {
@@ -899,7 +954,7 @@ func (h *Handler) ShareModel(c *gin.Context) {
 		OrganizationID string `json:"organization_id"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil || in.OrganizationID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "organization_id is required"})
+		writeError(c, http.StatusBadRequest, apperrors.ErrValidation, "请选择要共享的组织")
 		return
 	}
 	share, err := h.engine.ShareModel(c.Request.Context(), uid, tenant, c.Param("id"), in.OrganizationID)
@@ -979,7 +1034,7 @@ func (h *Handler) ListAudits(c *gin.Context) {
 	}
 	list, err := h.engine.ListAudits(c.Request.Context(), tenant, h.engine.cfg.AuditLimit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		respondInternal(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"audit_logs": list})
