@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -33,7 +34,12 @@ func TestProjectionHandlerTenantMetadataAndErrors(t *testing.T) {
 	require.NoError(t, eng.repo.DB().Migrator().DropTable(&ProjectionState{}))
 	w, out = doGET(r, "/api/v1/ontology/projection/status")
 	require.Equal(t, 500, w.Code)
-	require.Equal(t, "projection_status_unavailable", out["error"])
+	require.Equal(t, false, out["success"])
+	require.Equal(t, map[string]any{
+		"code":    float64(apperrors.ErrInternalServer),
+		"message": "projection_status_unavailable",
+		"details": nil,
+	}, out["error"])
 	require.NotContains(t, w.Body.String(), "SQL")
 }
 

@@ -70,12 +70,12 @@ func (h *Handler) requireVersionViewer(c *gin.Context, tenantID uint64, userID s
 
 func (h *Handler) fail(c *gin.Context, err error) {
 	if errors.Is(err, ErrNotFound) {
-		c.JSON(http.StatusNotFound, gin.H{"error": "record not found"})
+		writeError(c, http.StatusNotFound, gin.H{"error": "record not found"})
 		return
 	}
 	if errors.Is(err, ErrForbidden) {
 		message := strings.TrimPrefix(err.Error(), ErrForbidden.Error()+": ")
-		c.JSON(http.StatusForbidden, gin.H{"error": message})
+		writeError(c, http.StatusForbidden, gin.H{"error": message})
 		return
 	}
 	if errors.Is(err, ErrInvalid) {
@@ -89,10 +89,10 @@ func (h *Handler) fail(c *gin.Context, err error) {
 				body["remedy"] = p.Remedy
 			}
 		}
-		c.JSON(http.StatusBadRequest, body)
+		writeError(c, http.StatusBadRequest, body)
 		return
 	}
-	c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	writeError(c, http.StatusInternalServerError, gin.H{"error": err.Error()})
 }
 
 func (h *Handler) ok(c *gin.Context, body any) {
@@ -125,7 +125,7 @@ func (h *Handler) EngineHealth(c *gin.Context) {
 func (h *Handler) Overview(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	ov, err := h.engine.Overview(c.Request.Context(), tenantID)
@@ -148,12 +148,12 @@ type UpdateHarvestSuggestionRequest struct {
 func (h *Handler) UpdateHarvestSuggestion(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req UpdateHarvestSuggestionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	if err := h.engine.UpdateHarvestSuggestion(c.Request.Context(), tenantID, userID, pathID(c), req.Status, req.Note); err != nil {
@@ -166,14 +166,14 @@ func (h *Handler) UpdateHarvestSuggestion(c *gin.Context) {
 func (h *Handler) QuestionLogHarvest(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	days := 30
 	if raw := c.Query("days"); raw != "" {
 		v, err := strconv.Atoi(raw)
 		if err != nil || v < 1 || v > 365 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "days must be between 1 and 365"})
+			writeError(c, http.StatusBadRequest, gin.H{"error": "days must be between 1 and 365"})
 			return
 		}
 		days = v
@@ -209,7 +209,7 @@ type DomainView struct {
 func (h *Handler) ListDomains(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	ctx := c.Request.Context()
@@ -232,12 +232,12 @@ func (h *Handler) ListDomains(c *gin.Context) {
 func (h *Handler) CreateDomain(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req DomainRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	d := &Domain{Name: req.Name, Description: req.Description, Status: req.Status,
@@ -254,7 +254,7 @@ func (h *Handler) CreateDomain(c *gin.Context) {
 func (h *Handler) ImportNewDomain(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req struct {
@@ -264,7 +264,7 @@ func (h *Handler) ImportNewDomain(c *gin.Context) {
 		Content     string `json:"content"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	d, prev, err := h.engine.ImportNewDomain(c.Request.Context(), tenantID, userID, req.Name, req.Description, req.Format, req.Content)
@@ -279,14 +279,14 @@ func (h *Handler) ImportNewDomain(c *gin.Context) {
 func (h *Handler) DomainSparql(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req struct {
 		Query string `json:"query"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	res, err := h.engine.DomainSparqlQuery(c.Request.Context(), tenantID, userID, pathID(c), req.Query)
@@ -305,12 +305,12 @@ func (h *Handler) SparqlTemplatesHandler(c *gin.Context) {
 func (h *Handler) UpdateDomain(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req DomainRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	ctx := c.Request.Context()
@@ -325,7 +325,7 @@ func (h *Handler) UpdateDomain(c *gin.Context) {
 	if len(grants) > 0 {
 		permitted, perr := h.engine.CheckDomainPermission(ctx, tenantID, userID, domainID, "editor")
 		if perr != nil || !permitted {
-			c.JSON(http.StatusForbidden, gin.H{"error": "需要域的 editor 或 owner 权限"})
+			writeError(c, http.StatusForbidden, gin.H{"error": "需要域的 editor 或 owner 权限"})
 			return
 		}
 	}
@@ -345,7 +345,7 @@ func (h *Handler) UpdateDomain(c *gin.Context) {
 func (h *Handler) DeleteDomain(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	domainID := pathID(c)
@@ -354,7 +354,7 @@ func (h *Handler) DeleteDomain(c *gin.Context) {
 	if len(grants) > 0 {
 		permitted, perr := h.engine.CheckDomainPermission(c.Request.Context(), tenantID, userID, domainID, "owner")
 		if perr != nil || !permitted {
-			c.JSON(http.StatusForbidden, gin.H{"error": "需要域的 owner 权限"})
+			writeError(c, http.StatusForbidden, gin.H{"error": "需要域的 owner 权限"})
 			return
 		}
 	}
@@ -368,7 +368,7 @@ func (h *Handler) DeleteDomain(c *gin.Context) {
 func (h *Handler) DuplicateDomain(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	clone, err := h.engine.DuplicateDomain(c.Request.Context(), tenantID, userID, pathID(c))
@@ -382,7 +382,7 @@ func (h *Handler) DuplicateDomain(c *gin.Context) {
 func (h *Handler) DomainStats(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
@@ -400,7 +400,7 @@ func (h *Handler) DomainStats(c *gin.Context) {
 func (h *Handler) MyDomainRole(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	role, err := h.engine.myDomainRole(c.Request.Context(), tenantID, userID, h.sysAdmin(c), pathID(c))
@@ -414,7 +414,7 @@ func (h *Handler) MyDomainRole(c *gin.Context) {
 func (h *Handler) DomainTTL(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
@@ -440,7 +440,7 @@ type GrantRequest struct {
 func (h *Handler) ListGrants(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
@@ -457,12 +457,12 @@ func (h *Handler) ListGrants(c *gin.Context) {
 func (h *Handler) CreateGrant(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req GrantRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	g := &Grant{DomainID: pathID(c), SubjectType: req.SubjectType, SubjectID: req.SubjectID,
@@ -478,12 +478,12 @@ func (h *Handler) CreateGrant(c *gin.Context) {
 func (h *Handler) UpdateGrant(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req GrantRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	ctx := c.Request.Context()
@@ -504,7 +504,7 @@ func (h *Handler) UpdateGrant(c *gin.Context) {
 func (h *Handler) DeleteGrant(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if err := h.engine.DeleteGrant(c.Request.Context(), tenantID, userID, c.Param("gid")); err != nil {
@@ -529,7 +529,7 @@ type ObjectRequest struct {
 func (h *Handler) ListObjects(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
@@ -546,12 +546,12 @@ func (h *Handler) ListObjects(c *gin.Context) {
 func (h *Handler) CreateObject(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req ObjectRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	o := &Object{DomainID: req.DomainID, Name: req.Name, Alias: req.Alias,
@@ -567,7 +567,7 @@ func (h *Handler) CreateObject(c *gin.Context) {
 func (h *Handler) GetObject(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	// :id is the OBJECT id, not a domain id — resolve the object first so the
@@ -593,12 +593,12 @@ func (h *Handler) GetObject(c *gin.Context) {
 func (h *Handler) UpdateObject(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req ObjectRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	ctx := c.Request.Context()
@@ -626,7 +626,7 @@ func (h *Handler) UpdateObject(c *gin.Context) {
 func (h *Handler) DeleteObject(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if err := h.engine.DeleteObject(c.Request.Context(), tenantID, userID, pathID(c)); err != nil {
@@ -650,12 +650,12 @@ type AttributeRequest struct {
 func (h *Handler) CreateAttribute(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req AttributeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	// REST 契约:POST /objects/:id/attributes 的路径对象优先于 body;
@@ -665,7 +665,7 @@ func (h *Handler) CreateAttribute(c *gin.Context) {
 		objectID = req.ObjectID
 	}
 	if objectID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "objectId is required (path :id or body objectId)"})
+		writeError(c, http.StatusBadRequest, gin.H{"error": "objectId is required (path :id or body objectId)"})
 		return
 	}
 	a := &Attribute{ObjectID: objectID, Name: req.Name, Type: req.Type, Required: req.Required,
@@ -681,12 +681,12 @@ func (h *Handler) CreateAttribute(c *gin.Context) {
 func (h *Handler) UpdateAttribute(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req AttributeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	ctx := c.Request.Context()
@@ -713,7 +713,7 @@ func (h *Handler) UpdateAttribute(c *gin.Context) {
 func (h *Handler) DeleteAttribute(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if err := h.engine.DeleteAttribute(c.Request.Context(), tenantID, userID, pathID(c)); err != nil {
@@ -734,12 +734,12 @@ type MetricRequest struct {
 func (h *Handler) CreateMetric(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req MetricRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	// 与 CreateAttribute 同款:路径 :id 优先,body 漏带时拒绝而非造孤儿行。
@@ -748,7 +748,7 @@ func (h *Handler) CreateMetric(c *gin.Context) {
 		objectID = req.ObjectID
 	}
 	if objectID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "objectId is required (path :id or body objectId)"})
+		writeError(c, http.StatusBadRequest, gin.H{"error": "objectId is required (path :id or body objectId)"})
 		return
 	}
 	m := &Metric{ObjectID: objectID, Name: req.Name, Expr: req.Expr, Window: req.Window, OwnerName: req.OwnerName}
@@ -763,7 +763,7 @@ func (h *Handler) CreateMetric(c *gin.Context) {
 func (h *Handler) DeleteMetric(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if err := h.engine.DeleteMetric(c.Request.Context(), tenantID, userID, pathID(c)); err != nil {
@@ -790,7 +790,7 @@ type RelationRequest struct {
 func (h *Handler) ListRelations(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
@@ -807,20 +807,20 @@ func (h *Handler) ListRelations(c *gin.Context) {
 func (h *Handler) CreateRelation(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req RelationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	if strings.TrimSpace(req.FromObjectID) == "" || strings.TrimSpace(req.ToObjectID) == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请选择定义域与值域"})
+		writeError(c, http.StatusBadRequest, gin.H{"error": "请选择定义域与值域"})
 		return
 	}
 	if req.FromObjectID == req.ToObjectID {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "定义域不能与值域相同"})
+		writeError(c, http.StatusBadRequest, gin.H{"error": "定义域不能与值域相同"})
 		return
 	}
 	r := &Relation{DomainID: req.DomainID, Name: req.Name, FromObjectID: req.FromObjectID,
@@ -837,12 +837,12 @@ func (h *Handler) CreateRelation(c *gin.Context) {
 func (h *Handler) UpdateRelation(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req RelationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	ctx := c.Request.Context()
@@ -867,7 +867,7 @@ func (h *Handler) UpdateRelation(c *gin.Context) {
 func (h *Handler) DeleteRelation(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if err := h.engine.DeleteRelation(c.Request.Context(), tenantID, userID, pathID(c)); err != nil {
@@ -917,7 +917,7 @@ func (req ActionRequest) toAction() (*Action, error) {
 func (h *Handler) ListActions(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
@@ -940,17 +940,17 @@ func (h *Handler) ListActions(c *gin.Context) {
 func (h *Handler) CreateAction(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req ActionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	a, err := req.toAction()
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	created, err := h.engine.CreateAction(c.Request.Context(), tenantID, userID, a)
@@ -964,17 +964,17 @@ func (h *Handler) CreateAction(c *gin.Context) {
 func (h *Handler) UpdateAction(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req ActionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	patch, err := req.toAction()
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	ctx := c.Request.Context()
@@ -1018,7 +1018,7 @@ type RunActionRequest struct {
 func (h *Handler) RunAction(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req RunActionRequest
@@ -1039,7 +1039,7 @@ type PreviewRequest struct {
 func (h *Handler) PreviewAction(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req PreviewRequest
@@ -1068,7 +1068,7 @@ func callerNameOf(c *gin.Context, userID string) string {
 func (h *Handler) ListActionRuns(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	runs, err := h.engine.ListRunsForUser(c.Request.Context(), tenantID, userID, c.Query("status"), c.Query("actionId"))
@@ -1082,7 +1082,7 @@ func (h *Handler) ListActionRuns(c *gin.Context) {
 func (h *Handler) GetActionRun(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	run, err := h.engine.GetRunView(c.Request.Context(), tenantID, userID, pathID(c))
@@ -1096,7 +1096,7 @@ func (h *Handler) GetActionRun(c *gin.Context) {
 func (h *Handler) PreviewActionRun(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	preview, err := h.engine.PreviewRun(c.Request.Context(), tenantID, userID, pathID(c))
@@ -1110,7 +1110,7 @@ func (h *Handler) PreviewActionRun(c *gin.Context) {
 func (h *Handler) ApproveActionRun(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req RunApprovalCommentRequest
@@ -1127,7 +1127,7 @@ func (h *Handler) ApproveActionRun(c *gin.Context) {
 func (h *Handler) RejectActionRun(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req RunApprovalCommentRequest
@@ -1144,7 +1144,7 @@ func (h *Handler) RejectActionRun(c *gin.Context) {
 func (h *Handler) RetryActionRun(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	roleStr := string(types.CallerFromContext(c.Request.Context()).Role)
@@ -1159,7 +1159,7 @@ func (h *Handler) RetryActionRun(c *gin.Context) {
 func (h *Handler) DeleteAction(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if err := h.engine.DeleteAction(c.Request.Context(), tenantID, userID, pathID(c)); err != nil {
@@ -1181,7 +1181,7 @@ type VocabularyRequest struct {
 func (h *Handler) ListVocabularies(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
@@ -1207,7 +1207,7 @@ func (h *Handler) ListVocabularies(c *gin.Context) {
 func (h *Handler) ListTerms(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	terms, err := h.engine.repo.ListTerms(c.Request.Context(), tenantID, pathID(c))
@@ -1221,12 +1221,12 @@ func (h *Handler) ListTerms(c *gin.Context) {
 func (h *Handler) CreateVocabulary(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req VocabularyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	v := &Vocabulary{DomainID: req.DomainID, Name: req.Name, Purpose: req.Purpose}
@@ -1246,12 +1246,12 @@ type TermRequest struct {
 func (h *Handler) AddTerm(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req TermRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	t, err := h.engine.AddTerm(c.Request.Context(), tenantID, userID, pathID(c), req.Label, req.ParentID)
@@ -1265,12 +1265,12 @@ func (h *Handler) AddTerm(c *gin.Context) {
 func (h *Handler) UpdateTerm(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req TermRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	t, err := h.engine.RenameTerm(c.Request.Context(), tenantID, userID, pathID(c), req.Label)
@@ -1284,7 +1284,7 @@ func (h *Handler) UpdateTerm(c *gin.Context) {
 func (h *Handler) DeleteTerm(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if err := h.engine.DeleteTerm(c.Request.Context(), tenantID, userID, pathID(c)); err != nil {
@@ -1297,7 +1297,7 @@ func (h *Handler) DeleteTerm(c *gin.Context) {
 func (h *Handler) DeleteVocabulary(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if err := h.engine.DeleteVocabulary(c.Request.Context(), tenantID, userID, pathID(c)); err != nil {
@@ -1312,7 +1312,7 @@ func (h *Handler) DeleteVocabulary(c *gin.Context) {
 func (h *Handler) ListShapes(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	shapes, err := h.engine.repo.ListShapes(c.Request.Context(), tenantID, pathID(c))
@@ -1326,7 +1326,7 @@ func (h *Handler) ListShapes(c *gin.Context) {
 func (h *Handler) RegenerateShapes(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	tier := c.DefaultQuery("quality_tier", "strict")
@@ -1341,7 +1341,7 @@ func (h *Handler) RegenerateShapes(c *gin.Context) {
 func (h *Handler) ValidateDomain(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	resp, err := h.engine.ValidateDomain(c.Request.Context(), tenantID, userID, pathID(c))
@@ -1369,7 +1369,7 @@ type CQRequest struct {
 func (h *Handler) ListCQs(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
@@ -1386,12 +1386,12 @@ func (h *Handler) ListCQs(c *gin.Context) {
 func (h *Handler) CreateCQ(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req CQRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	cq := &CompetencyQuestion{DomainID: req.DomainID, Question: req.Question,
@@ -1407,12 +1407,12 @@ func (h *Handler) CreateCQ(c *gin.Context) {
 func (h *Handler) UpdateCQ(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req CQRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	ctx := c.Request.Context()
@@ -1463,7 +1463,7 @@ func (h *Handler) UpdateCQ(c *gin.Context) {
 func (h *Handler) DeleteCQ(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if err := h.engine.DeleteCQ(c.Request.Context(), tenantID, userID, pathID(c)); err != nil {
@@ -1478,7 +1478,7 @@ func (h *Handler) DeleteCQ(c *gin.Context) {
 func (h *Handler) ListChanges(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	changes, err := h.engine.repo.ListChanges(c.Request.Context(), tenantID,
@@ -1493,7 +1493,7 @@ func (h *Handler) ListChanges(c *gin.Context) {
 func (h *Handler) ListVersions(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	versions, err := h.engine.repo.ListVersions(c.Request.Context(), tenantID)
@@ -1508,7 +1508,7 @@ func (h *Handler) ListVersions(c *gin.Context) {
 func (h *Handler) ProjectionStatus(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	state, err := h.engine.ProjectionStatus(c.Request.Context(), tenantID)
@@ -1516,7 +1516,7 @@ func (h *Handler) ProjectionStatus(c *gin.Context) {
 		if errors.Is(err, ErrNotFound) {
 			h.fail(c, err)
 		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "projection_status_unavailable"})
+			writeError(c, http.StatusInternalServerError, gin.H{"error": "projection_status_unavailable"})
 		}
 		return
 	}
@@ -1527,7 +1527,7 @@ func (h *Handler) ProjectionStatus(c *gin.Context) {
 func (h *Handler) RetryProjection(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	state, err := h.engine.RetryProjection(c.Request.Context(), tenantID)
@@ -1535,7 +1535,7 @@ func (h *Handler) RetryProjection(c *gin.Context) {
 		if errors.Is(err, ErrNotFound) {
 			h.fail(c, err)
 		} else {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "projection_retry_unavailable"})
+			writeError(c, http.StatusInternalServerError, gin.H{"error": "projection_retry_unavailable"})
 		}
 		return
 	}
@@ -1552,7 +1552,7 @@ type PublishRequest struct {
 func (h *Handler) Publish(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req PublishRequest
@@ -1573,7 +1573,7 @@ func (h *Handler) Publish(c *gin.Context) {
 func (h *Handler) Rollback(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	v, err := h.engine.Rollback(c.Request.Context(), tenantID, userID, pathID(c))
@@ -1587,7 +1587,7 @@ func (h *Handler) Rollback(c *gin.Context) {
 func (h *Handler) ListAudits(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	limit := h.engine.cfg.AuditLimit
@@ -1608,7 +1608,7 @@ func (h *Handler) ListAudits(c *gin.Context) {
 func (h *Handler) ListConnections(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	conns, err := h.engine.ListConnections(c.Request.Context(), tenantID)
@@ -1623,7 +1623,7 @@ func (h *Handler) ListConnections(c *gin.Context) {
 func (h *Handler) ConnectionsForPicker(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	payload, err := h.engine.ConnectionsForPicker(c.Request.Context(), tenantID)
@@ -1642,12 +1642,12 @@ func (h *Handler) ConnectionTypes(c *gin.Context) {
 func (h *Handler) CreateConnection(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req ConnectionInput
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	created, err := h.engine.CreateConnection(c.Request.Context(), tenantID, userID, &req)
@@ -1661,12 +1661,12 @@ func (h *Handler) CreateConnection(c *gin.Context) {
 func (h *Handler) UpdateConnection(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req ConnectionInput
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	updated, err := h.engine.UpdateConnection(c.Request.Context(), tenantID, userID, pathID(c), &req)
@@ -1680,12 +1680,12 @@ func (h *Handler) UpdateConnection(c *gin.Context) {
 func (h *Handler) DeleteConnection(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	refs, err := h.engine.DeleteConnection(c.Request.Context(), tenantID, userID, pathID(c))
 	if err != nil {
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "references": refs})
+		writeError(c, http.StatusConflict, gin.H{"error": err.Error(), "references": refs})
 		return
 	}
 	h.ok(c, nil)
@@ -1694,12 +1694,12 @@ func (h *Handler) DeleteConnection(c *gin.Context) {
 func (h *Handler) TestConnection(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	conn, err := h.engine.TestConnection(c.Request.Context(), tenantID, userID, pathID(c))
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "connection": conn})
+		writeError(c, http.StatusBadGateway, gin.H{"error": err.Error(), "connection": conn})
 		return
 	}
 	h.ok(c, conn)
@@ -1712,7 +1712,7 @@ func (h *Handler) TestConnection(c *gin.Context) {
 func (h *Handler) RefreshStructure(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	includeNew, _ := strconv.ParseBool(c.DefaultQuery("includeNewTables", "false"))
@@ -1728,7 +1728,7 @@ func (h *Handler) RefreshStructure(c *gin.Context) {
 func (h *Handler) ListStructureChecks(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	rows, err := h.engine.ListStructureChecks(c.Request.Context(), tenantID, pathID(c), 20)
@@ -1743,7 +1743,7 @@ func (h *Handler) ListStructureChecks(c *gin.Context) {
 func (h *Handler) ListStructureDriftEvents(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	rows, err := h.engine.ListStructureDriftEvents(c.Request.Context(), tenantID, pathID(c), 50)
@@ -1764,12 +1764,12 @@ type AiDraftRequest struct {
 func (h *Handler) AiDraft(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req AiDraftRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	objects, err := h.engine.AiDraft(c.Request.Context(), tenantID, userID, pathID(c), req.ConnectionID, req.Tables)
@@ -1784,7 +1784,7 @@ func (h *Handler) AiDraft(c *gin.Context) {
 func (h *Handler) ListKBs(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	rows, err := h.engine.ListKBs(c.Request.Context(), tenantID)
@@ -1799,7 +1799,7 @@ func (h *Handler) ListKBs(c *gin.Context) {
 func (h *Handler) FileStructure(c *gin.Context) {
 	fh, err := c.FormFile("file")
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "missing file field"})
+		writeError(c, http.StatusBadRequest, gin.H{"error": "missing file field"})
 		return
 	}
 	f, err := fh.Open()
@@ -1815,7 +1815,7 @@ func (h *Handler) FileStructure(c *gin.Context) {
 	}
 	tables, err := ParseFileStructure(fh.Filename, data)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	h.ok(c, gin.H{"tables": tables})
@@ -1825,14 +1825,14 @@ func (h *Handler) FileStructure(c *gin.Context) {
 func (h *Handler) SetConnectionTables(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req struct {
 		Names []string `json:"names"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	conn, err := h.engine.SetConnectionTables(c.Request.Context(), tenantID, userID, pathID(c), req.Names)
@@ -1847,14 +1847,14 @@ func (h *Handler) SetConnectionTables(c *gin.Context) {
 func (h *Handler) SetConnectionEnabled(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req struct {
 		Enabled bool `json:"enabled"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	conn, err := h.engine.SetConnectionEnabled(c.Request.Context(), tenantID, userID, pathID(c), req.Enabled)
@@ -1871,7 +1871,7 @@ func (h *Handler) SetConnectionEnabled(c *gin.Context) {
 func (h *Handler) AlignmentCandidates(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	list, err := h.engine.AlignmentCandidates(c.Request.Context(), tenantID)
@@ -1886,7 +1886,7 @@ func (h *Handler) AlignmentCandidates(c *gin.Context) {
 func (h *Handler) MergeObjects(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req struct {
@@ -1894,7 +1894,7 @@ func (h *Handler) MergeObjects(c *gin.Context) {
 		MergeID string `json:"mergeId"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	obj, err := h.engine.MergeObjects(c.Request.Context(), tenantID, userID, req.KeepID, req.MergeID)
@@ -1909,7 +1909,7 @@ func (h *Handler) MergeObjects(c *gin.Context) {
 func (h *Handler) KnowledgeGaps(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	list, err := h.engine.KnowledgeGaps(c.Request.Context(), tenantID)
@@ -1924,7 +1924,7 @@ func (h *Handler) KnowledgeGaps(c *gin.Context) {
 func (h *Handler) MaskCandidates(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	list, err := h.engine.MaskCandidates(c.Request.Context(), tenantID)
@@ -1939,7 +1939,7 @@ func (h *Handler) MaskCandidates(c *gin.Context) {
 func (h *Handler) CompareVersions(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	// A diff reveals element names and descriptions from both versions, which
@@ -1962,7 +1962,7 @@ func (h *Handler) CompareVersions(c *gin.Context) {
 func (h *Handler) ExportDomain(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	// An export carries the domain's objects, attributes and physical bindings.
@@ -2018,7 +2018,7 @@ func (h *Handler) ExportDomain(c *gin.Context) {
 		c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", "ontology-"+d.Name+ext))
 		c.Data(http.StatusOK, ctype, body)
 	default:
-		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("不支持的导出格式: %s(可用 ttl|jsonld|rdfxml,缺省为全量包 JSON)", format)})
+		writeError(c, http.StatusBadRequest, gin.H{"error": fmt.Sprintf("不支持的导出格式: %s(可用 ttl|jsonld|rdfxml,缺省为全量包 JSON)", format)})
 	}
 }
 
@@ -2035,7 +2035,7 @@ func (h *Handler) ApplyImport(c *gin.Context) {
 func (h *Handler) importBody(c *gin.Context, mode string) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req struct {
@@ -2044,7 +2044,7 @@ func (h *Handler) importBody(c *gin.Context, mode string) {
 		Mode    string `json:"mode"` // preview 时只算 diff
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	if mode == "preview" {
@@ -2062,7 +2062,7 @@ func (h *Handler) importBody(c *gin.Context, mode string) {
 func (h *Handler) DomainGraph(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if err := h.engine.AuthorizeDomainAccess(c.Request.Context(), tenantID, userID, pathID(c), GrantViewer); err != nil {
@@ -2081,7 +2081,7 @@ func (h *Handler) DomainGraph(c *gin.Context) {
 func (h *Handler) ObjectLiveSample(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	limit, _ := strconv.Atoi(c.Query("limit"))
@@ -2107,7 +2107,7 @@ func (h *Handler) ObjectLiveSample(c *gin.Context) {
 func (h *Handler) DomainGraphPath(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if err := h.engine.AuthorizeDomainAccess(c.Request.Context(), tenantID, userID, pathID(c), GrantViewer); err != nil {
@@ -2126,7 +2126,7 @@ func (h *Handler) DomainGraphPath(c *gin.Context) {
 func (h *Handler) SemanticSearch(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "8"))
@@ -2151,7 +2151,7 @@ func (h *Handler) SemanticSearch(c *gin.Context) {
 func (h *Handler) CQSuggest(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	hits, err := h.engine.SemanticSearch(c.Request.Context(), tenantID, c.Query("question"), 24)
@@ -2175,7 +2175,7 @@ func (h *Handler) CQSuggest(c *gin.Context) {
 func (h *Handler) ValidationReportHandler(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	rep, err := h.engine.ValidationReport(c.Request.Context(), tenantID)
@@ -2190,7 +2190,7 @@ func (h *Handler) ValidationReportHandler(c *gin.Context) {
 func (h *Handler) VisibilityMatrixHandler(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	rows, err := h.engine.VisibilityMatrix(c.Request.Context(), tenantID)
@@ -2205,7 +2205,7 @@ func (h *Handler) VisibilityMatrixHandler(c *gin.Context) {
 func (h *Handler) Decisions(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	list, err := h.engine.Decisions(c.Request.Context(), tenantID)
@@ -2220,7 +2220,7 @@ func (h *Handler) Decisions(c *gin.Context) {
 func (h *Handler) DecisionReplayHandler(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	rep, err := h.engine.DecisionReplay(c.Request.Context(), tenantID, pathID(c))
@@ -2235,12 +2235,12 @@ func (h *Handler) DecisionReplayHandler(c *gin.Context) {
 func (h *Handler) AdoptGapHandler(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req AdoptGapInput
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	obj, err := h.engine.AdoptGap(c.Request.Context(), tenantID, userID, &req)
@@ -2255,7 +2255,7 @@ func (h *Handler) AdoptGapHandler(c *gin.Context) {
 func (h *Handler) AlignmentSuggestions(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	list, err := h.engine.AlignmentSuggestions(c.Request.Context(), tenantID)
@@ -2270,7 +2270,7 @@ func (h *Handler) AlignmentSuggestions(c *gin.Context) {
 func (h *Handler) AdoptAlignment(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var in struct {
@@ -2278,7 +2278,7 @@ func (h *Handler) AdoptAlignment(c *gin.Context) {
 		TargetIRI string `json:"targetIRI"`
 	}
 	if err := c.ShouldBindJSON(&in); err != nil || in.ObjectID == "" || in.TargetIRI == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "objectId 与 targetIRI 必填"})
+		writeError(c, http.StatusBadRequest, gin.H{"error": "objectId 与 targetIRI 必填"})
 		return
 	}
 	o, err := h.engine.AdoptAlignment(c.Request.Context(), tenantID, userID, in.ObjectID, in.TargetIRI)
@@ -2294,7 +2294,7 @@ func (h *Handler) AdoptAlignment(c *gin.Context) {
 func (h *Handler) VersionSnapshot(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if !h.requireVersionViewer(c, tenantID, userID, pathID(c)) {
@@ -2315,7 +2315,7 @@ func (h *Handler) VersionSnapshot(c *gin.Context) {
 func (h *Handler) ListRiskTypes(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	rts, err := h.engine.ListRiskTypes(c.Request.Context(), tenantID)
@@ -2329,12 +2329,12 @@ func (h *Handler) ListRiskTypes(c *gin.Context) {
 func (h *Handler) CreateRiskType(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req RiskTypeInput
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	rt, err := h.engine.CreateRiskType(c.Request.Context(), tenantID, userID, &req)
@@ -2348,12 +2348,12 @@ func (h *Handler) CreateRiskType(c *gin.Context) {
 func (h *Handler) UpdateRiskType(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req RiskTypeInput
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	rt, err := h.engine.UpdateRiskType(c.Request.Context(), tenantID, userID, pathID(c), &req)
@@ -2367,7 +2367,7 @@ func (h *Handler) UpdateRiskType(c *gin.Context) {
 func (h *Handler) DeleteRiskType(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if err := h.engine.DeleteRiskType(c.Request.Context(), tenantID, userID, pathID(c)); err != nil {
@@ -2381,7 +2381,7 @@ func (h *Handler) DeleteRiskType(c *gin.Context) {
 func (h *Handler) GetDomainSkill(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {
@@ -2407,14 +2407,14 @@ func (h *Handler) GetDomainSkill(c *gin.Context) {
 func (h *Handler) SaveDomainSkill(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req struct {
 		Content string `json:"content"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	if err := h.engine.SaveDomainSkill(c.Request.Context(), tenantID, userID, pathID(c), req.Content); err != nil {
@@ -2428,7 +2428,7 @@ func (h *Handler) SaveDomainSkill(c *gin.Context) {
 func (h *Handler) ExportDomainOntology(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if !h.requireDomainViewer(c, tenantID, userID, pathID(c)) {

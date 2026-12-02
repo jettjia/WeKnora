@@ -13,7 +13,7 @@ import (
 func (h *Handler) ListDomainCommunities(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	domainID := pathID(c)
@@ -64,11 +64,11 @@ func (h *Handler) ListDomainCommunities(c *gin.Context) {
 func (h *Handler) RebuildDomainCommunities(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if pathID(c) == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "domain id required"})
+		writeError(c, http.StatusBadRequest, gin.H{"error": "domain id required"})
 		return
 	}
 	n, err := h.engine.RebuildCommunitySummaries(c.Request.Context(), tenantID, "")

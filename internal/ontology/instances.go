@@ -296,8 +296,8 @@ func (e *Engine) objectInstancesOnGroup(ctx context.Context, tenantID uint64, co
 		// 4xx 而非 500:这是调用方请求了通道不支持的浏览能力,不是服务端故障。
 		return nil, problem(&QueryProblem{
 			Class: ProblemChannel, Code: "unsupported_connection_kind",
-			Message: fmt.Sprintf("连接「%s」类型(%s)暂不支持实例浏览：仅数据库(db)连接支持按行浏览实例", connName, conn.Kind),
-			Remedy:  []string{"给该对象补一个数据库绑定并重新发布", "用 kg_query_sql 走受治理读取查看该对象数据"},
+			Message:  fmt.Sprintf("连接「%s」类型(%s)暂不支持实例浏览：仅数据库(db)连接支持按行浏览实例", connName, conn.Kind),
+			Remedy:   []string{"给该对象补一个数据库绑定并重新发布", "用 kg_query_sql 走受治理读取查看该对象数据"},
 			Terminal: true,
 		})
 	}
@@ -522,8 +522,8 @@ func (e *Engine) ObjectInstances(ctx context.Context, tenantID uint64, objectID 
 	if connName == "" {
 		return nil, problem(&QueryProblem{
 			Class: ProblemChannel, Code: "no_physical_binding",
-			Message: fmt.Sprintf("对象「%s」还没有物理绑定,无法浏览实例", o.Name),
-			Remedy:  []string{"到建模页为该对象绑定数据库/知识库连接并重新发布"},
+			Message:  fmt.Sprintf("对象「%s」还没有物理绑定,无法浏览实例", o.Name),
+			Remedy:   []string{"到建模页为该对象绑定数据库/知识库连接并重新发布"},
 			Terminal: true,
 		})
 	}
@@ -852,7 +852,7 @@ func (e *Engine) ObjectInstanceGraph(ctx context.Context, tenantID uint64, objec
 func (h *Handler) ObjectInstances(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if err := h.engine.AuthorizeObjectAccess(c.Request.Context(), tenantID, userID, pathID(c), GrantViewer); err != nil {
@@ -877,7 +877,7 @@ func (h *Handler) ObjectInstances(c *gin.Context) {
 func (h *Handler) ObjectInstanceGraph(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if err := h.engine.AuthorizeObjectAccess(c.Request.Context(), tenantID, userID, pathID(c), GrantViewer); err != nil {

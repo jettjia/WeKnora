@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/semantic/cubeclient"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/gin-gonic/gin"
@@ -177,7 +178,12 @@ func TestCubeHandlerStrictRESTAndSafeErrors(t *testing.T) {
 		require.Equal(t, 400, w.Code)
 		var out map[string]any
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
-		require.Equal(t, "invalid_cube_request", out["error"])
+		require.Equal(t, false, out["success"])
+		require.Equal(t, map[string]any{
+			"code":    float64(apperrors.ErrValidation),
+			"message": "invalid_cube_request",
+			"details": nil,
+		}, out["error"])
 	}
 	require.Zero(t, fake.calls)
 }

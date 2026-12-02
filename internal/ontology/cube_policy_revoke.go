@@ -30,7 +30,7 @@ func (e *Engine) RevokeCubeReadPolicy(ctx context.Context, tenantID uint64, user
 func (h *Handler) DeleteCubeReadPolicy(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok || strings.TrimSpace(userID) == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	if err := h.engine.RevokeCubeReadPolicy(c.Request.Context(), tenantID, userID, pathID(c), c.Param("userId")); err != nil {

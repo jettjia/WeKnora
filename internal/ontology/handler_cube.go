@@ -90,7 +90,7 @@ func (h *Handler) failCube(c *gin.Context, err error) {
 	case errors.Is(err, ErrInvalid):
 		status, code = http.StatusBadRequest, "invalid_cube_request"
 	}
-	c.JSON(status, gin.H{"error": code})
+	writeError(c, status, gin.H{"error": code})
 }
 
 func cubeFailureDiagnostic(err error) (class, code string) {
@@ -123,7 +123,7 @@ func (h *Handler) failCubeQueryStage(c *gin.Context, stage string, err error) {
 func (h *Handler) GetMetricBaselines(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	view, err := h.engine.LoadPublishedReadView(c.Request.Context(), tenantID, c.Query("versionId"))
@@ -148,7 +148,7 @@ func (h *Handler) GetMetricBaselines(c *gin.Context) {
 func (h *Handler) RefreshSemanticProfiles(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var body struct {
@@ -157,7 +157,7 @@ func (h *Handler) RefreshSemanticProfiles(c *gin.Context) {
 	if c.Request.Body != nil && c.Request.ContentLength > 0 {
 		raw, err := io.ReadAll(io.LimitReader(c.Request.Body, 4*1024))
 		if err != nil || json.Unmarshal(raw, &body) != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+			writeError(c, http.StatusBadRequest, gin.H{"error": "invalid request"})
 			return
 		}
 	}
@@ -177,14 +177,14 @@ func (h *Handler) RefreshSemanticProfiles(c *gin.Context) {
 func (h *Handler) GetQueryPlan(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	ctx := c.Request.Context()
 	row, err := h.engine.repo.GetQueryPlan(ctx, tenantID, c.Param("planId"))
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			c.JSON(http.StatusNotFound, gin.H{"error": "plan_not_found"})
+			writeError(c, http.StatusNotFound, gin.H{"error": "plan_not_found"})
 			return
 		}
 		h.failCube(c, err)
@@ -201,7 +201,7 @@ func (h *Handler) GetQueryPlan(c *gin.Context) {
 func (h *Handler) DryRunPolicyDerivation(c *gin.Context) {
 	tenantID, _, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var body struct {
@@ -210,7 +210,7 @@ func (h *Handler) DryRunPolicyDerivation(c *gin.Context) {
 	if c.Request.Body != nil && c.Request.ContentLength > 0 {
 		raw, err := io.ReadAll(io.LimitReader(c.Request.Body, 4*1024))
 		if err != nil || json.Unmarshal(raw, &body) != nil || body.ConnectionID == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+			writeError(c, http.StatusBadRequest, gin.H{"error": "invalid request"})
 			return
 		}
 	}
@@ -227,7 +227,7 @@ func (h *Handler) DryRunPolicyDerivation(c *gin.Context) {
 func (h *Handler) GetCubeObjectMapping(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok || strings.TrimSpace(userID) == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	ctx := c.Request.Context()
@@ -254,7 +254,7 @@ func (h *Handler) GetCubeObjectMapping(c *gin.Context) {
 func (h *Handler) PutCubeObjectMapping(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok || strings.TrimSpace(userID) == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var definition CubeObjectMappingDefinition
@@ -273,7 +273,7 @@ func (h *Handler) PutCubeObjectMapping(c *gin.Context) {
 func (h *Handler) PutCubeReadPolicy(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok || strings.TrimSpace(userID) == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var definition CubePolicyDefinition
@@ -292,7 +292,7 @@ func (h *Handler) PutCubeReadPolicy(c *gin.Context) {
 func (h *Handler) QueryCubeDomain(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok || strings.TrimSpace(userID) == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var query CubeBusinessQuery

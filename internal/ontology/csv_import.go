@@ -37,21 +37,21 @@ type CSVImportResponse struct {
 func (h *Handler) ImportCSV(c *gin.Context) {
 	tenantID, _ := types.TenantIDFromContext(c.Request.Context())
 	if tenantID == 0 {
-		c.JSON(400, gin.H{"error": "tenant ID required"})
+		writeError(c, 400, gin.H{"error": "tenant ID required"})
 		return
 	}
 
 	// Parse form data
 	domainID := c.PostForm("domainId")
 	if domainID == "" {
-		c.JSON(400, gin.H{"error": "domainId required"})
+		writeError(c, 400, gin.H{"error": "domainId required"})
 		return
 	}
 
 	// Get uploaded file
 	file, header, err := c.Request.FormFile("file")
 	if err != nil {
-		c.JSON(400, gin.H{"error": "file upload required"})
+		writeError(c, 400, gin.H{"error": "file upload required"})
 		return
 	}
 	defer file.Close()
@@ -64,7 +64,7 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 	// Read header
 	headers, err := reader.Read()
 	if err != nil {
-		c.JSON(400, gin.H{"error": fmt.Sprintf("failed to read CSV header: %v", err)})
+		writeError(c, 400, gin.H{"error": fmt.Sprintf("failed to read CSV header: %v", err)})
 		return
 	}
 
@@ -76,14 +76,14 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 			break
 		}
 		if err != nil {
-			c.JSON(400, gin.H{"error": fmt.Sprintf("failed to read CSV row: %v", err)})
+			writeError(c, 400, gin.H{"error": fmt.Sprintf("failed to read CSV row: %v", err)})
 			return
 		}
 		rows = append(rows, record)
 	}
 
 	if len(rows) == 0 {
-		c.JSON(400, gin.H{"error": "CSV file is empty"})
+		writeError(c, 400, gin.H{"error": "CSV file is empty"})
 		return
 	}
 
@@ -100,7 +100,7 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 	duckdbPath := getDuckDBPath()
 	db, err := sql.Open("duckdb", duckdbPath)
 	if err != nil {
-		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to open duckdb: %v", err)})
+		writeError(c, 500, gin.H{"error": fmt.Sprintf("failed to open duckdb: %v", err)})
 		return
 	}
 	defer db.Close()
@@ -112,7 +112,7 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 	}
 	createSQL := fmt.Sprintf("CREATE TABLE IF NOT EXISTS \"%s\" (%s)", tableName, strings.Join(colDefs, ", "))
 	if _, err := db.Exec(createSQL); err != nil {
-		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to create table: %v", err)})
+		writeError(c, 500, gin.H{"error": fmt.Sprintf("failed to create table: %v", err)})
 		return
 	}
 
@@ -157,7 +157,7 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 		Status:   "ok",
 	}
 	if err := h.engine.repo.CreateConnection(c.Request.Context(), conn); err != nil {
-		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to create connection: %v", err)})
+		writeError(c, 500, gin.H{"error": fmt.Sprintf("failed to create connection: %v", err)})
 		return
 	}
 
@@ -171,7 +171,7 @@ func (h *Handler) ImportCSV(c *gin.Context) {
 		Status:      "published",
 	}
 	if err := h.engine.repo.CreateObject(c.Request.Context(), obj); err != nil {
-		c.JSON(500, gin.H{"error": fmt.Sprintf("failed to create object: %v", err)})
+		writeError(c, 500, gin.H{"error": fmt.Sprintf("failed to create object: %v", err)})
 		return
 	}
 

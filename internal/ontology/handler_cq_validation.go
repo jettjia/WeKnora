@@ -21,13 +21,13 @@ func (h *Handler) failCQValidation(c *gin.Context, err error) {
 	case errors.Is(err, ErrInvalid):
 		status, code = http.StatusBadRequest, "invalid_verification_request"
 	}
-	c.JSON(status, gin.H{"error": code})
+	writeError(c, status, gin.H{"error": code})
 }
 
 func (h *Handler) DomainCapabilities(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	source := c.DefaultQuery("source", "workspace")
@@ -45,7 +45,7 @@ func (h *Handler) DomainCapabilities(c *gin.Context) {
 func (h *Handler) ProbeDomainCapabilities(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	source := c.DefaultQuery("source", "workspace")
@@ -63,7 +63,7 @@ func (h *Handler) ProbeDomainCapabilities(c *gin.Context) {
 func (h *Handler) GenerateCQVerifications(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req struct {
@@ -81,7 +81,7 @@ func (h *Handler) GenerateCQVerifications(c *gin.Context) {
 func (h *Handler) VerifyCQ(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	result, err := h.engine.VerifyCQ(c.Request.Context(), tenantID, userID, pathID(c))
@@ -95,7 +95,7 @@ func (h *Handler) VerifyCQ(c *gin.Context) {
 func (h *Handler) ListCQValidationRuns(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))

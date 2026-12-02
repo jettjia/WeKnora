@@ -278,7 +278,7 @@ func (e *Engine) CubePublicationStatus(ctx context.Context, tenantID uint64, use
 func (h *Handler) VerifyCubePublication(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok || userID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	result, err := h.engine.VerifyCubePublication(c.Request.Context(), tenantID, userID, pathID(c))
@@ -292,7 +292,7 @@ func (h *Handler) VerifyCubePublication(c *gin.Context) {
 func (h *Handler) CubePublicationStatus(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok || userID == "" {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	result, err := h.engine.CubePublicationStatus(c.Request.Context(), tenantID, userID, pathID(c))

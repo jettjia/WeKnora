@@ -26,19 +26,19 @@ func (h *Handler) ApplyAutoDraft(c *gin.Context) {
 func (h *Handler) ApplyAutoDraftCandidates(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req AutoDraftCandidateApplyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	count, err := h.engine.ApplyAutoDraftCandidates(c.Request.Context(), tenantID, userID, pathID(c), req)
 	if err != nil {
 		if errors.Is(err, ErrAutoDraftStale) {
 			message := strings.TrimPrefix(err.Error(), ErrAutoDraftStale.Error()+": ")
-			c.JSON(http.StatusConflict, gin.H{"error": message})
+			writeError(c, http.StatusConflict, gin.H{"error": message})
 			return
 		}
 		h.fail(c, err)
@@ -50,12 +50,12 @@ func (h *Handler) ApplyAutoDraftCandidates(c *gin.Context) {
 func (h *Handler) autoDraftBody(c *gin.Context, apply bool) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
 	var req AutoDraftRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	ctx := c.Request.Context()
@@ -71,7 +71,7 @@ func (h *Handler) autoDraftBody(c *gin.Context, apply bool) {
 	if err != nil {
 		if errors.Is(err, ErrAutoDraftStale) {
 			message := strings.TrimPrefix(err.Error(), ErrAutoDraftStale.Error()+": ")
-			c.JSON(http.StatusConflict, gin.H{"error": message})
+			writeError(c, http.StatusConflict, gin.H{"error": message})
 			return
 		}
 		h.fail(c, err)

@@ -15,24 +15,24 @@ import (
 func (h *Handler) twinFail(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, ErrNotFound):
-		c.JSON(http.StatusNotFound, gin.H{"error": "record not found"})
+		writeError(c, http.StatusNotFound, gin.H{"error": "record not found"})
 	case errors.Is(err, ErrTwinForbidden):
-		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
+		writeError(c, http.StatusForbidden, gin.H{"error": err.Error()})
 	case errors.Is(err, ErrTwinInvalid):
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": err.Error()})
 	case errors.Is(err, ErrTwinConflict):
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		writeError(c, http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.Is(err, ErrTwinGone):
-		c.JSON(http.StatusGone, gin.H{"error": err.Error()})
+		writeError(c, http.StatusGone, gin.H{"error": err.Error()})
 	default:
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		writeError(c, http.StatusInternalServerError, gin.H{"error": err.Error()})
 	}
 }
 
 func (h *Handler) twinTenant(c *gin.Context) (uint64, string, bool) {
 	tenantID, uid, ok := h.tenantOf(c)
 	if !ok {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return 0, "", false
 	}
 	return tenantID, uid, true
@@ -60,7 +60,7 @@ func (h *Handler) CreateTwinScene(c *gin.Context) {
 	}
 	var in TwinSceneCreateInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
 		return
 	}
 	scene, err := h.engine.CreateTwinScene(c.Request.Context(), tenantID, uid, h.sysAdmin(c), in)
@@ -105,7 +105,7 @@ func (h *Handler) SetTwinSceneVisibility(c *gin.Context) {
 	}
 	var in TwinVisibilityInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
 		return
 	}
 	scene, err := h.engine.SetTwinSceneVisibility(c.Request.Context(), tenantID, uid, h.sysAdmin(c), c.Param("id"), in.Visibility)
@@ -136,7 +136,7 @@ func (h *Handler) GrantTwinScenePermission(c *gin.Context) {
 	}
 	var in TwinPermissionInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
 		return
 	}
 	perm, err := h.engine.GrantTwinScenePermission(c.Request.Context(), tenantID, uid, h.sysAdmin(c), c.Param("id"), in)
@@ -168,7 +168,7 @@ func (h *Handler) StartTwinRun(c *gin.Context) {
 	}
 	var in TwinRunInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
 		return
 	}
 	run, err := h.engine.StartTwinRun(c.Request.Context(), tenantID, uid, h.sysAdmin(c), c.Param("id"), in)
@@ -188,7 +188,7 @@ func (h *Handler) StartTwinRunAsync(c *gin.Context) {
 	}
 	var in TwinAsyncRunInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
 		return
 	}
 	run, err := h.engine.StartTwinRunAsync(c.Request.Context(), tenantID, uid, h.sysAdmin(c), c.Param("id"), in)
@@ -262,7 +262,7 @@ func (h *Handler) AdoptTwinArtifact(c *gin.Context) {
 	}
 	var in TwinAdoptInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
 		return
 	}
 	version, err := h.engine.AdoptTwinArtifact(c.Request.Context(), tenantID, uid, h.sysAdmin(c), c.Param("id"), in)
@@ -382,7 +382,7 @@ func (h *Handler) RollbackTwinScene(c *gin.Context) {
 	}
 	var in TwinRollbackInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
 		return
 	}
 	version, err := h.engine.RollbackTwinScene(c.Request.Context(), tenantID, uid, h.sysAdmin(c), c.Param("id"), in)
@@ -415,7 +415,7 @@ func (h *Handler) CreateTwinSceneShare(c *gin.Context) {
 	}
 	var in TwinShareCreateInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
 		return
 	}
 	share, err := h.engine.CreateTwinSceneShare(c.Request.Context(), tenantID, uid, h.sysAdmin(c), c.Param("id"), in)
@@ -486,7 +486,7 @@ func (h *Handler) CreateTwinSchedule(c *gin.Context) {
 	}
 	var in TwinScheduleInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
 		return
 	}
 	schedule, err := h.engine.CreateTwinSchedule(c.Request.Context(), tenantID, uid, h.sysAdmin(c), c.Param("id"), in)
@@ -504,7 +504,7 @@ func (h *Handler) UpdateTwinSchedule(c *gin.Context) {
 	}
 	var in TwinScheduleInput
 	if err := c.ShouldBindJSON(&in); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
+		writeError(c, http.StatusBadRequest, gin.H{"error": "请求格式错误:" + err.Error()})
 		return
 	}
 	schedule, err := h.engine.UpdateTwinSchedule(c.Request.Context(), tenantID, uid, h.sysAdmin(c), c.Param("sid"), in)
