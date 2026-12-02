@@ -1,6 +1,6 @@
 services:
   frontend:
-    image: ${WEKNORA_UI_IMAGE:-jettjia/weknora-ui:v0.9.1.2}
+    image: ${WEKNORA_UI_IMAGE:-jettjia/weknora-ui:v0.9.1.1}
     # Multi-stage Dockerfile builds dist inside the image (no host npm required).
     # Optional: NPM_REGISTRY=https://registry.npmmirror.com docker compose build frontend
     # VITE_FRONTEND_COMMIT: start_all.sh / make docker-build-frontend inject git;
@@ -34,7 +34,7 @@ services:
     restart: unless-stopped
 
   app:
-    image: ${WEKNORA_APP_IMAGE:-jettjia/weknora-app:v0.9.1.2}
+    image: ${WEKNORA_APP_IMAGE:-jettjia/weknora-app:v0.9.1.1}
     build:
       context: .
       dockerfile: docker/Dockerfile.app
@@ -437,7 +437,7 @@ services:
     restart: "no"
 
   docreader:
-    image: ${WEKNORA_DOCREADER_IMAGE:-wechatopenai/weknora-docreader:v0.9.1.2}
+    image: ${WEKNORA_DOCREADER_IMAGE:-wechatopenai/weknora-docreader:v0.9.1.1}
     # start_all.sh supplies these when building from source; direct Compose
     # builds can set them explicitly to identify the resulting image.
     build:

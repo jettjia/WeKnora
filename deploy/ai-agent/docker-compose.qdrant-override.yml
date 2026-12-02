@@ -11,7 +11,7 @@ services:
   # （base compose 的 image 带 build: 段，本地无镜像时 compose 会转去源码构建，
   #   无外网服务器会直接失败；显式 pin 后 compose 只认现成镜像）
   app:
-    image: ${WEKNORA_APP_IMAGE:-jettjia/weknora-app:v0.9.1.2}
+    image: ${WEKNORA_APP_IMAGE:-jettjia/weknora-app:v0.9.1.1}
     volumes:
       - /nfs/weknora/files:/data/files
       - /nfs/weknora/tmp:/tmp/docreader:ro
@@ -19,10 +19,10 @@ services:
       - /etc/machine-id:/etc/machine-id:ro
 
   frontend:
-    image: ${WEKNORA_UI_IMAGE:-jettjia/weknora-ui:v0.9.1.2}
+    image: ${WEKNORA_UI_IMAGE:-jettjia/weknora-ui:v0.9.1.1}
 
   docreader:
-    image: ${WEKNORA_DOCREADER_IMAGE:-wechatopenai/weknora-docreader:v0.9.1.2}
+    image: ${WEKNORA_DOCREADER_IMAGE:-wechatopenai/weknora-docreader:v0.9.1.1}
     volumes:
       - /nfs/weknora/tmp:/tmp/docreader
 
