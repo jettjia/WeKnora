@@ -76,7 +76,7 @@ func planDBRead(dbType string, target *DBReadTarget, attrs []Attribute, filters 
 	switch dbType {
 	case "mysql", "mariadb", "tidb", "oceanbase", "doris", "clickhouse":
 		left, right = "`", "`"
-	case "postgres":
+	case "postgres", "oracle":
 		left, right = "\"", "\""
 	case "sqlserver":
 		left, right = "[", "]"
@@ -158,7 +158,11 @@ func dbReadSQL(dbType string, target *DBReadTarget, attrs []Attribute, filters m
 	if len(plan.where) != 0 {
 		text += " WHERE " + strings.Join(plan.where, " AND ")
 	}
-	if dbType != "sqlserver" {
+	switch dbType {
+	case "sqlserver":
+	case "oracle":
+		text += fmt.Sprintf(" FETCH FIRST %d ROWS ONLY", limit)
+	default:
 		text += fmt.Sprintf(" LIMIT %d", limit)
 	}
 	return text, plan.args, nil
@@ -175,7 +179,7 @@ func dbReadCountSQL(dbType string, target *DBReadTarget, attrs []Attribute, filt
 	}
 	left, right := "`", "`"
 	switch dbType {
-	case "postgres":
+	case "postgres", "oracle":
 		left, right = "\"", "\""
 	case "sqlserver":
 		left, right = "[", "]"

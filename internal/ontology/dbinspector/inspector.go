@@ -114,8 +114,8 @@ func GuidedTypes() []string {
 	// aliases append after their MySQL protocol parent (§5.2 步骤① 折叠组);
 	// unlisted keys would sort non-deterministically, so pin every registry key.
 	order := map[string]int{
-		"mysql": 0, "postgres": 1, "clickhouse": 2, "sqlserver": 3,
-		"mariadb": 4, "tidb": 5, "oceanbase": 6, "doris": 7,
+		"mysql": 0, "postgres": 1, "clickhouse": 2, "sqlserver": 3, "oracle": 4,
+		"mariadb": 5, "tidb": 6, "oceanbase": 7, "doris": 8,
 	}
 	sort.Slice(out, func(i, j int) bool { return order[out[i]] < order[out[j]] })
 	return out

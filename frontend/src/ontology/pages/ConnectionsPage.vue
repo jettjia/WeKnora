@@ -220,7 +220,7 @@
                             <template v-if="form.kind === 'db'">
                                 <t-form-item :label="t('kg.conn.host')"><t-input v-model="form.host" /></t-form-item>
                                 <t-form-item :label="t('kg.conn.port')"><t-input-number v-model="form.port" :min="0" :max="65535" style="width: 160px" /></t-form-item>
-                                <t-form-item :label="t('kg.conn.db')"><t-input v-model="form.database" /></t-form-item>
+                                <t-form-item :label="databaseLabel"><t-input v-model="form.database" /></t-form-item>
                                 <t-form-item :label="t('kg.conn.username')"><t-input v-model="form.username" /></t-form-item>
                                 <t-form-item :label="t('kg.conn.password')"><t-input v-model="form.password" type="password" /></t-form-item>
                                 <p class="cn-note">{{ t('kg.conn.readonlyAccount') }}</p>
@@ -411,7 +411,7 @@ const moreTypes = computed<TypeCard[]>(() => [
     { key: 'doris', name: 'Doris', desc: t('kg.conn.tCompat'), cat: 'db', ok: true, dbType: 'doris' },
     { key: 'clickhouse', name: 'ClickHouse', desc: '', cat: 'db', ok: true, dbType: 'clickhouse' },
     { key: 'sqlserver', name: 'SQL Server', desc: '', cat: 'db', ok: true, dbType: 'sqlserver' },
-    { key: 'oracle', name: 'Oracle', desc: '', cat: 'db', ok: false },
+    { key: 'oracle', name: 'Oracle', desc: t('kg.conn.tOracle'), cat: 'db', ok: true, dbType: 'oracle' },
     { key: 'sap', name: 'SAP OData', desc: '', cat: 'db', ok: false },
 ])
 
@@ -436,6 +436,8 @@ const canNext = computed(() => {
     }
     return true
 })
+const databaseLabel = computed(() =>
+    form.dbType === 'oracle' ? t('kg.conn.oracleServiceName') : t('kg.conn.db'))
 const isTypePickedCurrent = computed(() =>
     form.kind === 'db' ? !!form.dbType : !!form.kind)
 
@@ -447,7 +449,16 @@ function isTypePicked(tp: TypeCard) {
 }
 function pickType(tp: TypeCard) {
     form.kind = tp.cat as ConnectionInput['kind']
-    if (tp.dbType) form.dbType = tp.dbType
+    if (tp.dbType) {
+        form.dbType = tp.dbType
+        const defaultPorts: Record<string, number> = {
+            mysql: 3306, postgres: 5432, clickhouse: 9000, sqlserver: 1433,
+            mariadb: 3306, tidb: 4000, oceanbase: 2881, doris: 9030, oracle: 1521,
+        }
+        form.port = defaultPorts[tp.dbType] || form.port
+    } else {
+        form.port = 0
+    }
     if (!editMode.value) form.name = form.name || tp.name
 }
 

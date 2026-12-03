@@ -26,10 +26,10 @@ import (
 
 func TestDBReadSQLExactDialects(t *testing.T) {
 	attrs := []Attribute{{Bind: "source.Order.select"}, {Bind: "source.Order.a$"}, {Bind: "source.Order.Z"}}
-	for _, kind := range []string{"postgres", "sqlserver", "mysql", "mariadb", "tidb", "oceanbase", "doris", "clickhouse"} {
+	for _, kind := range []string{"postgres", "sqlserver", "oracle", "mysql", "mariadb", "tidb", "oceanbase", "doris", "clickhouse"} {
 		t.Run(kind, func(t *testing.T) {
 			left, right := "`", "`"
-			if kind == "postgres" {
+			if kind == "postgres" || kind == "oracle" {
 				left, right = "\"", "\""
 			} else if kind == "sqlserver" {
 				left, right = "[", "]"
@@ -45,6 +45,9 @@ func TestDBReadSQLExactDialects(t *testing.T) {
 				prefix, suffix := "SELECT ", " LIMIT "+strconv.Itoa(cap)
 				if kind == "sqlserver" {
 					prefix, suffix = "SELECT TOP ("+strconv.Itoa(cap)+") ", ""
+				}
+				if kind == "oracle" {
+					prefix, suffix = "SELECT ", " FETCH FIRST "+strconv.Itoa(cap)+" ROWS ONLY"
 				}
 				require.Equal(t, prefix+q("select")+", "+q("a$")+", "+q("Z")+" FROM "+q("CaseSchema")+"."+q("Order")+" WHERE "+q("Z")+" = ? AND "+q("a$")+" = ?"+suffix, actual)
 				require.Equal(t, []any{"two", "O'Reilly; DROP TABLE x"}, args)

@@ -132,7 +132,7 @@ func dbReadConnection(conn *Connection) error {
 		return dbReadError("source_executor_unsupported")
 	}
 	switch conn.DBType {
-	case "postgres", "sqlserver", "mysql", "mariadb", "tidb", "oceanbase", "doris", "clickhouse":
+	case "postgres", "sqlserver", "oracle", "mysql", "mariadb", "tidb", "oceanbase", "doris", "clickhouse":
 		return nil
 	default:
 		return dbReadError("source_executor_unsupported")

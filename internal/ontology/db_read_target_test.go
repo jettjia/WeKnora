@@ -34,10 +34,10 @@ func setDBReadTables(t *testing.T, conn *Connection, tables []SnapshotTable) {
 }
 
 func TestDBReadTargetSupportedDialectsAndNoSecrets(t *testing.T) {
-	for _, dbType := range []string{"postgres", "sqlserver", "mysql", "mariadb", "tidb", "oceanbase", "doris", "clickhouse"} {
+	for _, dbType := range []string{"postgres", "sqlserver", "oracle", "mysql", "mariadb", "tidb", "oceanbase", "doris", "clickhouse"} {
 		t.Run(dbType, func(t *testing.T) {
 			schema := "business"
-			if dbType == "postgres" || dbType == "sqlserver" {
+			if dbType == "postgres" || dbType == "sqlserver" || dbType == "oracle" {
 				schema = "nondefault"
 			}
 			conn, attrs := dbReadTargetFixture(t, dbType, schema)

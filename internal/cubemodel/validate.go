@@ -193,6 +193,8 @@ func validIdentifier(dialect, id string) bool {
 	limit := MaxIdentifierBytes
 	if dialect == "postgres" {
 		limit = 63 // Avoid PostgreSQL silently truncating a longer identifier.
+	} else if dialect == "oracle" {
+		limit = 30 // 12c long-name limit; keeps one 12c/19c-compatible implementation.
 	}
 	return len(id) <= limit && ValidPhysicalIdentifierChars(id)
 }
@@ -236,7 +238,7 @@ func Validate(spec SourceSpec) error {
 			return fmt.Errorf("object %q has unknown datasource", o.ID)
 		}
 		usedDS[o.DatasourceID] = true
-		if o.Dialect != "mysql" && o.Dialect != "postgres" {
+		if o.Dialect != "mysql" && o.Dialect != "postgres" && o.Dialect != "oracle" {
 			return fmt.Errorf("unsupported dialect %q", o.Dialect)
 		}
 		if prev := dialects[o.DatasourceID]; prev != "" && prev != o.Dialect {

@@ -87,6 +87,8 @@ func (r *Repository) captureCubePublication(ctx context.Context, tenantID uint64
 		switch c.DBType {
 		case "postgres":
 			dialects[c.ID] = "postgres"
+		case "oracle":
+			dialects[c.ID] = "oracle"
 		case "mysql", "mariadb", "tidb", "oceanbase", "doris":
 			dialects[c.ID] = "mysql"
 		}

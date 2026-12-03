@@ -90,7 +90,7 @@ func ReconcileCountSQL(o ObjectSpec) (string, error) {
 // estimate and can be stale/zero on fresh tables; the zero-scope suspicion check
 // (P0-B4) needs a hard fact, not a hint.
 func ObjectHasRowsSQL(o ObjectSpec) string {
-	return "SELECT COUNT(*) AS reconcile_value FROM (SELECT 1 FROM " + quotedTable(o) + " LIMIT 1) s"
+	return "SELECT COUNT(*) AS reconcile_value FROM (SELECT 1 FROM " + quotedTable(o) + limitClause(o.Dialect, 1) + ") s"
 }
 
 // WhereProbeSQL answers "does the CANDIDATE row domain hold any row right now"
@@ -111,7 +111,7 @@ func WhereProbeSQL(o ObjectSpec) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("where probe: %w", err)
 	}
-	return "SELECT COUNT(*) AS reconcile_value FROM (SELECT 1 FROM " + quotedTable(o) + " WHERE " + condition + " LIMIT 1) s", nil
+	return "SELECT COUNT(*) AS reconcile_value FROM (SELECT 1 FROM " + quotedTable(o) + " WHERE " + condition + limitClause(o.Dialect, 1) + ") s", nil
 }
 
 // MetricScopeProbeSQL probes "object where ∧ metric filters" (R8 修订): metric-
@@ -134,5 +134,5 @@ func MetricScopeProbeSQL(o ObjectSpec, m MetricSpec) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("scope probe: %w", err)
 	}
-	return "SELECT COUNT(*) AS reconcile_value FROM (SELECT 1 FROM " + quotedTable(o) + " WHERE " + condition + " LIMIT 1) s", nil
+	return "SELECT COUNT(*) AS reconcile_value FROM (SELECT 1 FROM " + quotedTable(o) + " WHERE " + condition + limitClause(o.Dialect, 1) + ") s", nil
 }

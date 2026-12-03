@@ -73,9 +73,10 @@ func ProfileScanSQL(o ObjectSpec, a AttributeSpec, sample int) (string, error) {
 		}
 		whereSQL = ", SUM(CASE WHEN " + condition + " THEN 1 ELSE 0 END) AS hc"
 	}
-	inner := "SELECT " + strings.Join(selectCols, ", ") + " FROM " + quotedTable(o) + " LIMIT " + fmt.Sprint(sample)
+	limit := limitClause(o.Dialect, sample)
+	inner := "SELECT " + strings.Join(selectCols, ", ") + " FROM " + quotedTable(o) + limit
 	return "SELECT " + columnQ + " AS v, COUNT(*) AS c" + whereSQL +
-		" FROM (" + inner + ") s GROUP BY " + columnQ + " ORDER BY c DESC LIMIT " + fmt.Sprint(ProfileScanLimit), nil
+		" FROM (" + inner + ") s GROUP BY " + columnQ + " ORDER BY c DESC" + limitClause(o.Dialect, ProfileScanLimit), nil
 }
 
 // ProfileScanRow is one decoded group of ProfileScanSQL. Hc is nil when the

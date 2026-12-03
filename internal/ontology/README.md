@@ -78,7 +78,7 @@ KG 社区发现 + 社区摘要喂回检索（GraphRAG 的模式，不是 Microso
 - POST `/versions/:id/cube-verify` **只检查编译元数据**；GET `/versions/:id/cube-status` 只读当前策略和审计，零源端探测。`compiled` 不是业务取数通过，也不是不可逆发布门禁。CQ 证据仍需单独显式验证。
 - 结果含 artifact/model/coverage/returnedRows/truncated/observedAt；coverage 为 unknown/partial，不等于源表总数或实时数据时间。返回和审计不包含生成 SQL、上游错误或凭据。`search_knowledge`/`read_document` 继续依据原知识库授权输出真实证据，不自动扩大文档范围。
 
-当前限制：Cube 关联端点须为单列主键（复合主键可作为查询根，最多 8 列）；MySQL/PostgreSQL 生成器及 MySQL 兼容协议别名；物理标识符允许 Unicode 字母/数字与 `_$`，但拒绝所有 SQL 引号与 Cube f-string 元字符；关系必须同源、明确键与基数且无歧义路径；无任意跨源 JOIN、事务写入、大导出。默认关闭预聚合/后台刷新；开启缓存/预聚合需要另外明确派生数据留存和隔离。现有独立 semantic 工作区模式未整体迁移到不可变产物。
+当前限制：Cube 关联端点须为单列主键（复合主键可作为查询根，最多 8 列）；数据源生成器支持 MySQL/PostgreSQL/Oracle 12.2/19.3 及 MySQL 兼容协议别名；物理标识符允许 Unicode 字母/数字与 `_$`，但拒绝所有 SQL 引号与 Cube f-string 元字符；关系必须同源、明确键与基数且无歧义路径；无任意跨源 JOIN、事务写入、大导出。默认关闭预聚合/后台刷新；开启缓存/预聚合需要另外明确派生数据留存和隔离。现有独立 semantic 工作区模式未整体迁移到不可变产物。
 
 验收入口：`go test ./internal/cubemodel ./internal/semantic/cubeclient ./internal/testutil/disposablecube`；`node --test deploy/cube/runtime.test.js deploy/cube/runtime-ontology.test.js`；真实验收 `go test -tags=disposable_db ./internal/testutil/disposablecube ./internal/ontology -run '^TestDisposableCube' -count=1 -v`。
 
@@ -92,7 +92,7 @@ KG 社区发现 + 社区摘要喂回检索（GraphRAG 的模式，不是 Microso
 
 从连接结构快照确定性生成对象/属性/关系草稿，先预览后应用；不调用 LLM、不发布、不读业务数据行。
 
-- 结构元数据升级：MySQL/PostgreSQL 读取列完整类型（`COLUMN_TYPE`/`format_type`）、列注释、表注释与声明外键；ClickHouse 读取表/列注释；SQL Server 读取列注释（`MS_Description`）、完整类型与声明外键。注释折叠空白并截断到 512 rune。`SnapshotTable` 新增 `comment`/`foreign_keys`，旧快照缺少这些字段仍可用。
+- 结构元数据升级：MySQL/PostgreSQL/Oracle 读取列完整类型、列注释、表注释与声明外键；ClickHouse 读取表/列注释；SQL Server 读取列注释（`MS_Description`）、完整类型与声明外键。注释折叠空白并截断到 512 rune。`SnapshotTable` 新增 `comment`/`foreign_keys`，旧快照缺少这些字段仍可用。
 - `POST /domains/:id/auto-draft/preview`（viewer）返回计划：对象（表名→`pascal`）、属性（保留全部列，含外键列；类型映射到 `string/integer/decimal/date/boolean`）、关系（仅声明外键，`N:1`、`fk`、`ViaNote` 为 `table.column → table.column`）、blockers/warnings、`planHash`。预览零写入。
 - `POST /domains/:id/auto-draft/apply`（editor）必须携带最新 `planHash`；结构或草稿变化后旧哈希返回 409，要求重新预览。应用在单个事务内写草稿与变更日志（`origin=extract`），不发布。
 - 外键列同时保留为属性：Cube join 需要 `FromAttributeID`/`ToAttributeID`，实例图也依赖绑定；关系只是增量语义，不能替代属性。
