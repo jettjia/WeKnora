@@ -42,12 +42,13 @@ const (
 	ConnTypePostgres   = "postgres"
 	ConnTypeClickHouse = "clickhouse"
 	ConnTypeSQLServer  = "sqlserver"
+	ConnTypeOracle     = "oracle"
 )
 
 // GuidedTypes lists connection types with full guided support (test
 // connection, schema browsing, draft generation). Every other type accepted
 // by the Cube driver matrix works in passthrough mode.
-var GuidedTypes = []string{ConnTypeMySQL, ConnTypePostgres, ConnTypeClickHouse, ConnTypeSQLServer}
+var GuidedTypes = []string{ConnTypeMySQL, ConnTypePostgres, ConnTypeClickHouse, ConnTypeSQLServer, ConnTypeOracle}
 
 // IsGuidedType reports whether the connection type has a dbinspector adapter.
 func IsGuidedType(t string) bool {
@@ -309,13 +310,13 @@ func OrgSharedGroup(orgID string) string { return OrgSharedGroupPrefix + orgID }
 // SemanticModelShare records one model shared to one organization
 // (mirrors the KB/agent share shape).
 type SemanticModelShare struct {
-	ID             string `json:"id" gorm:"type:varchar(36);primaryKey"`
+	ID string `json:"id" gorm:"type:varchar(36);primaryKey"`
 	// TenantID / SourceTenantID both carry the model owner's workspace.
-	TenantID       uint64 `json:"tenant_id" gorm:"not null;index"`
-	ModelID        string `json:"model_id" gorm:"type:varchar(36);not null;index:idx_semantic_model_shares_model_org,unique"`
-	OrganizationID string `json:"organization_id" gorm:"type:varchar(36);not null;index:idx_semantic_model_shares_model_org,unique"`
-	SharedByUserID string `json:"shared_by_user_id" gorm:"type:varchar(64)"`
-	SourceTenantID uint64 `json:"source_tenant_id" gorm:"not null;index"`
+	TenantID       uint64    `json:"tenant_id" gorm:"not null;index"`
+	ModelID        string    `json:"model_id" gorm:"type:varchar(36);not null;index:idx_semantic_model_shares_model_org,unique"`
+	OrganizationID string    `json:"organization_id" gorm:"type:varchar(36);not null;index:idx_semantic_model_shares_model_org,unique"`
+	SharedByUserID string    `json:"shared_by_user_id" gorm:"type:varchar(64)"`
+	SourceTenantID uint64    `json:"source_tenant_id" gorm:"not null;index"`
 	CreatedAt      time.Time `json:"created_at"`
 }
 

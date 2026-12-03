@@ -67,8 +67,8 @@ docker compose -f docker-compose.yml -f docker-compose.cube.yml up -d
 
 ## 数据源类型
 
-- **引导式**: mysql / postgres / clickhouse / sqlserver — 测试连接、表结构浏览、
-  一键生成草稿 (count 度量 + 按列类型推断维度 + 自动软删过滤)。扩展:
+- **引导式**: mysql / postgres / clickhouse / sqlserver / oracle — 测试连接、表结构浏览、
+  一键生成草稿 (count 度量 + 按列类型推断维度 + 自动软删过滤)。Oracle 使用服务名/PDB, 12.2 与 19.3 共用一个 adapter。扩展:
   在 `dbinspector/` 注册一个 Adapter 即可
 - **透传**: 其余全部 Cube 官方驱动 — 连接表单参数原样下发 datasources.yaml,
   建模从空白 YAML 起步, 发布后由 Cube 编译校验兜底

@@ -6,10 +6,10 @@ import (
 
 func TestGuidedTypesRegistered(t *testing.T) {
 	types := GuidedTypes()
-	if len(types) != 4 {
-		t.Fatalf("expected 4 guided types, got %d: %v", len(types), types)
+	if len(types) != 5 {
+		t.Fatalf("expected 5 guided types, got %d: %v", len(types), types)
 	}
-	want := map[string]bool{"mysql": true, "postgres": true, "clickhouse": true, "sqlserver": true}
+	want := map[string]bool{"mysql": true, "postgres": true, "clickhouse": true, "sqlserver": true, "oracle": true}
 	for _, tp := range types {
 		if !want[tp] {
 			t.Errorf("unexpected type %q", tp)
@@ -18,7 +18,7 @@ func TestGuidedTypesRegistered(t *testing.T) {
 }
 
 func TestGetAdapter(t *testing.T) {
-	for _, tp := range []string{"mysql", "postgres", "clickhouse", "sqlserver"} {
+	for _, tp := range []string{"mysql", "postgres", "clickhouse", "sqlserver", "oracle"} {
 		a, ok := Get(tp)
 		if !ok || a == nil {
 			t.Errorf("Get(%q) returned nil or not found", tp)
@@ -39,6 +39,7 @@ func TestDefaultPorts(t *testing.T) {
 		"postgres":   5432,
 		"clickhouse": 8123,
 		"sqlserver":  1433,
+		"oracle":     1521,
 	}
 	for tp, port := range cases {
 		a, ok := Get(tp)

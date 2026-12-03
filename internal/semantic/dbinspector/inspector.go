@@ -86,7 +86,7 @@ func GuidedTypes() []string {
 	for k := range registry {
 		out = append(out, k)
 	}
-	order := map[string]int{"mysql": 0, "postgres": 1, "clickhouse": 2, "sqlserver": 3}
+	order := map[string]int{"mysql": 0, "postgres": 1, "clickhouse": 2, "sqlserver": 3, "oracle": 4}
 	sort.Slice(out, func(i, j int) bool { return order[out[i]] < order[out[j]] })
 	return out
 }

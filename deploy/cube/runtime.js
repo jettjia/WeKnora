@@ -9,6 +9,7 @@ const DRIVERS = Object.freeze({
   postgres: { type: 'postgres', port: 5432 },
   clickhouse: { type: 'clickhouse', port: 8123 },
   sqlserver: { type: 'mssql', port: 1433 },
+  oracle: { type: 'oracle', port: 1521 },
 });
 const FIELDS = new Set(['id', 'title', 'type', 'host', 'port', 'database', 'user', 'password']);
 const SLUG = /^[a-z][a-z0-9_]{0,62}$/;
@@ -41,12 +42,16 @@ function driverConfig(source, { generated = false } = {}) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('Invalid datasource port');
   }
-  // SQL Server's Cube driver expects `server`, not `host`.
+  // SQL Server's Cube driver expects `server`, not `host`; Oracle's driver
+  // builds `host:port/db`, so its service name travels as `db` rather than
+  // the generic `database` field.
+  const hostKey = source.type === 'sqlserver' ? 'server' : 'host';
+  const databaseKey = source.type === 'oracle' ? 'db' : 'database';
   return Object.freeze({
     type: driver.type,
-    [source.type === 'sqlserver' ? 'server' : 'host']: source.host,
+    [hostKey]: source.host,
     port,
-    database: source.database,
+    [databaseKey]: source.database,
     user: source.user,
     password: source.password === undefined ? '' : source.password,
   });

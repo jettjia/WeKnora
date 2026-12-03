@@ -592,7 +592,7 @@ func TestRespondErrorClassifiesActionableClientErrors(t *testing.T) {
 		{"table-not-found", fmt.Errorf("table .a not found in the connected database"), http.StatusBadRequest},
 		{"connect-failed", fmt.Errorf("连接失败: dial tcp 127.0.0.1:5432: connection refused"), http.StatusBadRequest},
 		{"used-by-published", fmt.Errorf("connection is used by a published model; unpublish first"), http.StatusBadRequest},
-		{"unsupported-type", fmt.Errorf("type oracle does not support guided connection testing"), http.StatusBadRequest},
+		{"unsupported-type", fmt.Errorf("type snowflake does not support guided connection testing"), http.StatusBadRequest},
 		{"conflict", &ConflictError{Msg: "taken"}, http.StatusConflict},
 		{"invalid", invalidInput("bad slug"), http.StatusBadRequest},
 		{"not-found", ErrNotFound, http.StatusNotFound},

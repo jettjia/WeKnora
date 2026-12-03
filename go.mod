@@ -27,6 +27,7 @@ require (
 	github.com/go-openapi/strfmt v0.26.2
 	github.com/go-sql-driver/mysql v1.10.0
 	github.com/go-viper/mapstructure/v2 v2.5.0
+	github.com/godoes/gorm-oracle v1.6.20
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/golang-migrate/migrate/v4 v4.19.1
 	github.com/google/jsonschema-go v0.4.3
@@ -116,7 +117,11 @@ require (
 	github.com/shopspring/decimal v1.4.0 // indirect
 )
 
-require github.com/metakeule/fmtdate v1.1.2 // indirect
+require (
+	github.com/emirpasic/gods v1.18.1 // indirect
+	github.com/metakeule/fmtdate v1.1.2 // indirect
+	github.com/sijms/go-ora/v2 v2.9.0 // indirect
+)
 
 require (
 	cloud.google.com/go/auth v0.20.0 // indirect

@@ -121,12 +121,11 @@ export interface PreviewResult {
   hint?: string
 }
 
-export const CUBE_TYPES_GUIDED = ['mysql', 'postgres', 'clickhouse', 'sqlserver']
+export const CUBE_TYPES_GUIDED = ['mysql', 'postgres', 'clickhouse', 'sqlserver', 'oracle']
 
 export const CUBE_TYPES_PASSTHROUGH = [
   'clickhouse',
   'mssql',
-  'oracle',
   'trino',
   'presto',
   'snowflake',

@@ -101,7 +101,7 @@
         <template v-if="isGuided">
           <t-form-item :label="t('semantic.conn.host')"><t-input v-model="form.host" /></t-form-item>
           <t-form-item :label="t('semantic.conn.port')"><t-input-number v-model="form.port" :min="1" :max="65535" style="width: 100%" /></t-form-item>
-          <t-form-item :label="t('semantic.conn.database')"><t-input v-model="form.database" /></t-form-item>
+          <t-form-item :label="databaseLabel"><t-input v-model="form.database" /></t-form-item>
           <t-form-item :label="t('semantic.conn.username')"><t-input v-model="form.username" /></t-form-item>
           <t-form-item :label="t('semantic.conn.password')">
             <t-input v-model="form.password" type="password" clearable :placeholder="editing ? t('semantic.conn.passwordKeep') : ''" />
@@ -178,6 +178,9 @@ const form = ref<ConnectionInput & { port?: number }>({})
 const hasPublishedUsage = ref(false)
 
 const isGuided = computed(() => !!form.value.type && CUBE_TYPES_GUIDED.includes(form.value.type))
+const databaseLabel = computed(() =>
+  form.value.type === 'oracle' ? t('semantic.conn.oracleServiceName') : t('semantic.conn.database')
+)
 const nameError = computed(() =>
   form.value.name && !slugPattern.test(form.value.name) ? t('semantic.conn.nameHint') : ''
 )
@@ -203,6 +206,7 @@ watch(
     else if (tp === 'clickhouse' && !form.value.port) form.value.port = 8123
     else if (tp === 'sqlserver' && !form.value.port) form.value.port = 1433
     else if (tp === 'mysql' && !form.value.port) form.value.port = 3306
+    else if (tp === 'oracle' && !form.value.port) form.value.port = 1521
   }
 )
 

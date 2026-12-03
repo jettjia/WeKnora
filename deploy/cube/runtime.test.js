@@ -103,11 +103,13 @@ test('driver types have explicit defaults; sqlserver maps to Cube mssql', () => 
   for (const [type, cubeType, port] of [
     ['mysql', 'mysql', 3306], ['postgres', 'postgres', 5432],
     ['clickhouse', 'clickhouse', 8123], ['sqlserver', 'mssql', 1433],
+    ['oracle', 'oracle', 1521],
   ]) {
     const config = driverConfig(source({ type }));
     assert.equal(config.type, cubeType);
     assert.equal(config.port, port);
     assert.equal(config[type === 'sqlserver' ? 'server' : 'host'], 'database.invalid');
+    assert.equal(config[type === 'oracle' ? 'db' : 'database'], 'fixture');
     assert.equal(config.id, undefined);
     assert.equal(config.title, undefined);
   }
