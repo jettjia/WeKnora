@@ -168,7 +168,6 @@
                 <div class="cn-dwft">
                     <t-button size="small" variant="outline" @click="startEdit(detail!)">{{ t('kg.conn.editConn') }}</t-button>
                     <t-button size="small" variant="outline" :loading="testing" @click="test(detail.id)">{{ t('kg.conn.test') }}</t-button>
-                    <t-button v-if="detail.kind !== 'kb'" size="small" theme="primary" :loading="refreshing" @click="refresh(detail.id, scopeTables)">{{ t('kg.conn.refresh') }}</t-button>
                 </div>
             </template>
         </t-drawer>
@@ -404,7 +403,6 @@ const filter = ref('')
 const detailVisible = ref(false)
 const detail = ref<Connection | null>(null)
 const testing = ref(false)
-const refreshing = ref(false)
 const diffSummary = ref('')
 const diffNeedsFix = ref(false)
 const staleHint = ref('')
@@ -620,7 +618,6 @@ function fmtTime(v: string | null | undefined) {
 function cardMenu(c: Connection) {
     return [
         { content: t('kg.conn.test'), value: 'test' },
-        { content: t('kg.conn.refresh'), value: 'refresh', disabled: c.kind === 'kb' },
         { content: t('kg.conn.editConn'), value: 'edit' },
         { content: c.status === 'off' ? t('kg.conn.enable') : t('kg.conn.disable'), value: 'toggle' },
         { content: t('kg.common.delete'), value: 'delete' },
@@ -629,7 +626,6 @@ function cardMenu(c: Connection) {
 
 async function onCardMenu(value: string, c: Connection) {
     if (value === 'test') { detailVisible.value = true; detail.value = c; await test(c.id) }
-    else if (value === 'refresh') { detailVisible.value = true; detail.value = c; await refresh(c.id, (c.tableMeta || []).filter((tm) => tm.mapped).map((tm) => tm.name)) }
     else if (value === 'edit') { startEdit(c) }
     else if (value === 'toggle') {
         await api.setConnectionEnabled(c.id, c.status === 'off')
@@ -859,19 +855,6 @@ async function nextStep() {
         return
     }
     step.value++
-}
-
-async function refresh(id: string, tables?: string[]) {
-    if (!tables?.length) {
-        MessagePlugin.warning(t('kg.conn.previewSelected', { n: 0 }))
-        return
-    }
-    refreshing.value = true
-    try {
-        await runStages(id, async () => await api.refreshStructure(id, tables))
-    } finally {
-        refreshing.value = false
-    }
 }
 
 async function test(id: string) {
