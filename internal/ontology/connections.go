@@ -307,7 +307,19 @@ func (e *Engine) RefreshStructure(ctx context.Context, tenantID uint64, userID, 
 // that named no table. Refresh now reports what the source has that the snapshot
 // does not, and an explicit full re-read adopts it.
 func (e *Engine) RefreshStructureOptions(ctx context.Context, tenantID uint64, userID, id string, includeNewTables bool) (*Connection, *StructureDiff, error) {
-	return e.inspectStructure(ctx, tenantID, userID, id, includeNewTables, true)
+	return e.RefreshStructureTables(ctx, tenantID, userID, id, includeNewTables, nil)
+}
+
+// RefreshStructureTables narrows the heavy column introspection to the tables
+// the user selected in the table catalog. nil or empty means "inspect all".
+func (e *Engine) RefreshStructureTables(
+	ctx context.Context,
+	tenantID uint64,
+	userID, id string,
+	includeNewTables bool,
+	tables []string,
+) (*Connection, *StructureDiff, error) {
+	return e.inspectStructure(ctx, tenantID, userID, id, includeNewTables, true, tables)
 }
 
 // InspectStructure compares live source metadata with the saved modeling
@@ -315,10 +327,17 @@ func (e *Engine) RefreshStructureOptions(ctx context.Context, tenantID uint64, u
 // Scheduled checks use this path; only an explicit user refresh advances the
 // modeling snapshot.
 func (e *Engine) InspectStructure(ctx context.Context, tenantID uint64, userID, id string) (*Connection, *StructureDiff, error) {
-	return e.inspectStructure(ctx, tenantID, userID, id, false, false)
+	return e.inspectStructure(ctx, tenantID, userID, id, false, false, nil)
 }
 
-func (e *Engine) inspectStructure(ctx context.Context, tenantID uint64, userID, id string, includeNewTables, adopt bool) (*Connection, *StructureDiff, error) {
+func (e *Engine) inspectStructure(
+	ctx context.Context,
+	tenantID uint64,
+	userID, id string,
+	includeNewTables bool,
+	adopt bool,
+	selectedTables []string,
+) (*Connection, *StructureDiff, error) {
 	c, err := e.repo.GetConnection(ctx, tenantID, id)
 	if err != nil {
 		return nil, nil, err
@@ -335,10 +354,17 @@ func (e *Engine) inspectStructure(ctx context.Context, tenantID uint64, userID, 
 		if err != nil {
 			return nil, nil, err
 		}
+		selected := make(map[string]bool, len(selectedTables))
+		for _, name := range selectedTables {
+			selected[name] = true
+		}
 		snap = make([]SnapshotTable, 0, len(tables))
 		fksByTable := map[string][]dbinspector.ForeignKeySchema{}
 		inspectedSchemas := map[string]bool{}
 		for _, t := range tables {
+			if len(selected) > 0 && !selected[t.Name] {
+				continue
+			}
 			var fks []dbinspector.ForeignKeySchema
 			if !inspectedSchemas[t.Schema] {
 				inspectedSchemas[t.Schema] = true

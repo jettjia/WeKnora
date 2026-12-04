@@ -275,6 +275,7 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.PUT("/connections/:id", contributor, h.UpdateConnection)
 	og.DELETE("/connections/:id", admin, h.DeleteConnection)
 	og.POST("/connections/:id/test", contributor, h.TestConnection)
+	og.GET("/connections/:id/table-previews", viewer, h.ListTablePreviews)
 	og.POST("/connections/:id/refresh-structure", contributor, h.RefreshStructure)
 	og.GET("/connections/:id/structure-checks", viewer, h.ListStructureChecks)
 	og.GET("/connections/:id/structure-drifts", viewer, h.ListStructureDriftEvents)

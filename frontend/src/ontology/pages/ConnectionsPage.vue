@@ -290,19 +290,68 @@
                         <p v-if="draftStatus" class="cn-diff">✓ {{ t('kg.conn.testOK') }}</p>
                     </div>
 
-                    <!-- ③ 读取结构:四段进度 + 只读声明 + 快照表 -->
+                    <!-- ③ 选择表:搜索 + 分页,只读表目录,不爆扫字段 -->
                     <div v-else-if="step === 3">
-                        <div class="cn-op" v-if="opVisible">
-                            <div class="cn-op__row"><span class="cn-spin">◌</span><span>{{ opStage }}</span></div>
-                            <div class="cn-op__bar"><div class="cn-op__fill" :style="{ width: opPct + '%' }"></div></div>
-                        </div>
-                        <p class="cn-note">{{ t('kg.conn.step3Note') }}</p>
-                        <t-table v-if="savedSnapshot.length" row-key="name" size="small" max-height="240" :data="savedSnapshot"
-                            :columns="[
-                                { colKey: 'name', title: () => t('kg.picker.table') },
-                                { colKey: 'columns', title: () => t('kg.conn.colCount'), width: 90, cell: (_h: unknown, { row }: any) => (row.columns?.length ?? 0) },
-                            ]" />
-                        <p v-if="!savedSnapshot.length && !opVisible" class="cn-empty">{{ t('kg.common.empty') }}</p>
+                        <template v-if="form.kind === 'db'">
+                            <div class="preview-toolbar">
+                                <t-input
+                                    v-model="tablePreviewSearch"
+                                    clearable
+                                    :placeholder="t('kg.conn.previewSearchPh')"
+                                    @change="searchTablePreviews"
+                                />
+                                <t-select v-model="tablePreviewPageSize" class="preview-size" size="small" @change="loadTablePreviews(1, tablePreviewPageSize)">
+                                    <t-option :value="20" label="20 / 页" />
+                                    <t-option :value="50" label="50 / 页" />
+                                    <t-option :value="100" label="100 / 页" />
+                                </t-select>
+                                <t-button variant="outline" size="small" @click="selectCurrentPreviewPage">全选本页</t-button>
+                                <t-button variant="text" size="small" @click="clearCurrentPreviewPage">清空本页</t-button>
+                            </div>
+
+                            <div class="preview-list" v-if="tablePreviewLoading">
+                                <div class="cn-op__row"><span class="cn-spin">◌</span><span>{{ t('kg.conn.stage1') }}</span></div>
+                            </div>
+                            <t-checkbox-group v-else-if="tablePreviews.length" v-model="selectedTables" class="preview-list">
+                                <label v-for="table in tablePreviews" :key="table.name" class="preview-row">
+                                    <t-checkbox :value="table.name">
+                                        <span class="preview-name">{{ table.name }}</span>
+                                        <span v-if="table.comment" class="preview-comment">{{ table.comment }}</span>
+                                        <span v-else class="preview-comment preview-comment--empty">{{ t('kg.common.empty') }}</span>
+                                    </t-checkbox>
+                                </label>
+                            </t-checkbox-group>
+                            <p v-else-if="!tablePreviewLoading" class="cn-empty">{{ t('kg.conn.previewEmpty') }}</p>
+
+                            <div class="preview-footer">
+                                <span>{{ t('kg.conn.previewCount', {
+                                    total: tablePreviewTotal,
+                                    page: tablePreviewPage,
+                                    pages: tablePreviewPages,
+                                }) }}</span>
+                                <span class="preview-selected">{{ t('kg.conn.previewSelected', { n: selectedTables.length }) }}</span>
+                                <t-button variant="outline" size="small" :disabled="tablePreviewLoading || tablePreviewPage <= 1" @click="prevTablePreviewPage">
+                                    {{ t('kg.conn.prev') }}
+                                </t-button>
+                                <t-button variant="outline" size="small" :disabled="tablePreviewLoading || tablePreviewPage >= tablePreviewPages" @click="nextTablePreviewPage">
+                                    {{ t('kg.conn.next') }}
+                                </t-button>
+                            </div>
+                            <p class="cn-note">{{ t('kg.conn.previewNote') }}</p>
+                        </template>
+                        <template v-else>
+                            <div class="cn-op" v-if="opVisible">
+                                <div class="cn-op__row"><span class="cn-spin">◌</span><span>{{ opStage }}</span></div>
+                                <div class="cn-op__bar"><div class="cn-op__fill" :style="{ width: opPct + '%' }"></div></div>
+                            </div>
+                            <p class="cn-note">{{ t('kg.conn.step3Note') }}</p>
+                            <t-table v-if="savedSnapshot.length" row-key="name" size="small" max-height="240" :data="savedSnapshot"
+                                :columns="[
+                                    { colKey: 'name', title: () => t('kg.picker.table') },
+                                    { colKey: 'columns', title: () => t('kg.conn.colCount'), width: 90, cell: (_h: unknown, { row }: any) => (row.columns?.length ?? 0) },
+                                ]" />
+                            <p v-if="!savedSnapshot.length && !opVisible" class="cn-empty">{{ t('kg.common.empty') }}</p>
+                        </template>
                     </div>
 
                     <!-- ④ 完成接入:勾选纳入快照的表 + 脱敏候选识别 + 引导;终点=本体建模 -->
@@ -341,7 +390,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 import * as api from '../api'
@@ -371,6 +420,13 @@ const csvImportResult = ref<any>(null)
 const kbList = ref<{ id: string; name: string; documents: number }[]>([])
 const scopeTables = ref<string[]>([])
 const wizardMeta = ref<{ name: string; columns: number; sensitive: string[] }[]>([])
+const tablePreviews = ref<api.TablePreview[]>([])
+const tablePreviewSearch = ref('')
+const tablePreviewPage = ref(1)
+const tablePreviewPageSize = ref(20)
+const tablePreviewTotal = ref(0)
+const tablePreviewLoading = ref(false)
+const selectedTables = ref<string[]>([])
 const opVisible = ref(false)
 const opStage = ref('')
 const opPct = ref(0)
@@ -428,6 +484,7 @@ const snapCols = [
 
 const canNext = computed(() => {
     if (step.value === 1) return isTypePickedCurrent.value
+    if (step.value === 3 && form.kind === 'db') return selectedTables.value.length > 0
     if (step.value === 2) {
         if (!form.name) return false
         if (form.kind === 'file') return fileTables.value.length > 0
@@ -442,6 +499,58 @@ const isTypePickedCurrent = computed(() =>
     form.kind === 'db' ? !!form.dbType : !!form.kind)
 
 const wizardSensitive = computed(() => wizardMeta.value.flatMap((m) => m.sensitive.map((c) => `${m.name}.${c}`)))
+const tablePreviewPages = computed(() =>
+    Math.max(1, Math.ceil(tablePreviewTotal.value / tablePreviewPageSize.value)))
+
+async function loadTablePreviews(page = 1, pageSize = tablePreviewPageSize.value) {
+    if (!savedId.value) return
+    tablePreviewLoading.value = true
+    try {
+        const result = await api.listTablePreviews(savedId.value, tablePreviewSearch.value, page, pageSize)
+        tablePreviews.value = result.tables
+        tablePreviewTotal.value = result.total
+        tablePreviewPage.value = result.page
+        tablePreviewPageSize.value = result.pageSize
+    } finally {
+        tablePreviewLoading.value = false
+    }
+}
+
+function searchTablePreviews() {
+    tablePreviewPage.value = 1
+    void loadTablePreviews(1)
+}
+
+function prevTablePreviewPage() {
+    if (tablePreviewPage.value <= 1) return
+    void loadTablePreviews(tablePreviewPage.value - 1)
+}
+
+function nextTablePreviewPage() {
+    if (tablePreviewPage.value >= tablePreviewPages.value) return
+    void loadTablePreviews(tablePreviewPage.value + 1)
+}
+
+function selectCurrentPreviewPage() {
+    const next = new Set(selectedTables.value)
+    for (const table of tablePreviews.value) {
+        next.add(table.name)
+    }
+    selectedTables.value = Array.from(next)
+}
+
+function clearCurrentPreviewPage() {
+    const page = new Set(tablePreviews.value.map((table) => table.name))
+    selectedTables.value = selectedTables.value.filter((name) => !page.has(name))
+}
+
+watch(step, async (value) => {
+    if (value === 3 && form.kind === 'db') {
+        tablePreviewSearch.value = ''
+        tablePreviewPage.value = 1
+        await loadTablePreviews(1)
+    }
+})
 
 function isTypePicked(tp: TypeCard) {
     if (tp.cat === 'db') return form.kind === 'db' && form.dbType === tp.dbType
@@ -684,8 +793,9 @@ async function testDraft() {
 }
 
 // 四段进度文案(连接源库→拉取清单→与快照比对→完成)
-async function runStages(id: string, refreshOp: () => Promise<{ connection: Connection; diff: StructureDiff }>) {
+async function runStages(id: string, refreshOp: () => Promise<{ connection: Connection; diff: StructureDiff }>): Promise<boolean> {
     opVisible.value = true
+    let refreshOK = true
     const stages = [t('kg.conn.stage1'), t('kg.conn.stage2'), t('kg.conn.stage3')]
     for (let i = 0; i < stages.length; i++) {
         opStage.value = stages[i]
@@ -704,6 +814,7 @@ async function runStages(id: string, refreshOp: () => Promise<{ connection: Conn
                     MessagePlugin.warning(staleHint.value)
                 }
             } catch (e: unknown) {
+                refreshOK = false
                 diffSummary.value = ''
                 diffNeedsFix.value = false
                 MessagePlugin.error(String((e as Error)?.message || e))
@@ -720,6 +831,7 @@ async function runStages(id: string, refreshOp: () => Promise<{ connection: Conn
         detail.value = connections.value.find((x) => x.id === id) || detail.value
         scopeTables.value = (detail.value.tableMeta || []).filter((tm) => tm.mapped).map((tm) => tm.name)
     }
+    return refreshOK
 }
 
 async function nextStep() {
@@ -733,13 +845,17 @@ async function nextStep() {
         }
     }
     if (step.value === 3) {
-        // 读取结构:四段进度
         if (!savedId.value) return
-        await runStages(savedId.value, async () => await api.refreshStructure(savedId.value))
-        const view = connections.value.find((x) => x.id === savedId.value)
-        wizardMeta.value = (view?.tableMeta || []).map((tm) => ({ name: tm.name, columns: tm.columns, sensitive: tm.sensitive || [] }))
-        scopeTables.value = (view?.tableMeta || []).map((tm) => tm.name)
-        step.value = 4
+        if (form.kind === 'db') {
+            const refreshOK = await runStages(savedId.value, async () => await api.refreshStructure(savedId.value, selectedTables.value))
+            if (!refreshOK) return
+            const view = connections.value.find((x) => x.id === savedId.value)
+            wizardMeta.value = (view?.tableMeta || []).map((tm) => ({ name: tm.name, columns: tm.columns, sensitive: tm.sensitive || [] }))
+            scopeTables.value = (view?.tableMeta || []).map((tm) => tm.name)
+            step.value = 4
+            return
+        }
+        step.value++
         return
     }
     step.value++
@@ -1214,4 +1330,74 @@ function finishWizard() {
 
     p { margin: 0; color: var(--td-text-color-secondary); font-size: 12px; }
 }
+.preview-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+
+    > .t-input { flex: 1; }
+    > .preview-size { width: 108px; }
+}
+
+.preview-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    border: 1px solid var(--td-component-stroke);
+    border-radius: 8px;
+    padding: 8px 10px;
+    background: var(--td-bg-color-container);
+    min-height: 160px;
+    max-height: 320px;
+    overflow: auto;
+}
+
+.preview-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 0;
+    border-bottom: 1px solid var(--td-component-stroke);
+
+    &:last-child { border-bottom: none; }
+
+    > .t-checkbox { flex: 1; }
+
+    .t-checkbox__label { display: flex; align-items: center; flex-wrap: nowrap; }
+}
+
+.preview-name {
+    font-size: 13px;
+    color: var(--td-text-color-primary);
+    margin-right: 8px;
+}
+
+.preview-comment {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--td-text-color-secondary);
+    font-size: 12px;
+}
+
+.preview-footer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--td-text-color-secondary);
+
+    .t-button { line-height: 22px; padding: 0 10px; }
+}
+
+.preview-selected {
+    color: var(--td-brand-color);
+    font-weight: 600;
+}
+
+.preview-comment--empty { color: var(--td-text-color-placeholder); }
 </style>

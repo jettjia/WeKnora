@@ -751,6 +751,19 @@ export interface SnapshotTable {
   foreign_keys?: SnapshotForeignKey[]
 }
 
+export interface TablePreview {
+  schema: string
+  name: string
+  comment?: string
+}
+
+export interface TablePreviewPage {
+  tables: TablePreview[]
+  total: number
+  page: number
+  pageSize: number
+}
+
 export interface Connection {
   id: string
   name: string
@@ -853,8 +866,19 @@ export const createConnection = (b: ConnectionInput) => post<Connection>(`${BASE
 export const updateConnection = (id: string, b: ConnectionInput) => put<Connection>(`${BASE}/connections/${id}`, b)
 export const deleteConnection = (id: string) => del(`${BASE}/connections/${id}`)
 export const testConnection = (id: string) => post<Connection>(`${BASE}/connections/${id}/test`, {})
-export const refreshStructure = (id: string) =>
-  post<{ connection: Connection; diff: StructureDiff }>(`${BASE}/connections/${id}/refresh-structure`, {})
+export const listTablePreviews = (
+  id: string, search = '', page = 1, pageSize = 20
+) => get<TablePreviewPage>(
+  `${BASE}/connections/${encodeURIComponent(id)}/table-previews` +
+  `?search=${encodeURIComponent(search)}&page=${page}&pageSize=${pageSize}`
+)
+
+export const refreshStructure = (id: string, tables?: string[]) =>
+  post<{ connection: Connection; diff: StructureDiff }>(
+    `${BASE}/connections/${encodeURIComponent(id)}/refresh-structure`,
+    { tables: tables || [] },
+    { timeout: 180000 }
+  )
 export interface StructureCheck {
   id: string
   tenantId: number

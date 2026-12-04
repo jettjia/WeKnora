@@ -1705,18 +1705,45 @@ func (h *Handler) TestConnection(c *gin.Context) {
 	h.ok(c, conn)
 }
 
-// RefreshStructure re-reads a connection's structure. ?includeNewTables=true
-// adopts tables the source has gained since the saved selection; without it the
-// saved selection still bounds the snapshot and the diff reports what was
-// withheld, so a modeler is told a table is excluded rather than missing.
+// ListTablePreviews returns a paged table catalog for the wizard. This is
+// intentionally lightweight: schema, table name and comment only.
+func (h *Handler) ListTablePreviews(c *gin.Context) {
+	tenantID, _, ok := h.tenantOf(c)
+	if !ok {
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	search := c.Query("search")
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if page < 1 {
+		page = 1
+	}
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
+	if pageSize < 1 || pageSize > 100 {
+		pageSize = 20
+	}
+	result, err := h.engine.TablePreviews(c.Request.Context(), tenantID, pathID(c), search, page, pageSize)
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, result)
+}
+
 func (h *Handler) RefreshStructure(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)
 	if !ok {
 		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
 		return
 	}
+	var req struct {
+		Tables []string `json:"tables,omitempty"`
+	}
+	_ = c.ShouldBindJSON(&req)
 	includeNew, _ := strconv.ParseBool(c.DefaultQuery("includeNewTables", "false"))
-	conn, diff, err := h.engine.RefreshStructureOptions(c.Request.Context(), tenantID, userID, pathID(c), includeNew)
+	conn, diff, err := h.engine.RefreshStructureTables(
+		c.Request.Context(), tenantID, userID, pathID(c), includeNew, req.Tables,
+	)
 	if err != nil {
 		h.fail(c, err)
 		return
