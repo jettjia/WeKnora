@@ -168,7 +168,7 @@
                 <div class="cn-dwft">
                     <t-button size="small" variant="outline" @click="startEdit(detail!)">{{ t('kg.conn.editConn') }}</t-button>
                     <t-button size="small" variant="outline" :loading="testing" @click="test(detail.id)">{{ t('kg.conn.test') }}</t-button>
-                    <t-button v-if="detail.kind !== 'kb'" size="small" theme="primary" :loading="refreshing" @click="refresh(detail.id)">{{ t('kg.conn.refresh') }}</t-button>
+                    <t-button v-if="detail.kind !== 'kb'" size="small" theme="primary" :loading="refreshing" @click="refresh(detail.id, scopeTables)">{{ t('kg.conn.refresh') }}</t-button>
                 </div>
             </template>
         </t-drawer>
@@ -629,7 +629,7 @@ function cardMenu(c: Connection) {
 
 async function onCardMenu(value: string, c: Connection) {
     if (value === 'test') { detailVisible.value = true; detail.value = c; await test(c.id) }
-    else if (value === 'refresh') { detailVisible.value = true; detail.value = c; await refresh(c.id) }
+    else if (value === 'refresh') { detailVisible.value = true; detail.value = c; await refresh(c.id, (c.tableMeta || []).filter((tm) => tm.mapped).map((tm) => tm.name)) }
     else if (value === 'edit') { startEdit(c) }
     else if (value === 'toggle') {
         await api.setConnectionEnabled(c.id, c.status === 'off')
@@ -861,10 +861,14 @@ async function nextStep() {
     step.value++
 }
 
-async function refresh(id: string) {
+async function refresh(id: string, tables?: string[]) {
+    if (!tables?.length) {
+        MessagePlugin.warning(t('kg.conn.previewSelected', { n: 0 }))
+        return
+    }
     refreshing.value = true
     try {
-        await runStages(id, async () => await api.refreshStructure(id))
+        await runStages(id, async () => await api.refreshStructure(id, tables))
     } finally {
         refreshing.value = false
     }
