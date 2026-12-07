@@ -8,8 +8,8 @@
                     <p class="dp-sub">{{ t('kg.domain.subtitle') }}</p>
                 </div>
                 <div class="dp-headbtns">
-                    <template v-if="isGlobalAdmin">
-                        <t-button size="small" variant="outline" @click="mgrVisible = true">{{ t('kg.domain.mgr') }}</t-button>
+                    <template v-if="canCreateDomain">
+                        <t-button v-if="canManageDomains" size="small" variant="outline" @click="mgrVisible = true">{{ t('kg.domain.mgr') }}</t-button>
                         <t-button size="small" theme="primary" @click="openEditor()">＋ {{ t('kg.domain.create') }}</t-button>
                     </template>
                 </div>
@@ -152,10 +152,12 @@ import GraphExploreDrawer from '../components/GraphExploreDrawer.vue'
 import * as api from '../api'
 import type { DomainView } from '../api'
 import { setOntologyAssistantContext } from '../assistant/state'
+import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ initialDomainId?: string; initialTab?: string }>()
 
 const { t } = useI18n()
+const authStore = useAuthStore()
 const domains = ref<DomainView[]>([])
 const activeDomainId = ref(props.initialDomainId || '')
 
@@ -196,7 +198,9 @@ const menuStyle = ref<Record<string, string>>({})
 const entryTab = ref(props.initialTab || '')
 const tabOnce = ref(true)
 
-const isGlobalAdmin = computed(() => domains.value.some((d) => d.myRole === 'admin'))
+// 能力判断必须来自当前空间角色，不能从已有域反推：空列表时也成立。
+const canCreateDomain = computed(() => authStore.hasRole('contributor') || authStore.isSystemAdmin)
+const canManageDomains = computed(() => authStore.hasRole('admin') || authStore.isSystemAdmin)
 const editableDomains = computed(() => domains.value.filter((d) => canEditDom(d)))
 
 function canEditDom(d: DomainView) {
