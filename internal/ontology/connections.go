@@ -420,16 +420,12 @@ func (e *Engine) inspectStructure(
 			Summary: fmt.Sprintf("%d 表：文件结构以上传解析为准", len(current))}
 		return c, diff, nil
 	}
-	// Withheld tables are reported rather than silently dropped: a modeler who
-	// names a new table in an object binding, and then cannot publish because
-	// that table is "missing", needs to see that the connection can read it and
-	// only the saved selection hides it.
-	withheld := withheldTables(c, snap)
-	if !includeNewTables {
-		snap = filterSelectedTables(c, snap)
-	} else {
-		withheld = nil
-	}
+	// An explicit table selection is authoritative: the wizard already narrowed
+	// the source scan to those names, and it must be able to add a table that is
+	// not in the old snapshot. Only an unscoped refresh keeps the stored scope.
+	// Withheld tables are reported for that unscoped case rather than silently
+	// dropped, so a modeler can deliberately widen the selection later.
+	snap, withheld := applyStoredSnapshotScope(c, snap, includeNewTables, selectedTables)
 	diff := diffStructure(c, snap)
 	diff.Withheld = withheld
 	if c.Kind == ConnKindDB {
@@ -519,6 +515,16 @@ func (e *Engine) recordStructureCheckFailure(ctx context.Context, tenantID uint6
 		ID: newID(), TenantID: tenantID, ConnectionID: connectionID, CheckedBy: checkedBy,
 		CheckedAt: time.Now().UTC(), Status: "failed", FailureCode: "source_unavailable", Diff: types.JSON(`{}`),
 	}).Error
+}
+
+// applyStoredSnapshotScope applies the saved selection only to an unscoped
+// refresh. An explicit selection (selectedTables non-empty) is already the new
+// scope and must be adopted as-is, including newly selected tables.
+func applyStoredSnapshotScope(c *Connection, snap []SnapshotTable, includeNewTables bool, selectedTables []string) ([]SnapshotTable, []string) {
+	if includeNewTables || len(selectedTables) > 0 {
+		return snap, nil
+	}
+	return filterSelectedTables(c, snap), withheldTables(c, snap)
 }
 
 // withheldTables names the tables a full re-read returned but the saved
