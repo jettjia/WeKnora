@@ -308,6 +308,22 @@
                                 <t-button variant="text" size="small" @click="clearCurrentPreviewPage">清空本页</t-button>
                             </div>
 
+                            <div v-if="selectedTables.length" class="preview-selected-block">
+                                <span class="preview-selected-label">{{ t('kg.conn.previewSelected', { n: selectedTables.length }) }}</span>
+                                <div class="preview-selected-tags">
+                                    <t-tag
+                                        v-for="name in selectedTables"
+                                        :key="name"
+                                        size="small"
+                                        closable
+                                        theme="primary"
+                                        variant="light"
+                                        max-width="160"
+                                        @close="removeSelectedTable(name)"
+                                    >{{ name }}</t-tag>
+                                </div>
+                            </div>
+
                             <div class="preview-list" v-if="tablePreviewLoading">
                                 <div class="cn-op__row"><span class="cn-spin">◌</span><span>{{ t('kg.conn.stage1') }}</span></div>
                             </div>
@@ -542,6 +558,10 @@ function clearCurrentPreviewPage() {
     selectedTables.value = selectedTables.value.filter((name) => !page.has(name))
 }
 
+function removeSelectedTable(name: string) {
+    selectedTables.value = selectedTables.value.filter((item) => item !== name)
+}
+
 watch(step, async (value) => {
     if (value === 3 && form.kind === 'db') {
         tablePreviewSearch.value = ''
@@ -695,6 +715,12 @@ function openWizard() {
     fileTables.value = []
     importToDuckDB.value = false
     csvImportResult.value = null
+    selectedTables.value = []
+    tablePreviews.value = []
+    tablePreviewSearch.value = ''
+    tablePreviewPage.value = 1
+    tablePreviewPageSize.value = 20
+    tablePreviewTotal.value = 0
     Object.assign(form, { name: '', kind: 'db', dbType: 'mysql', host: '', port: 3306, database: '', username: '', password: '', url: '', authType: 'none', authData: {}, kbId: '' })
     wizardVisible.value = true
 }
@@ -710,6 +736,12 @@ function startEdit(c: Connection) {
     fileTables.value = []
     importToDuckDB.value = false
     csvImportResult.value = null
+    selectedTables.value = (c.tableMeta || []).filter((tm) => tm.mapped).map((tm) => tm.name)
+    tablePreviews.value = []
+    tablePreviewSearch.value = ''
+    tablePreviewPage.value = 1
+    tablePreviewPageSize.value = 20
+    tablePreviewTotal.value = 0
     Object.assign(form, {
         name: c.name, kind: c.kind, dbType: c.dbType || 'mysql', host: c.host, port: c.port,
         database: c.database, username: c.username, password: '',
@@ -1384,6 +1416,30 @@ function finishWizard() {
 .preview-selected {
     color: var(--td-brand-color);
     font-weight: 600;
+}
+
+.preview-selected-block {
+    margin: 10px 0;
+    padding: 8px 10px;
+    border: 1px solid color-mix(in srgb, var(--td-brand-color) 28%, var(--td-component-stroke));
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--td-brand-color) 6%, transparent);
+}
+
+.preview-selected-label {
+    display: block;
+    margin-bottom: 6px;
+    color: var(--td-brand-color);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.preview-selected-tags {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    max-height: 112px;
+    overflow: auto;
 }
 
 .preview-comment--empty { color: var(--td-text-color-placeholder); }
