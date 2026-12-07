@@ -410,6 +410,7 @@ import { useI18n } from 'vue-i18n'
 import { DialogPlugin, MessagePlugin } from 'tdesign-vue-next'
 import * as api from '../api'
 import type { Connection, ConnectionInput, SnapshotTable, StructureDiff } from '../api'
+import { snapshotTableNames } from '../connectionScope'
 
 const emit = defineEmits<{ (e: 'mapped'): void }>()
 const { t } = useI18n()
@@ -690,7 +691,7 @@ function openDetail(c: Connection) {
     detail.value = c
     diffSummary.value = ''
     diffNeedsFix.value = false
-    scopeTables.value = (c.tableMeta || []).filter((tm) => tm.mapped).map((tm) => tm.name)
+    scopeTables.value = snapshotTableNames(c)
     detailVisible.value = true
     structureChecks.value = []
     structureDrifts.value = []
@@ -736,7 +737,7 @@ function startEdit(c: Connection) {
     fileTables.value = []
     importToDuckDB.value = false
     csvImportResult.value = null
-    selectedTables.value = (c.tableMeta || []).filter((tm) => tm.mapped).map((tm) => tm.name)
+    selectedTables.value = snapshotTableNames(c)
     tablePreviews.value = []
     tablePreviewSearch.value = ''
     tablePreviewPage.value = 1
@@ -857,7 +858,7 @@ async function runStages(id: string, refreshOp: () => Promise<{ connection: Conn
     await load()
     if (detail.value?.id === id) {
         detail.value = connections.value.find((x) => x.id === id) || detail.value
-        scopeTables.value = (detail.value.tableMeta || []).filter((tm) => tm.mapped).map((tm) => tm.name)
+        scopeTables.value = snapshotTableNames(detail.value)
     }
     return refreshOK
 }
