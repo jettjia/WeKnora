@@ -396,7 +396,7 @@
                     <div class="fswiz__ft-r">
                         <t-button v-if="step === 2" variant="outline" size="small" :loading="testing" @click="testDraft">{{ t('kg.conn.test') }}</t-button>
                         <t-button v-if="step < 4" theme="primary" size="small" :disabled="!canNext" @click="nextStep">{{ t('kg.conn.next') }}</t-button>
-                        <t-button v-else theme="primary" size="small" @click="finishWizard">{{ t('kg.nav.domains') }} →</t-button>
+                        <t-button v-else theme="primary" size="small" :loading="finishing" @click="finishWizard">{{ t('kg.nav.domains') }} →</t-button>
                     </div>
                 </div>
             </div>
@@ -420,6 +420,7 @@ const filter = ref('')
 const detailVisible = ref(false)
 const detail = ref<Connection | null>(null)
 const testing = ref(false)
+const finishing = ref(false)
 const diffSummary = ref('')
 const diffNeedsFix = ref(false)
 const staleHint = ref('')
@@ -910,7 +911,25 @@ async function saveTables() {
     MessagePlugin.success(t('kg.common.save'))
 }
 
-function finishWizard() {
+async function finishWizard() {
+    if (finishing.value) return
+    if (form.kind === 'db') {
+        if (!savedId.value) return
+        if (!scopeTables.value.length) {
+            MessagePlugin.warning(t('kg.conn.scopeEmpty'))
+            return
+        }
+        finishing.value = true
+        try {
+            await api.setConnectionTables(savedId.value, scopeTables.value)
+            await load()
+        } catch (e: unknown) {
+            MessagePlugin.error(String((e as Error)?.message || e))
+            return
+        } finally {
+            finishing.value = false
+        }
+    }
     wizardVisible.value = false
     emit('mapped')
 }
