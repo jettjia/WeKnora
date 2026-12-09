@@ -29,7 +29,7 @@
 | redis | redis:7.0-alpine | 队列/流 |
 | qdrant | qdrant/qdrant:v1.16.2 | 向量库（--profile qdrant） |
 | cube | cubejs/cube:v1.8.18 | 数据建模语义层 |
-| semantica-engine | weknora-ontology/semantica-engine:0.7.0 | 本体引擎 |
+| semantica-engine | weknora-ontology/semantica-engine:0.8.0 | 本体引擎 |
 | mock-logistics-api | weknora-ontology/mock-logistics-api:latest | 行动演示 mock（本体模块启动） |
 
 可选：沙箱 weknora-sandbox:main-zh（.env 开关）；联网搜索 searxng（--profile searxng，需补 2 个镜像）。
@@ -69,7 +69,7 @@ PDS 云盘 ──同步──→ GlusterFS 共享卷(192.168.161.111:/gv0) ─�
 | qdrant/qdrant:v1.16.2                   | 向量库（本方案新增）        | 官方                    |
 | wechatopenai/weknora-sandbox:main-zh    | 沙箱（可选）                | 国内源定制版            |
 | cubejs/cube:v1.8.18                     | 数据建模（可选）            | 官方（cube.yml pin 版本）|
-| weknora-ontology/semantica-engine:0.7.0 | 本体引擎（可选）            | 开发机构建              |
+| weknora-ontology/semantica-engine:0.8.0 | 本体引擎（可选）            | 开发机构建              |
 | weknora-ontology/mock-logistics-api:latest | 行动演示 mock（本体模块会启动） | 开发机构建       |
 
 docreader 也固定为 `v0.9.1.1`；如要沿用老环境已验证镜像，改 `.env.ai-agent` 的 `WEKNORA_DOCREADER_IMAGE`，并同步 `images.txt`。
@@ -114,7 +114,7 @@ docker tag redis:7.0-alpine                        $REGISTRY/$NAMESPACE/redis:7.
 docker tag qdrant/qdrant:v1.16.2                   $REGISTRY/$NAMESPACE/qdrant/qdrant:v1.16.2
 docker tag wechatopenai/weknora-sandbox:main-zh    $REGISTRY/$NAMESPACE/wechatopenai/weknora-sandbox:main-zh
 docker tag cubejs/cube:v1.8.18                     $REGISTRY/$NAMESPACE/cubejs/cube:v1.8.18
-docker tag weknora-ontology/semantica-engine:0.7.0 $REGISTRY/$NAMESPACE/weknora-ontology/semantica-engine:0.7.0
+docker tag weknora-ontology/semantica-engine:0.8.0 $REGISTRY/$NAMESPACE/weknora-ontology/semantica-engine:0.8.0
 docker tag weknora-ontology/mock-logistics-api:latest $REGISTRY/$NAMESPACE/weknora-ontology/mock-logistics-api:latest
 
 docker push $REGISTRY/$NAMESPACE/jettjia/weknora-app:v0.9.1.1
@@ -125,7 +125,7 @@ docker push $REGISTRY/$NAMESPACE/redis:7.0-alpine
 docker push $REGISTRY/$NAMESPACE/qdrant/qdrant:v1.16.2
 docker push $REGISTRY/$NAMESPACE/wechatopenai/weknora-sandbox:main-zh
 docker push $REGISTRY/$NAMESPACE/cubejs/cube:v1.8.18
-docker push $REGISTRY/$NAMESPACE/weknora-ontology/semantica-engine:0.7.0
+docker push $REGISTRY/$NAMESPACE/weknora-ontology/semantica-engine:0.8.0
 docker push $REGISTRY/$NAMESPACE/weknora-ontology/mock-logistics-api:latest
 ```
 
@@ -151,8 +151,8 @@ docker pull $REGISTRY/$NAMESPACE/wechatopenai/weknora-sandbox:main-zh
 docker tag  $REGISTRY/$NAMESPACE/wechatopenai/weknora-sandbox:main-zh wechatopenai/weknora-sandbox:main-zh
 docker pull $REGISTRY/$NAMESPACE/cubejs/cube:v1.8.18
 docker tag  $REGISTRY/$NAMESPACE/cubejs/cube:v1.8.18 cubejs/cube:v1.8.18
-docker pull $REGISTRY/$NAMESPACE/weknora-ontology/semantica-engine:0.7.0
-docker tag  $REGISTRY/$NAMESPACE/weknora-ontology/semantica-engine:0.7.0 weknora-ontology/semantica-engine:0.7.0
+docker pull $REGISTRY/$NAMESPACE/weknora-ontology/semantica-engine:0.8.0
+docker tag  $REGISTRY/$NAMESPACE/weknora-ontology/semantica-engine:0.8.0 weknora-ontology/semantica-engine:0.8.0
 docker pull $REGISTRY/$NAMESPACE/weknora-ontology/mock-logistics-api:latest
 docker tag  $REGISTRY/$NAMESPACE/weknora-ontology/mock-logistics-api:latest weknora-ontology/mock-logistics-api:latest
 
@@ -172,7 +172,7 @@ docker save \
   qdrant/qdrant:v1.16.2 \
   wechatopenai/weknora-sandbox:main-zh \
   cubejs/cube:v1.8.18 \
-  weknora-ontology/semantica-engine:0.7.0 \
+  weknora-ontology/semantica-engine:0.8.0 \
   weknora-ontology/mock-logistics-api:latest \
   | gzip > weknora-images.tar.gz
 

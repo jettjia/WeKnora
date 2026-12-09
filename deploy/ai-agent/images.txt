@@ -18,7 +18,7 @@ redis:7.0-alpine
 qdrant/qdrant:v1.16.2
 # ==== 数据建模 + 本体模块（docker-compose.cube.yml / docker-compose.ontology.yml）====
 cubejs/cube:v1.8.18
-weknora-ontology/semantica-engine:0.7.0
+weknora-ontology/semantica-engine:0.8.0
 weknora-ontology/mock-logistics-api:latest
 # ==== 可选模块（按 .env 开关决定）====
 wechatopenai/weknora-sandbox:main-zh
