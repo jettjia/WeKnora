@@ -16,7 +16,7 @@
                 <div class="dw-sub">{{ domain?.description }}</div>
             </div>
             <div class="dw-actions">
-                <t-button v-if="isDomainAdmin" size="small" variant="outline" @click="editVisible = true">{{ t('kg.domain.editInfo') }}</t-button>
+                <t-button v-if="canManageDomainSettings" size="small" variant="outline" @click="editVisible = true">{{ t('kg.domain.editInfo') }}</t-button>
                 <t-button v-if="canPublish" size="small" theme="primary" @click="openPub">{{ t('kg.dw.publish') }}</t-button>
             </div>
         </div>
@@ -414,13 +414,13 @@
                 <div class="dw-panel">
                     <div class="dw-panel__hd">
                         <div class="dw-panel__title">{{ t('kg.dw.grants') }} <span class="dw-pill">{{ grants.length }}</span></div>
-                        <t-button v-if="isDomainAdmin" size="small" theme="primary" @click="openGrant()">＋ {{ t('kg.dw.grantAdd') }}</t-button>
+                        <t-button v-if="canManageDomainSettings" size="small" theme="primary" @click="openGrant()">＋ {{ t('kg.dw.grantAdd') }}</t-button>
                     </div>
                     <div class="dw-panel__bd">
                         <p class="dw-hint">{{ t('kg.dw.grantTip') }}</p>
                         <t-table row-key="id" size="small" :data="grants" :columns="grantCols">
                             <template #role="{ row }">
-                                <t-select v-if="isDomainAdmin && row.subjectType !== 'group'" :value="row.role" size="small" style="width: 110px" @change="(v: string) => changeRole(row, v)">
+                                <t-select v-if="canManageDomainSettings && row.subjectType !== 'group'" :value="row.role" size="small" style="width: 110px" @change="(v: string) => changeRole(row, v)">
                                     <t-option value="owner" :label="t('kg.dw.owner')" />
                                     <t-option value="editor" :label="t('kg.dw.editor')" />
                                     <t-option value="viewer" :label="t('kg.dw.viewerRole')" />
@@ -429,7 +429,7 @@
                             </template>
                             <template #op="{ row }">
                                 <t-popconfirm :content="t('kg.dw.remove') + '?'" @confirm="removeGrant(row)">
-                                    <t-button variant="text" theme="danger" size="small" :disabled="!isDomainAdmin">{{ t('kg.dw.remove') }}</t-button>
+                                    <t-button variant="text" theme="danger" size="small" :disabled="!canManageDomainSettings">{{ t('kg.dw.remove') }}</t-button>
                                 </t-popconfirm>
                             </template>
                         </t-table>
@@ -1124,6 +1124,7 @@ import CQEvidence from './CQEvidence.vue'
 import CQSpecEditor from './CQSpecEditor.vue'
 import { verificationSpecError } from '../cqVerification'
 import { canImportTables, tableCandidates } from '../tableCandidates'
+import { canEditDomainContent, canManageDomainSettings as domainSettingsAllowed } from '../domainPermissions'
 import * as api from '../api'
 import type { Action, ActionCondition, ActionParam, Attribute, Change, CQ, DomainStats, Grant, OntObject, Relation, Shape, Version, VocabularyWithTerms } from '../api'
 import { fetchAllTenantMembers } from '@/api/tenant/members'
@@ -1169,8 +1170,9 @@ const qualityTier = ref('strict')
 const graph = ref<api.DomainGraph | null>(null)
 const objDetails = ref<Record<string, api.ObjectDetail>>({})
 
-const canEdit = computed(() => props.myRole === 'admin' || props.myRole === 'owner' || props.myRole === 'editor')
-const canPublish = computed(() => props.myRole === 'admin' || props.myRole === 'owner')
+const canManageDomainSettings = computed(() => domainSettingsAllowed(props.myRole))
+const canEdit = computed(() => canEditDomainContent(props.myRole))
+const canPublish = computed(() => canManageDomainSettings.value)
 const canRetryProjection = computed(() => canPublish.value && (projection.value?.status === 'degraded' || projection.value?.status === 'pending'))
 async function retryProjection() {
     projectionRetrying.value = true

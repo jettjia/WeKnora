@@ -56,10 +56,10 @@
         <div v-if="menuDom" class="dp-menu-mask" @click="menuDom = null" />
         <div v-if="menuDom" class="dp-menu" :style="menuStyle">
             <div class="dp-menu__item" @click="menuAct('open')">{{ t('kg.domain.openWork') }}</div>
-            <div v-if="menuDom.myRole === 'admin'" class="dp-menu__item" @click="menuAct('edit')">{{ t('kg.domain.editInfo') }}</div>
-            <div v-if="menuDom.myRole === 'admin'" class="dp-menu__item" @click="menuAct('duplicate')">{{ t('kg.domain.duplicate') }}</div>
+            <div v-if="canManageDomain(menuDom)" class="dp-menu__item" @click="menuAct('edit')">{{ t('kg.domain.editInfo') }}</div>
+            <div v-if="canManageDomain(menuDom)" class="dp-menu__item" @click="menuAct('duplicate')">{{ t('kg.domain.duplicate') }}</div>
             <div v-if="canEditDom(menuDom)" class="dp-menu__item" @click="menuAct('export')">{{ t('kg.domain.exportOnt') }}</div>
-            <template v-if="menuDom.myRole === 'admin'">
+            <template v-if="canManageDomain(menuDom)">
                 <div class="dp-menu__sep" />
                 <div class="dp-menu__item is-danger" @click="menuAct('delete')">{{ t('kg.domain.del') }}</div>
             </template>
@@ -122,7 +122,7 @@
                     </t-tag>
                 </template>
                 <template #op="{ row }">
-                    <t-button variant="text" size="small" :disabled="row.myRole !== 'admin'" @click="openEditor(row)">{{ t('kg.common.edit') }}</t-button>
+                    <t-button variant="text" size="small" :disabled="!canManageDomain(row)" @click="openEditor(row)">{{ t('kg.common.edit') }}</t-button>
                     <t-button variant="text" size="small" @click="mgrGoto(row)">{{ t('kg.domain.enterWork') }}</t-button>
                 </template>
             </t-table>
@@ -148,6 +148,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
 import DomainWorkbench from '../components/DomainWorkbench.vue'
+import { canEditDomainContent, canManageDomainSettings } from '../domainPermissions'
 import GraphExploreDrawer from '../components/GraphExploreDrawer.vue'
 import * as api from '../api'
 import type { DomainView } from '../api'
@@ -204,7 +205,11 @@ const canManageDomains = computed(() => authStore.hasRole('admin') || authStore.
 const editableDomains = computed(() => domains.value.filter((d) => canEditDom(d)))
 
 function canEditDom(d: DomainView) {
-    return d.myRole === 'admin' || d.myRole === 'owner' || d.myRole === 'editor'
+    return canEditDomainContent(d.myRole)
+}
+
+function canManageDomain(d: DomainView) {
+    return canManageDomainSettings(d.myRole)
 }
 
 // 三模式(原型 md-draft):data=连接结构 / text=知识库文档 / scratch=引擎 LLM 通道(当前版本不可用,给明示)

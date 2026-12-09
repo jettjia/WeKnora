@@ -39,6 +39,7 @@ var kgSearchTool = BaseTool{
 	name: ToolKgSearch,
 	description: `Search the fixed published ontology (business objects, attributes, metrics and relations).
 - Use before kg_query / kg_query_sql / kg_trace_path to discover what the ontology can answer.
+- For object existence, field-count and "what objects exist" questions, use kg_catalog directly. If this search returns count=0, call kg_catalog before concluding that a concept is absent.
 - Keyword mode tokenizes multi-word queries and ranks name matches first, then whole-word aliases/vocabulary terms, then description coverage; it merges semantic recall.
 - Object hits include their attributes, metrics and readVia (cube/db/api/kb/duckdb/file/mixed/none), so one search can provide IDs and the governed read channel.
 - readVia=cube uses kg_query; db/api/kb/duckdb use kg_query_sql (api/kb/duckdb have no count); file has no governed row read; an empty readVia means the publication predates access metadata, so confirm with kg_query_sql instead of assuming.

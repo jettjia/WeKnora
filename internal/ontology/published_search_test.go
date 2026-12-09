@@ -116,6 +116,8 @@ func TestPublishedKeywordRankingBucketsAliasRescueAndCounts(t *testing.T) {
 		st.Objects = append(st.Objects, Object{ID: "alias-" + name, TenantID: publishedTestTenant,
 			DomainID: "sales", Name: name, Alias: "purchase", Status: ObjectPublished})
 	}
+	st.Objects = append(st.Objects, Object{ID: "kit-header", TenantID: publishedTestTenant,
+		DomainID: "sales", Name: "BasKitHeader", Alias: "bas_kit_header", Status: ObjectPublished})
 	v := publishedTestVersion(t, r, st, "ranking-v1")
 	view, err := e.LoadPublishedReadView(context.Background(), publishedTestTenant, v.ID)
 	require.NoError(t, err)
@@ -177,6 +179,12 @@ func TestPublishedKeywordRankingBucketsAliasRescueAndCounts(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, hitNames(first), hitNames(second), "repeated queries must be deterministic")
 	require.Equal(t, "订单", first[0].Name)
+
+	hits, _, _, err = e.SearchPublishedViewDetailed(ctx, publishedTestTenant, view, "BasKitHeader有多少个字段", "keyword", 10, []string{"sales"})
+	require.NoError(t, err)
+	require.NotEmpty(t, hits)
+	require.Equal(t, "对象", hits[0].Kind, "an object name embedded in a question must be recognized as a name hit")
+	require.Equal(t, "BasKitHeader", hits[0].Name)
 }
 
 func hitNames(hits []SearchHit) []string {

@@ -157,6 +157,23 @@ func allTokensInName(name string, tokens []string) bool {
 	return true
 }
 
+// allNameTokensInQuery recognizes an object name embedded in a natural-language
+// question: "BasKitHeader有多少个字段" must rank the BasKitHeader object as a
+// name hit even though the question carries extra tokens. Without this, exact
+// object lookups only work when the user types the bare name.
+func allNameTokensInQuery(name string, queryTokens []string) bool {
+	nameTokens := searchTokens(name)
+	if len(nameTokens) == 0 {
+		return false
+	}
+	for _, token := range nameTokens {
+		if !tokenIn(queryTokens, token) {
+			return false
+		}
+	}
+	return true
+}
+
 func aliasMatches(aliases, queryTokens []string, query string) bool {
 	for _, alias := range aliases {
 		if alias == "" {
@@ -381,8 +398,8 @@ func (v *PublishedReadView) hitMetrics(objectID string) []HitMetric {
 }
 
 // keywordSearch uses deterministic rank buckets instead of raw substring order:
-// name match (or exact name/alias) > whole-word alias > description coverage.
-// Alias-only hits are capped so they cannot crowd out precise name matches.
+// exact name > name match > whole-word alias > description coverage. Alias-only
+// hits are capped so they cannot crowd out precise name matches.
 func (v *PublishedReadView) keywordSearch(query string, limit int, allowed map[string]bool) ([]SearchHit, map[string]int) {
 	query = strings.ToLower(strings.TrimSpace(query))
 	counts := map[string]int{}
@@ -404,7 +421,8 @@ func (v *PublishedReadView) keywordSearch(query string, limit int, allowed map[s
 			continue
 		}
 		exact := el.nameLower == query
-		nameHit := allTokensInName(el.nameLower, queryTokens)
+		nameHit := allTokensInName(el.nameLower, queryTokens) ||
+			(el.kind == "对象" && allNameTokensInQuery(el.nameLower, queryTokens))
 		aliasHit := !exact && aliasMatches(el.aliases, queryTokens, query)
 		coverage := 0
 		for _, token := range queryTokens {
@@ -416,11 +434,13 @@ func (v *PublishedReadView) keywordSearch(query string, limit int, allowed map[s
 		if !exact && !nameHit && !aliasHit && coverage == 0 && !fullText {
 			continue
 		}
-		bucket := 2
-		if exact || nameHit {
+		bucket := 3
+		if exact {
 			bucket = 0
-		} else if aliasHit {
+		} else if nameHit {
 			bucket = 1
+		} else if aliasHit {
+			bucket = 2
 		}
 		counts[el.kind]++
 		rows = append(rows, ranked{index: i, bucket: bucket, coverage: coverage, nameLen: len([]rune(el.name)), name: el.nameLower})
@@ -451,7 +471,7 @@ func (v *PublishedReadView) keywordSearch(query string, limit int, allowed map[s
 	// name (e.g. "名称") are genuinely different elements.
 	seen := make(map[string]bool, len(rows))
 	for _, row := range rows {
-		if row.bucket == 1 {
+		if row.bucket == 2 {
 			if aliasSeats >= 2 {
 				continue
 			}

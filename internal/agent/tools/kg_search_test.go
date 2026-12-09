@@ -16,6 +16,13 @@ import (
 // charEmbedder 字符哈希 8 维归一向量:相似度≈字符重叠,确定性,无需真实嵌入模型。
 type charEmbedder struct{}
 
+func TestKgSearchPromptRoutesMetadataQuestionsToCatalog(t *testing.T) {
+	description := kgSearchTool.Description()
+	require.Contains(t, description, "field-count")
+	require.Contains(t, description, "kg_catalog")
+	require.Contains(t, description, "count=0")
+}
+
 func hashVec8(text string) []float32 {
 	v := make([]float32, 512)
 	for _, r := range text {
