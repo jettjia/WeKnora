@@ -13,7 +13,7 @@ services:
     build:
       context: ./deploy/ontology/engine
       dockerfile: Dockerfile
-    image: weknora-ontology/semantica-engine:0.7.0
+    image: weknora-ontology/semantica-engine:0.8.0
     container_name: WeKnora-semantica-engine
     # 仅内网：引擎不对浏览器与宿主机暴露端口（本地开发用 make dev-engine 映射 18000）
     expose:

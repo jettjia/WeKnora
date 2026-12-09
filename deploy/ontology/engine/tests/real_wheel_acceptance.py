@@ -29,7 +29,7 @@ def main():
     from semantica.explorer.session import GraphSession
     from published_engine.app import install_published
 
-    assert importlib.metadata.version("semantica") == "0.7.0"
+    assert importlib.metadata.version("semantica") == "0.8.0"
     assert "site-packages" in str(Path(server.__file__).resolve())
     assert server.EXPLORER_AVAILABLE
     app = server.app

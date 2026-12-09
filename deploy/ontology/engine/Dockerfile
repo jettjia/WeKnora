@@ -8,12 +8,12 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
-# 锁定版本：0.7.0 与设计文档 §5.3.3 能力对照表逐一核对过。
+# 锁定版本：0.8.0 与设计文档 §5.3.3 能力对照表逐一核对过。
 # wrapper 保留 semantica.server.app 与原 Explorer 路由；新 RDF worker 不导入共享图。
 # python-multipart 是原 ontology/vocabulary 路由挂载的硬依赖。
 WORKDIR /opt/weknora-engine
 COPY requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir "semantica[shacl]==0.7.0" "fastapi==0.115.12" \
+RUN pip install --no-cache-dir "semantica[shacl]==0.8.0" "fastapi==0.115.12" \
     "pydantic==2.13.4" "uvicorn==0.34.2" "python-multipart==0.0.20" -r requirements.txt
 COPY published_engine ./published_engine
 RUN mkdir -p /data/published

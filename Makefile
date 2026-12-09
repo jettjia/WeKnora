@@ -404,14 +404,14 @@ dev-frontend:
 # 知识图谱·本体建模：本地起 semantica 引擎（宿主机 18000 → 容器 8000）。
 # 配套 .env.local: ONTOLOGY_ENABLE=true / ONTOLOGY_ENGINE_URL=http://127.0.0.1:18000
 dev-engine:
-	docker build -t weknora-ontology/semantica-engine:0.7.0 -f deploy/ontology/engine/Dockerfile deploy/ontology/engine
+	docker build -t weknora-ontology/semantica-engine:0.8.0 -f deploy/ontology/engine/Dockerfile deploy/ontology/engine
 	- docker rm -f weknora-semantica-engine-dev
 	docker run -d --name weknora-semantica-engine-dev -p 18000:8000 \
 		-e SEMANTICA_ALLOW_ANONYMOUS=true \
 		-e PUBLISHED_PROJECTION_DB=/data/published/projections.sqlite \
 		-v weknora-ontology-published-dev:/data/published \
 		--restart unless-stopped \
-		weknora-ontology/semantica-engine:0.7.0
+		weknora-ontology/semantica-engine:0.8.0
 	@echo "semantica engine ready: http://127.0.0.1:18000/healthz"
 
 dev-engine-stop:
