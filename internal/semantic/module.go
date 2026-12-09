@@ -169,7 +169,12 @@ func CubeMetaForUser(ctx context.Context, tenantID uint64, userID string) (*cube
 	if err != nil {
 		return nil, err
 	}
-	e.filterMetaForUser(uctx, tenantID, userID, meta)
+	filtered := e.filterMetaForUser(uctx, tenantID, userID, meta)
+	// Agent tools expose the same workspace-local model names as /semantic/meta.
+	// Without stripping the t<tenant>_ namespace here, an agent bound to
+	// "orders" receives "t10002_orders" from Cube and filterBoundCubes drops it.
+	MapMetaForTenant(filtered, tenantID)
+	meta = filtered
 	return meta, nil
 }
 
