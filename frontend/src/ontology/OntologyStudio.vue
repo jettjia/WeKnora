@@ -54,10 +54,6 @@
             <TwinPage v-else-if="view === 'twin'" />
         </section>
 
-        <button type="button" class="kg-assistant-launcher" @click="openOntologyAssistant()">
-            <span class="kg-assistant-launcher__spark">✦</span>
-            <span>{{ t('kg.assistant.open') }}</span>
-        </button>
         <OntologyAssistantDrawer />
     </div>
 </template>
@@ -75,7 +71,6 @@ import HarvestPage from './pages/HarvestPage.vue'
 import SandboxPage from './sandbox/SandboxPage.vue'
 import TwinPage from './pages/TwinPage.vue'
 import OntologyAssistantDrawer from './assistant/OntologyAssistantDrawer.vue'
-import { openOntologyAssistant } from './assistant/state'
 import * as api from './api'
 
 const { t } = useI18n()
@@ -412,36 +407,5 @@ onMounted(async () => {
     font-size: 11px;
     color: var(--td-text-color-disabled);
     margin: 6px 0 2px;
-}
-
-.kg-assistant-launcher {
-    position: fixed;
-    top: 50%;
-    right: 0;
-    z-index: 1200;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 8px 10px;
-    border: 1px solid var(--td-component-stroke);
-    border-right: 0;
-    border-radius: var(--app-radius-lg, 8px) 0 0 var(--app-radius-lg, 8px);
-    background: var(--td-bg-color-container);
-    color: var(--td-brand-color);
-    box-shadow: var(--td-shadow-1);
-    transform: translateY(-50%);
-    cursor: pointer;
-    font-size: 12px;
-    transition: box-shadow .2s ease, background .2s ease;
-}
-
-.kg-assistant-launcher:hover {
-    background: var(--td-brand-color-light);
-    box-shadow: var(--td-shadow-2);
-}
-
-.kg-assistant-launcher__spark {
-    font-size: 15px;
-    line-height: 1;
 }
 </style>
