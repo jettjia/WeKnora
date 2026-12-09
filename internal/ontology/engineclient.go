@@ -222,6 +222,20 @@ func (c *EngineClient) QueryPublished(ctx context.Context, query *PublishedProje
 	return &out, nil
 }
 
+// AlignEntities runs semantica.deduplication in the published engine worker.
+func (c *EngineClient) AlignEntities(
+	ctx context.Context, req *AlignmentEngineRequest,
+) (*AlignmentEngineResponse, error) {
+	var out AlignmentEngineResponse
+	if err := c.doIsolated(ctx, http.MethodPost, "/api/weknora/published/align", req, &out); err != nil {
+		return nil, err
+	}
+	if out.Candidates == nil {
+		out.Candidates = []AlignmentEngineCandidateInput{}
+	}
+	return &out, nil
+}
+
 func (c *EngineClient) ValidateWorkspace(ctx context.Context, req *WorkspaceValidationRequest) (*ShaclValidationResponse, error) {
 	var out ShaclValidationResponse
 	if err := c.doIsolated(ctx, http.MethodPost, "/api/weknora/workspace/validate", req, &out); err != nil {

@@ -170,15 +170,21 @@ func (e *Engine) MaskCandidates(ctx context.Context, tenantID uint64) ([]MaskCan
 
 // AlignmentCandidate is one "same concept twice" suspicion (对齐与合并,§5.6 ③).
 type AlignmentCandidate struct {
-	DomainID    string `json:"domainId"`
-	DomainName  string `json:"domainName"`
-	Kind        string `json:"kind"` // 重名 | 包含 | 同源绑定
-	KeepID      string `json:"keepId"`
-	KeepName    string `json:"keepName"`
-	MergeID     string `json:"mergeId"`
-	MergeName   string `json:"mergeName"`
-	Reason      string `json:"reason"`
-	SharedAttrs int    `json:"sharedAttrs"`
+	CandidateID string   `json:"candidateId,omitempty"`
+	DomainID    string   `json:"domainId"`
+	DomainName  string   `json:"domainName"`
+	Kind        string   `json:"kind"` // 重名 | 包含 | 同源绑定
+	KeepID      string   `json:"keepId"`
+	KeepName    string   `json:"keepName"`
+	MergeID     string   `json:"mergeId"`
+	MergeName   string   `json:"mergeName"`
+	Reason      string   `json:"reason"`
+	SharedAttrs int      `json:"sharedAttrs"`
+	Similarity  float64  `json:"similarity,omitempty"`
+	Confidence  float64  `json:"confidence,omitempty"`
+	Reasons     []string `json:"reasons,omitempty"`
+	Source      string   `json:"source,omitempty"`
+	Status      string   `json:"status,omitempty"`
 }
 
 // AlignmentCandidates detects duplicate/similar object pairs per domain.
@@ -258,7 +264,11 @@ func (e *Engine) AlignmentCandidates(ctx context.Context, tenantID uint64) ([]Al
 			}
 		}
 	}
-	return out, nil
+	semantic, err := e.semanticAlignmentCandidates(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, semantic...), nil
 }
 
 func runeContains(a, b string) bool {

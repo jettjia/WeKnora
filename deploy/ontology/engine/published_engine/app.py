@@ -8,8 +8,8 @@ from fastapi.routing import APIRoute
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
-from .models import (CAPABILITY, MAX_BODY, ProjectionPackage, PublishedQuery,
-                     WorkspaceValidation, valid_key)
+from .models import (AlignmentRequest, CAPABILITY, MAX_BODY, ProjectionPackage,
+                     PublishedQuery, WorkspaceValidation, valid_key)
 from .store import ProjectionStore
 from .workers import WorkerPool
 
@@ -115,6 +115,10 @@ def install_published(app: FastAPI, require_auth, db_path=None, workers=None):
         if store.status(request.key) != request.receipt():
             raise HTTPException(409, "Projection changed during query")
         return {**request.receipt(), "domainId": request.domainId, **result}
+
+    @router.post("/published/align")
+    def align(request: AlignmentRequest):
+        return workers.run("align", request.model_dump())
 
     @router.post("/workspace/validate")
     def validate(request: WorkspaceValidation):

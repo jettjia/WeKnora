@@ -12,8 +12,52 @@ MAX_TRIPLES = 100_000
 MAX_QUERY = 16 * 1024
 MAX_RESULTS = 200
 MAX_VALUE = 16 * 1024
+MAX_ALIGN_ENTITIES = 256
+MAX_ALIGN_RESULTS = 256
 MAX_IPC = 8 * 1024 * 1024
 CAPABILITY = "published_projection_v1"
+
+
+class AlignmentEntity(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: StrictStr = Field(min_length=1, max_length=128)
+    name: StrictStr = Field(default="", max_length=256)
+    type: StrictStr = Field(default="", max_length=128)
+    properties: dict[StrictStr, StrictStr] = Field(default_factory=dict)
+    relationships: list[StrictStr] = Field(default_factory=list)
+    embedding: list[float] = Field(default_factory=list)
+
+    @field_validator("properties")
+    @classmethod
+    def bounded_properties(cls, value):
+        if len(value) > 128:
+            raise ValueError("too many alignment properties")
+        for key, val in value.items():
+            if len(key) > 128 or len(val) > 255:
+                raise ValueError("alignment property is too large")
+        return value
+
+    @field_validator("relationships")
+    @classmethod
+    def bounded_relationships(cls, value):
+        if len(value) > 128 or any(len(item) > 512 for item in value):
+            raise ValueError("alignment relationships exceed budget")
+        return value
+
+    @field_validator("embedding")
+    @classmethod
+    def bounded_embedding(cls, value):
+        if len(value) > 768 or not all(abs(item) <= 1e12 for item in value):
+            raise ValueError("alignment embedding is invalid or too large")
+        return value
+
+
+class AlignmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    threshold: float = Field(default=0.85, ge=0.0, le=1.0)
+    entities: list[AlignmentEntity] = Field(min_length=2, max_length=MAX_ALIGN_ENTITIES)
 
 
 def compact(value):

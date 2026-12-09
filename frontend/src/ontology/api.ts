@@ -1047,15 +1047,40 @@ export const applyAutoDraftCandidates = (domainId: string, connectionId: string,
 // ---- 治理审计(§5.6):对齐合并/知识缺口/脱敏候选(批次收尾) ----
 
 export interface AlignmentCandidate {
+  candidateId?: string
   domainId: string
   domainName: string
-  kind: string // 重名 | 包含 | 同源绑定
+  kind: string // 重名 | 包含 | 同源绑定 | 语义
   keepId: string
   keepName: string
   mergeId: string
   mergeName: string
   reason: string
   sharedAttrs: number
+  similarity?: number
+  confidence?: number
+  reasons?: string[]
+  source?: string
+  status?: string
+}
+
+export interface EntityAlignment {
+  id: string
+  tenantId: number
+  domainId: string
+  domainName: string
+  keepObjectId: string
+  mergeObjectId: string
+  keepObjectName: string
+  mergeObjectName: string
+  similarity: number
+  confidence: number
+  reasons: string[]
+  status: 'candidate' | 'adopted' | 'rejected'
+  adoptedBy?: string
+  adoptedAt?: string
+  rejectedBy?: string
+  rejectedAt?: string
 }
 
 export interface Gap {
@@ -1084,6 +1109,10 @@ export interface MaskCandidate {
 export const listAlignments = () => get<{ candidates: AlignmentCandidate[] }>(`${BASE}/governance/alignments`)
 export const mergeObjects = (keepId: string, mergeId: string) =>
   post<OntObject>(`${BASE}/governance/merge`, { keepId, mergeId })
+export const adoptEntityAlignment = (alignmentId: string) =>
+  post<OntObject>(`${BASE}/governance/entity-alignments/${alignmentId}/adopt`, {})
+export const rejectEntityAlignment = (alignmentId: string) =>
+  post<EntityAlignment>(`${BASE}/governance/entity-alignments/${alignmentId}/reject`, {})
 export const listGaps = () => get<{ gaps: Gap[] }>(`${BASE}/governance/gaps`)
 export const listMaskCandidates = () => get<{ candidates: MaskCandidate[] }>(`${BASE}/governance/mask-candidates`)
 export const setAttrMask = (attrId: string, mask: '' | 'mask' | 'hash') =>

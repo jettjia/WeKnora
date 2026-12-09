@@ -789,6 +789,8 @@ func (e *Engine) Publish(ctx context.Context, tenantID uint64, userID, changelog
 	if len(profileTargets) > 0 {
 		e.RequestSemanticProfiles(tenantID, profileTargets)
 	}
+	// 发布成功:请求 semantica 实体对齐(默认关,启用时才唤起异步队列)。
+	e.RequestSemanticAlignment(tenantID)
 	// 发布成功:请求度量基线异步校验(P0-G4 第二半)。
 	e.RequestBaselineVerify(tenantID, version.ID, userID)
 	// 社区摘要(GraphRAG spike):发布后 best-effort 构建(这里是写上下文,

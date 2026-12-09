@@ -1909,6 +1909,38 @@ func (h *Handler) AlignmentCandidates(c *gin.Context) {
 	h.ok(c, gin.H{"candidates": list})
 }
 
+// AdoptEntityAlignment merges one persisted semantica candidate and records
+// the human adoption decision.
+func (h *Handler) AdoptEntityAlignment(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	obj, err := h.engine.AdoptEntityAlignment(c.Request.Context(), tenantID, userID, pathID(c))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, obj)
+}
+
+// RejectEntityAlignment dismisses one persisted semantica candidate and records
+// the human rejection decision.
+func (h *Handler) RejectEntityAlignment(c *gin.Context) {
+	tenantID, userID, ok := h.tenantOf(c)
+	if !ok {
+		writeError(c, http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	row, err := h.engine.RejectEntityAlignment(c.Request.Context(), tenantID, userID, pathID(c))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	h.ok(c, row)
+}
+
 // MergeObjects executes one merge candidate (属性/口径/关系端点迁移).
 func (h *Handler) MergeObjects(c *gin.Context) {
 	tenantID, userID, ok := h.tenantOf(c)

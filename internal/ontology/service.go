@@ -38,6 +38,8 @@ type Engine struct {
 	profileJobs chan profileJob
 	// baselineJobs 基线异步校验队列(StartSemanticBaselineWorker 装配)。
 	baselineJobs chan baselineJob
+	// alignmentJobs 实体对齐队列;默认关闭时保持 nil。
+	alignmentJobs chan uint64
 	// twinArtifacts 校验客户端提交的孪生产物确实属于调用者;测试可注入 fake。
 	twinArtifacts TwinArtifactVerifier
 	// twinRunExecutor runs a generation turn without a browser. Nil disables

@@ -39,7 +39,7 @@ func ModuleModels() []any {
 		&TwinScene{}, &TwinSceneVersion{}, &TwinGenerationRun{},
 		&TwinSceneReview{}, &TwinScenePermission{}, &TwinSceneSchedule{}, &TwinSceneShare{},
 		&OntologyCommunitySummary{},
-		&ColumnProfile{}, &MetricBaseline{}, &ProfileRun{}, &WarningAck{}, &QueryPlan{},
+		&ColumnProfile{}, &MetricBaseline{}, &ProfileRun{}, &WarningAck{}, &QueryPlan{}, &EntityAlignment{},
 	}
 }
 
@@ -121,6 +121,8 @@ func Register(v1 *gin.RouterGroup, db *gorm.DB, viewer, contributor, admin gin.H
 	eng.StartSemanticProfileScheduler(context.Background())
 	// 基线异步校验 worker(ONTOLOGY_SEM_BASELINE=on 时启动)。
 	eng.StartSemanticBaselineWorker(context.Background())
+	// 实体对齐 worker(ONTOLOGY_SEM_ALIGN=on 时启动)。
+	eng.StartSemanticAlignmentScheduler(context.Background())
 	// 保留策略 worker(查询计划 30d TTL + 终态行动运行清理,启动即扫一次)。
 	eng.StartRetentionWorker(context.Background())
 	eng.StartStructureDriftScheduler(context.Background())
@@ -293,6 +295,8 @@ func registerRoutes(g *gin.RouterGroup, h *Handler, viewer, contributor, admin g
 	og.GET("/governance/alignments", h.AlignmentCandidates)
 	og.GET("/governance/alignment-suggest", h.AlignmentSuggestions)
 	og.POST("/governance/alignment-suggest/adopt", contributor, h.AdoptAlignment)
+	og.POST("/governance/entity-alignments/:id/adopt", contributor, h.AdoptEntityAlignment)
+	og.POST("/governance/entity-alignments/:id/reject", contributor, h.RejectEntityAlignment)
 	og.POST("/governance/merge", contributor, h.MergeObjects)
 	og.GET("/governance/gaps", h.KnowledgeGaps)
 	og.GET("/governance/mask-candidates", h.MaskCandidates)
